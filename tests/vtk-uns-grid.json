@@ -8,7 +8,7 @@
     ],
     "coordinate_system" : {
       "data_source": "the-source",
-      "variable" : "point"
+      "variable" : "points"
     },
     "cell_set": {
       "type" : "single_type",

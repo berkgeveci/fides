@@ -21,6 +21,10 @@
 #include <rapidjson/document.h>
 #include <rapidjson/filereadstream.h>
 
+#include <adios2.h>
+
+#include <mpi.h>
+
 #include <iostream>
 
 namespace vtkm
@@ -40,6 +44,105 @@ struct DataSource
 {
   FileNameMode Mode;
   std::string FileName = "";
+
+  DataSource() = default;
+  DataSource& operator=(const DataSource& other)
+  {
+    if(this != &other)
+    {
+      this->Mode = other.Mode;
+      this->FileName = other.FileName;
+    }
+    return *this;
+  }
+
+  DataSource(const DataSource &other)
+  {
+    if(this != &other)
+    {
+      this->Mode = other.Mode;
+      this->FileName = other.FileName;
+    }
+  }
+
+  void OpenSource(const std::string& fname)
+  {
+    if(this->Adios)
+    {
+      return;
+    }
+
+    this->Adios.reset(
+      new adios2::ADIOS(MPI_COMM_WORLD, adios2::DebugON));
+
+    this->AdiosIO = this->Adios->DeclareIO("vtkADIOS2ImageRead");
+    this->AdiosIO.SetEngine("bp3");
+    this->BpReader = this->AdiosIO.Open(fname, adios2::Mode::Read);
+
+    this->AvailVars =  this->AdiosIO.AvailableVariables();
+    this->AvailAtts =  this->AdiosIO.AvailableAttributes();
+    /************************/
+    std::cout << "Number of variables=" << this->AvailVars.size() <<std::endl;
+    for (const auto& item: this->AvailVars)
+    {
+      std::cout << "  varName=" << item.first << std::endl;
+      for (const auto& foo : item.second)
+      {
+        std ::cout << "    " << foo.first << " " << foo.second <<std::endl;
+      }
+    }
+    std::cout << "Number of atts=" << this->AvailAtts.size() <<std::endl;
+    for (const auto& item: this->AvailAtts)
+    {
+      std::cout << "  attsName=" << item.first << std::endl;
+      for (const auto& foo : item.second)
+      {
+        std ::cout << "    " << foo.first << " " << foo.second <<std::endl;
+      }
+    }
+  }
+
+  template <typename VariableType>
+  void ReadVariable(
+    const std::string& varName,
+    std::vector<VariableType>& buffer,
+    std::vector<size_t>& outShape)
+  {
+    if(!this->Adios)
+    {
+      throw std::runtime_error("Cannot read variable without an open file.");
+    }
+    auto itr = this->AvailVars.find(varName);
+    if (itr == this->AvailVars.end())
+    {
+      throw std::runtime_error("Variable " + varName + " was not found.");
+    }
+    auto varADIOS2 =
+        this->AdiosIO.InquireVariable<VariableType>(varName);
+    auto shape = varADIOS2.Shape();
+    outShape = shape;
+    size_t bufSize = 1;
+    for(auto n : shape)
+    {
+      bufSize *= n;
+    }
+    buffer.resize(bufSize);
+    this->BpReader.Get(varADIOS2, &buffer[0]);
+    this->BpReader.PerformGets();
+  }
+
+private:
+
+  std::unique_ptr<adios2::ADIOS> Adios = nullptr;
+  adios2::IO AdiosIO;
+  adios2::Engine BpReader;
+  enum class VarType
+  {
+    PointData,
+    CellData
+  };
+  std::map<std::string, adios2::Params> AvailVars;
+  std::map<std::string, adios2::Params> AvailAtts;
 };
 
 struct DataModelBase
@@ -113,14 +216,14 @@ public:
       {
         throw std::runtime_error("data_source filename_mode must be a non-empty string.");
       }
-      DataSource source;
+      auto source = std::make_shared<DataSource>();
       if(filename_mode == "input")
       {
-        source.Mode = FileNameMode::Input;
+        source->Mode = FileNameMode::Input;
       }
       else if(filename_mode == "relative")
       {
-        source.Mode = FileNameMode::Relative;
+        source->Mode = FileNameMode::Relative;
       }
       else
       {
@@ -143,7 +246,7 @@ public:
     {
       throw std::runtime_error("data_source." + dsname + " was not found.");
     }
-    std::cout << "Processing data model with data_source " << dsname << " filename_mode is " << (int)iter->second.Mode << std::endl;
+    std::cout << "Processing data model with data_source " << dsname << " filename_mode is " << (int)iter->second->Mode << std::endl;
     return dsname;
   }
 
@@ -151,15 +254,22 @@ public:
   void ProcessCoordinateSystem(const ValueType& coordSys)
   {
     std::string ds = this->FindDataSource(coordSys);
-    this->CoordinateSystem.reset(new struct CoordinateSystem);
+    this->CoordinateSystem = std::make_shared<reader::CoordinateSystem>();
     this->CoordinateSystem->DataSourceName = ds;
+
+    if (!coordSys.HasMember("variable"))
+    {
+      throw std::runtime_error("coordinate_system must provide a variable.");
+    }
+    std::string varName = coordSys["variable"].GetString();
+    this->CoordinateSystem->VariableName = varName;
   }
 
   template<typename ValueType>
   void ProcessCellSet(const ValueType& cellSet)
   {
     std::string ds = this->FindDataSource(cellSet);
-    this->CellSet.reset(new struct CellSet);
+    this->CellSet = std::make_shared<reader::CellSet>();
     this->CellSet->DataSourceName = ds;
   }
 
@@ -245,14 +355,21 @@ public:
       throw std::runtime_error("Could not find data_source with name "
         + this->CoordinateSystem->DataSourceName + " among the input paths.");
     }
-    const DataSource& ds =
+    const auto& ds =
       this->DataSources[this->CoordinateSystem->DataSourceName];
-    std::string path = itr->second + ds.FileName;
+    std::string path = itr->second + ds->FileName;
     std::cout << "Reading file " << path << std::endl;
+    ds->OpenSource(path);
+    std::vector<float> buffer;
+    std::vector<size_t> shape;
+    ds->ReadVariable<float>(
+      this->CoordinateSystem->VariableName, buffer, shape);
+    for(size_t i=0; i<3*20; i++)
+      std::cout << buffer[i] << std::endl;
   }
 
 private:
-  std::unordered_map<std::string, DataSource> DataSources;
+  std::unordered_map<std::string, std::shared_ptr<DataSource> > DataSources;
   std::shared_ptr<CoordinateSystem> CoordinateSystem = nullptr;
   std::shared_ptr<CellSet> CellSet = nullptr;
 };
@@ -270,6 +387,7 @@ ADIOSDataSetReader::~ADIOSDataSetReader()
 void ADIOSDataSetReader::ReadDataSet(
   const std::unordered_map<std::string, std::string>& paths)
 {
+
   this->Impl->ReadCoordinateSystem(paths);
 }
 

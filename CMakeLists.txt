@@ -6,6 +6,8 @@ list(INSERT CMAKE_MODULE_PATH 0 "${PROJECT_SOURCE_DIR}/cmake")
 #Find the RapidJSON package
 find_package(RapidJSON REQUIRED)
 
+find_package(ADIOS2 REQUIRED)
+
 option(BUILD_SHARED_LIBS "Build vtkmxfm with shared libraries" ON)
 set(VTKmXFM_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
 
@@ -18,8 +20,8 @@ add_library(vtkm_xfm ${srcs})
 
 vtkmxfm_generate_export_header(vtkm_xfm)
 
-target_link_libraries(vtkm_xfm PUBLIC
-  RapidJSON::RapidJSON)
+target_link_libraries(vtkm_xfm PRIVATE
+  RapidJSON::RapidJSON adios2::adios2)
 target_include_directories(vtkm_xfm PUBLIC
   "$<BUILD_INTERFACE:${VTKm_INCLUDE_DIRS}>"
   $<BUILD_INTERFACE:${VTKmXFM_SOURCE_DIR}>
