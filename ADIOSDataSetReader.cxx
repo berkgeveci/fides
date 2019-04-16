@@ -22,8 +22,10 @@
 #include <rapidjson/filereadstream.h>
 
 #include <adios2.h>
-
 #include <mpi.h>
+
+#include <vtkm/cont/Storage.h>
+#include <vtkm/cont/ArrayHandle.h>
 
 #include <iostream>
 
@@ -127,6 +129,13 @@ struct DataSource
       bufSize *= n;
     }
     buffer.resize(bufSize);
+    ////
+    vtkm::cont::internal::Storage<
+      VariableType, vtkm::cont::StorageTagBasic> storage;
+    storage.Allocate(bufSize);
+    VariableType* buffer2 = storage.GetArray();
+    vtkm::cont::ArrayHandle<VariableType> arrayHandle(std::move(storage));
+    ////
     this->BpReader.Get(varADIOS2, &buffer[0]);
     this->BpReader.PerformGets();
   }
@@ -145,6 +154,9 @@ private:
   std::map<std::string, adios2::Params> AvailAtts;
 };
 
+using DataSourcesType =
+  std::unordered_map<std::string, std::shared_ptr<DataSource> >;
+
 struct DataModelBase
 {
   DataModelBase() = default;
@@ -157,16 +169,70 @@ struct DataModelBase
     }
   }
 
-  std::string DataSourceName;
+  template<typename ValueType>
+  void ProcessJSON(ValueType& json)
+  {
+    if (!json.HasMember("variable"))
+    {
+      throw std::runtime_error(
+        this->ObjectName  + " must provide a variable.");
+    }
+    std::string varName = json["variable"].GetString();
+    this->VariableName = varName;
+  }
+
+  std::string ObjectName = "";
+  std::string DataSourceName = "";
   std::string VariableName = "";
+
+protected:
+
+  template <typename ValueType>
+  void ReadSelf(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources
+    )
+  {
+    auto itr = paths.find(this->DataSourceName);
+    if (itr == paths.end())
+    {
+      throw std::runtime_error("Could not find data_source with name "
+        + this->DataSourceName + " among the input paths.");
+    }
+    const auto& ds = sources[this->DataSourceName];
+    std::string path = itr->second + ds->FileName;
+    std::cout << "Reading file " << path << std::endl;
+    ds->OpenSource(path);
+    std::vector<ValueType> buffer;
+    std::vector<size_t> shape;
+    ds->ReadVariable<ValueType>(
+      this->VariableName, buffer, shape);
+    for(size_t i=0; i<3*20; i++)
+      std::cout << buffer[i] << std::endl;
+  }
+
 };
 
 struct CoordinateSystem : public DataModelBase
 {
+  void Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources
+    )
+  {
+    this->ReadSelf<float>(paths, sources);
+  }
 };
 
 struct CellSet : public DataModelBase
 {
+  void Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources
+    )
+  {
+    this->ReadSelf<long long int>(paths, sources);
+  }
 };
 
 class ADIOSDataSetReader::ADIOSDataSetReaderImpl
@@ -234,7 +300,7 @@ public:
   }
 
   template<typename ValueType>
-  std::string FindDataSource(const ValueType& dataModel)
+  std::string FindDataSource(const ValueType& dataModel) const
   {
     if (!dataModel.HasMember("data_source"))
     {
@@ -256,13 +322,9 @@ public:
     std::string ds = this->FindDataSource(coordSys);
     this->CoordinateSystem = std::make_shared<reader::CoordinateSystem>();
     this->CoordinateSystem->DataSourceName = ds;
+    this->CoordinateSystem->ObjectName = "coordinate_system";
 
-    if (!coordSys.HasMember("variable"))
-    {
-      throw std::runtime_error("coordinate_system must provide a variable.");
-    }
-    std::string varName = coordSys["variable"].GetString();
-    this->CoordinateSystem->VariableName = varName;
+    this->CoordinateSystem->ProcessJSON(coordSys);
   }
 
   template<typename ValueType>
@@ -271,6 +333,9 @@ public:
     std::string ds = this->FindDataSource(cellSet);
     this->CellSet = std::make_shared<reader::CellSet>();
     this->CellSet->DataSourceName = ds;
+    this->CellSet->ObjectName = "cell_set";
+
+    this->CellSet->ProcessJSON(cellSet);
   }
 
   template<typename ValueType>
@@ -349,27 +414,21 @@ public:
     {
       return;
     }
-    auto itr = paths.find(this->CoordinateSystem->DataSourceName);
-    if (itr == paths.end())
+    this->CoordinateSystem->Read(paths, this->DataSources);
+  }
+
+  void ReadCellSet(
+    const std::unordered_map<std::string, std::string>& paths)
+  {
+    if(!this->CellSet)
     {
-      throw std::runtime_error("Could not find data_source with name "
-        + this->CoordinateSystem->DataSourceName + " among the input paths.");
+      return;
     }
-    const auto& ds =
-      this->DataSources[this->CoordinateSystem->DataSourceName];
-    std::string path = itr->second + ds->FileName;
-    std::cout << "Reading file " << path << std::endl;
-    ds->OpenSource(path);
-    std::vector<float> buffer;
-    std::vector<size_t> shape;
-    ds->ReadVariable<float>(
-      this->CoordinateSystem->VariableName, buffer, shape);
-    for(size_t i=0; i<3*20; i++)
-      std::cout << buffer[i] << std::endl;
+    this->CellSet->Read(paths, this->DataSources);
   }
 
 private:
-  std::unordered_map<std::string, std::shared_ptr<DataSource> > DataSources;
+  DataSourcesType DataSources;
   std::shared_ptr<CoordinateSystem> CoordinateSystem = nullptr;
   std::shared_ptr<CellSet> CellSet = nullptr;
 };
@@ -387,8 +446,8 @@ ADIOSDataSetReader::~ADIOSDataSetReader()
 void ADIOSDataSetReader::ReadDataSet(
   const std::unordered_map<std::string, std::string>& paths)
 {
-
   this->Impl->ReadCoordinateSystem(paths);
+  this->Impl->ReadCellSet(paths);
 }
 
 } // end namespace reader
