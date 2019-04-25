@@ -24,8 +24,15 @@
 #include <adios2.h>
 #include <mpi.h>
 
-#include <vtkm/cont/Storage.h>
+#include <vtkm/cont/CellSetSingleType.h>
+#include <vtkm/cont/CoordinateSystem.h>
+#include <vtkm/cont/DataSet.h>
+#include <vtkm/cont/DynamicArrayHandle.h>
+#include <vtkm/cont/DynamicCellSet.h>
 #include <vtkm/cont/ArrayHandle.h>
+#include <vtkm/cont/Storage.h>
+
+#include <vtkm/io/writer/VTKDataSetWriter.h>
 
 #include <iostream>
 
@@ -105,10 +112,8 @@ struct DataSource
   }
 
   template <typename VariableType>
-  void ReadVariable(
-    const std::string& varName,
-    std::vector<VariableType>& buffer,
-    std::vector<size_t>& outShape)
+  vtkm::cont::DynamicArrayHandle ReadVariable(
+    const std::string& varName)
   {
     if(!this->Adios)
     {
@@ -122,25 +127,88 @@ struct DataSource
     auto varADIOS2 =
         this->AdiosIO.InquireVariable<VariableType>(varName);
     auto shape = varADIOS2.Shape();
-    outShape = shape;
+    std::cout << "SHAPE: " << shape.size() << std::endl;
     size_t bufSize = 1;
     for(auto n : shape)
     {
       bufSize *= n;
     }
-    buffer.resize(bufSize);
+
+    vtkm::cont::DynamicArrayHandle retVal;
+    VariableType* buffer;
+
+    if (shape.size() == 1)
+    {
+      vtkm::cont::internal::Storage<
+        VariableType, vtkm::cont::StorageTagBasic> storage;
+      storage.Allocate(bufSize);
+      buffer = storage.GetArray();
+      vtkm::cont::ArrayHandle<VariableType> arrayHandle(std::move(storage));
+      retVal = arrayHandle;
+    }
+    else if (shape.size() == 2)
+    {
+      switch(shape[1])
+      {
+        case 1:
+          retVal =
+            AllocateArrayHandle<VariableType, VariableType>(
+              bufSize, buffer);
+          break;
+        case 2:
+          retVal =
+            AllocateArrayHandle<VariableType, vtkm::Vec<VariableType, 2> >(
+              shape[0], buffer);
+          break;
+        case 3:
+          retVal =
+            AllocateArrayHandle<VariableType, vtkm::Vec<VariableType, 3> >(
+              shape[0], buffer);
+          break;
+        default:
+          break;
+      }
+    }
+    else
+    {
+    // raise exception here
+    }
     ////
-    vtkm::cont::internal::Storage<
-      VariableType, vtkm::cont::StorageTagBasic> storage;
-    storage.Allocate(bufSize);
-    VariableType* buffer2 = storage.GetArray();
-    vtkm::cont::ArrayHandle<VariableType> arrayHandle(std::move(storage));
+    // DynamicArrayHandle retVal;
+    // VariableType* buffer;
+    // using VecType = vtkm::Vec<VariableType, 3>;
+    // vtkm::cont::internal::Storage<
+    //   VecType, vtkm::cont::StorageTagBasic> storage;
+    // storage.Allocate(shape[0]);
+    // VariableType* buffer2 = reinterpret_cast<Variable*>(storage.GetArray());
+
+    // DynamicArrayHandle has Cast and IsType
+
+
+    // vtkm::cont::internal::Storage<
+    //   VariableType, vtkm::cont::StorageTagBasic> storage;
+    // storage.Allocate(bufSize);
+    // VariableType* buffer = storage.GetArray();
+    // vtkm::cont::ArrayHandle<VariableType> arrayHandle(std::move(storage));
     ////
-    this->BpReader.Get(varADIOS2, &buffer[0]);
+    this->BpReader.Get(varADIOS2, buffer);
     this->BpReader.PerformGets();
+
+    return retVal;
   }
 
 private:
+
+  template <typename VariableType, typename VecType>
+  vtkm::cont::DynamicArrayHandle AllocateArrayHandle(
+    size_t bufSize, VariableType*& buffer)
+  {
+    vtkm::cont::internal::Storage<
+      VecType, vtkm::cont::StorageTagBasic> storage;
+    storage.Allocate(bufSize);
+    buffer = reinterpret_cast<VariableType*>(storage.GetArray());
+    return vtkm::cont::ArrayHandle<VecType>(std::move(storage));
+  }
 
   std::unique_ptr<adios2::ADIOS> Adios = nullptr;
   adios2::IO AdiosIO;
@@ -169,6 +237,8 @@ struct DataModelBase
     }
   }
 
+  // TODO: Find a way of getting rid of the template
+  // type and possibly make this virtual.
   template<typename ValueType>
   void ProcessJSON(ValueType& json)
   {
@@ -188,7 +258,7 @@ struct DataModelBase
 protected:
 
   template <typename ValueType>
-  void ReadSelf(
+  vtkm::cont::DynamicArrayHandle ReadSelf(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources
     )
@@ -203,35 +273,59 @@ protected:
     std::string path = itr->second + ds->FileName;
     std::cout << "Reading file " << path << std::endl;
     ds->OpenSource(path);
-    std::vector<ValueType> buffer;
-    std::vector<size_t> shape;
-    ds->ReadVariable<ValueType>(
-      this->VariableName, buffer, shape);
-    for(size_t i=0; i<3*20; i++)
-      std::cout << buffer[i] << std::endl;
+    vtkm::cont::DynamicArrayHandle array =
+      ds->ReadVariable<ValueType>(this->VariableName);
+    return array;
   }
 
 };
 
 struct CoordinateSystem : public DataModelBase
 {
-  void Read(
+  vtkm::cont::CoordinateSystem Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources
     )
   {
-    this->ReadSelf<float>(paths, sources);
+    using VecType = vtkm::Vec<float, 3>;
+    vtkm::cont::DynamicArrayHandle array =
+      this->ReadSelf<float>(paths, sources);
+    using CoordsHandleType = vtkm::cont::ArrayHandle<VecType>;
+    CoordsHandleType coordsHandle = array.Cast<CoordsHandleType>();
+    // using PortalType =
+    //   typename vtkm::cont::ArrayHandle<float>::PortalConstControl;
+    // PortalType portal = coordsHandle.GetPortalConstControl();
+    // for(int i=0; i<10; i++)
+    //   std::cout << portal.Get(i) << std::endl;
+    return vtkm::cont::CoordinateSystem("coordinates", coordsHandle);
   }
 };
 
 struct CellSet : public DataModelBase
 {
-  void Read(
+  vtkm::cont::DynamicCellSet Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources
     )
   {
-    this->ReadSelf<long long int>(paths, sources);
+    // vtkm::cont::DynamicArrayHandle array =
+    //   this->ReadSelf<long long int>(paths, sources);
+    vtkm::cont::DynamicArrayHandle array =
+      this->ReadSelf<vtkm::Id>(paths, sources);
+    vtkm::cont::CellSetSingleType<> cellSet("cells");
+    vtkm::cont::ArrayHandle<vtkm::Id> cellSetArray =
+      array.Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
+    cellSet.Fill(array.GetNumberOfValues(),
+                 vtkm::CELL_SHAPE_TRIANGLE,
+                 3,
+                 cellSetArray);
+    return cellSet;
+
+    // using PortalType =
+    //   typename vtkm::cont::ArrayHandle<vtkm::Id>::PortalConstControl;
+    // PortalType portal = cellSetArray.GetPortalConstControl();
+    // for(int i=0; i<10; i++)
+    //   std::cout << portal.Get(i) << std::endl;
   }
 };
 
@@ -407,24 +501,24 @@ public:
 
   }
 
-  void ReadCoordinateSystem(
+  vtkm::cont::CoordinateSystem ReadCoordinateSystem(
     const std::unordered_map<std::string, std::string>& paths)
   {
     if(!this->CoordinateSystem)
     {
-      return;
+      throw std::runtime_error("Cannot read missing coordinate system.");
     }
-    this->CoordinateSystem->Read(paths, this->DataSources);
+    return this->CoordinateSystem->Read(paths, this->DataSources);
   }
 
-  void ReadCellSet(
+  vtkm::cont::DynamicCellSet ReadCellSet(
     const std::unordered_map<std::string, std::string>& paths)
   {
     if(!this->CellSet)
     {
-      return;
+      throw std::runtime_error("Cannot read missing cell set.");
     }
-    this->CellSet->Read(paths, this->DataSources);
+    return this->CellSet->Read(paths, this->DataSources);
   }
 
 private:
@@ -446,8 +540,16 @@ ADIOSDataSetReader::~ADIOSDataSetReader()
 void ADIOSDataSetReader::ReadDataSet(
   const std::unordered_map<std::string, std::string>& paths)
 {
-  this->Impl->ReadCoordinateSystem(paths);
-  this->Impl->ReadCellSet(paths);
+  vtkm::cont::DataSet dataSet;
+  dataSet.AddCoordinateSystem(
+    this->Impl->ReadCoordinateSystem(paths));
+  vtkm::cont::DynamicCellSet cellSet =
+    this->Impl->ReadCellSet(paths);
+  dataSet.AddCellSet(cellSet);
+
+  vtkm::io::writer::VTKDataSetWriter writer("output.vtk");
+  writer.WriteDataSet(dataSet);
+
 }
 
 } // end namespace reader
