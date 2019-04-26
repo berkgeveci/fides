@@ -14,7 +14,7 @@ set(srcs
   CellSet.cxx
   CoordinateSystem.cxx
   DataModel.cxx
-  ADIOSDataSetReader.cxx
+  DataSetReader.cxx
   DataSource.cxx
 )
 

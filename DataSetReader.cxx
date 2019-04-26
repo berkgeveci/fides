@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include "ADIOSDataSetReader.h"
+#include "DataSetReader.h"
 
 #include <ios>
 #include <stdexcept>
