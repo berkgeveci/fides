@@ -11,7 +11,11 @@ option(BUILD_SHARED_LIBS "Build vtkmxfm with shared libraries" ON)
 set(VTKmXFM_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
 
 set(srcs
+  CellSet.cxx
+  CoordinateSystem.cxx
+  DataModel.cxx
   ADIOSDataSetReader.cxx
+  DataSource.cxx
 )
 
 include(cmake/vtkmxfm_generate_export_header.cmake)
@@ -19,8 +23,8 @@ add_library(vtkm_xfm ${srcs})
 
 vtkmxfm_generate_export_header(vtkm_xfm)
 
-target_link_libraries(vtkm_xfm PRIVATE
-  RapidJSON::RapidJSON adios2::adios2 vtkm_cont)
+target_link_libraries(vtkm_xfm PUBLIC vtkm_cont PRIVATE
+  RapidJSON::RapidJSON adios2::adios2)
 target_include_directories(vtkm_xfm PUBLIC
   "$<BUILD_INTERFACE:${VTKm_INCLUDE_DIRS}>"
   $<BUILD_INTERFACE:${VTKmXFM_SOURCE_DIR}>

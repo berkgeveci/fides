@@ -6,12 +6,12 @@
 //  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
 //  PURPOSE.  See the above copyright notice for more information.
 //
-//  Under the terms of Contract DE-NA0003525 with NTESS,
-//  the U.S. Government retains certain rights in this software.
-//
 //============================================================================
-#ifndef vtk_m_io_reader_ADIOSDataSetReader_h
-#define vtk_m_io_reader_ADIOSDataSetReader_h
+
+#ifndef _ADIOSDataSetReader_h
+#define _ADIOSDataSetReader_h
+
+#include <vtkm/cont/DataSet.h>
 
 #include <memory>
 #include <string>
@@ -32,7 +32,8 @@ public:
   ADIOSDataSetReader(const std::string dataModelFilename);
   virtual ~ADIOSDataSetReader();
 
-  void ReadDataSet(const std::unordered_map<std::string, std::string>& paths);
+  vtkm::cont::DataSet ReadDataSet(
+    const std::unordered_map<std::string, std::string>& paths);
 
 private:
   class ADIOSDataSetReaderImpl;
@@ -43,5 +44,5 @@ private:
 } // end namespace io
 } // end namespace vtkm
 
-#endif // vtk_m_io_reader_ADIOSDataSetReader_h
+#endif // _ADIOSDataSetReader_h
 

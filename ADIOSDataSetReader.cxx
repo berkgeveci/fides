@@ -6,9 +6,6 @@
 //  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
 //  PURPOSE.  See the above copyright notice for more information.
 //
-//  Under the terms of Contract ???? with DoE,
-//  the U.S. Government retains certain rights in this software.
-//
 //============================================================================
 
 #include "ADIOSDataSetReader.h"
@@ -32,6 +29,10 @@
 #include <vtkm/cont/ArrayHandle.h>
 #include <vtkm/cont/Storage.h>
 
+#include "DataSource.h"
+#include "CellSet.h"
+#include "CoordinateSystem.h"
+
 #include <vtkm/io/writer/VTKDataSetWriter.h>
 
 #include <iostream>
@@ -43,291 +44,9 @@ namespace io
 namespace reader
 {
 
-enum class FileNameMode
-{
-  Input,
-  Relative
-};
-
-struct DataSource
-{
-  FileNameMode Mode;
-  std::string FileName = "";
-
-  DataSource() = default;
-  DataSource& operator=(const DataSource& other)
-  {
-    if(this != &other)
-    {
-      this->Mode = other.Mode;
-      this->FileName = other.FileName;
-    }
-    return *this;
-  }
-
-  DataSource(const DataSource &other)
-  {
-    if(this != &other)
-    {
-      this->Mode = other.Mode;
-      this->FileName = other.FileName;
-    }
-  }
-
-  void OpenSource(const std::string& fname)
-  {
-    if(this->Adios)
-    {
-      return;
-    }
-
-    this->Adios.reset(
-      new adios2::ADIOS(MPI_COMM_WORLD, adios2::DebugON));
-
-    this->AdiosIO = this->Adios->DeclareIO("vtkADIOS2ImageRead");
-    this->AdiosIO.SetEngine("bp3");
-    this->BpReader = this->AdiosIO.Open(fname, adios2::Mode::Read);
-
-    this->AvailVars =  this->AdiosIO.AvailableVariables();
-    this->AvailAtts =  this->AdiosIO.AvailableAttributes();
-    /************************/
-    std::cout << "Number of variables=" << this->AvailVars.size() <<std::endl;
-    for (const auto& item: this->AvailVars)
-    {
-      std::cout << "  varName=" << item.first << std::endl;
-      for (const auto& foo : item.second)
-      {
-        std ::cout << "    " << foo.first << " " << foo.second <<std::endl;
-      }
-    }
-    std::cout << "Number of atts=" << this->AvailAtts.size() <<std::endl;
-    for (const auto& item: this->AvailAtts)
-    {
-      std::cout << "  attsName=" << item.first << std::endl;
-      for (const auto& foo : item.second)
-      {
-        std ::cout << "    " << foo.first << " " << foo.second <<std::endl;
-      }
-    }
-  }
-
-  template <typename VariableType>
-  vtkm::cont::DynamicArrayHandle ReadVariable(
-    const std::string& varName)
-  {
-    if(!this->Adios)
-    {
-      throw std::runtime_error("Cannot read variable without an open file.");
-    }
-    auto itr = this->AvailVars.find(varName);
-    if (itr == this->AvailVars.end())
-    {
-      throw std::runtime_error("Variable " + varName + " was not found.");
-    }
-    auto varADIOS2 =
-        this->AdiosIO.InquireVariable<VariableType>(varName);
-    auto shape = varADIOS2.Shape();
-    std::cout << "SHAPE: " << shape.size() << std::endl;
-    size_t bufSize = 1;
-    for(auto n : shape)
-    {
-      bufSize *= n;
-    }
-
-    vtkm::cont::DynamicArrayHandle retVal;
-    VariableType* buffer;
-
-    if (shape.size() == 1)
-    {
-      vtkm::cont::internal::Storage<
-        VariableType, vtkm::cont::StorageTagBasic> storage;
-      storage.Allocate(bufSize);
-      buffer = storage.GetArray();
-      vtkm::cont::ArrayHandle<VariableType> arrayHandle(std::move(storage));
-      retVal = arrayHandle;
-    }
-    else if (shape.size() == 2)
-    {
-      switch(shape[1])
-      {
-        case 1:
-          retVal =
-            AllocateArrayHandle<VariableType, VariableType>(
-              bufSize, buffer);
-          break;
-        case 2:
-          retVal =
-            AllocateArrayHandle<VariableType, vtkm::Vec<VariableType, 2> >(
-              shape[0], buffer);
-          break;
-        case 3:
-          retVal =
-            AllocateArrayHandle<VariableType, vtkm::Vec<VariableType, 3> >(
-              shape[0], buffer);
-          break;
-        default:
-          break;
-      }
-    }
-    else
-    {
-    // raise exception here
-    }
-    ////
-    // DynamicArrayHandle retVal;
-    // VariableType* buffer;
-    // using VecType = vtkm::Vec<VariableType, 3>;
-    // vtkm::cont::internal::Storage<
-    //   VecType, vtkm::cont::StorageTagBasic> storage;
-    // storage.Allocate(shape[0]);
-    // VariableType* buffer2 = reinterpret_cast<Variable*>(storage.GetArray());
-
-    // DynamicArrayHandle has Cast and IsType
-
-
-    // vtkm::cont::internal::Storage<
-    //   VariableType, vtkm::cont::StorageTagBasic> storage;
-    // storage.Allocate(bufSize);
-    // VariableType* buffer = storage.GetArray();
-    // vtkm::cont::ArrayHandle<VariableType> arrayHandle(std::move(storage));
-    ////
-    this->BpReader.Get(varADIOS2, buffer);
-    this->BpReader.PerformGets();
-
-    return retVal;
-  }
-
-private:
-
-  template <typename VariableType, typename VecType>
-  vtkm::cont::DynamicArrayHandle AllocateArrayHandle(
-    size_t bufSize, VariableType*& buffer)
-  {
-    vtkm::cont::internal::Storage<
-      VecType, vtkm::cont::StorageTagBasic> storage;
-    storage.Allocate(bufSize);
-    buffer = reinterpret_cast<VariableType*>(storage.GetArray());
-    return vtkm::cont::ArrayHandle<VecType>(std::move(storage));
-  }
-
-  std::unique_ptr<adios2::ADIOS> Adios = nullptr;
-  adios2::IO AdiosIO;
-  adios2::Engine BpReader;
-  enum class VarType
-  {
-    PointData,
-    CellData
-  };
-  std::map<std::string, adios2::Params> AvailVars;
-  std::map<std::string, adios2::Params> AvailAtts;
-};
-
+using DataSourceType = adios2::datamodel::DataSource;
 using DataSourcesType =
-  std::unordered_map<std::string, std::shared_ptr<DataSource> >;
-
-struct DataModelBase
-{
-  DataModelBase() = default;
-  DataModelBase(const DataModelBase &other)
-  {
-    if(this != &other)
-    {
-      this->DataSourceName = other.DataSourceName;
-      this->VariableName = other.VariableName;
-    }
-  }
-
-  // TODO: Find a way of getting rid of the template
-  // type and possibly make this virtual.
-  template<typename ValueType>
-  void ProcessJSON(ValueType& json)
-  {
-    if (!json.HasMember("variable"))
-    {
-      throw std::runtime_error(
-        this->ObjectName  + " must provide a variable.");
-    }
-    std::string varName = json["variable"].GetString();
-    this->VariableName = varName;
-  }
-
-  std::string ObjectName = "";
-  std::string DataSourceName = "";
-  std::string VariableName = "";
-
-protected:
-
-  template <typename ValueType>
-  vtkm::cont::DynamicArrayHandle ReadSelf(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources
-    )
-  {
-    auto itr = paths.find(this->DataSourceName);
-    if (itr == paths.end())
-    {
-      throw std::runtime_error("Could not find data_source with name "
-        + this->DataSourceName + " among the input paths.");
-    }
-    const auto& ds = sources[this->DataSourceName];
-    std::string path = itr->second + ds->FileName;
-    std::cout << "Reading file " << path << std::endl;
-    ds->OpenSource(path);
-    vtkm::cont::DynamicArrayHandle array =
-      ds->ReadVariable<ValueType>(this->VariableName);
-    return array;
-  }
-
-};
-
-struct CoordinateSystem : public DataModelBase
-{
-  vtkm::cont::CoordinateSystem Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources
-    )
-  {
-    using VecType = vtkm::Vec<float, 3>;
-    vtkm::cont::DynamicArrayHandle array =
-      this->ReadSelf<float>(paths, sources);
-    using CoordsHandleType = vtkm::cont::ArrayHandle<VecType>;
-    CoordsHandleType coordsHandle = array.Cast<CoordsHandleType>();
-    // using PortalType =
-    //   typename vtkm::cont::ArrayHandle<float>::PortalConstControl;
-    // PortalType portal = coordsHandle.GetPortalConstControl();
-    // for(int i=0; i<10; i++)
-    //   std::cout << portal.Get(i) << std::endl;
-    return vtkm::cont::CoordinateSystem("coordinates", coordsHandle);
-  }
-};
-
-struct CellSet : public DataModelBase
-{
-  vtkm::cont::DynamicCellSet Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources
-    )
-  {
-    // vtkm::cont::DynamicArrayHandle array =
-    //   this->ReadSelf<long long int>(paths, sources);
-    vtkm::cont::DynamicArrayHandle array =
-      this->ReadSelf<vtkm::Id>(paths, sources);
-    vtkm::cont::CellSetSingleType<> cellSet("cells");
-    vtkm::cont::ArrayHandle<vtkm::Id> cellSetArray =
-      array.Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
-    cellSet.Fill(array.GetNumberOfValues(),
-                 vtkm::CELL_SHAPE_TRIANGLE,
-                 3,
-                 cellSetArray);
-    return cellSet;
-
-    // using PortalType =
-    //   typename vtkm::cont::ArrayHandle<vtkm::Id>::PortalConstControl;
-    // PortalType portal = cellSetArray.GetPortalConstControl();
-    // for(int i=0; i<10; i++)
-    //   std::cout << portal.Get(i) << std::endl;
-  }
-};
+  std::unordered_map<std::string, std::shared_ptr<DataSourceType> >;
 
 class ADIOSDataSetReader::ADIOSDataSetReaderImpl
 {
@@ -376,14 +95,14 @@ public:
       {
         throw std::runtime_error("data_source filename_mode must be a non-empty string.");
       }
-      auto source = std::make_shared<DataSource>();
+      auto source = std::make_shared<DataSourceType>();
       if(filename_mode == "input")
       {
-        source->Mode = FileNameMode::Input;
+        source->Mode = adios2::datamodel::FileNameMode::Input;
       }
       else if(filename_mode == "relative")
       {
-        source->Mode = FileNameMode::Relative;
+        source->Mode = adios2::datamodel::FileNameMode::Relative;
       }
       else
       {
@@ -414,7 +133,8 @@ public:
   void ProcessCoordinateSystem(const ValueType& coordSys)
   {
     std::string ds = this->FindDataSource(coordSys);
-    this->CoordinateSystem = std::make_shared<reader::CoordinateSystem>();
+    this->CoordinateSystem =
+      std::make_shared<adios2::datamodel::CoordinateSystem>();
     this->CoordinateSystem->DataSourceName = ds;
     this->CoordinateSystem->ObjectName = "coordinate_system";
 
@@ -425,7 +145,8 @@ public:
   void ProcessCellSet(const ValueType& cellSet)
   {
     std::string ds = this->FindDataSource(cellSet);
-    this->CellSet = std::make_shared<reader::CellSet>();
+    this->CellSet =
+      std::make_shared<adios2::datamodel::CellSet>();
     this->CellSet->DataSourceName = ds;
     this->CellSet->ObjectName = "cell_set";
 
@@ -523,8 +244,9 @@ public:
 
 private:
   DataSourcesType DataSources;
-  std::shared_ptr<CoordinateSystem> CoordinateSystem = nullptr;
-  std::shared_ptr<CellSet> CellSet = nullptr;
+  std::shared_ptr<adios2::datamodel::CoordinateSystem>
+    CoordinateSystem = nullptr;
+  std::shared_ptr<adios2::datamodel::CellSet> CellSet = nullptr;
 };
 
 ADIOSDataSetReader::ADIOSDataSetReader(const std::string dataModelFilename)
@@ -537,7 +259,7 @@ ADIOSDataSetReader::~ADIOSDataSetReader()
 {
 }
 
-void ADIOSDataSetReader::ReadDataSet(
+vtkm::cont::DataSet ADIOSDataSetReader::ReadDataSet(
   const std::unordered_map<std::string, std::string>& paths)
 {
   vtkm::cont::DataSet dataSet;
@@ -550,6 +272,7 @@ void ADIOSDataSetReader::ReadDataSet(
   vtkm::io::writer::VTKDataSetWriter writer("output.vtk");
   writer.WriteDataSet(dataSet);
 
+  return dataSet;
 }
 
 } // end namespace reader
