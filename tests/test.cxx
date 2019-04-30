@@ -17,7 +17,7 @@
 int main(int argc, char** argv)
 {
   MPI_Init(&argc, &argv);
-  vtkm::io::reader::ADIOSDataSetReader reader(argv[1]);
+  vtkm::io::reader::DataSetReader reader(argv[1]);
   std::unordered_map<std::string, std::string> paths;
   paths["the-source"] = "tris.bp";
   reader.ReadDataSet(paths);

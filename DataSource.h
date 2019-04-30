@@ -15,8 +15,6 @@
 #include <mpi.h>
 
 #include <vtkm/cont/DynamicArrayHandle.h>
-#include <vtkm/cont/ArrayHandle.h>
-#include <vtkm/cont/Storage.h>
 
 namespace adios2
 {
@@ -57,6 +55,7 @@ struct DataSource
   void OpenSource(const std::string& fname);
   vtkm::cont::DynamicArrayHandle ReadVariable(
     const std::string& varName);
+  void DoAllReads();
 
 private:
 

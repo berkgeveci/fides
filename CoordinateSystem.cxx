@@ -24,11 +24,6 @@ vtkm::cont::CoordinateSystem CoordinateSystem::Read(
     this->ReadSelf(paths, sources);
   using CoordsHandleType = vtkm::cont::ArrayHandle<VecType>;
   CoordsHandleType coordsHandle = array.Cast<CoordsHandleType>();
-  // using PortalType =
-  //   typename vtkm::cont::ArrayHandle<float>::PortalConstControl;
-  // PortalType portal = coordsHandle.GetPortalConstControl();
-  // for(int i=0; i<10; i++)
-  //   std::cout << portal.Get(i) << std::endl;
   return vtkm::cont::CoordinateSystem("coordinates", coordsHandle);
 }
 

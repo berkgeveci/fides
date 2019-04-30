@@ -18,16 +18,9 @@
 #include <rapidjson/document.h>
 #include <rapidjson/filereadstream.h>
 
-#include <adios2.h>
-#include <mpi.h>
-
-#include <vtkm/cont/CellSetSingleType.h>
 #include <vtkm/cont/CoordinateSystem.h>
 #include <vtkm/cont/DataSet.h>
-#include <vtkm/cont/DynamicArrayHandle.h>
 #include <vtkm/cont/DynamicCellSet.h>
-#include <vtkm/cont/ArrayHandle.h>
-#include <vtkm/cont/Storage.h>
 
 #include "DataSource.h"
 #include "CellSet.h"
@@ -48,15 +41,15 @@ using DataSourceType = adios2::datamodel::DataSource;
 using DataSourcesType =
   std::unordered_map<std::string, std::shared_ptr<DataSourceType> >;
 
-class ADIOSDataSetReader::ADIOSDataSetReaderImpl
+class DataSetReader::DataSetReaderImpl
 {
 public:
-  ADIOSDataSetReaderImpl(const std::string dataModelFileName)
+  DataSetReaderImpl(const std::string dataModelFileName)
   {
     this->ReadJSONFile(dataModelFileName);
   }
 
-  virtual ~ADIOSDataSetReaderImpl()
+  virtual ~DataSetReaderImpl()
   {
     this->Cleanup();
   }
@@ -68,7 +61,7 @@ public:
     this->CellSet.reset();
   }
 
-  template<typename ValueType>
+  template <typename ValueType>
   void ProcessDataSources(const ValueType& dataSources)
   {
     for(auto& dataSource: dataSources)
@@ -112,8 +105,7 @@ public:
     }
   }
 
-  template<typename ValueType>
-  std::string FindDataSource(const ValueType& dataModel) const
+  std::string FindDataSource(const rapidjson::Value& dataModel) const
   {
     if (!dataModel.HasMember("data_source"))
     {
@@ -125,12 +117,10 @@ public:
     {
       throw std::runtime_error("data_source." + dsname + " was not found.");
     }
-    std::cout << "Processing data model with data_source " << dsname << " filename_mode is " << (int)iter->second->Mode << std::endl;
     return dsname;
   }
 
-  template<typename ValueType>
-  void ProcessCoordinateSystem(const ValueType& coordSys)
+  void ProcessCoordinateSystem(const rapidjson::Value& coordSys)
   {
     std::string ds = this->FindDataSource(coordSys);
     this->CoordinateSystem =
@@ -141,8 +131,7 @@ public:
     this->CoordinateSystem->ProcessJSON(coordSys);
   }
 
-  template<typename ValueType>
-  void ProcessCellSet(const ValueType& cellSet)
+  void ProcessCellSet(const rapidjson::Value& cellSet)
   {
     std::string ds = this->FindDataSource(cellSet);
     this->CellSet =
@@ -153,8 +142,8 @@ public:
     this->CellSet->ProcessJSON(cellSet);
   }
 
-  template<typename ValueType>
-  rapidjson::Value& FindAndReturnObject(const ValueType& root,
+  template <typename ValueType>
+  const rapidjson::Value& FindAndReturnObject(ValueType& root,
     const std::string name)
   {
     if (!root.HasMember(name.c_str()))
@@ -242,6 +231,14 @@ public:
     return this->CellSet->Read(paths, this->DataSources);
   }
 
+  void DoAllReads()
+  {
+    for(auto source : this->DataSources)
+    {
+      source.second->DoAllReads();
+    }
+  }
+
 private:
   DataSourcesType DataSources;
   std::shared_ptr<adios2::datamodel::CoordinateSystem>
@@ -249,17 +246,17 @@ private:
   std::shared_ptr<adios2::datamodel::CellSet> CellSet = nullptr;
 };
 
-ADIOSDataSetReader::ADIOSDataSetReader(const std::string dataModelFilename)
-: Impl(new ADIOSDataSetReaderImpl(dataModelFilename))
+DataSetReader::DataSetReader(const std::string dataModelFilename)
+: Impl(new DataSetReaderImpl(dataModelFilename))
 {
 }
 
 
-ADIOSDataSetReader::~ADIOSDataSetReader()
+DataSetReader::~DataSetReader()
 {
 }
 
-vtkm::cont::DataSet ADIOSDataSetReader::ReadDataSet(
+vtkm::cont::DataSet DataSetReader::ReadDataSet(
   const std::unordered_map<std::string, std::string>& paths)
 {
   vtkm::cont::DataSet dataSet;
@@ -268,6 +265,7 @@ vtkm::cont::DataSet ADIOSDataSetReader::ReadDataSet(
   vtkm::cont::DynamicCellSet cellSet =
     this->Impl->ReadCellSet(paths);
   dataSet.AddCellSet(cellSet);
+  this->Impl->DoAllReads();
 
   vtkm::io::writer::VTKDataSetWriter writer("output.vtk");
   writer.WriteDataSet(dataSet);

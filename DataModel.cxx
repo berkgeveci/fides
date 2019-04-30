@@ -29,7 +29,6 @@ vtkm::cont::DynamicArrayHandle DataModelBase::ReadSelf(
   }
   const auto& ds = sources[this->DataSourceName];
   std::string path = itr->second + ds->FileName;
-  std::cout << "Reading file " << path << std::endl;
   ds->OpenSource(path);
   vtkm::cont::DynamicArrayHandle array =
     ds->ReadVariable(this->VariableName);

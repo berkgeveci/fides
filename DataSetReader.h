@@ -8,8 +8,8 @@
 //
 //============================================================================
 
-#ifndef _ADIOSDataSetReader_h
-#define _ADIOSDataSetReader_h
+#ifndef _DataSetReader_h
+#define _DataSetReader_h
 
 #include <vtkm/cont/DataSet.h>
 
@@ -26,23 +26,23 @@ namespace io
 namespace reader
 {
 
-class VTKM_XFM_EXPORT ADIOSDataSetReader
+class VTKM_XFM_EXPORT DataSetReader
 {
 public:
-  ADIOSDataSetReader(const std::string dataModelFilename);
-  virtual ~ADIOSDataSetReader();
+  DataSetReader(const std::string dataModelFilename);
+  virtual ~DataSetReader();
 
   vtkm::cont::DataSet ReadDataSet(
     const std::unordered_map<std::string, std::string>& paths);
 
 private:
-  class ADIOSDataSetReaderImpl;
-  std::unique_ptr<ADIOSDataSetReaderImpl> Impl;
+  class DataSetReaderImpl;
+  std::unique_ptr<DataSetReaderImpl> Impl;
 };
 
 } // end namespace reader
 } // end namespace io
 } // end namespace vtkm
 
-#endif // _ADIOSDataSetReader_h
+#endif // _DataSetReader_h
 

@@ -10,6 +10,9 @@
 
 #include "DataSource.h"
 
+#include <vtkm/cont/ArrayHandle.h>
+#include <vtkm/cont/Storage.h>
+
 namespace adios2
 {
 namespace datamodel
@@ -31,25 +34,6 @@ void DataSource::OpenSource(const std::string& fname)
 
   this->AvailVars =  this->AdiosIO.AvailableVariables();
   this->AvailAtts =  this->AdiosIO.AvailableAttributes();
-  /************************/
-  std::cout << "Number of variables=" << this->AvailVars.size() <<std::endl;
-  for (const auto& item: this->AvailVars)
-  {
-    std::cout << "  varName=" << item.first << std::endl;
-    for (const auto& foo : item.second)
-    {
-      std ::cout << "    " << foo.first << " " << foo.second <<std::endl;
-    }
-  }
-  std::cout << "Number of atts=" << this->AvailAtts.size() <<std::endl;
-  for (const auto& item: this->AvailAtts)
-  {
-    std::cout << "  attsName=" << item.first << std::endl;
-    for (const auto& foo : item.second)
-    {
-      std ::cout << "    " << foo.first << " " << foo.second <<std::endl;
-    }
-  }
 }
 
 template <typename VariableType, typename VecType>
@@ -74,7 +58,6 @@ vtkm::cont::DynamicArrayHandle ReadVariableInternal(
   auto varADIOS2 =
       adiosIO.InquireVariable<VariableType>(varName);
   auto shape = varADIOS2.Shape();
-  std::cout << "SHAPE: " << shape.size() << std::endl;
   size_t bufSize = 1;
   for(auto n : shape)
   {
@@ -120,30 +103,18 @@ vtkm::cont::DynamicArrayHandle ReadVariableInternal(
   {
   // raise exception here
   }
-  ////
-  // DynamicArrayHandle retVal;
-  // VariableType* buffer;
-  // using VecType = vtkm::Vec<VariableType, 3>;
-  // vtkm::cont::internal::Storage<
-  //   VecType, vtkm::cont::StorageTagBasic> storage;
-  // storage.Allocate(shape[0]);
-  // VariableType* buffer2 = reinterpret_cast<Variable*>(storage.GetArray());
-
-  // DynamicArrayHandle has Cast and IsType
-
-
-  // vtkm::cont::internal::Storage<
-  //   VariableType, vtkm::cont::StorageTagBasic> storage;
-  // storage.Allocate(bufSize);
-  // VariableType* buffer = storage.GetArray();
-  // vtkm::cont::ArrayHandle<VariableType> arrayHandle(std::move(storage));
-  ////
   bpReader.Get(varADIOS2, buffer);
 
-  // TODO: This should be done once for all at the end
-  bpReader.PerformGets();
-
   return retVal;
+}
+
+void DataSource::DoAllReads()
+{
+  if(!this->Adios)
+  {
+    throw std::runtime_error("Cannot read variables without an open file.");
+  }
+  this->BpReader.PerformGets();
 }
 
 vtkm::cont::DynamicArrayHandle

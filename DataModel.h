@@ -15,6 +15,8 @@
 
 #include <vtkm/cont/DynamicArrayHandle.h>
 
+#include <rapidjson/document.h>
+
 #include <string>
 #include <unordered_map>
 
@@ -39,10 +41,7 @@ struct DataModelBase
     }
   }
 
-  // TODO: Find a way of getting rid of the template
-  // type and possibly make this virtual.
-  template<typename ValueType>
-  void ProcessJSON(ValueType& json)
+  void ProcessJSON(const rapidjson::Value& json)
   {
     if (!json.HasMember("variable"))
     {
