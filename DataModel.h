@@ -42,13 +42,17 @@ struct DataModelBase
     }
   }
 
-  virtual void ProcessJSON(const rapidjson::Value& json);
+  virtual void ProcessJSON(const rapidjson::Value& json,
+                           DataSourcesType& sources);
 
   std::string ObjectName = "";
   std::string DataSourceName = "";
   std::string VariableName = "";
 
 protected:
+
+  std::string FindDataSource(
+    const rapidjson::Value& dataModel, DataSourcesType& sources) const;
 
   std::vector<vtkm::cont::DynamicArrayHandle> ReadSelf(
     const std::unordered_map<std::string, std::string>& paths,

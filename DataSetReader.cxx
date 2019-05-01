@@ -105,41 +105,22 @@ public:
     }
   }
 
-  std::string FindDataSource(const rapidjson::Value& dataModel) const
-  {
-    if (!dataModel.HasMember("data_source"))
-    {
-      throw std::runtime_error("coordinate_system must provide a data_source.");
-    }
-    std::string dsname = dataModel["data_source"].GetString();
-    auto iter = this->DataSources.find(dsname);
-    if(iter == this->DataSources.end())
-    {
-      throw std::runtime_error("data_source." + dsname + " was not found.");
-    }
-    return dsname;
-  }
-
   void ProcessCoordinateSystem(const rapidjson::Value& coordSys)
   {
-    std::string ds = this->FindDataSource(coordSys);
     this->CoordinateSystem =
       std::make_shared<adios2::datamodel::CoordinateSystem>();
-    this->CoordinateSystem->DataSourceName = ds;
     this->CoordinateSystem->ObjectName = "coordinate_system";
 
-    this->CoordinateSystem->ProcessJSON(coordSys);
+    this->CoordinateSystem->ProcessJSON(coordSys, this->DataSources);
   }
 
   void ProcessCellSet(const rapidjson::Value& cellSet)
   {
-    std::string ds = this->FindDataSource(cellSet);
     this->CellSet =
       std::make_shared<adios2::datamodel::CellSet>();
-    this->CellSet->DataSourceName = ds;
     this->CellSet->ObjectName = "cell_set";
 
-    this->CellSet->ProcessJSON(cellSet);
+    this->CellSet->ProcessJSON(cellSet, this->DataSources);
   }
 
   template <typename ValueType>

@@ -23,8 +23,11 @@
       {
         "name": "dpot",
         "association": "points",
-        "data_source": "the-source",
-        "variable" : "dpot"
+        "array" : {
+          "type" : "basic",
+          "data_source": "the-source",
+          "variable" : "dpot"
+        }
       }
     ]
   }

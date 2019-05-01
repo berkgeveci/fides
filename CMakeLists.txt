@@ -11,6 +11,7 @@ option(BUILD_SHARED_LIBS "Build vtkmxfm with shared libraries" ON)
 set(VTKmXFM_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
 
 set(srcs
+  Array.cxx
   CellSet.cxx
   CoordinateSystem.cxx
   DataModel.cxx

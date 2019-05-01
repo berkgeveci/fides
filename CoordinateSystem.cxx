@@ -15,6 +15,19 @@ namespace adios2
 namespace datamodel
 {
 
+void CoordinateSystem::ProcessJSON(const rapidjson::Value& json,
+                                   DataSourcesType& sources)
+{
+  this->Array.reset();
+  if (!json.HasMember("array") || !json["array"].IsObject())
+  {
+    throw std::runtime_error(
+      this->ObjectName  + " must provide an array object.");
+  }
+  this->Array = std::make_shared<adios2::datamodel::Array>();
+  this->Array->ProcessJSON(json["array"], sources);
+}
+
 std::vector<vtkm::cont::CoordinateSystem> CoordinateSystem::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
@@ -22,7 +35,7 @@ std::vector<vtkm::cont::CoordinateSystem> CoordinateSystem::Read(
 {
   using VecType = vtkm::Vec<float, 3>;
   std::vector<vtkm::cont::DynamicArrayHandle> arrays =
-    this->ReadSelf(paths, sources, blocksToRead);
+    this->Array->Read(paths, sources, blocksToRead);
   std::vector<vtkm::cont::CoordinateSystem> coordSystems;
   coordSystems.reserve(arrays.size());
   using CoordsHandleType = vtkm::cont::ArrayHandle<VecType>;

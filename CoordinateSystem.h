@@ -12,6 +12,7 @@
 #define _CoordinateSystem_H_
 
 #include "DataModel.h"
+#include "Array.h"
 
 #include <vtkm/cont/CoordinateSystem.h>
 
@@ -21,10 +22,16 @@ namespace datamodel
 {
 struct CoordinateSystem : public DataModelBase
 {
+  virtual void ProcessJSON(const rapidjson::Value& json,
+                           DataSourcesType& sources);
+
   std::vector<vtkm::cont::CoordinateSystem> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const std::vector<size_t>& blocksToRead);
+
+private:
+  std::shared_ptr<adios2::datamodel::Array> Array;
 };
 
 }
