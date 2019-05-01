@@ -12,6 +12,7 @@
 #define _DataSetReader_h
 
 #include <vtkm/cont/DataSet.h>
+#include <vtkm/cont/MultiBlock.h>
 
 #include <memory>
 #include <string>
@@ -32,8 +33,10 @@ public:
   DataSetReader(const std::string dataModelFilename);
   virtual ~DataSetReader();
 
-  vtkm::cont::DataSet ReadDataSet(
-    const std::unordered_map<std::string, std::string>& paths);
+  vtkm::cont::MultiBlock ReadDataSet(
+    const std::unordered_map<std::string,
+    std::string>& paths,
+    const std::vector<size_t>& blocksToRead);
 
 private:
   class DataSetReaderImpl;

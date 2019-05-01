@@ -13,6 +13,7 @@
 
 #include <adios2.h>
 #include <mpi.h>
+#include <vector>
 
 #include <vtkm/cont/DynamicArrayHandle.h>
 
@@ -53,8 +54,8 @@ struct DataSource
   }
 
   void OpenSource(const std::string& fname);
-  vtkm::cont::DynamicArrayHandle ReadVariable(
-    const std::string& varName);
+  std::vector<vtkm::cont::DynamicArrayHandle> ReadVariable(
+    const std::string& varName, const std::vector<size_t>& blocksToRead);
   void DoAllReads();
 
 private:

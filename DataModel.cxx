@@ -17,9 +17,10 @@ namespace adios2
 namespace datamodel
 {
 
-vtkm::cont::DynamicArrayHandle DataModelBase::ReadSelf(
+std::vector<vtkm::cont::DynamicArrayHandle> DataModelBase::ReadSelf(
   const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources)
+  DataSourcesType& sources,
+  const std::vector<size_t>& blocksToRead)
 {
   auto itr = paths.find(this->DataSourceName);
   if (itr == paths.end())
@@ -30,9 +31,18 @@ vtkm::cont::DynamicArrayHandle DataModelBase::ReadSelf(
   const auto& ds = sources[this->DataSourceName];
   std::string path = itr->second + ds->FileName;
   ds->OpenSource(path);
-  vtkm::cont::DynamicArrayHandle array =
-    ds->ReadVariable(this->VariableName);
-  return array;
+  return ds->ReadVariable(this->VariableName, blocksToRead);
+}
+
+void DataModelBase::ProcessJSON(const rapidjson::Value& json)
+{
+  if (!json.HasMember("variable"))
+  {
+    throw std::runtime_error(
+      this->ObjectName  + " must provide a variable.");
+  }
+  std::string varName = json["variable"].GetString();
+  this->VariableName = varName;
 }
 
 }

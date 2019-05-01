@@ -1,0 +1,31 @@
+{
+  "VTK-Unstr-1": {
+    "data_sources": [
+      {
+      "name": "the-source",
+      "filename_mode": "input"
+      }
+    ],
+    "coordinate_system" : {
+      "array" : {
+        "type" : "basic",
+        "data_source": "the-source",
+        "variable" : "points"
+      }
+    },
+    "cell_set": {
+      "type" : "single_type",
+      "cell_type" : "triangle",
+      "data_source": "the-source",
+      "variable" : "connectivity"
+    },
+    "fields": [
+      {
+        "name": "dpot",
+        "association": "points",
+        "data_source": "the-source",
+        "variable" : "dpot"
+      }
+    ]
+  }
+}

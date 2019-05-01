@@ -211,24 +211,30 @@ public:
 
   }
 
-  vtkm::cont::CoordinateSystem ReadCoordinateSystem(
-    const std::unordered_map<std::string, std::string>& paths)
+  std::vector<vtkm::cont::CoordinateSystem> ReadCoordinateSystem(
+    const std::unordered_map<std::string,
+    std::string>& paths,
+    const std::vector<size_t>& blocksToRead)
   {
     if(!this->CoordinateSystem)
     {
       throw std::runtime_error("Cannot read missing coordinate system.");
     }
-    return this->CoordinateSystem->Read(paths, this->DataSources);
+    return this->CoordinateSystem->Read(
+      paths, this->DataSources, blocksToRead);
   }
 
-  vtkm::cont::DynamicCellSet ReadCellSet(
-    const std::unordered_map<std::string, std::string>& paths)
+  std::vector<vtkm::cont::DynamicCellSet> ReadCellSet(
+    const std::unordered_map<std::string,
+    std::string>& paths,
+    const std::vector<size_t>& blocksToRead)
   {
     if(!this->CellSet)
     {
       throw std::runtime_error("Cannot read missing cell set.");
     }
-    return this->CellSet->Read(paths, this->DataSources);
+    return this->CellSet->Read(
+      paths, this->DataSources, blocksToRead);
   }
 
   void DoAllReads()
@@ -256,21 +262,33 @@ DataSetReader::~DataSetReader()
 {
 }
 
-vtkm::cont::DataSet DataSetReader::ReadDataSet(
-  const std::unordered_map<std::string, std::string>& paths)
+vtkm::cont::MultiBlock DataSetReader::ReadDataSet(
+  const std::unordered_map<std::string,
+  std::string>& paths,
+  const std::vector<size_t>& blocksToRead)
 {
-  vtkm::cont::DataSet dataSet;
-  dataSet.AddCoordinateSystem(
-    this->Impl->ReadCoordinateSystem(paths));
-  vtkm::cont::DynamicCellSet cellSet =
-    this->Impl->ReadCellSet(paths);
-  dataSet.AddCellSet(cellSet);
+  std::vector<vtkm::cont::CoordinateSystem> coordSystems =
+    this->Impl->ReadCoordinateSystem(paths, blocksToRead);
+  size_t nPartitions = coordSystems.size();
+  std::vector<vtkm::cont::DataSet> dataSets(nPartitions);
+  std::vector<vtkm::cont::DynamicCellSet> cellSets =
+    this->Impl->ReadCellSet(paths, blocksToRead);
   this->Impl->DoAllReads();
 
-  vtkm::io::writer::VTKDataSetWriter writer("output.vtk");
-  writer.WriteDataSet(dataSet);
+  for(size_t i=0; i<nPartitions; i++)
+  {
+    dataSets[i].AddCoordinateSystem(coordSystems[i]);
+    dataSets[i].AddCellSet(cellSets[i]);
+  }
 
-  return dataSet;
+  for(size_t i=0; i<nPartitions; i++)
+  {
+    vtkm::io::writer::VTKDataSetWriter writer(
+      "output" + std::to_string(i) + ".vtk");
+    writer.WriteDataSet(dataSets[i]);
+  }
+
+  return vtkm::cont::MultiBlock(dataSets);
 }
 
 } // end namespace reader

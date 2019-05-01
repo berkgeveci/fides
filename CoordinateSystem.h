@@ -21,9 +21,10 @@ namespace datamodel
 {
 struct CoordinateSystem : public DataModelBase
 {
-  vtkm::cont::CoordinateSystem Read(
+  std::vector<vtkm::cont::CoordinateSystem> Read(
     const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources);
+    DataSourcesType& sources,
+    const std::vector<size_t>& blocksToRead);
 };
 
 }

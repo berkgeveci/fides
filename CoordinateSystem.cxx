@@ -15,16 +15,24 @@ namespace adios2
 namespace datamodel
 {
 
-vtkm::cont::CoordinateSystem CoordinateSystem::Read(
+std::vector<vtkm::cont::CoordinateSystem> CoordinateSystem::Read(
   const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources)
+  DataSourcesType& sources,
+  const std::vector<size_t>& blocksToRead)
 {
   using VecType = vtkm::Vec<float, 3>;
-  vtkm::cont::DynamicArrayHandle array =
-    this->ReadSelf(paths, sources);
+  std::vector<vtkm::cont::DynamicArrayHandle> arrays =
+    this->ReadSelf(paths, sources, blocksToRead);
+  std::vector<vtkm::cont::CoordinateSystem> coordSystems;
+  coordSystems.reserve(arrays.size());
   using CoordsHandleType = vtkm::cont::ArrayHandle<VecType>;
-  CoordsHandleType coordsHandle = array.Cast<CoordsHandleType>();
-  return vtkm::cont::CoordinateSystem("coordinates", coordsHandle);
+  for(auto array : arrays)
+  {
+    CoordsHandleType coordsHandle = array.Cast<CoordsHandleType>();
+    coordSystems.push_back(
+      vtkm::cont::CoordinateSystem("coordinates", coordsHandle));
+  }
+  return coordSystems;
 }
 
 }

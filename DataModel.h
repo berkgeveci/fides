@@ -19,6 +19,7 @@
 
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace adios2
 {
@@ -41,16 +42,7 @@ struct DataModelBase
     }
   }
 
-  void ProcessJSON(const rapidjson::Value& json)
-  {
-    if (!json.HasMember("variable"))
-    {
-      throw std::runtime_error(
-        this->ObjectName  + " must provide a variable.");
-    }
-    std::string varName = json["variable"].GetString();
-    this->VariableName = varName;
-  }
+  virtual void ProcessJSON(const rapidjson::Value& json);
 
   std::string ObjectName = "";
   std::string DataSourceName = "";
@@ -58,9 +50,10 @@ struct DataModelBase
 
 protected:
 
-  vtkm::cont::DynamicArrayHandle ReadSelf(
+  std::vector<vtkm::cont::DynamicArrayHandle> ReadSelf(
     const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources);
+    DataSourcesType& sources,
+    const std::vector<size_t>& blocksToRead);
 };
 
 }

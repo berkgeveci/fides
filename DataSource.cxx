@@ -13,6 +13,10 @@
 #include <vtkm/cont/ArrayHandle.h>
 #include <vtkm/cont/Storage.h>
 
+#include <numeric>
+
+#include <iostream>
+
 namespace adios2
 {
 namespace datamodel
@@ -47,17 +51,15 @@ vtkm::cont::DynamicArrayHandle AllocateArrayHandle(
   return vtkm::cont::ArrayHandle<VecType>(std::move(storage));
 }
 
-
 template <typename VariableType>
 vtkm::cont::DynamicArrayHandle ReadVariableInternal(
-  adios2::IO& adiosIO,
   adios2::Engine& bpReader,
-  const std::string& varName)
+  adios2::Variable<VariableType>& varADIOS2,
+  size_t blockId)
 {
-
-  auto varADIOS2 =
-      adiosIO.InquireVariable<VariableType>(varName);
-  auto shape = varADIOS2.Shape();
+  // TODO: Fix the time argument.
+  auto blocksInfo =  bpReader.BlocksInfo(varADIOS2, 0);
+  const auto& shape = blocksInfo[blockId].Count;
   size_t bufSize = 1;
   for(auto n : shape)
   {
@@ -108,17 +110,48 @@ vtkm::cont::DynamicArrayHandle ReadVariableInternal(
   return retVal;
 }
 
-void DataSource::DoAllReads()
+
+template <typename VariableType>
+std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
+  adios2::IO& adiosIO,
+  adios2::Engine& bpReader,
+  const std::string& varName,
+  const std::vector<size_t>& blocksToRead)
 {
-  if(!this->Adios)
+  auto varADIOS2 =
+      adiosIO.InquireVariable<VariableType>(varName);
+  // TODO: Fix the timestep which is the second argument
+  // below
+  auto blocksInfo =  bpReader.BlocksInfo(varADIOS2, 0);
+  std::vector<size_t> blocksToReallyRead;
+  if (blocksToRead.empty())
   {
-    throw std::runtime_error("Cannot read variables without an open file.");
+    size_t nBlocks = blocksInfo.size();
+    blocksToReallyRead.resize(nBlocks);
+    std::iota(blocksToReallyRead.begin(),
+              blocksToReallyRead.end(),
+              0);
   }
-  this->BpReader.PerformGets();
+  else
+  {
+    blocksToReallyRead = blocksToRead;
+  }
+  std::vector<vtkm::cont::DynamicArrayHandle> arrays;
+  arrays.reserve(blocksToReallyRead.size());
+
+  for(auto blockId : blocksToReallyRead)
+  {
+    varADIOS2.SetBlockSelection(blockId);
+    arrays.push_back(
+      ReadVariableInternal<VariableType>(bpReader, varADIOS2, blockId));
+  }
+
+  return arrays;
 }
 
-vtkm::cont::DynamicArrayHandle
-  DataSource::ReadVariable(const std::string& varName)
+std::vector<vtkm::cont::DynamicArrayHandle>
+  DataSource::ReadVariable(const std::string& varName,
+                           const std::vector<size_t>& blocksToRead)
 {
   if(!this->Adios)
   {
@@ -133,15 +166,25 @@ vtkm::cont::DynamicArrayHandle
 
   if (type == "float")
   {
-    return ReadVariableInternal<float>(
-      this->AdiosIO, this->BpReader, varName);
+    return ReadVariableBlocksInternal<float>(
+      this->AdiosIO, this->BpReader, varName, blocksToRead);
   }
   else  // if (type == "long long int")
   {
-    return ReadVariableInternal<vtkm::Id>(
-      this->AdiosIO, this->BpReader, varName);
+    return ReadVariableBlocksInternal<vtkm::Id>(
+      this->AdiosIO, this->BpReader, varName, blocksToRead);
   }
 }
+
+void DataSource::DoAllReads()
+{
+  if(!this->Adios)
+  {
+    throw std::runtime_error("Cannot read variables without an open file.");
+  }
+  this->BpReader.PerformGets();
+}
+
 
 }
 }

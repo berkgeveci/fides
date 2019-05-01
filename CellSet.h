@@ -22,9 +22,10 @@ namespace datamodel
 
 struct CellSet : public DataModelBase
 {
-  vtkm::cont::DynamicCellSet Read(
+  std::vector<vtkm::cont::DynamicCellSet> Read(
     const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources);
+    DataSourcesType& sources,
+    const std::vector<size_t>& blocksToRead);
 };
 
 }
