@@ -1,5 +1,5 @@
 #-----------------------------------------------------------------------------
-function(vtkmxfm_generate_export_header lib_name)
+function(adis_generate_export_header lib_name)
   # Now generate a header that holds the macros needed to easily export
   # template classes. This
   string(TOUPPER ${lib_name} BASE_NAME_UPPER)
@@ -21,7 +21,7 @@ function(vtkmxfm_generate_export_header lib_name)
   endif()
 
   configure_file(
-      ${VTKmXFM_SOURCE_DIR}/cmake/VTKmXFMExportHeaderTemplate.h.in
+      ${ADIS_SOURCE_DIR}/cmake/ADISExportHeaderTemplate.h.in
       ${CMAKE_CURRENT_BINARY_DIR}/${lib_name}_export.h
     @ONLY)
 

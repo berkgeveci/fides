@@ -8,8 +8,8 @@
 //
 //============================================================================
 
-#ifndef _DataSetReader_h
-#define _DataSetReader_h
+#ifndef adis_io_reader_DataSetReader_h
+#define adis_io_reader_DataSetReader_h
 
 #include <vtkm/cont/DataSet.h>
 #include <vtkm/cont/MultiBlock.h>
@@ -18,16 +18,16 @@
 #include <string>
 #include <unordered_map>
 
-#include "vtkm_xfm_export.h"
+#include "adis_export.h"
 
-namespace vtkm
+namespace adis
 {
 namespace io
 {
 namespace reader
 {
 
-class VTKM_XFM_EXPORT DataSetReader
+class ADIS_EXPORT DataSetReader
 {
 public:
   DataSetReader(const std::string dataModelFilename);
@@ -45,7 +45,7 @@ private:
 
 } // end namespace reader
 } // end namespace io
-} // end namespace vtkm
+} // end namespace adis
 
-#endif // _DataSetReader_h
+#endif // adis_io_reader_DataSetReader_h
 

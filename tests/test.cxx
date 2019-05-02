@@ -18,7 +18,7 @@
 int main(int argc, char** argv)
 {
   MPI_Init(&argc, &argv);
-  vtkm::io::reader::DataSetReader reader(argv[1]);
+  adis::io::reader::DataSetReader reader(argv[1]);
   std::unordered_map<std::string, std::string> paths;
   // paths["the-source"] = "tris.bp";
   paths["the-source"] = "tris-blocks.bp";

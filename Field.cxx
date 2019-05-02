@@ -10,7 +10,7 @@
 
 #include "Field.h"
 
-namespace adios2
+namespace adis
 {
 namespace datamodel
 {
@@ -51,7 +51,7 @@ void Field::ProcessJSON(const rapidjson::Value& json,
     throw std::runtime_error(
       this->ObjectName  + " must provide an array object.");
   }
-  this->Array = std::make_shared<adios2::datamodel::Array>();
+  this->Array = std::make_shared<adis::datamodel::Array>();
   this->Array->ProcessJSON(json["array"], sources);
 }
 

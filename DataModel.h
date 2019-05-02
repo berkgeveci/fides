@@ -8,8 +8,8 @@
 //
 //============================================================================
 
-#ifndef _DataModel_H_
-#define _DataModel_H_
+#ifndef adis_datamodel_DataModel_H_
+#define adis_datamodel_DataModel_H_
 
 #include "DataSource.h"
 
@@ -21,12 +21,12 @@
 #include <unordered_map>
 #include <vector>
 
-namespace adios2
+namespace adis
 {
 namespace datamodel
 {
 
-using DataSourceType = adios2::datamodel::DataSource;
+using DataSourceType = adis::io::DataSource;
 using DataSourcesType =
   std::unordered_map<std::string, std::shared_ptr<DataSourceType> >;
 

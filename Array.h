@@ -8,14 +8,14 @@
 //
 //============================================================================
 
-#ifndef _Array_H_
-#define _Array_H_
+#ifndef adis_datamodel_Array_H_
+#define adis_datamodel_Array_H_
 
 #include <vtkm/cont/DynamicArrayHandle.h>
 
 #include "DataModel.h"
 
-namespace adios2
+namespace adis
 {
 namespace datamodel
 {

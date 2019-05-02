@@ -10,7 +10,7 @@
 
 #include "Array.h"
 
-namespace adios2
+namespace adis
 {
 namespace datamodel
 {

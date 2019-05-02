@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.9)
-project(VTKmXFM C CXX)
+project(ADIS C CXX)
 
 list(INSERT CMAKE_MODULE_PATH 0 "${PROJECT_SOURCE_DIR}/cmake")
 
@@ -7,8 +7,8 @@ find_package(RapidJSON REQUIRED)
 find_package(ADIOS2 REQUIRED)
 find_package(VTKm REQUIRED)
 
-option(BUILD_SHARED_LIBS "Build vtkmxfm with shared libraries" ON)
-set(VTKmXFM_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
+option(BUILD_SHARED_LIBS "Build adis with shared libraries" ON)
+set(ADIS_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
 
 set(srcs
   Array.cxx
@@ -20,18 +20,18 @@ set(srcs
   Field.cxx
 )
 
-include(cmake/vtkmxfm_generate_export_header.cmake)
-add_library(vtkm_xfm ${srcs})
+include(cmake/adis_generate_export_header.cmake)
+add_library(adis ${srcs})
 
-vtkmxfm_generate_export_header(vtkm_xfm)
+adis_generate_export_header(adis)
 
-target_link_libraries(vtkm_xfm PUBLIC vtkm_cont PRIVATE
+target_link_libraries(adis PUBLIC vtkm_cont PRIVATE
   RapidJSON::RapidJSON adios2::adios2)
-target_include_directories(vtkm_xfm PUBLIC
+target_include_directories(adis PUBLIC
   "$<BUILD_INTERFACE:${VTKm_INCLUDE_DIRS}>"
-  $<BUILD_INTERFACE:${VTKmXFM_SOURCE_DIR}>
-  $<BUILD_INTERFACE:${VTKmXFM_BINARY_DIR}>
-  $<INSTALL_INTERFACE:${VTKmXFM_INSTALL_INCLUDE_DIR}>
+  $<BUILD_INTERFACE:${ADIS_SOURCE_DIR}>
+  $<BUILD_INTERFACE:${ADIS_BINARY_DIR}>
+  $<INSTALL_INTERFACE:${ADIS_INSTALL_INCLUDE_DIR}>
   )
 
 add_subdirectory(tests)

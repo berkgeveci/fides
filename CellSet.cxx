@@ -10,7 +10,7 @@
 
 #include "CellSet.h"
 
-namespace adios2
+namespace adis
 {
 namespace datamodel
 {

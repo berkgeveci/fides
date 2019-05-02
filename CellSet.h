@@ -8,14 +8,14 @@
 //
 //============================================================================
 
-#ifndef _CellSet_H_
-#define _CellSet_H_
+#ifndef adis_datamodel_CellSet_H_
+#define adis_datamodel_CellSet_H_
 
 #include "DataModel.h"
 
 #include <vtkm/cont/DynamicCellSet.h>
 
-namespace adios2
+namespace adis
 {
 namespace datamodel
 {

@@ -31,14 +31,14 @@
 
 #include <iostream>
 
-namespace vtkm
+namespace adis
 {
 namespace io
 {
 namespace reader
 {
 
-using DataSourceType = adios2::datamodel::DataSource;
+using DataSourceType = adis::io::DataSource;
 using DataSourcesType =
   std::unordered_map<std::string, std::shared_ptr<DataSourceType> >;
 
@@ -92,11 +92,11 @@ public:
       auto source = std::make_shared<DataSourceType>();
       if(filename_mode == "input")
       {
-        source->Mode = adios2::datamodel::FileNameMode::Input;
+        source->Mode = adis::io::FileNameMode::Input;
       }
       else if(filename_mode == "relative")
       {
-        source->Mode = adios2::datamodel::FileNameMode::Relative;
+        source->Mode = adis::io::FileNameMode::Relative;
       }
       else
       {
@@ -109,7 +109,7 @@ public:
   void ProcessCoordinateSystem(const rapidjson::Value& coordSys)
   {
     this->CoordinateSystem =
-      std::make_shared<adios2::datamodel::CoordinateSystem>();
+      std::make_shared<adis::datamodel::CoordinateSystem>();
     this->CoordinateSystem->ObjectName = "coordinate_system";
 
     this->CoordinateSystem->ProcessJSON(coordSys, this->DataSources);
@@ -118,20 +118,20 @@ public:
   void ProcessCellSet(const rapidjson::Value& cellSet)
   {
     this->CellSet =
-      std::make_shared<adios2::datamodel::CellSet>();
+      std::make_shared<adis::datamodel::CellSet>();
     this->CellSet->ObjectName = "cell_set";
 
     this->CellSet->ProcessJSON(cellSet, this->DataSources);
   }
 
-  std::shared_ptr<adios2::datamodel::Field>
+  std::shared_ptr<adis::datamodel::Field>
     ProcessField(const rapidjson::Value& fieldJson)
   {
     if(!fieldJson.IsObject())
     {
       throw std::runtime_error("field needs to be an object.");
     }
-    auto field = std::make_shared<adios2::datamodel::Field>();
+    auto field = std::make_shared<adis::datamodel::Field>();
     field->ProcessJSON(fieldJson, this->DataSources);
     return field;
   }
@@ -263,10 +263,10 @@ public:
   }
 
   DataSourcesType DataSources;
-  std::shared_ptr<adios2::datamodel::CoordinateSystem>
+  std::shared_ptr<adis::datamodel::CoordinateSystem>
     CoordinateSystem = nullptr;
-  std::shared_ptr<adios2::datamodel::CellSet> CellSet = nullptr;
-  std::vector<std::shared_ptr<adios2::datamodel::Field> > Fields;
+  std::shared_ptr<adis::datamodel::CellSet> CellSet = nullptr;
+  std::vector<std::shared_ptr<adis::datamodel::Field> > Fields;
 };
 
 DataSetReader::DataSetReader(const std::string dataModelFilename)
@@ -319,4 +319,4 @@ vtkm::cont::MultiBlock DataSetReader::ReadDataSet(
 
 } // end namespace reader
 } // end namespace io
-} // end namespace vtkm
+} // end namespace adis

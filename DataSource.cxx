@@ -17,9 +17,9 @@
 
 #include <iostream>
 
-namespace adios2
+namespace adis
 {
-namespace datamodel
+namespace io
 {
 
 void DataSource::OpenSource(const std::string& fname)

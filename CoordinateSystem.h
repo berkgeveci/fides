@@ -8,15 +8,15 @@
 //
 //============================================================================
 
-#ifndef _CoordinateSystem_H_
-#define _CoordinateSystem_H_
+#ifndef adis_datamodel_CoordinateSystem_H_
+#define adis_datamodel_CoordinateSystem_H_
 
 #include "DataModel.h"
 #include "Array.h"
 
 #include <vtkm/cont/CoordinateSystem.h>
 
-namespace adios2
+namespace adis
 {
 namespace datamodel
 {
@@ -31,7 +31,7 @@ struct CoordinateSystem : public DataModelBase
     const std::vector<size_t>& blocksToRead);
 
 private:
-  std::shared_ptr<adios2::datamodel::Array> Array;
+  std::shared_ptr<adis::datamodel::Array> Array;
 };
 
 }

@@ -12,7 +12,7 @@
 
 #include "DataSource.h"
 
-namespace adios2
+namespace adis
 {
 namespace datamodel
 {

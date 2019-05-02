@@ -8,8 +8,8 @@
 //
 //============================================================================
 
-#ifndef _DataSource_H_
-#define _DataSource_H_
+#ifndef adis_datamodel_DataSource_H_
+#define adis_datamodel_DataSource_H_
 
 #include <adios2.h>
 #include <mpi.h>
@@ -17,9 +17,9 @@
 
 #include <vtkm/cont/DynamicArrayHandle.h>
 
-namespace adios2
+namespace adis
 {
-namespace datamodel
+namespace io
 {
 
 enum class FileNameMode
