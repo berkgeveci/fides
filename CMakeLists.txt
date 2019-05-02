@@ -17,6 +17,7 @@ set(srcs
   DataModel.cxx
   DataSetReader.cxx
   DataSource.cxx
+  Field.cxx
 )
 
 include(cmake/vtkmxfm_generate_export_header.cmake)

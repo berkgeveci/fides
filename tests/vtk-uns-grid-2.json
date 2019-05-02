@@ -28,6 +28,15 @@
           "data_source": "the-source",
           "variable" : "dpot"
         }
+      },
+      {
+        "name": "dpot2",
+        "association": "points",
+        "array" : {
+          "type" : "basic",
+          "data_source": "the-source",
+          "variable" : "dpot2"
+        }
       }
     ]
   }

@@ -25,6 +25,7 @@
 #include "DataSource.h"
 #include "CellSet.h"
 #include "CoordinateSystem.h"
+#include "Field.h"
 
 #include <vtkm/io/writer/VTKDataSetWriter.h>
 
@@ -123,6 +124,35 @@ public:
     this->CellSet->ProcessJSON(cellSet, this->DataSources);
   }
 
+  std::shared_ptr<adios2::datamodel::Field>
+    ProcessField(const rapidjson::Value& fieldJson)
+  {
+    if(!fieldJson.IsObject())
+    {
+      throw std::runtime_error("field needs to be an object.");
+    }
+    auto field = std::make_shared<adios2::datamodel::Field>();
+    field->ProcessJSON(fieldJson, this->DataSources);
+    return field;
+  }
+
+  void ProcessFields(const rapidjson::Value& fields)
+  {
+    this->Fields.clear();
+    if(!fields.IsArray())
+    {
+      throw std::runtime_error("fields is not an array.");
+    }
+    auto fieldsArray = fields.GetArray();
+    size_t nFields = fieldsArray.Capacity();
+    this->Fields.reserve(nFields);
+
+    for(auto& field : fieldsArray)
+    {
+      this->Fields.push_back(this->ProcessField(field));
+    }
+  }
+
   template <typename ValueType>
   const rapidjson::Value& FindAndReturnObject(ValueType& root,
     const std::string name)
@@ -190,6 +220,12 @@ public:
     auto& cells = this->FindAndReturnObject(obj, "cell_set");
     this->ProcessCellSet(cells);
 
+    if (obj.HasMember("fields"))
+    {
+      auto& fields = obj["fields"];
+      this->ProcessFields(fields);
+    }
+
   }
 
   std::vector<vtkm::cont::CoordinateSystem> ReadCoordinateSystem(
@@ -226,11 +262,11 @@ public:
     }
   }
 
-private:
   DataSourcesType DataSources;
   std::shared_ptr<adios2::datamodel::CoordinateSystem>
     CoordinateSystem = nullptr;
   std::shared_ptr<adios2::datamodel::CellSet> CellSet = nullptr;
+  std::vector<std::shared_ptr<adios2::datamodel::Field> > Fields;
 };
 
 DataSetReader::DataSetReader(const std::string dataModelFilename)
@@ -254,13 +290,22 @@ vtkm::cont::MultiBlock DataSetReader::ReadDataSet(
   std::vector<vtkm::cont::DataSet> dataSets(nPartitions);
   std::vector<vtkm::cont::DynamicCellSet> cellSets =
     this->Impl->ReadCellSet(paths, blocksToRead);
-  this->Impl->DoAllReads();
-
   for(size_t i=0; i<nPartitions; i++)
   {
     dataSets[i].AddCoordinateSystem(coordSystems[i]);
     dataSets[i].AddCellSet(cellSets[i]);
   }
+
+  for(auto& field : this->Impl->Fields)
+  {
+    std::vector<vtkm::cont::Field> fields =
+      field->Read(paths, this->Impl->DataSources, blocksToRead);
+    for(size_t i=0; i<nPartitions; i++)
+    {
+      dataSets[i].AddField(fields[i]);
+    }
+  }
+  this->Impl->DoAllReads();
 
   for(size_t i=0; i<nPartitions; i++)
   {
