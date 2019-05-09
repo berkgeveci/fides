@@ -22,6 +22,7 @@ int main(int argc, char** argv)
   std::unordered_map<std::string, std::string> paths;
   // paths["the-source"] = "tris.bp";
   paths["the-source"] = "tris-blocks.bp";
+  reader.ReadMetaData(paths);
   reader.ReadDataSet(paths, std::vector<size_t>({0}));
   MPI_Finalize();
   return 0;

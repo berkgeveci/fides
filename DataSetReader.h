@@ -33,9 +33,12 @@ public:
   DataSetReader(const std::string dataModelFilename);
   virtual ~DataSetReader();
 
+  void ReadMetaData(
+    const std::unordered_map<std::string,
+      std::string>& paths);
   vtkm::cont::MultiBlock ReadDataSet(
     const std::unordered_map<std::string,
-    std::string>& paths,
+      std::string>& paths,
     const std::vector<size_t>& blocksToRead);
 
 private:

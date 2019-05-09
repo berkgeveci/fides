@@ -25,6 +25,10 @@ struct Array : public DataModelBase
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const std::vector<size_t>& blocksToRead);
+
+  size_t GetNumberOfBlocks(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources);
 };
 
 }

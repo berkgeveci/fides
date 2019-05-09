@@ -229,8 +229,7 @@ public:
   }
 
   std::vector<vtkm::cont::CoordinateSystem> ReadCoordinateSystem(
-    const std::unordered_map<std::string,
-    std::string>& paths,
+    const std::unordered_map<std::string, std::string>& paths,
     const std::vector<size_t>& blocksToRead)
   {
     if(!this->CoordinateSystem)
@@ -242,8 +241,7 @@ public:
   }
 
   std::vector<vtkm::cont::DynamicCellSet> ReadCellSet(
-    const std::unordered_map<std::string,
-    std::string>& paths,
+    const std::unordered_map<std::string, std::string>& paths,
     const std::vector<size_t>& blocksToRead)
   {
     if(!this->CellSet)
@@ -252,6 +250,18 @@ public:
     }
     return this->CellSet->Read(
       paths, this->DataSources, blocksToRead);
+  }
+
+  void ReadMetaData(
+    const std::unordered_map<std::string, std::string>& paths)
+  {
+    if(!this->CoordinateSystem)
+    {
+      throw std::runtime_error("Cannot read missing coordinate system.");
+    }
+    size_t nBlocks = this->CoordinateSystem->GetNumberOfBlocks(
+      paths, this->DataSources);
+    std::cout << "nBlocks: " << nBlocks << std::endl;
   }
 
   void DoAllReads()
@@ -279,9 +289,14 @@ DataSetReader::~DataSetReader()
 {
 }
 
+void DataSetReader::ReadMetaData(
+  const std::unordered_map<std::string, std::string>& paths)
+{
+  this->Impl->ReadMetaData(paths);
+}
+
 vtkm::cont::MultiBlock DataSetReader::ReadDataSet(
-  const std::unordered_map<std::string,
-  std::string>& paths,
+  const std::unordered_map<std::string, std::string>& paths,
   const std::vector<size_t>& blocksToRead)
 {
   std::vector<vtkm::cont::CoordinateSystem> coordSystems =

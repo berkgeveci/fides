@@ -28,6 +28,13 @@ void CoordinateSystem::ProcessJSON(const rapidjson::Value& json,
   this->Array->ProcessJSON(json["array"], sources);
 }
 
+size_t CoordinateSystem::GetNumberOfBlocks(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources)
+{
+  return this->Array->GetNumberOfBlocks(paths, sources);
+}
+
 std::vector<vtkm::cont::CoordinateSystem> CoordinateSystem::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,

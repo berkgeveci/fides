@@ -30,6 +30,10 @@ struct CoordinateSystem : public DataModelBase
     DataSourcesType& sources,
     const std::vector<size_t>& blocksToRead);
 
+  size_t GetNumberOfBlocks(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources);
+
 private:
   std::shared_ptr<adis::datamodel::Array> Array;
 };

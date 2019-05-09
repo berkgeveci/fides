@@ -54,6 +54,7 @@ struct DataSource
   }
 
   void OpenSource(const std::string& fname);
+  size_t GetNumberOfBlocks(const std::string& varName);
   std::vector<vtkm::cont::DynamicArrayHandle> ReadVariable(
     const std::string& varName, const std::vector<size_t>& blocksToRead);
   void DoAllReads();

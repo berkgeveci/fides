@@ -32,7 +32,7 @@ void DataSource::OpenSource(const std::string& fname)
   this->Adios.reset(
     new adios2::ADIOS(MPI_COMM_WORLD, adios2::DebugON));
 
-  this->AdiosIO = this->Adios->DeclareIO("vtkADIOS2ImageRead");
+  this->AdiosIO = this->Adios->DeclareIO("adios-io-read");
   this->AdiosIO.SetEngine("bp3");
   this->BpReader = this->AdiosIO.Open(fname, adios2::Mode::Read);
 
@@ -110,6 +110,18 @@ vtkm::cont::DynamicArrayHandle ReadVariableInternal(
   return retVal;
 }
 
+template <typename VariableType>
+size_t GetNumberOfBlocksInternal(
+  adios2::IO& adiosIO,
+  adios2::Engine& bpReader,
+  const std::string& varName)
+{
+  auto varADIOS2 =
+      adiosIO.InquireVariable<VariableType>(varName);
+  auto blocksInfo =  bpReader.BlocksInfo(varADIOS2, 0);
+  return blocksInfo.size();
+}
+
 
 template <typename VariableType>
 std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
@@ -176,6 +188,30 @@ std::vector<vtkm::cont::DynamicArrayHandle>
   }
 }
 
+size_t DataSource::GetNumberOfBlocks(const std::string& varName)
+{
+  if(!this->Adios)
+  {
+    throw std::runtime_error("Cannot read variable without an open file.");
+  }
+  auto itr = this->AvailVars.find(varName);
+  if (itr == this->AvailVars.end())
+  {
+    throw std::runtime_error("Variable " + varName + " was not found.");
+  }
+  const std::string& type = itr->second["Type"];
+
+  if (type == "float")
+  {
+    return GetNumberOfBlocksInternal<float>(
+      this->AdiosIO, this->BpReader, varName);
+  }
+  else  // if (type == "long long int")
+  {
+    return GetNumberOfBlocksInternal<vtkm::Id>(
+      this->AdiosIO, this->BpReader, varName);
+  }
+}
 void DataSource::DoAllReads()
 {
   if(!this->Adios)

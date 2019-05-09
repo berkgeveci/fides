@@ -23,5 +23,21 @@ std::vector<vtkm::cont::DynamicArrayHandle> Array::Read(
   return this->ReadSelf(paths, sources, blocksToRead);
 }
 
+size_t Array::GetNumberOfBlocks(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources)
+{
+  auto itr = paths.find(this->DataSourceName);
+  if (itr == paths.end())
+  {
+    throw std::runtime_error("Could not find data_source with name "
+      + this->DataSourceName + " among the input paths.");
+  }
+  const auto& ds = sources[this->DataSourceName];
+  std::string path = itr->second + ds->FileName;
+  ds->OpenSource(path);
+  return ds->GetNumberOfBlocks(this->VariableName);
+}
+
 }
 }
