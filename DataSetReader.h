@@ -11,6 +11,8 @@
 #ifndef adis_io_reader_DataSetReader_h
 #define adis_io_reader_DataSetReader_h
 
+#include "MetaData.h"
+
 #include <vtkm/cont/DataSet.h>
 #include <vtkm/cont/MultiBlock.h>
 
@@ -33,7 +35,7 @@ public:
   DataSetReader(const std::string dataModelFilename);
   virtual ~DataSetReader();
 
-  void ReadMetaData(
+  adis::metadata::MetaData ReadMetaData(
     const std::unordered_map<std::string,
       std::string>& paths);
   vtkm::cont::MultiBlock ReadDataSet(

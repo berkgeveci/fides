@@ -26,6 +26,7 @@
 #include "CellSet.h"
 #include "CoordinateSystem.h"
 #include "Field.h"
+#include "Keys.h"
 
 #include <vtkm/io/writer/VTKDataSetWriter.h>
 
@@ -252,7 +253,7 @@ public:
       paths, this->DataSources, blocksToRead);
   }
 
-  void ReadMetaData(
+  adis::metadata::MetaData ReadMetaData(
     const std::unordered_map<std::string, std::string>& paths)
   {
     if(!this->CoordinateSystem)
@@ -261,7 +262,10 @@ public:
     }
     size_t nBlocks = this->CoordinateSystem->GetNumberOfBlocks(
       paths, this->DataSources);
-    std::cout << "nBlocks: " << nBlocks << std::endl;
+    adis::metadata::MetaData metaData;
+    adis::metadata::Size nBlocksM(nBlocks);
+    metaData.Set(adis::keys::NUMBER_OF_BLOCKS(), nBlocksM);
+    return metaData;
   }
 
   void DoAllReads()
@@ -289,10 +293,10 @@ DataSetReader::~DataSetReader()
 {
 }
 
-void DataSetReader::ReadMetaData(
+adis::metadata::MetaData DataSetReader::ReadMetaData(
   const std::unordered_map<std::string, std::string>& paths)
 {
-  this->Impl->ReadMetaData(paths);
+  return this->Impl->ReadMetaData(paths);
 }
 
 vtkm::cont::MultiBlock DataSetReader::ReadDataSet(

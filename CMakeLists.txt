@@ -18,6 +18,8 @@ set(srcs
   DataSetReader.cxx
   DataSource.cxx
   Field.cxx
+  Keys.cxx
+  MetaData.cxx
 )
 
 include(cmake/adis_generate_export_header.cmake)

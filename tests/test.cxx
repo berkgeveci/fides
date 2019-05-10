@@ -22,7 +22,10 @@ int main(int argc, char** argv)
   std::unordered_map<std::string, std::string> paths;
   // paths["the-source"] = "tris.bp";
   paths["the-source"] = "tris-blocks.bp";
-  reader.ReadMetaData(paths);
+  auto metaData = reader.ReadMetaData(paths);
+  auto& nBlocks =
+    metaData.Get<adis::metadata::Size>(adis::keys::NUMBER_OF_BLOCKS());
+  std::cout << "Number of blocks: " << nBlocks.NumberOfItems << std::endl;
   reader.ReadDataSet(paths, std::vector<size_t>({0}));
   MPI_Finalize();
   return 0;
