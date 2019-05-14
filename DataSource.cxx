@@ -161,6 +161,81 @@ std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
   return arrays;
 }
 
+#define adisTemplateMacro(call) \
+  switch(type[0]) \
+  { \
+    case 'c': \
+    { \
+      using adis_TT = char; \
+      return call; \
+      break; \
+    } \
+    case 'f': \
+    { \
+      using adis_TT = float; \
+      return call; \
+      break; \
+    } \
+    case 'd': \
+    { \
+      using adis_TT = double; \
+      return call; \
+      break; \
+    } \
+    case 'i': \
+    { \
+      using adis_TT = int; \
+      return call; \
+      break; \
+    } \
+    case 'l': \
+      if (type == "long long int") \
+      { \
+        using adis_TT = vtkm::Id; \
+        return call; \
+      } \
+      else if (type == "long int") \
+      { \
+        using adis_TT = long int; \
+        return call; \
+      } \
+      break; \
+    case 's': \
+      if (type == "short") \
+      { \
+        using adis_TT = long int; \
+        return call; \
+      } \
+      else if (type == "signed char") \
+      { \
+        using adis_TT = signed char; \
+        return call; \
+      } \
+      break; \
+    case 'u': \
+      if (type == "unsigned char") \
+      { \
+        using adis_TT = unsigned char; \
+        return call; \
+      } \
+      else if (type == "unsigned int") \
+      { \
+        using adis_TT = unsigned int; \
+        return call; \
+      } \
+      else if (type == "unsigned long int") \
+      { \
+        using adis_TT = unsigned long int; \
+        return call; \
+      } \
+      else if (type == "unsigned long long int") \
+      { \
+        using adis_TT = unsigned long long int; \
+        return call; \
+      } \
+      break; \
+  } \
+
 std::vector<vtkm::cont::DynamicArrayHandle>
   DataSource::ReadVariable(const std::string& varName,
                            const std::vector<size_t>& blocksToRead)
@@ -175,17 +250,15 @@ std::vector<vtkm::cont::DynamicArrayHandle>
     throw std::runtime_error("Variable " + varName + " was not found.");
   }
   const std::string& type = itr->second["Type"];
+  if(type.empty())
+  {
+    throw std::runtime_error("Variable type unavailable.");
+  }
 
-  if (type == "float")
-  {
-    return ReadVariableBlocksInternal<float>(
-      this->AdiosIO, this->BpReader, varName, blocksToRead);
-  }
-  else  // if (type == "long long int")
-  {
-    return ReadVariableBlocksInternal<vtkm::Id>(
-      this->AdiosIO, this->BpReader, varName, blocksToRead);
-  }
+  adisTemplateMacro(ReadVariableBlocksInternal<adis_TT>(
+        this->AdiosIO, this->BpReader, varName, blocksToRead));
+
+  throw std::runtime_error("Unsupported variable type " + type);
 }
 
 size_t DataSource::GetNumberOfBlocks(const std::string& varName)
@@ -201,16 +274,10 @@ size_t DataSource::GetNumberOfBlocks(const std::string& varName)
   }
   const std::string& type = itr->second["Type"];
 
-  if (type == "float")
-  {
-    return GetNumberOfBlocksInternal<float>(
-      this->AdiosIO, this->BpReader, varName);
-  }
-  else  // if (type == "long long int")
-  {
-    return GetNumberOfBlocksInternal<vtkm::Id>(
-      this->AdiosIO, this->BpReader, varName);
-  }
+  adisTemplateMacro(GetNumberOfBlocksInternal<adis_TT>(
+      this->AdiosIO, this->BpReader, varName));
+
+  throw std::runtime_error("Unsupported variable type " + type);
 }
 void DataSource::DoAllReads()
 {
