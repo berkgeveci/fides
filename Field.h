@@ -28,7 +28,7 @@ struct Field : public DataModelBase
   std::vector<vtkm::cont::Field> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
-    const std::vector<size_t>& blocksToRead);
+    const adis::metadata::MetaData& selections);
 
   std::string Name;
   vtkm::cont::Field::Association Association;

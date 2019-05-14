@@ -21,6 +21,7 @@ namespace keys
 using KeyType = std::uintptr_t;
 
 KeyType NUMBER_OF_BLOCKS();
+KeyType BLOCK_SELECTION();
 
 }
 }

@@ -11,8 +11,9 @@
 #ifndef adis_datamodel_CoordinateSystem_H_
 #define adis_datamodel_CoordinateSystem_H_
 
-#include "DataModel.h"
 #include "Array.h"
+#include "DataModel.h"
+#include "MetaData.h"
 
 #include <vtkm/cont/CoordinateSystem.h>
 
@@ -28,7 +29,7 @@ struct CoordinateSystem : public DataModelBase
   std::vector<vtkm::cont::CoordinateSystem> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
-    const std::vector<size_t>& blocksToRead);
+    const adis::metadata::MetaData& selections);
 
   size_t GetNumberOfBlocks(
     const std::unordered_map<std::string, std::string>& paths,

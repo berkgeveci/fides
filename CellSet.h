@@ -25,7 +25,7 @@ struct CellSet : public DataModelBase
   std::vector<vtkm::cont::DynamicCellSet> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
-    const std::vector<size_t>& blocksToRead);
+    const adis::metadata::MetaData& selections);
 };
 
 }

@@ -18,9 +18,9 @@ namespace datamodel
 std::vector<vtkm::cont::DynamicArrayHandle> Array::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const std::vector<size_t>& blocksToRead)
+  const adis::metadata::MetaData& selections)
 {
-  return this->ReadSelf(paths, sources, blocksToRead);
+  return this->ReadSelf(paths, sources, selections);
 }
 
 size_t Array::GetNumberOfBlocks(

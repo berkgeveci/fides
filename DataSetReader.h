@@ -41,7 +41,7 @@ public:
   vtkm::cont::MultiBlock ReadDataSet(
     const std::unordered_map<std::string,
       std::string>& paths,
-    const std::vector<size_t>& blocksToRead);
+    const adis::metadata::MetaData& selections);
 
 private:
   class DataSetReaderImpl;

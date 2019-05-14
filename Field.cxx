@@ -58,10 +58,10 @@ void Field::ProcessJSON(const rapidjson::Value& json,
 std::vector<vtkm::cont::Field> Field::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const std::vector<size_t>& blocksToRead)
+  const adis::metadata::MetaData& selections)
 {
   std::vector<vtkm::cont::DynamicArrayHandle> arrays =
-    this->Array->Read(paths, sources, blocksToRead);
+    this->Array->Read(paths, sources, selections);
   std::vector<vtkm::cont::Field> fields;
   size_t nFields = arrays.size();
   fields.reserve(nFields);

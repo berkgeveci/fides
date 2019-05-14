@@ -11,6 +11,8 @@
 #ifndef adis_datamodel_DataSource_H_
 #define adis_datamodel_DataSource_H_
 
+#include "MetaData.h"
+
 #include <adios2.h>
 #include <mpi.h>
 #include <vector>
@@ -56,7 +58,7 @@ struct DataSource
   void OpenSource(const std::string& fname);
   size_t GetNumberOfBlocks(const std::string& varName);
   std::vector<vtkm::cont::DynamicArrayHandle> ReadVariable(
-    const std::string& varName, const std::vector<size_t>& blocksToRead);
+    const std::string& varName, const adis::metadata::MetaData& selections);
   void DoAllReads();
 
 private:

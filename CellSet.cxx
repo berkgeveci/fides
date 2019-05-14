@@ -18,10 +18,10 @@ namespace datamodel
 std::vector<vtkm::cont::DynamicCellSet> CellSet::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const std::vector<size_t>& blocksToRead)
+  const adis::metadata::MetaData& selections)
 {
   std::vector<vtkm::cont::DynamicArrayHandle> arrays =
-    this->ReadSelf(paths, sources, blocksToRead);
+    this->ReadSelf(paths, sources, selections);
   std::vector<vtkm::cont::DynamicCellSet> cellSets;
   cellSets.reserve(arrays.size());
   for(auto array: arrays)

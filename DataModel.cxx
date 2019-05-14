@@ -20,7 +20,7 @@ namespace datamodel
 std::vector<vtkm::cont::DynamicArrayHandle> DataModelBase::ReadSelf(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const std::vector<size_t>& blocksToRead)
+  const adis::metadata::MetaData& selections)
 {
   auto itr = paths.find(this->DataSourceName);
   if (itr == paths.end())
@@ -31,7 +31,7 @@ std::vector<vtkm::cont::DynamicArrayHandle> DataModelBase::ReadSelf(
   const auto& ds = sources[this->DataSourceName];
   std::string path = itr->second + ds->FileName;
   ds->OpenSource(path);
-  return ds->ReadVariable(this->VariableName, blocksToRead);
+  return ds->ReadVariable(this->VariableName, selections);
 }
 
 std::string DataModelBase::FindDataSource(

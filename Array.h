@@ -24,7 +24,7 @@ struct Array : public DataModelBase
   std::vector<vtkm::cont::DynamicArrayHandle> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
-    const std::vector<size_t>& blocksToRead);
+    const adis::metadata::MetaData& selections);
 
   size_t GetNumberOfBlocks(
     const std::unordered_map<std::string, std::string>& paths,

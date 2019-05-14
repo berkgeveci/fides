@@ -25,13 +25,21 @@ namespace metadata
 struct MetaDataItem
 {
 protected:
-  virtual void MakePoly() {}
+  virtual void MakePolymorphic() {}
 };
 
 struct Size : public MetaDataItem
 {
   Size(size_t nItems) : NumberOfItems(nItems) {}
   size_t NumberOfItems;
+};
+
+template<typename T>
+struct Vector : public MetaDataItem
+{
+  Vector(std::vector<T> vec) : Data(vec) {}
+  Vector() {}
+  std::vector<T> Data;
 };
 
 class MetaData
@@ -46,7 +54,7 @@ public:
   }
 
   template<typename T>
-  const T& Get(adis::keys::KeyType key)
+  const T& Get(adis::keys::KeyType key) const
   {
     auto itr = this->Data.find(key);
     if(itr == this->Data.end())
@@ -55,6 +63,16 @@ public:
     }
     T* value = dynamic_cast<T*>(itr->second.get());
     return *value;
+  }
+
+  bool Has(adis::keys::KeyType key) const
+  {
+    auto itr = this->Data.find(key);
+    if(itr == this->Data.end())
+    {
+      return false;
+    }
+    return true;
   }
 
 private:

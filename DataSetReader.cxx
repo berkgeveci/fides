@@ -28,9 +28,9 @@
 #include "Field.h"
 #include "Keys.h"
 
-#include <vtkm/io/writer/VTKDataSetWriter.h>
+// #include <vtkm/io/writer/VTKDataSetWriter.h>
 
-#include <iostream>
+// #include <iostream>
 
 namespace adis
 {
@@ -231,26 +231,26 @@ public:
 
   std::vector<vtkm::cont::CoordinateSystem> ReadCoordinateSystem(
     const std::unordered_map<std::string, std::string>& paths,
-    const std::vector<size_t>& blocksToRead)
+    const adis::metadata::MetaData& selections)
   {
     if(!this->CoordinateSystem)
     {
       throw std::runtime_error("Cannot read missing coordinate system.");
     }
     return this->CoordinateSystem->Read(
-      paths, this->DataSources, blocksToRead);
+      paths, this->DataSources, selections);
   }
 
   std::vector<vtkm::cont::DynamicCellSet> ReadCellSet(
     const std::unordered_map<std::string, std::string>& paths,
-    const std::vector<size_t>& blocksToRead)
+    const adis::metadata::MetaData& selections)
   {
     if(!this->CellSet)
     {
       throw std::runtime_error("Cannot read missing cell set.");
     }
     return this->CellSet->Read(
-      paths, this->DataSources, blocksToRead);
+      paths, this->DataSources, selections);
   }
 
   adis::metadata::MetaData ReadMetaData(
@@ -301,14 +301,14 @@ adis::metadata::MetaData DataSetReader::ReadMetaData(
 
 vtkm::cont::MultiBlock DataSetReader::ReadDataSet(
   const std::unordered_map<std::string, std::string>& paths,
-  const std::vector<size_t>& blocksToRead)
+  const adis::metadata::MetaData& selections)
 {
   std::vector<vtkm::cont::CoordinateSystem> coordSystems =
-    this->Impl->ReadCoordinateSystem(paths, blocksToRead);
+    this->Impl->ReadCoordinateSystem(paths, selections);
   size_t nPartitions = coordSystems.size();
   std::vector<vtkm::cont::DataSet> dataSets(nPartitions);
   std::vector<vtkm::cont::DynamicCellSet> cellSets =
-    this->Impl->ReadCellSet(paths, blocksToRead);
+    this->Impl->ReadCellSet(paths, selections);
   for(size_t i=0; i<nPartitions; i++)
   {
     dataSets[i].AddCoordinateSystem(coordSystems[i]);
@@ -318,7 +318,7 @@ vtkm::cont::MultiBlock DataSetReader::ReadDataSet(
   for(auto& field : this->Impl->Fields)
   {
     std::vector<vtkm::cont::Field> fields =
-      field->Read(paths, this->Impl->DataSources, blocksToRead);
+      field->Read(paths, this->Impl->DataSources, selections);
     for(size_t i=0; i<nPartitions; i++)
     {
       dataSets[i].AddField(fields[i]);
@@ -326,12 +326,12 @@ vtkm::cont::MultiBlock DataSetReader::ReadDataSet(
   }
   this->Impl->DoAllReads();
 
-  for(size_t i=0; i<nPartitions; i++)
-  {
-    vtkm::io::writer::VTKDataSetWriter writer(
-      "output" + std::to_string(i) + ".vtk");
-    writer.WriteDataSet(dataSets[i]);
-  }
+  // for(size_t i=0; i<nPartitions; i++)
+  // {
+  //   vtkm::io::writer::VTKDataSetWriter writer(
+  //     "output" + std::to_string(i) + ".vtk");
+  //   writer.WriteDataSet(dataSets[i]);
+  // }
 
   return vtkm::cont::MultiBlock(dataSets);
 }

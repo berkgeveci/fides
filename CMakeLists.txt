@@ -9,6 +9,7 @@ find_package(VTKm REQUIRED)
 
 option(BUILD_SHARED_LIBS "Build adis with shared libraries" ON)
 set(ADIS_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
+option(ADIS_ENABLE_TESTING "Enable ADIS Testing" ON)
 
 set(srcs
   Array.cxx
@@ -36,4 +37,8 @@ target_include_directories(adis PUBLIC
   $<INSTALL_INTERFACE:${ADIS_INSTALL_INCLUDE_DIR}>
   )
 
-add_subdirectory(tests)
+if (ADIS_ENABLE_TESTING)
+  enable_testing()
+  include(CTest)
+  add_subdirectory(tests)
+endif()

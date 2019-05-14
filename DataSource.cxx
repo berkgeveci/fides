@@ -128,7 +128,7 @@ std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
   adios2::IO& adiosIO,
   adios2::Engine& bpReader,
   const std::string& varName,
-  const std::vector<size_t>& blocksToRead)
+  const adis::metadata::MetaData& selections)
 {
   auto varADIOS2 =
       adiosIO.InquireVariable<VariableType>(varName);
@@ -136,7 +136,9 @@ std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
   // below
   auto blocksInfo =  bpReader.BlocksInfo(varADIOS2, 0);
   std::vector<size_t> blocksToReallyRead;
-  if (blocksToRead.empty())
+  if (!selections.Has(adis::keys::BLOCK_SELECTION()) ||
+      selections.Get<adis::metadata::Vector<size_t> >(
+        adis::keys::BLOCK_SELECTION()).Data.empty())
   {
     size_t nBlocks = blocksInfo.size();
     blocksToReallyRead.resize(nBlocks);
@@ -146,6 +148,9 @@ std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
   }
   else
   {
+    const std::vector<size_t>& blocksToRead =
+      selections.Get<adis::metadata::Vector<size_t> >(
+        adis::keys::BLOCK_SELECTION()).Data;
     blocksToReallyRead = blocksToRead;
   }
   std::vector<vtkm::cont::DynamicArrayHandle> arrays;
@@ -238,7 +243,7 @@ std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
 
 std::vector<vtkm::cont::DynamicArrayHandle>
   DataSource::ReadVariable(const std::string& varName,
-                           const std::vector<size_t>& blocksToRead)
+                           const adis::metadata::MetaData& selections)
 {
   if(!this->Adios)
   {
@@ -256,7 +261,7 @@ std::vector<vtkm::cont::DynamicArrayHandle>
   }
 
   adisTemplateMacro(ReadVariableBlocksInternal<adis_TT>(
-        this->AdiosIO, this->BpReader, varName, blocksToRead));
+        this->AdiosIO, this->BpReader, varName, selections));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }

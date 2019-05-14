@@ -57,7 +57,7 @@ protected:
   std::vector<vtkm::cont::DynamicArrayHandle> ReadSelf(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
-    const std::vector<size_t>& blocksToRead);
+    const adis::metadata::MetaData& selections);
 };
 
 }

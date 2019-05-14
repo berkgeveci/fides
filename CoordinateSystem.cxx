@@ -38,11 +38,11 @@ size_t CoordinateSystem::GetNumberOfBlocks(
 std::vector<vtkm::cont::CoordinateSystem> CoordinateSystem::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const std::vector<size_t>& blocksToRead)
+  const adis::metadata::MetaData& selections)
 {
   using VecType = vtkm::Vec<float, 3>;
   std::vector<vtkm::cont::DynamicArrayHandle> arrays =
-    this->Array->Read(paths, sources, blocksToRead);
+    this->Array->Read(paths, sources, selections);
   std::vector<vtkm::cont::CoordinateSystem> coordSystems;
   coordSystems.reserve(arrays.size());
   using CoordsHandleType = vtkm::cont::ArrayHandle<VecType>;
