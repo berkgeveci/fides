@@ -15,6 +15,38 @@
 #include <unordered_map>
 #include <vector>
 
+#include <vtkm/cont/Algorithm.h>
+#include <vtkm/worklet/DispatcherMapTopology.h>
+#include <vtkm/worklet/WorkletMapTopology.h>
+#include <vtkm/worklet/ScatterPermutation.h>
+
+class CheckTopology : public vtkm::worklet::WorkletMapPointToCell
+{
+public:
+  using ControlSignature = void(CellSetIn cellset,
+                                FieldInCell<> trueConn,
+                                FieldOutCell<> outCells);
+  using ExecutionSignature = void(FromIndices, _2, _3);
+  using InputDomain = _1;
+  using ScatterType = vtkm::worklet::ScatterPermutation<>;
+
+  template <typename ConnType>
+  VTKM_EXEC void operator()(const ConnType& inputConn,
+                            const vtkm::Id3& trueConn,
+                            bool& isTrue) const
+  {
+    isTrue = true;
+    for(int i=0; i<3; i++)
+    {
+      if (inputConn[i] != trueConn[i])
+      {
+        isTrue = false;
+        break;
+      }
+    }
+  }
+};
+
 int main(int argc, char** argv)
 {
   MPI_Init(&argc, &argv);
@@ -42,6 +74,25 @@ int main(int argc, char** argv)
     std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfBlocks() << std::endl;
     retVal = 1;
   }
+  vtkm::cont::DataSet ds = output.GetBlock(0);
+  std::vector<vtkm::Id3> groundTruth = {{2,8,0}, {8, 14, 0}};
+  groundTruth.resize(48);
+  vtkm::cont::ArrayHandle<bool> result;
+  auto cellSet = ds.GetCellSet(0).Cast<vtkm::cont::CellSetSingleType<> >();
+  std::vector<vtkm::Id> cellsToVisit;
+  cellsToVisit.push_back(0);
+  cellsToVisit.push_back(1);
+  vtkm::worklet::ScatterPermutation<> scatter(vtkm::cont::make_ArrayHandle(
+    cellsToVisit));
+  vtkm::worklet::DispatcherMapTopology<CheckTopology> dispatcher(scatter);
+  dispatcher.Invoke(cellSet, vtkm::cont::make_ArrayHandle(groundTruth), result);
+  bool ret = vtkm::cont::Algorithm::Reduce(result, true, vtkm::Product{});
+  if (!ret)
+  {
+    std::cerr << "Error: The topology does not match the ground truth." << std::endl;
+    retVal = 1;
+  }
+
   MPI_Finalize();
   return retVal;
 }
