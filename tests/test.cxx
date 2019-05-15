@@ -50,6 +50,7 @@ public:
 int main(int argc, char** argv)
 {
   MPI_Init(&argc, &argv);
+
   int retVal = 0;
   adis::io::reader::DataSetReader reader(argv[1]);
   std::unordered_map<std::string, std::string> paths;
@@ -63,10 +64,23 @@ int main(int argc, char** argv)
     std::cerr << "Error: expected 2 blocks, got " << nBlocks.NumberOfItems << std::endl;
     retVal = 1;
   }
+  using FieldInfoType =
+    adis::metadata::Vector<adis::metadata::FieldInformation>;
+  auto& fields = metaData.Get<FieldInfoType>(adis::keys::FIELDS());
+  if (fields.Data.size() != 2)
+  {
+    std::cerr << "Error: expected 2 arrays, got " << fields.Data.size() << std::endl;
+    retVal = 1;
+  }
   adis::metadata::MetaData selections;
   adis::metadata::Vector<size_t> blockSelection;
   blockSelection.Data.push_back(1);
   selections.Set(adis::keys::BLOCK_SELECTION(), blockSelection);
+  FieldInfoType fieldSelection;
+  fieldSelection.Data.push_back(
+    adis::metadata::FieldInformation(
+      "dpot2", vtkm::cont::Field::Association::POINTS));
+  selections.Set(adis::keys::FIELDS(), fieldSelection);
   vtkm::cont::MultiBlock output =
     reader.ReadDataSet(paths, selections);
   if (output.GetNumberOfBlocks() != 1)
@@ -75,6 +89,17 @@ int main(int argc, char** argv)
     retVal = 1;
   }
   vtkm::cont::DataSet ds = output.GetBlock(0);
+  vtkm::IdComponent nFields = ds.GetNumberOfFields();
+  if (nFields != 1)
+  {
+    std::cerr << "Error: expected 1 output arry, got " << nFields << std::endl;
+    retVal = 1;
+  }
+  if (!ds.HasField("dpot2", vtkm::cont::Field::Association::POINTS))
+  {
+    std::cerr << "Error: expected a dpot2 array. Did not get it." << std::endl;
+    retVal = 1;
+  }
   std::vector<vtkm::Id3> groundTruth = {{2,8,0}, {8, 14, 0}};
   groundTruth.resize(48);
   vtkm::cont::ArrayHandle<bool> result;

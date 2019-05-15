@@ -145,12 +145,11 @@ public:
       throw std::runtime_error("fields is not an array.");
     }
     auto fieldsArray = fields.GetArray();
-    size_t nFields = fieldsArray.Capacity();
-    this->Fields.reserve(nFields);
-
     for(auto& field : fieldsArray)
     {
-      this->Fields.push_back(this->ProcessField(field));
+      auto fieldPtr = this->ProcessField(field);
+      this->Fields[std::make_pair(fieldPtr->Name, fieldPtr->Association)] =
+        fieldPtr;
     }
   }
 
@@ -265,6 +264,19 @@ public:
     adis::metadata::MetaData metaData;
     adis::metadata::Size nBlocksM(nBlocks);
     metaData.Set(adis::keys::NUMBER_OF_BLOCKS(), nBlocksM);
+
+    if (!this->Fields.empty())
+    {
+      adis::metadata::Vector<adis::metadata::FieldInformation> fields;
+      for(auto& item : this->Fields)
+      {
+        auto& field = item.second;
+        adis::metadata::FieldInformation afield(field->Name, field->Association);
+        fields.Data.push_back(afield);
+      }
+      metaData.Set(adis::keys::FIELDS(), fields);
+    }
+
     return metaData;
   }
 
@@ -280,7 +292,9 @@ public:
   std::shared_ptr<adis::datamodel::CoordinateSystem>
     CoordinateSystem = nullptr;
   std::shared_ptr<adis::datamodel::CellSet> CellSet = nullptr;
-  std::vector<std::shared_ptr<adis::datamodel::Field> > Fields;
+  using FieldsKeyType =
+    std::pair<std::string, vtkm::cont::Field::Association>;
+  std::map<FieldsKeyType, std::shared_ptr<adis::datamodel::Field> > Fields;
 };
 
 DataSetReader::DataSetReader(const std::string dataModelFilename)
@@ -315,13 +329,36 @@ vtkm::cont::MultiBlock DataSetReader::ReadDataSet(
     dataSets[i].AddCellSet(cellSets[i]);
   }
 
-  for(auto& field : this->Impl->Fields)
+  if (selections.Has(adis::keys::FIELDS()))
   {
-    std::vector<vtkm::cont::Field> fields =
-      field->Read(paths, this->Impl->DataSources, selections);
-    for(size_t i=0; i<nPartitions; i++)
+    using FieldInfoType =
+      adis::metadata::Vector<adis::metadata::FieldInformation>;
+    auto& fields = selections.Get<FieldInfoType>(adis::keys::FIELDS());
+    for(auto& field : fields.Data)
     {
-      dataSets[i].AddField(fields[i]);
+      auto itr = this->Impl->Fields.find(
+        std::make_pair(field.Name, field.Association));
+      if (itr != this->Impl->Fields.end())
+      {
+        std::vector<vtkm::cont::Field> fieldVec =
+          itr->second->Read(paths, this->Impl->DataSources, selections);
+        for(size_t i=0; i<nPartitions; i++)
+        {
+          dataSets[i].AddField(fieldVec[i]);
+        }
+      }
+    }
+  }
+  else
+  {
+    for(auto& field : this->Impl->Fields)
+    {
+      std::vector<vtkm::cont::Field> fields =
+        field.second->Read(paths, this->Impl->DataSources, selections);
+      for(size_t i=0; i<nPartitions; i++)
+      {
+        dataSets[i].AddField(fields[i]);
+      }
     }
   }
   this->Impl->DoAllReads();

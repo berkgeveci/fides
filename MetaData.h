@@ -13,6 +13,8 @@
 
 #include "Keys.h"
 
+#include <vtkm/cont/Field.h>
+
 #include <cstddef>
 #include <functional>
 #include <unordered_map>
@@ -32,6 +34,14 @@ struct Size : public MetaDataItem
 {
   Size(size_t nItems) : NumberOfItems(nItems) {}
   size_t NumberOfItems;
+};
+
+struct FieldInformation
+{
+  FieldInformation(std::string name, vtkm::cont::Field::Association assoc) :
+    Name(name), Association(assoc) {}
+  std::string Name;
+  vtkm::cont::Field::Association Association;
 };
 
 template<typename T>
