@@ -284,6 +284,7 @@ size_t DataSource::GetNumberOfBlocks(const std::string& varName)
 
   throw std::runtime_error("Unsupported variable type " + type);
 }
+
 void DataSource::DoAllReads()
 {
   if(!this->Adios)
@@ -293,6 +294,25 @@ void DataSource::DoAllReads()
   this->BpReader.PerformGets();
 }
 
+void DataSource::BeginStep()
+{
+  if(!this->Adios)
+  {
+    throw std::runtime_error("Cannot read variables without an open file.");
+  }
+
+  this->BpReader.BeginStep();
+}
+
+void DataSource::EndStep()
+{
+  if(!this->Adios)
+  {
+    throw std::runtime_error("Cannot read variables without an open file.");
+  }
+
+  this->BpReader.EndStep();
+}
 
 }
 }

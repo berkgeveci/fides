@@ -60,6 +60,8 @@ struct DataSource
   std::vector<vtkm::cont::DynamicArrayHandle> ReadVariable(
     const std::string& varName, const adis::metadata::MetaData& selections);
   void DoAllReads();
+  void BeginStep();
+  void EndStep();
 
 private:
 

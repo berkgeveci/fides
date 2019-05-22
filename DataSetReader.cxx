@@ -134,6 +134,7 @@ public:
     }
     auto field = std::make_shared<adis::datamodel::Field>();
     field->ProcessJSON(fieldJson, this->DataSources);
+    field->ObjectName = "field";
     return field;
   }
 
@@ -288,6 +289,22 @@ public:
     }
   }
 
+  void BeginStep()
+  {
+    for(auto source : this->DataSources)
+    {
+      source.second->BeginStep();
+    }
+  }
+
+  void EndStep()
+  {
+    for(auto source : this->DataSources)
+    {
+      source.second->EndStep();
+    }
+  }
+
   DataSourcesType DataSources;
   std::shared_ptr<adis::datamodel::CoordinateSystem>
     CoordinateSystem = nullptr;
@@ -314,6 +331,43 @@ adis::metadata::MetaData DataSetReader::ReadMetaData(
 }
 
 vtkm::cont::MultiBlock DataSetReader::ReadDataSet(
+  const std::unordered_map<std::string, std::string>& paths,
+  const adis::metadata::MetaData& selections)
+{
+  vtkm::cont::MultiBlock ds = this->ReadDataSetInternal(
+    paths, selections);
+  this->Impl->DoAllReads();
+
+  // for(size_t i=0; i<ds.GetNumberOfBlocks(); i++)
+  // {
+  //   vtkm::io::writer::VTKDataSetWriter writer(
+  //     "output" + std::to_string(i) + ".vtk");
+  //   writer.WriteDataSet(ds.GetBlock(i));
+  // }
+
+  return ds;
+}
+
+vtkm::cont::MultiBlock DataSetReader::ReadDataSetNextStep(
+  const std::unordered_map<std::string, std::string>& paths,
+  const adis::metadata::MetaData& selections)
+{
+  this->Impl->BeginStep();
+  vtkm::cont::MultiBlock ds = this->ReadDataSetInternal(
+    paths, selections);
+  this->Impl->EndStep();
+
+  // for(size_t i=0; i<ds.GetNumberOfBlocks(); i++)
+  // {
+  //   vtkm::io::writer::VTKDataSetWriter writer(
+  //     "output" + std::to_string(i) + ".vtk");
+  //   writer.WriteDataSet(ds.GetBlock(i));
+  // }
+
+  return ds;
+}
+
+vtkm::cont::MultiBlock DataSetReader::ReadDataSetInternal(
   const std::unordered_map<std::string, std::string>& paths,
   const adis::metadata::MetaData& selections)
 {
@@ -361,14 +415,6 @@ vtkm::cont::MultiBlock DataSetReader::ReadDataSet(
       }
     }
   }
-  this->Impl->DoAllReads();
-
-  // for(size_t i=0; i<nPartitions; i++)
-  // {
-  //   vtkm::io::writer::VTKDataSetWriter writer(
-  //     "output" + std::to_string(i) + ".vtk");
-  //   writer.WriteDataSet(dataSets[i]);
-  // }
 
   return vtkm::cont::MultiBlock(dataSets);
 }

@@ -26,6 +26,9 @@ struct CellSet : public DataModelBase
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections);
+
+protected:
+  std::vector<vtkm::cont::DynamicCellSet> CellSetCache;
 };
 
 }

@@ -22,6 +22,10 @@ std::vector<vtkm::cont::DynamicArrayHandle> DataModelBase::ReadSelf(
   DataSourcesType& sources,
   const adis::metadata::MetaData& selections)
 {
+  if(this->IsStatic && !this->Cache.empty())
+  {
+    return this->Cache;
+  }
   auto itr = paths.find(this->DataSourceName);
   if (itr == paths.end())
   {
@@ -31,7 +35,13 @@ std::vector<vtkm::cont::DynamicArrayHandle> DataModelBase::ReadSelf(
   const auto& ds = sources[this->DataSourceName];
   std::string path = itr->second + ds->FileName;
   ds->OpenSource(path);
-  return ds->ReadVariable(this->VariableName, selections);
+  std::vector<vtkm::cont::DynamicArrayHandle> var =
+    ds->ReadVariable(this->VariableName, selections);
+  if (this->IsStatic)
+  {
+    this->Cache = var;
+  }
+  return var;
 }
 
 std::string DataModelBase::FindDataSource(
@@ -62,6 +72,14 @@ void DataModelBase::ProcessJSON(const rapidjson::Value& json,
   std::string varName = json["variable"].GetString();
   this->VariableName = varName;
   this->DataSourceName = this->FindDataSource(json, sources);
+
+  if (json.HasMember("static") && json["static"].IsBool())
+  {
+    if(json["static"].GetBool())
+    {
+      this->IsStatic = true;
+    }
+  }
 }
 
 }

@@ -25,6 +25,7 @@ void CoordinateSystem::ProcessJSON(const rapidjson::Value& json,
       this->ObjectName  + " must provide an array object.");
   }
   this->Array = std::make_shared<adis::datamodel::Array>();
+  this->Array->ObjectName = "array";
   this->Array->ProcessJSON(json["array"], sources);
 }
 

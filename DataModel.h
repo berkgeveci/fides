@@ -37,8 +37,10 @@ struct DataModelBase
   {
     if(this != &other)
     {
+      this->ObjectName = other.ObjectName;
       this->DataSourceName = other.DataSourceName;
       this->VariableName = other.VariableName;
+      this->IsStatic = other.IsStatic;
     }
   }
 
@@ -48,6 +50,7 @@ struct DataModelBase
   std::string ObjectName = "";
   std::string DataSourceName = "";
   std::string VariableName = "";
+  bool IsStatic = false;
 
 protected:
 
@@ -58,6 +61,8 @@ protected:
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections);
+
+  std::vector<vtkm::cont::DynamicArrayHandle> Cache;
 };
 
 }

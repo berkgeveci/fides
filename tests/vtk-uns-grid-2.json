@@ -10,14 +10,16 @@
       "array" : {
         "type" : "basic",
         "data_source": "the-source",
-        "variable" : "points"
+        "variable" : "points",
+        "static" : true
       }
     },
     "cell_set": {
       "type" : "single_type",
       "cell_type" : "triangle",
       "data_source": "the-source",
-      "variable" : "connectivity"
+      "variable" : "connectivity",
+      "static" : true
     },
     "fields": [
       {

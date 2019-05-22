@@ -30,7 +30,6 @@ conVar = bpIO.DefineVariable("connectivity", vtkm_conn, [], [], [ntris*3], adios
 
 pts = dsa.vtkDataArrayToVTKArray(pd.GetPoints().GetData())
 sp = pts.shape
-print(pts)
 ptsVar = bpIO.DefineVariable("points", pts, [], [], list(sp), adios2.ConstantDims)
 
 dpot = dsa.vtkDataArrayToVTKArray(pd.GetPointData().GetArray("Elevation"))

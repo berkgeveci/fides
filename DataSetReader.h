@@ -42,10 +42,19 @@ public:
     const std::unordered_map<std::string,
       std::string>& paths,
     const adis::metadata::MetaData& selections);
+  vtkm::cont::MultiBlock ReadDataSetNextStep(
+    const std::unordered_map<std::string,
+      std::string>& paths,
+    const adis::metadata::MetaData& selections);
 
 private:
   class DataSetReaderImpl;
   std::unique_ptr<DataSetReaderImpl> Impl;
+
+  vtkm::cont::MultiBlock ReadDataSetInternal(
+    const std::unordered_map<std::string,
+      std::string>& paths,
+    const adis::metadata::MetaData& selections);
 };
 
 } // end namespace reader
