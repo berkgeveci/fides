@@ -57,7 +57,6 @@ vtkm::cont::DynamicArrayHandle ReadVariableInternal(
   adios2::Variable<VariableType>& varADIOS2,
   size_t blockId)
 {
-  // TODO: Fix the time argument.
   auto blocksInfo =  bpReader.BlocksInfo(varADIOS2, 0);
   const auto& shape = blocksInfo[blockId].Count;
   size_t bufSize = 1;
@@ -132,8 +131,7 @@ std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
 {
   auto varADIOS2 =
       adiosIO.InquireVariable<VariableType>(varName);
-  // TODO: Fix the timestep which is the second argument
-  // below
+
   auto blocksInfo =  bpReader.BlocksInfo(varADIOS2, 0);
   std::vector<size_t> blocksToReallyRead;
   if (!selections.Has(adis::keys::BLOCK_SELECTION()) ||
@@ -156,6 +154,13 @@ std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
   std::vector<vtkm::cont::DynamicArrayHandle> arrays;
   arrays.reserve(blocksToReallyRead.size());
 
+  if (selections.Has(adis::keys::STEP_SELECTION()) &&
+      varADIOS2.Steps() > 1)
+  {
+    size_t stepSel = selections.Get<adis::metadata::Index>(
+      adis::keys::STEP_SELECTION()).Data;
+    varADIOS2.SetStepSelection({stepSel, 1});
+  }
   for(auto blockId : blocksToReallyRead)
   {
     varADIOS2.SetBlockSelection(blockId);

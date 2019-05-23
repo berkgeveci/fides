@@ -29,5 +29,10 @@ KeyType FIELDS()
   return reinterpret_cast<KeyType>(&FIELDS);
 }
 
+KeyType STEP_SELECTION()
+{
+  return reinterpret_cast<KeyType>(&STEP_SELECTION);
+}
+
 }
 }

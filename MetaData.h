@@ -36,6 +36,12 @@ struct Size : public MetaDataItem
   size_t NumberOfItems;
 };
 
+struct Index : public MetaDataItem
+{
+  Index(size_t idx) : Data(idx) {}
+  size_t Data;
+};
+
 struct FieldInformation
 {
   FieldInformation(std::string name, vtkm::cont::Field::Association assoc) :
