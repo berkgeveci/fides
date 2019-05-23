@@ -52,7 +52,7 @@ int main(int argc, char** argv)
   MPI_Init(&argc, &argv);
 
   int retVal = 0;
-  adis::io::reader::DataSetReader reader(argv[1]);
+  adis::io::DataSetReader reader(argv[1]);
   std::unordered_map<std::string, std::string> paths;
   // paths["the-source"] = "tris.bp";
   paths["the-source"] = std::string(argv[2]) + "/tris-blocks.bp";

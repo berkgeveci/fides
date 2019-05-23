@@ -36,8 +36,6 @@ namespace adis
 {
 namespace io
 {
-namespace reader
-{
 
 using DataSourceType = adis::io::DataSource;
 using DataSourcesType =
@@ -419,6 +417,5 @@ vtkm::cont::MultiBlock DataSetReader::ReadDataSetInternal(
   return vtkm::cont::MultiBlock(dataSets);
 }
 
-} // end namespace reader
 } // end namespace io
 } // end namespace adis

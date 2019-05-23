@@ -30,9 +30,22 @@ enum class FileNameMode
   Relative
 };
 
+/// \brief Data producer for ADIS data models.
+///
+/// \c adis::io::DataSource is responsible of performing the
+/// actual IO operations to load arrays into memory. It produces
+/// VTK-m arrays. Only ADIOS2 is currently supported.
 struct DataSource
 {
+  /// \c FileNameMode determines how full file paths are formed
+  /// when loading data. When the \c FileNameMode is set to \c Input,
+  /// the argument to \c OpenSource() is used directly and the FileName
+  /// data member is ignored. When \c FileNameMode is set to \c Relative,
+  /// the FileName is appended to the argument to \c OpenSource(). This
+  /// enables the use of multiple files all residing in the same path.
   FileNameMode Mode;
+
+  /// Used only when \c FileNameMode is set to \c Relative.
   std::string FileName = "";
 
   DataSource() = default;
@@ -55,12 +68,30 @@ struct DataSource
     }
   }
 
+  /// Prepare data source for reading. This needs to be called before
+  /// any meta-data or heavy-data operations can be performed.
   void OpenSource(const std::string& fname);
+
+  /// Returns the number of blocks (partitions) available from the
+  /// data source for the given variable name.
   size_t GetNumberOfBlocks(const std::string& varName);
+
+  /// Prepares for reading the requested variable.
+  /// Applies the provided set of selections to potentially restricted
+  /// what is loaded. Actual reading happens when \c DoAllReads() or
+  /// \c EndStep() is called.
   std::vector<vtkm::cont::DynamicArrayHandle> ReadVariable(
     const std::string& varName, const adis::metadata::MetaData& selections);
+
+  /// Perform all scheduled reads for this data source. This can be one
+  /// or more variables.
   void DoAllReads();
+
+  /// Start the next time step.
   void BeginStep();
+
+  /// Finish the time step. This performas all scheduled reads for this
+  /// data source.
   void EndStep();
 
 private:

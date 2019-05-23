@@ -20,9 +20,20 @@ namespace keys
 
 using KeyType = std::uintptr_t;
 
+/// Key used for storing number of blocks meta-data.
+/// Uses adis::metadata::Size
 KeyType NUMBER_OF_BLOCKS();
+
+/// Key used for selecting a set of blocks. Uses
+/// adis::metadata::Vector<size_t>
 KeyType BLOCK_SELECTION();
+
+/// Key used for available array meta-data and array
+/// selection. Uses adis::metadata::Vector<adis::metadata::FieldInformation>
 KeyType FIELDS();
+
+/// Key used for selecting time step.
+/// Uses adis::metadata::Index
 KeyType STEP_SELECTION();
 
 }

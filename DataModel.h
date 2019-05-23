@@ -30,6 +30,12 @@ using DataSourceType = adis::io::DataSource;
 using DataSourcesType =
   std::unordered_map<std::string, std::shared_ptr<DataSourceType> >;
 
+/// \brief Superclass for all data model classes.
+///
+/// Data model classes represent different structures that reside
+/// in a VTK-m dataset and that are mapped to different variables
+/// read by data sources. This class provides common basic functionality
+/// to all data model objects. These can be overriden by subclasses.
 struct DataModelBase
 {
   DataModelBase() = default;
@@ -44,12 +50,16 @@ struct DataModelBase
     }
   }
 
+  /// Perform basic parsing of the JSON object, filling in
+  /// common data members such as the data source and variable
+  /// name.
   virtual void ProcessJSON(const rapidjson::Value& json,
                            DataSourcesType& sources);
 
   std::string ObjectName = "";
   std::string DataSourceName = "";
   std::string VariableName = "";
+  // Is the variable time dependent or static.
   bool IsStatic = false;
 
 protected:
@@ -57,6 +67,9 @@ protected:
   std::string FindDataSource(
     const rapidjson::Value& dataModel, DataSourcesType& sources) const;
 
+  // Data reading usually happens through this method, which works
+  // with the data source. This also handles data caching for static
+  // variables.
   std::vector<vtkm::cont::DynamicArrayHandle> ReadSelf(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,

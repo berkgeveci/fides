@@ -24,32 +24,42 @@ namespace adis
 namespace metadata
 {
 
+/// \brief Superclass for all meta-data classes.
 struct MetaDataItem
 {
 protected:
+  // This method needs to be here for the class to
+  // support dynamic_cast<>
   virtual void MakePolymorphic() {}
 };
 
+/// \brief Meta-data item to store size of things such as number of blocks.
 struct Size : public MetaDataItem
 {
   Size(size_t nItems) : NumberOfItems(nItems) {}
   size_t NumberOfItems;
 };
 
+/// \brief Meta-data item to store an index to a container.
 struct Index : public MetaDataItem
 {
   Index(size_t idx) : Data(idx) {}
   size_t Data;
 };
 
+/// \brief Simple struct representing field information.
 struct FieldInformation
 {
   FieldInformation(std::string name, vtkm::cont::Field::Association assoc) :
     Name(name), Association(assoc) {}
+
+  // Name of the field.
   std::string Name;
+  // Association. See VTK-m field association for details.
   vtkm::cont::Field::Association Association;
 };
 
+/// \brief Meta-data item to store a vector.
 template<typename T>
 struct Vector : public MetaDataItem
 {
@@ -58,9 +68,16 @@ struct Vector : public MetaDataItem
   std::vector<T> Data;
 };
 
+/// \brief Container of meta-data items.
+/// This class is a simple wrapper around an std::map that
+/// makes setting/getting a bit easier. Internally, it stores
+/// objects using unique_ptrs but the interface uses stack
+/// objects.
 class MetaData
 {
 public:
+  /// Add a meta-data item to the map. Supports subclasses
+  /// of \c MetaDataItem only.
   template<typename T>
   void Set(adis::keys::KeyType key, const T& item)
   {
@@ -69,6 +86,9 @@ public:
     this->Data[key] = std::move(it);
   }
 
+  /// Given a type, returns an object if it exists.
+  /// Raises an exception if the item does not exist
+  /// or if the provided template argument is incorrect.
   template<typename T>
   const T& Get(adis::keys::KeyType key) const
   {
@@ -78,9 +98,14 @@ public:
       throw std::runtime_error("Item not found.");
     }
     T* value = dynamic_cast<T*>(itr->second.get());
+    if (!value)
+    {
+      throw std::runtime_error("Item is not of requested type.");
+    }
     return *value;
   }
 
+  /// Given a key, checks whether an item exists.
   bool Has(adis::keys::KeyType key) const
   {
     auto itr = this->Data.find(key);
