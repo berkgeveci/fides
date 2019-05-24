@@ -96,6 +96,11 @@ public:
       else if(filename_mode == "relative")
       {
         source->Mode = adis::io::FileNameMode::Relative;
+        if (!dataSource.GetObject().HasMember("filename"))
+        {
+          throw std::runtime_error("data_source objects must have filename.");
+        }
+        source->FileName = dataSource.GetObject()["filename"].GetString();
       }
       else
       {
@@ -287,11 +292,22 @@ public:
     }
   }
 
-  void BeginStep()
+  void BeginStep(
+    const std::unordered_map<std::string, std::string>& paths)
   {
     for(auto source : this->DataSources)
     {
-      source.second->BeginStep();
+      auto& ds = *(source.second);
+      std::string name = source.first;
+      auto itr = paths.find(name);
+      if (itr == paths.end())
+      {
+        throw std::runtime_error("Could not find data_source with name "
+          + name + " among the input paths.");
+      }
+      std::string path = itr->second + ds.FileName;
+      ds.OpenSource(path);
+      ds.BeginStep();
     }
   }
 
@@ -350,7 +366,7 @@ vtkm::cont::MultiBlock DataSetReader::ReadDataSetNextStep(
   const std::unordered_map<std::string, std::string>& paths,
   const adis::metadata::MetaData& selections)
 {
-  this->Impl->BeginStep();
+  this->Impl->BeginStep(paths);
   vtkm::cont::MultiBlock ds = this->ReadDataSetInternal(
     paths, selections);
   this->Impl->EndStep();
