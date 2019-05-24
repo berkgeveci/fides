@@ -11,6 +11,7 @@
 #include "DataSource.h"
 
 #include <vtkm/cont/ArrayHandle.h>
+#include <vtkm/cont/ArrayHandleGroupVec.h>
 #include <vtkm/cont/Storage.h>
 
 #include <algorithm>
@@ -27,24 +28,101 @@ namespace adis
 namespace io
 {
 
+void DataSource::SetDataSourceParameters(const DataSourceParams& params)
+{
+  this->SourceParams = params;
+}
+
+void DataSource::SetDataSourceIO(void* io)
+{
+  if (!io)
+  {
+    return;
+  }
+  this->AdiosIO = *(reinterpret_cast<adios2::IO*>(io));
+  this->SetupEngine();
+}
+
+void DataSource::SetupEngine()
+{
+  auto it = this->SourceParams.find("engine_type");
+  std::string engine = "BPFile";
+  if (it != this->SourceParams.end())
+  {
+    engine = it->second;
+  }
+
+  if (engine == "BPFile")
+  {
+    this->AdiosEngineType = ADIOSEngineType::BPFile;
+    this->AdiosIO.SetEngine("BPFile");
+  }
+  else if (engine == "SST")
+  {
+    this->AdiosEngineType = ADIOSEngineType::SST;
+    this->AdiosIO.SetEngine("SST");
+  }
+  else if (engine == "Inline")
+  {
+    this->AdiosEngineType = ADIOSEngineType::Inline;
+    if (!this->AdiosIO)
+    {
+      throw std::runtime_error("Inline engine requires passing (to DataSetReader) "
+          "a valid pointer to an adios2::IO object.");
+    }
+    this->AdiosIO.SetEngine("Inline");
+
+    it = this->SourceParams.find("writer_id");
+    if (it == this->SourceParams.end())
+    {
+      throw std::runtime_error("Inline engine requires a valid writer_id.");
+    }
+    this->AdiosIO.SetParameter("writerID", it->second);
+  }
+  else
+  {
+    throw std::runtime_error("parameter engine_type must be BPFile, SST or Inline.");
+  }
+
+  it = this->SourceParams.find("verbose");
+  if (it != this->SourceParams.end())
+  {
+    this->AdiosIO.SetParameter("verbose", it->second);
+  }
+}
+
 void DataSource::OpenSource(const std::string& fname)
 {
-  if(this->Adios)
+  //if the reader (ADIOS engine) is already been set, do nothing
+  if (this->Reader)
   {
     return;
   }
 
+  if (!this->AdiosIO)
+  {
+    if (!this->Adios)
+    {
+      //if the factory pointer and the specific IO is empty
+      //reset the implementation
 #ifdef ADIOS2_HAVE_MPI
-  this->Adios.reset(
-    new adios2::ADIOS(MPI_COMM_WORLD, adios2::DebugON));
+      this->Adios.reset(
+        new adios2::ADIOS(MPI_COMM_WORLD, adios2::DebugON));
 #else
-  this->Adios.reset(new adios2::ADIOS(adios2::DebugON));
+      this->Adios.reset(new adios2::ADIOS(adios2::DebugON));
 #endif
+    }
+    //if the factory is not empty, generate the io used by adis internally
+    this->AdiosIO = this->Adios->DeclareIO("adios-io-read");
+    this->SetupEngine();
+  }
 
-  this->AdiosIO = this->Adios->DeclareIO("adios-io-read");
-  this->AdiosIO.SetEngine("bp3");
-  this->BpReader = this->AdiosIO.Open(fname, adios2::Mode::Read);
+  this->Reader = this->AdiosIO.Open(fname, adios2::Mode::Read);
+  this->Refresh();
+}
 
+void DataSource::Refresh()
+{
   this->AvailVars =  this->AdiosIO.AvailableVariables();
   this->AvailAtts =  this->AdiosIO.AvailableAttributes();
 }
@@ -60,14 +138,24 @@ vtkm::cont::VariantArrayHandle AllocateArrayHandle(
   return vtkm::cont::ArrayHandle<VecType>(std::move(storage));
 }
 
+template <typename VariableType, vtkm::IdComponent Dim>
+vtkm::cont::VariantArrayHandle AllocateArrayHandle(
+  const VariableType* vecData, size_t bufSize)
+{
+  vtkm::cont::ArrayHandle<VariableType> arrayHandle =
+    vtkm::cont::make_ArrayHandle(vecData, bufSize);
+  return vtkm::cont::make_ArrayHandleGroupVec<Dim>(arrayHandle);
+}
+
 template <typename VariableType>
 vtkm::cont::VariantArrayHandle ReadVariableInternal(
-  adios2::Engine& bpReader,
+  adios2::Engine& reader,
   adios2::Variable<VariableType>& varADIOS2,
   size_t blockId,
+  ADIOSEngineType engineType,
   IsVector isit=IsVector::Auto)
 {
-  auto blocksInfo =  bpReader.BlocksInfo(varADIOS2, 0);
+  auto blocksInfo =  reader.BlocksInfo(varADIOS2, reader.CurrentStep());
   const auto& shape = blocksInfo[blockId].Count;
   size_t bufSize = 1;
   for(auto n : shape)
@@ -77,6 +165,17 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(
 
   vtkm::cont::VariantArrayHandle retVal;
   VariableType* buffer;
+
+  if (engineType == ADIOSEngineType::Inline)
+  {
+    // For the inline engine we can grab the pointer to the data
+    // instead of data being copied into a buffer.
+    // And this can be handled the same way whether it's a
+    // vector or not
+    varADIOS2.SetBlockSelection(blockId);
+    reader.Get(varADIOS2, blocksInfo[blockId]);
+    reader.PerformGets();
+  }
 
   // This logic is used to determine if a variable is a
   // vector (in which case we need to read it as 2D) or
@@ -95,14 +194,26 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(
     // Otherwise, use what the data model says.
     isVector = (isit == IsVector::Yes) ? true : false;
   }
+
   if (!isVector)
   {
-    vtkm::cont::internal::Storage<
-      VariableType, vtkm::cont::StorageTagBasic> storage;
-    storage.Allocate(bufSize);
-    buffer = storage.GetArray();
-    vtkm::cont::ArrayHandle<VariableType> arrayHandle(std::move(storage));
-    retVal = arrayHandle;
+    if (engineType == ADIOSEngineType::Inline)
+    {
+      const VariableType* vecData = blocksInfo[blockId].Data();
+      vtkm::cont::ArrayHandle<VariableType> arrayHandle =
+        vtkm::cont::make_ArrayHandle(vecData, bufSize);
+      retVal = arrayHandle;
+    }
+    else
+    {
+      vtkm::cont::internal::Storage<
+        VariableType, vtkm::cont::StorageTagBasic> storage;
+      storage.Allocate(bufSize);
+      buffer = storage.GetArray();
+      vtkm::cont::ArrayHandle<VariableType> arrayHandle(std::move(storage));
+      retVal = arrayHandle;
+      reader.Get(varADIOS2, buffer);
+    }
   }
   else
   {
@@ -119,29 +230,55 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(
     {
       bufSize2 *= shape[i];
     }
-    switch(shape[nDims-1])
+    if (engineType == ADIOSEngineType::Inline)
     {
-      case 1:
-        retVal =
-          AllocateArrayHandle<VariableType, VariableType>(
-            bufSize, buffer);
-        break;
-      case 2:
-        retVal =
-          AllocateArrayHandle<VariableType, vtkm::Vec<VariableType, 2> >(
-            bufSize2, buffer);
-        break;
-      case 3:
-        retVal =
-          AllocateArrayHandle<VariableType, vtkm::Vec<VariableType, 3> >(
-            bufSize2, buffer);
-        break;
-      default:
-        break;
+      const VariableType* vecData = blocksInfo[blockId].Data();
+      switch(shape[nDims-1])
+      {
+        case 1:
+          retVal =
+            AllocateArrayHandle<VariableType, 1>(
+              vecData, bufSize);
+          break;
+        case 2:
+          retVal =
+            AllocateArrayHandle<VariableType, 2>(
+              vecData, bufSize2);
+          break;
+        case 3:
+          retVal =
+            AllocateArrayHandle<VariableType, 3>(
+              vecData, bufSize2);
+          break;
+        default:
+          break;
+      }
     }
+    else
+    {
+      switch(shape[nDims-1])
+      {
+        case 1:
+          retVal =
+            AllocateArrayHandle<VariableType, VariableType>(
+              bufSize, buffer);
+          break;
+        case 2:
+          retVal =
+            AllocateArrayHandle<VariableType, vtkm::Vec<VariableType, 2> >(
+              bufSize2, buffer);
+          break;
+        case 3:
+          retVal =
+            AllocateArrayHandle<VariableType, vtkm::Vec<VariableType, 3> >(
+              bufSize2, buffer);
+          break;
+        default:
+          break;
+      }
+    }
+    reader.Get(varADIOS2, buffer);
   }
-
-  bpReader.Get(varADIOS2, buffer);
 
   return retVal;
 }
@@ -149,12 +286,12 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(
 template <typename VariableType>
 size_t GetNumberOfBlocksInternal(
   adios2::IO& adiosIO,
-  adios2::Engine& bpReader,
+  adios2::Engine& reader,
   const std::string& varName)
 {
   auto varADIOS2 =
       adiosIO.InquireVariable<VariableType>(varName);
-  auto blocksInfo =  bpReader.BlocksInfo(varADIOS2, 0);
+  auto blocksInfo =  reader.BlocksInfo(varADIOS2, reader.CurrentStep());
   return blocksInfo.size();
 }
 
@@ -162,9 +299,10 @@ size_t GetNumberOfBlocksInternal(
 template <typename VariableType>
 std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
   adios2::IO& adiosIO,
-  adios2::Engine& bpReader,
+  adios2::Engine& reader,
   const std::string& varName,
   const adis::metadata::MetaData& selections,
+  ADIOSEngineType engineType,
   IsVector isit=IsVector::Auto)
 {
   std::vector<vtkm::cont::VariantArrayHandle> arrays;
@@ -177,7 +315,11 @@ std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
   auto varADIOS2 =
       adiosIO.InquireVariable<VariableType>(varName);
 
-  auto blocksInfo =  bpReader.BlocksInfo(varADIOS2, 0);
+  if(!varADIOS2)
+  {
+    throw std::runtime_error("adiosIO.InquireVariable() failed on variable " + varName);
+  }
+  auto blocksInfo =  reader.BlocksInfo(varADIOS2, reader.CurrentStep());
   std::vector<size_t> blocksToReallyRead;
   if (!selections.Has(adis::keys::BLOCK_SELECTION()))
   {
@@ -207,7 +349,7 @@ std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
   {
     varADIOS2.SetBlockSelection(blockId);
     arrays.push_back(
-      ReadVariableInternal<VariableType>(bpReader, varADIOS2, blockId, isit));
+      ReadVariableInternal<VariableType>(reader, varADIOS2, blockId, engineType, isit));
   }
 
   return arrays;
@@ -216,13 +358,18 @@ std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
 template <typename VariableType>
 std::vector<vtkm::cont::VariantArrayHandle> GetDimensionsInternal(
   adios2::IO& adiosIO,
-  adios2::Engine& bpReader,
+  adios2::Engine& reader,
   const std::string& varName,
   const adis::metadata::MetaData& selections)
 {
   auto varADIOS2 =
       adiosIO.InquireVariable<VariableType>(varName);
-  auto blocksInfo =  bpReader.BlocksInfo(varADIOS2, 0);
+  size_t currentStep = reader.CurrentStep();
+  auto blocksInfo =  reader.BlocksInfo(varADIOS2, currentStep);
+  if(blocksInfo.size() == 0)
+  {
+    throw std::runtime_error("blocksInfo is 0 for variable: " + varName);
+  }
 
   std::vector<size_t> blocksToReallyRead;
   if (!selections.Has(adis::keys::BLOCK_SELECTION()) ||
@@ -242,6 +389,7 @@ std::vector<vtkm::cont::VariantArrayHandle> GetDimensionsInternal(
         adis::keys::BLOCK_SELECTION()).Data;
     blocksToReallyRead = blocksToRead;
   }
+
   std::vector<vtkm::cont::VariantArrayHandle> arrays;
   arrays.reserve(blocksToReallyRead.size());
 
@@ -378,15 +526,16 @@ std::vector<vtkm::cont::VariantArrayHandle> DataSource::GetVariableDimensions(
     const std::string& varName,
     const adis::metadata::MetaData& selections)
 {
-  if(!this->Adios)
+  if(!this->Reader)
   {
-    throw std::runtime_error("Cannot read variable without an open file.");
+    throw std::runtime_error("Cannot read variable without setting the adios engine.");
   }
   auto itr = this->AvailVars.find(varName);
   if (itr == this->AvailVars.end())
   {
     throw std::runtime_error("Variable " + varName + " was not found.");
   }
+
   const std::string& type = itr->second["Type"];
   if(type.empty())
   {
@@ -394,7 +543,7 @@ std::vector<vtkm::cont::VariantArrayHandle> DataSource::GetVariableDimensions(
   }
 
   adisTemplateMacro(GetDimensionsInternal<adis_TT>(
-        this->AdiosIO, this->BpReader, varName, selections));
+        this->AdiosIO, this->Reader, varName, selections));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }
@@ -404,9 +553,9 @@ std::vector<vtkm::cont::VariantArrayHandle>
                            const adis::metadata::MetaData& selections,
                            IsVector isit)
 {
-  if(!this->Adios)
+  if(!this->Reader)
   {
-    throw std::runtime_error("Cannot read variable without an open file.");
+    throw std::runtime_error("Cannot read variable without setting the adios engine.");
   }
   auto itr = this->AvailVars.find(varName);
   if (itr == this->AvailVars.end())
@@ -420,16 +569,16 @@ std::vector<vtkm::cont::VariantArrayHandle>
   }
 
   adisTemplateMacro(ReadVariableBlocksInternal<adis_TT>(
-        this->AdiosIO, this->BpReader, varName, selections, isit));
+        this->AdiosIO, this->Reader, varName, selections, this->AdiosEngineType, isit));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
 size_t DataSource::GetNumberOfBlocks(const std::string& varName)
 {
-  if(!this->Adios)
+  if(!this->Reader)
   {
-    throw std::runtime_error("Cannot read variable without an open file.");
+    throw std::runtime_error("Cannot read variable without setting the adios engine.");
   }
   auto itr = this->AvailVars.find(varName);
   if (itr == this->AvailVars.end())
@@ -439,38 +588,51 @@ size_t DataSource::GetNumberOfBlocks(const std::string& varName)
   const std::string& type = itr->second["Type"];
 
   adisTemplateMacro(GetNumberOfBlocksInternal<adis_TT>(
-      this->AdiosIO, this->BpReader, varName));
+      this->AdiosIO, this->Reader, varName));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
 void DataSource::DoAllReads()
 {
-  if(!this->Adios)
+  if(!this->Reader)
   {
-    throw std::runtime_error("Cannot read variables without an open file.");
+    throw std::runtime_error("Cannot read variables without setting the adios engine.");
   }
-  this->BpReader.PerformGets();
+  this->Reader.PerformGets();
 }
 
 void DataSource::BeginStep()
 {
-  if(!this->Adios)
+  if(!this->Reader)
   {
-    throw std::runtime_error("Cannot read variables without an open file.");
+    throw std::runtime_error("Cannot read variables without setting the adios engine.");
   }
 
-  this->BpReader.BeginStep();
+  if (this->Reader.BeginStep() == adios2::StepStatus::OK)
+  {
+    this->Refresh();
+  }
+}
+
+size_t DataSource::CurrentStep()
+{
+  if(!this->Reader)
+  {
+    throw std::runtime_error("Cannot get step without setting the adios engine.");
+  }
+
+  return this->Reader.CurrentStep();
 }
 
 void DataSource::EndStep()
 {
-  if(!this->Adios)
+  if(!this->Reader)
   {
-    throw std::runtime_error("Cannot read variables without an open file.");
+    throw std::runtime_error("Cannot read variables without setting the adios engine.");
   }
 
-  this->BpReader.EndStep();
+  this->Reader.EndStep();
 }
 
 }

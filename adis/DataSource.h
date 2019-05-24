@@ -11,11 +11,12 @@
 #ifndef adis_datamodel_DataSource_H_
 #define adis_datamodel_DataSource_H_
 
+#include "ADISTypes.h"
 #include "MetaData.h"
 
 #include <adios2.h>
 #include <vector>
-
+#include <map>
 #include <vtkm/cont/VariantArrayHandle.h>
 
 namespace adis
@@ -27,6 +28,13 @@ enum class FileNameMode
 {
   Input,
   Relative
+};
+
+enum class ADIOSEngineType
+{
+  BPFile,
+  SST,
+  Inline
 };
 
 enum class IsVector
@@ -61,6 +69,7 @@ struct DataSource
     {
       this->Mode = other.Mode;
       this->FileName = other.FileName;
+      this->AdiosEngineType = other.AdiosEngineType;
     }
     return *this;
   }
@@ -71,8 +80,20 @@ struct DataSource
     {
       this->Mode = other.Mode;
       this->FileName = other.FileName;
+      this->AdiosEngineType = other.AdiosEngineType;
     }
   }
+
+  /// Set parameters needed by ADIOS. The \c params argument is a map of
+  /// ADIOS engine parameters to be used. Currently, only the inline
+  /// engine requires this to be called, which must happen before attempting
+  /// to read.
+  void SetDataSourceParameters(const DataSourceParams& params);
+
+  /// Set the IO object for this data source. The \c io argument is
+  /// a pointer to an ADIOS::IO object. This call is only required when
+  /// using the inline engine and must be called before attempting to read.
+  void SetDataSourceIO(void* io);
 
   /// Prepare data source for reading. This needs to be called before
   /// any meta-data or heavy-data operations can be performed.
@@ -105,15 +126,24 @@ struct DataSource
   /// Start the next time step.
   void BeginStep();
 
-  /// Finish the time step. This performas all scheduled reads for this
+  /// get CurrentStep number
+  size_t CurrentStep();
+
+  /// Finish the time step. This performs all scheduled reads for this
   /// data source.
   void EndStep();
+
+  /// Update the available variables for current time step
+  void Refresh();
 
 private:
 
   std::unique_ptr<adios2::ADIOS> Adios = nullptr;
   adios2::IO AdiosIO;
-  adios2::Engine BpReader;
+  adios2::Engine Reader;
+  ADIOSEngineType AdiosEngineType = ADIOSEngineType::BPFile;
+  DataSourceParams SourceParams;
+
   enum class VarType
   {
     PointData,
@@ -121,6 +151,8 @@ private:
   };
   std::map<std::string, adios2::Params> AvailVars;
   std::map<std::string, adios2::Params> AvailAtts;
+
+  void SetupEngine();
 };
 
 }

@@ -44,9 +44,11 @@ using DataSourcesType =
 class DataSetReader::DataSetReaderImpl
 {
 public:
-  DataSetReaderImpl(const std::string dataModelFileName)
+  DataSetReaderImpl(const std::string dataModelFileName,
+    const Params& params)
   {
     this->ReadJSONFile(dataModelFileName);
+    this->SetDataSourceParameters(params);
   }
 
   virtual ~DataSetReaderImpl()
@@ -59,6 +61,37 @@ public:
     this->DataSources.clear();
     this->CoordinateSystem.reset();
     this->CellSet.reset();
+  }
+
+  void SetDataSourceParameters(const Params& params)
+  {
+    for (const auto& p : params)
+    {
+      this->SetDataSourceParameters(p.first, p.second);
+    }
+  }
+
+  void SetDataSourceParameters(const std::string source,
+    const DataSourceParams& params)
+  {
+    auto it = this->DataSources.find(source);
+    if (it == this->DataSources.end())
+    {
+      throw std::runtime_error("Source name was not found in DataSources.");
+    }
+    auto& ds = *(it->second);
+    ds.SetDataSourceParameters(params);
+  }
+
+  void SetDataSourceIO(const std::string source, void* io)
+  {
+    auto it = this->DataSources.find(source);
+    if (it == this->DataSources.end())
+    {
+      throw std::runtime_error("Source name was not found in DataSources.");
+    }
+    auto& ds = *(it->second);
+    ds.SetDataSourceIO(io);
   }
 
   template <typename ValueType>
@@ -106,6 +139,7 @@ public:
       {
         throw std::runtime_error("data_source filename_mode must be input or relative.");
       }
+
       this->DataSources[name] = source;
     }
   }
@@ -334,11 +368,11 @@ public:
   std::map<FieldsKeyType, std::shared_ptr<adis::datamodel::Field> > Fields;
 };
 
-DataSetReader::DataSetReader(const std::string dataModelFilename)
-: Impl(new DataSetReaderImpl(dataModelFilename))
+DataSetReader::DataSetReader(const std::string dataModelFilename,
+  const Params& params)
+: Impl(new DataSetReaderImpl(dataModelFilename, params))
 {
 }
-
 
 DataSetReader::~DataSetReader()
 {
@@ -439,6 +473,17 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
   }
 
   return vtkm::cont::PartitionedDataSet(dataSets);
+}
+
+void DataSetReader::SetDataSourceParameters(const std::string source,
+  const DataSourceParams& params)
+{
+  this->Impl->SetDataSourceParameters(source, params);
+}
+
+void DataSetReader::SetDataSourceIO(const std::string source, void* io)
+{
+  this->Impl->SetDataSourceIO(source, io);
 }
 
 } // end namespace io
