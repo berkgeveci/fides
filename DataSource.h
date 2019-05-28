@@ -14,7 +14,6 @@
 #include "MetaData.h"
 
 #include <adios2.h>
-#include <mpi.h>
 #include <vector>
 
 #include <vtkm/cont/VariantArrayHandle.h>
