@@ -21,6 +21,7 @@ set(srcs
   Field.cxx
   Keys.cxx
   MetaData.cxx
+  Value.cxx
 )
 
 include(cmake/adis_generate_export_header.cmake)

@@ -11,7 +11,7 @@
       "variable" : "points"
     },
     "cell_set": {
-      "type" : "single_type",
+      "cell_set_type" : "single_type",
       "cell_type" : "triangle",
       "data_source": "the-source",
       "variable" : "connectivity"

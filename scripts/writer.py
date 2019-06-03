@@ -7,7 +7,6 @@ adios = adios2.ADIOS(MPI.COMM_WORLD, adios2.DebugON)
 bpIO = adios.DeclareIO("BPFile")
 bpIO.SetEngine('bp3')
 
-
 import vtk
 
 sps = vtk.vtkSphereSource()

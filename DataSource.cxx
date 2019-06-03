@@ -13,6 +13,7 @@
 #include <vtkm/cont/ArrayHandle.h>
 #include <vtkm/cont/Storage.h>
 
+#include <algorithm>
 #include <numeric>
 
 #include <iostream>
@@ -55,7 +56,8 @@ template <typename VariableType>
 vtkm::cont::DynamicArrayHandle ReadVariableInternal(
   adios2::Engine& bpReader,
   adios2::Variable<VariableType>& varADIOS2,
-  size_t blockId)
+  size_t blockId,
+  IsVector isit=IsVector::Auto)
 {
   auto blocksInfo =  bpReader.BlocksInfo(varADIOS2, 0);
   const auto& shape = blocksInfo[blockId].Count;
@@ -68,7 +70,24 @@ vtkm::cont::DynamicArrayHandle ReadVariableInternal(
   vtkm::cont::DynamicArrayHandle retVal;
   VariableType* buffer;
 
-  if (shape.size() == 1)
+  // This logic is used to determine if a variable is a
+  // vector (in which case we need to read it as 2D) or
+  // not (in which case we need to read it as 1D even when
+  // it is a multi-dimensional variable because VTK-m expects
+  // it as such)
+  bool isVector;
+  if (isit == IsVector::Auto)
+  {
+    // If we are in auto mode, assume all 2D variables are
+    // vectors. This is the default.
+    isVector = shape.size() == 2;
+  }
+  else
+  {
+    // Otherwise, use what the data model says.
+    isVector = (isit == IsVector::Yes) ? true : false;
+  }
+  if (!isVector)
   {
     vtkm::cont::internal::Storage<
       VariableType, vtkm::cont::StorageTagBasic> storage;
@@ -77,9 +96,22 @@ vtkm::cont::DynamicArrayHandle ReadVariableInternal(
     vtkm::cont::ArrayHandle<VariableType> arrayHandle(std::move(storage));
     retVal = arrayHandle;
   }
-  else if (shape.size() == 2)
+  else
   {
-    switch(shape[1])
+    // Vector: the last dimension is assumed to be the vector
+    // components. Previous dimensions are collapsed together.
+    size_t nDims = shape.size();
+    if (nDims < 2)
+    {
+      throw std::runtime_error("1D array cannot be a vector");
+    }
+
+    size_t bufSize2 = 1;
+    for(size_t i=0; i<nDims-1; i++)
+    {
+      bufSize2 *= shape[i];
+    }
+    switch(shape[nDims-1])
     {
       case 1:
         retVal =
@@ -89,21 +121,18 @@ vtkm::cont::DynamicArrayHandle ReadVariableInternal(
       case 2:
         retVal =
           AllocateArrayHandle<VariableType, vtkm::Vec<VariableType, 2> >(
-            shape[0], buffer);
+            bufSize2, buffer);
         break;
       case 3:
         retVal =
           AllocateArrayHandle<VariableType, vtkm::Vec<VariableType, 3> >(
-            shape[0], buffer);
+            bufSize2, buffer);
         break;
       default:
         break;
     }
   }
-  else
-  {
-  // raise exception here
-  }
+
   bpReader.Get(varADIOS2, buffer);
 
   return retVal;
@@ -127,7 +156,8 @@ std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
   adios2::IO& adiosIO,
   adios2::Engine& bpReader,
   const std::string& varName,
-  const adis::metadata::MetaData& selections)
+  const adis::metadata::MetaData& selections,
+  IsVector isit=IsVector::Auto)
 {
   auto varADIOS2 =
       adiosIO.InquireVariable<VariableType>(varName);
@@ -165,7 +195,52 @@ std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
   {
     varADIOS2.SetBlockSelection(blockId);
     arrays.push_back(
-      ReadVariableInternal<VariableType>(bpReader, varADIOS2, blockId));
+      ReadVariableInternal<VariableType>(bpReader, varADIOS2, blockId, isit));
+  }
+
+  return arrays;
+}
+
+template <typename VariableType>
+std::vector<vtkm::cont::DynamicArrayHandle> GetDimensionsInternal(
+  adios2::IO& adiosIO,
+  adios2::Engine& bpReader,
+  const std::string& varName,
+  const adis::metadata::MetaData& selections)
+{
+  auto varADIOS2 =
+      adiosIO.InquireVariable<VariableType>(varName);
+  auto blocksInfo =  bpReader.BlocksInfo(varADIOS2, 0);
+
+  std::vector<size_t> blocksToReallyRead;
+  if (!selections.Has(adis::keys::BLOCK_SELECTION()) ||
+      selections.Get<adis::metadata::Vector<size_t> >(
+        adis::keys::BLOCK_SELECTION()).Data.empty())
+  {
+    size_t nBlocks = blocksInfo.size();
+    blocksToReallyRead.resize(nBlocks);
+    std::iota(blocksToReallyRead.begin(),
+              blocksToReallyRead.end(),
+              0);
+  }
+  else
+  {
+    const std::vector<size_t>& blocksToRead =
+      selections.Get<adis::metadata::Vector<size_t> >(
+        adis::keys::BLOCK_SELECTION()).Data;
+    blocksToReallyRead = blocksToRead;
+  }
+  std::vector<vtkm::cont::DynamicArrayHandle> arrays;
+  arrays.reserve(blocksToReallyRead.size());
+
+  for(auto blockId : blocksToReallyRead)
+  {
+    std::vector<size_t> shape = blocksInfo[blockId].Count;
+    std::reverse(shape.begin(), shape.end());
+    std::vector<size_t> start = blocksInfo[blockId].Start;
+    std::reverse(start.begin(), start.end());
+    shape.insert(shape.end(), start.begin(), start.end());
+    arrays.push_back(vtkm::cont::make_ArrayHandle(shape, vtkm::CopyFlag::On));
   }
 
   return arrays;
@@ -246,9 +321,35 @@ std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
       break; \
   } \
 
+std::vector<vtkm::cont::DynamicArrayHandle> DataSource::GetVariableDimensions(
+    const std::string& varName,
+    const adis::metadata::MetaData& selections)
+{
+  if(!this->Adios)
+  {
+    throw std::runtime_error("Cannot read variable without an open file.");
+  }
+  auto itr = this->AvailVars.find(varName);
+  if (itr == this->AvailVars.end())
+  {
+    throw std::runtime_error("Variable " + varName + " was not found.");
+  }
+  const std::string& type = itr->second["Type"];
+  if(type.empty())
+  {
+    throw std::runtime_error("Variable type unavailable.");
+  }
+
+  adisTemplateMacro(GetDimensionsInternal<adis_TT>(
+        this->AdiosIO, this->BpReader, varName, selections));
+
+  throw std::runtime_error("Unsupported variable type " + type);
+}
+
 std::vector<vtkm::cont::DynamicArrayHandle>
   DataSource::ReadVariable(const std::string& varName,
-                           const adis::metadata::MetaData& selections)
+                           const adis::metadata::MetaData& selections,
+                           IsVector isit)
 {
   if(!this->Adios)
   {
@@ -266,7 +367,7 @@ std::vector<vtkm::cont::DynamicArrayHandle>
   }
 
   adisTemplateMacro(ReadVariableBlocksInternal<adis_TT>(
-        this->AdiosIO, this->BpReader, varName, selections));
+        this->AdiosIO, this->BpReader, varName, selections, isit));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }

@@ -30,6 +30,13 @@ enum class FileNameMode
   Relative
 };
 
+enum class IsVector
+{
+  Yes,
+  No,
+  Auto
+};
+
 /// \brief Data producer for ADIS data models.
 ///
 /// \c adis::io::DataSource is responsible of performing the
@@ -81,7 +88,16 @@ struct DataSource
   /// what is loaded. Actual reading happens when \c DoAllReads() or
   /// \c EndStep() is called.
   std::vector<vtkm::cont::DynamicArrayHandle> ReadVariable(
-    const std::string& varName, const adis::metadata::MetaData& selections);
+    const std::string& varName,
+    const adis::metadata::MetaData& selections,
+    IsVector isit=IsVector::Auto);
+
+  /// Returns the dimensions and start of an n-dimensional variable.
+  /// The first n values are the dimensions and the last n the start.
+  /// Unlike ReadVariable(), the values are accessible immediately.
+  std::vector<vtkm::cont::DynamicArrayHandle> GetVariableDimensions(
+      const std::string& varName,
+      const adis::metadata::MetaData& selections);
 
   /// Perform all scheduled reads for this data source. This can be one
   /// or more variables.

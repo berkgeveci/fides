@@ -14,14 +14,14 @@
     ],
     "coordinate_system" : {
       "array" : {
-        "type" : "basic",
+        "array_type" : "basic",
         "data_source": "mesh",
         "variable" : "points",
         "static" : true
       }
     },
     "cell_set": {
-      "type" : "single_type",
+      "cell_set_type" : "single_type",
       "cell_type" : "triangle",
       "data_source": "mesh",
       "variable" : "connectivity",
@@ -32,7 +32,7 @@
         "name": "dpot",
         "association": "points",
         "array" : {
-          "type" : "basic",
+          "array_type" : "basic",
           "data_source": "fields",
           "variable" : "dpot"
         }
@@ -41,7 +41,7 @@
         "name": "dpot2",
         "association": "points",
         "array" : {
-          "type" : "basic",
+          "array_type" : "basic",
           "data_source": "fields",
           "variable" : "dpot2"
         }

@@ -12,6 +12,7 @@
 #define adis_datamodel_CellSet_H_
 
 #include "DataModel.h"
+#include "Value.h"
 
 #include <vtkm/cont/DynamicCellSet.h>
 
@@ -20,12 +21,36 @@ namespace adis
 namespace datamodel
 {
 
+/// \brief Superclass for all specific cellset implementations.
+///
+/// \c CellSetBase and its subclasses are internal to the \c CellSet
+/// class. They handle specific cellset cases. \c CellSetBase is
+/// an abstract class that establishes the API.
+struct CellSetBase : public DataModelBase
+{
+  /// Reads and returns the cell sets.
+  /// The paths are passed to the \c DataSources to create
+  /// file paths. \c selections restrict the data that is loaded.
+  virtual std::vector<vtkm::cont::DynamicCellSet> Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const adis::metadata::MetaData& selections) = 0;
+
+};
+
 /// \brief Data model object for VTK-m cell sets.
 ///
 /// \c adis::datamodel::CellSet is responsible of creating
-/// a VTK-m cell set for each block.
+/// a VTK-m cell set for each block. Note that this class
+/// acts as a variant in that it will create a class of the
+/// appropriate type to handle the specific cell set type
+/// in use and delegate functionality to that class.
 struct CellSet : public DataModelBase
 {
+  /// Overridden to handle CellSet specific items.
+  void ProcessJSON(const rapidjson::Value& json,
+                   DataSourcesType& sources) override;
+
   /// Reads and returns the cell sets.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
@@ -34,8 +59,53 @@ struct CellSet : public DataModelBase
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections);
 
+private:
+  std::unique_ptr<CellSetBase> CellSetImpl = nullptr;
+};
+
+/// \brief Class to read unstructured grids of single cell type.
+///
+/// This class implements the \c CellSetBase API for reading
+/// \c CellSetSingleType objects.
+struct CellSetSingleType : public CellSetBase
+{
+  /// Overridden to handle CellSetSingleType specific items.
+  void ProcessJSON(const rapidjson::Value& json,
+                   DataSourcesType& sources) override;
+
+  /// Reads and returns the cell sets.
+  /// The paths are passed to the \c DataSources to create
+  /// file paths. \c selections restrict the data that is loaded.
+  std::vector<vtkm::cont::DynamicCellSet> Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const adis::metadata::MetaData& selections) override;
+
 protected:
+  std::pair<unsigned char, int> CellInformation;
   std::vector<vtkm::cont::DynamicCellSet> CellSetCache;
+};
+
+/// \brief Class to read structured grids.
+///
+/// This class implements the \c CellSetBase API for reading
+/// \c CellSetStructured objects.
+struct CellSetStructured : public CellSetBase
+{
+  /// Overridden to handle CellSetSingleType specific items.
+  void ProcessJSON(const rapidjson::Value& json,
+                   DataSourcesType& sources) override;
+
+  /// Reads and returns the cell sets.
+  /// The paths are passed to the \c DataSources to create
+  /// file paths. \c selections restrict the data that is loaded.
+  std::vector<vtkm::cont::DynamicCellSet> Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const adis::metadata::MetaData& selections) override;
+
+private:
+  std::unique_ptr<Value> Dimensions = nullptr;
 };
 
 }

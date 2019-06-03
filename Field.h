@@ -30,8 +30,8 @@ struct Field : public DataModelBase
 {
   /// Overridden to handle the undelying Array as well as the
   /// association.
-  virtual void ProcessJSON(const rapidjson::Value& json,
-                           DataSourcesType& sources);
+  void ProcessJSON(const rapidjson::Value& json,
+                   DataSourcesType& sources) override;
 
   /// Reads and returns fields. The heavy-lifting is
   /// handled by the underlying Array object.

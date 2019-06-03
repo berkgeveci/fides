@@ -10,6 +10,8 @@
 
 #include "CoordinateSystem.h"
 
+#include <vtkm/cont/CoordinateSystem.hxx>
+
 namespace adis
 {
 namespace datamodel
@@ -41,17 +43,23 @@ std::vector<vtkm::cont::CoordinateSystem> CoordinateSystem::Read(
   DataSourcesType& sources,
   const adis::metadata::MetaData& selections)
 {
+  using CoordinateStorageTypes =
+    vtkm::ListTagBase<vtkm::cont::ArrayHandleUniformPointCoordinates::StorageTag,
+                      vtkm::cont::StorageTagBasic>;
   using VecType = vtkm::Vec<float, 3>;
   std::vector<vtkm::cont::DynamicArrayHandle> arrays =
     this->Array->Read(paths, sources, selections);
   std::vector<vtkm::cont::CoordinateSystem> coordSystems;
-  coordSystems.reserve(arrays.size());
+  // coordSystems.reserve(arrays.size());
   using CoordsHandleType = vtkm::cont::ArrayHandle<VecType>;
-  for(auto array : arrays)
+  for(auto& array : arrays)
   {
-    CoordsHandleType coordsHandle = array.Cast<CoordsHandleType>();
+    auto expandedTypeArray = array.ResetStorageList(CoordinateStorageTypes{});
+    // CoordsHandleType coordsHandle = array.Cast<CoordsHandleType>();
+    // coordSystems.push_back(
+    //   vtkm::cont::CoordinateSystem("coordinates", coordsHandle));
     coordSystems.push_back(
-      vtkm::cont::CoordinateSystem("coordinates", coordsHandle));
+      vtkm::cont::CoordinateSystem("coordinates", expandedTypeArray));
   }
   return coordSystems;
 }

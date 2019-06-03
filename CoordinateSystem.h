@@ -31,8 +31,8 @@ struct CoordinateSystem : public DataModelBase
 {
   /// Overridden to handle the undelying Array. The Array
   /// object determines the actual type of the coordinate system.
-  virtual void ProcessJSON(const rapidjson::Value& json,
-                           DataSourcesType& sources);
+  void ProcessJSON(const rapidjson::Value& json,
+                   DataSourcesType& sources) override;
 
   /// Reads and returns coordinate systems. The heavy-lifting is
   /// handled by the underlying Array object.

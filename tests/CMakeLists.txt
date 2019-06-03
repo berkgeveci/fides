@@ -13,3 +13,7 @@ add_test(NAME test-streaming-separate-sources COMMAND test-streaming-separate-so
 add_executable(test-time test-time.cxx)
 target_link_libraries(test-time PRIVATE adis adios2::adios2)
 add_test(NAME test-time COMMAND test-time ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-2.json ${CMAKE_CURRENT_SOURCE_DIR}/data)
+
+add_executable(test-cartesian test-cartesian.cxx)
+target_link_libraries(test-cartesian PRIVATE adis adios2::adios2)
+add_test(NAME test-cartesian COMMAND test-cartesian ${CMAKE_CURRENT_SOURCE_DIR}/cartesian.json ${CMAKE_CURRENT_SOURCE_DIR}/data)
