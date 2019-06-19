@@ -13,7 +13,7 @@
 
 #include "DataSource.h"
 
-#include <vtkm/cont/DynamicArrayHandle.h>
+#include <vtkm/cont/VariantArrayHandle.h>
 
 #include <rapidjson/document.h>
 
@@ -70,12 +70,12 @@ protected:
   // Data reading usually happens through this method, which works
   // with the data source. This also handles data caching for static
   // variables.
-  std::vector<vtkm::cont::DynamicArrayHandle> ReadSelf(
+  std::vector<vtkm::cont::VariantArrayHandle> ReadSelf(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections);
 
-  std::vector<vtkm::cont::DynamicArrayHandle> Cache;
+  std::vector<vtkm::cont::VariantArrayHandle> Cache;
 };
 
 }

@@ -61,7 +61,7 @@ std::vector<vtkm::cont::Field> Field::Read(
   DataSourcesType& sources,
   const adis::metadata::MetaData& selections)
 {
-  std::vector<vtkm::cont::DynamicArrayHandle> arrays =
+  std::vector<vtkm::cont::VariantArrayHandle> arrays =
     this->Array->Read(paths, sources, selections);
   std::vector<vtkm::cont::Field> fields;
   size_t nFields = arrays.size();

@@ -17,7 +17,7 @@ namespace adis
 namespace datamodel
 {
 
-std::vector<vtkm::cont::DynamicArrayHandle> Array::Read(
+std::vector<vtkm::cont::VariantArrayHandle> Array::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const adis::metadata::MetaData& selections)
@@ -62,7 +62,7 @@ void ArrayBasic::ProcessJSON(const rapidjson::Value& json,
   this->ArrayBase::ProcessJSON(json, sources);
 }
 
-std::vector<vtkm::cont::DynamicArrayHandle> ArrayBasic::Read(
+std::vector<vtkm::cont::VariantArrayHandle> ArrayBasic::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const adis::metadata::MetaData& selections)
@@ -113,25 +113,25 @@ void ArrayUniformPointCoordinates::ProcessJSON(const rapidjson::Value& json,
   }
 }
 
-std::vector<vtkm::cont::DynamicArrayHandle>
+std::vector<vtkm::cont::VariantArrayHandle>
   ArrayUniformPointCoordinates::Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections)
 {
-  std::vector<vtkm::cont::DynamicArrayHandle> dims =
+  std::vector<vtkm::cont::VariantArrayHandle> dims =
     this->Dimensions->Read(paths, sources, selections);
-  std::vector<vtkm::cont::DynamicArrayHandle> origins;
+  std::vector<vtkm::cont::VariantArrayHandle> origins;
   if (this->Origin)
   {
     origins = this->Origin->Read(paths, sources, selections);
   }
-  std::vector<vtkm::cont::DynamicArrayHandle> spacings;
+  std::vector<vtkm::cont::VariantArrayHandle> spacings;
   if (this->Spacing)
   {
     spacings = this->Spacing->Read(paths, sources, selections);
   }
-  std::vector<vtkm::cont::DynamicArrayHandle> ret;
+  std::vector<vtkm::cont::VariantArrayHandle> ret;
   size_t nDims = dims.size();
   ret.reserve(nDims);
   for(const auto& array : dims)

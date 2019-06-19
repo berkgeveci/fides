@@ -122,7 +122,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetSingleType::Read(
   // caching the array also.
   bool isStatic = this->IsStatic;
   this->IsStatic = false;
-  std::vector<vtkm::cont::DynamicArrayHandle> arrays =
+  std::vector<vtkm::cont::VariantArrayHandle> arrays =
     this->ReadSelf(paths, sources, selections);
   this->IsStatic = isStatic;
   std::vector<vtkm::cont::DynamicCellSet> cellSets;
@@ -163,7 +163,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetStructured::Read(
   DataSourcesType& sources,
   const adis::metadata::MetaData& selections)
 {
-  std::vector<vtkm::cont::DynamicArrayHandle> dims =
+  std::vector<vtkm::cont::VariantArrayHandle> dims =
     this->Dimensions->Read(paths, sources, selections);
   std::vector<vtkm::cont::DynamicCellSet> ret;
   ret.reserve(dims.size());

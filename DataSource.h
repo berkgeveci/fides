@@ -17,7 +17,7 @@
 #include <mpi.h>
 #include <vector>
 
-#include <vtkm/cont/DynamicArrayHandle.h>
+#include <vtkm/cont/VariantArrayHandle.h>
 
 namespace adis
 {
@@ -87,7 +87,7 @@ struct DataSource
   /// Applies the provided set of selections to potentially restricted
   /// what is loaded. Actual reading happens when \c DoAllReads() or
   /// \c EndStep() is called.
-  std::vector<vtkm::cont::DynamicArrayHandle> ReadVariable(
+  std::vector<vtkm::cont::VariantArrayHandle> ReadVariable(
     const std::string& varName,
     const adis::metadata::MetaData& selections,
     IsVector isit=IsVector::Auto);
@@ -95,7 +95,7 @@ struct DataSource
   /// Returns the dimensions and start of an n-dimensional variable.
   /// The first n values are the dimensions and the last n the start.
   /// Unlike ReadVariable(), the values are accessible immediately.
-  std::vector<vtkm::cont::DynamicArrayHandle> GetVariableDimensions(
+  std::vector<vtkm::cont::VariantArrayHandle> GetVariableDimensions(
       const std::string& varName,
       const adis::metadata::MetaData& selections);
 

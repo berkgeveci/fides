@@ -11,7 +11,7 @@
 #ifndef adis_datamodel_Array_H_
 #define adis_datamodel_Array_H_
 
-#include <vtkm/cont/DynamicArrayHandle.h>
+#include <vtkm/cont/VariantArrayHandle.h>
 
 #include "DataModel.h"
 #include "Value.h"
@@ -26,7 +26,7 @@ struct ArrayBase : public DataModelBase
 {
   /// Reads and returns array handles. Has to be implemented
   /// by subclasses.
-  virtual std::vector<vtkm::cont::DynamicArrayHandle> Read(
+  virtual std::vector<vtkm::cont::VariantArrayHandle> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections) = 0;
@@ -51,7 +51,7 @@ struct ArrayBasic : public ArrayBase
   /// handled by the \c DataModelBase \c ReadSelf() method.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
-  std::vector<vtkm::cont::DynamicArrayHandle> Read(
+  std::vector<vtkm::cont::VariantArrayHandle> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections) override;
@@ -84,7 +84,7 @@ struct ArrayUniformPointCoordinates : public ArrayBase
   /// origin and spacing. The origin of each block is computed based
   /// on spacing and additional values provided by the Dimensions
   /// Value object (start indices for each block).
-  std::vector<vtkm::cont::DynamicArrayHandle> Read(
+  std::vector<vtkm::cont::VariantArrayHandle> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections) override;
@@ -118,7 +118,7 @@ struct Array : public DataModelBase
 
   /// Reads and returns array handles. Handled by the
   /// internal ArrayBase subclass.
-  std::vector<vtkm::cont::DynamicArrayHandle> Read(
+  std::vector<vtkm::cont::VariantArrayHandle> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections);
