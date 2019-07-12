@@ -11,7 +11,7 @@
 #ifndef adis_datamodel_Value_H_
 #define adis_datamodel_Value_H_
 
-#include <vtkm/cont/DynamicArrayHandle.h>
+#include <vtkm/cont/VariantArrayHandle.h>
 
 #include "DataModel.h"
 
@@ -24,7 +24,7 @@ struct ValueBase : public DataModelBase
 {
   /// Reads and returns array handles. Has to be implemented
   /// by subclasses.
-  virtual std::vector<vtkm::cont::DynamicArrayHandle> Read(
+  virtual std::vector<vtkm::cont::VariantArrayHandle> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections) = 0;
@@ -52,7 +52,7 @@ struct Value : public DataModelBase
   /// as actual IO for the variable is done after this method is
   /// called whereas the return value of this method is used
   /// immediately.
-  std::vector<vtkm::cont::DynamicArrayHandle> Read(
+  std::vector<vtkm::cont::VariantArrayHandle> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections);
@@ -77,7 +77,7 @@ struct ValueVariableDimensions : public ValueBase
   /// Reads the dimensions (shape) as well as the
   /// start of an n-dimensional variable. The first n values are the dimensions
   /// and the following are the start indices.
-  std::vector<vtkm::cont::DynamicArrayHandle> Read(
+  std::vector<vtkm::cont::VariantArrayHandle> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections) override;
@@ -104,7 +104,7 @@ struct ValueArray : public ValueBase
                    DataSourcesType& sources) override;
 
   /// Returns array values read from json.
-  std::vector<vtkm::cont::DynamicArrayHandle> Read(
+  std::vector<vtkm::cont::VariantArrayHandle> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections) override;

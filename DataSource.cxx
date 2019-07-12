@@ -42,7 +42,7 @@ void DataSource::OpenSource(const std::string& fname)
 }
 
 template <typename VariableType, typename VecType>
-vtkm::cont::DynamicArrayHandle AllocateArrayHandle(
+vtkm::cont::VariantArrayHandle AllocateArrayHandle(
   size_t bufSize, VariableType*& buffer)
 {
   vtkm::cont::internal::Storage<
@@ -53,7 +53,7 @@ vtkm::cont::DynamicArrayHandle AllocateArrayHandle(
 }
 
 template <typename VariableType>
-vtkm::cont::DynamicArrayHandle ReadVariableInternal(
+vtkm::cont::VariantArrayHandle ReadVariableInternal(
   adios2::Engine& bpReader,
   adios2::Variable<VariableType>& varADIOS2,
   size_t blockId,
@@ -67,7 +67,7 @@ vtkm::cont::DynamicArrayHandle ReadVariableInternal(
     bufSize *= n;
   }
 
-  vtkm::cont::DynamicArrayHandle retVal;
+  vtkm::cont::VariantArrayHandle retVal;
   VariableType* buffer;
 
   // This logic is used to determine if a variable is a
@@ -152,7 +152,7 @@ size_t GetNumberOfBlocksInternal(
 
 
 template <typename VariableType>
-std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
+std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
   adios2::IO& adiosIO,
   adios2::Engine& bpReader,
   const std::string& varName,
@@ -181,7 +181,7 @@ std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
         adis::keys::BLOCK_SELECTION()).Data;
     blocksToReallyRead = blocksToRead;
   }
-  std::vector<vtkm::cont::DynamicArrayHandle> arrays;
+  std::vector<vtkm::cont::VariantArrayHandle> arrays;
   arrays.reserve(blocksToReallyRead.size());
 
   if (selections.Has(adis::keys::STEP_SELECTION()) &&
@@ -202,7 +202,7 @@ std::vector<vtkm::cont::DynamicArrayHandle> ReadVariableBlocksInternal(
 }
 
 template <typename VariableType>
-std::vector<vtkm::cont::DynamicArrayHandle> GetDimensionsInternal(
+std::vector<vtkm::cont::VariantArrayHandle> GetDimensionsInternal(
   adios2::IO& adiosIO,
   adios2::Engine& bpReader,
   const std::string& varName,
@@ -230,7 +230,7 @@ std::vector<vtkm::cont::DynamicArrayHandle> GetDimensionsInternal(
         adis::keys::BLOCK_SELECTION()).Data;
     blocksToReallyRead = blocksToRead;
   }
-  std::vector<vtkm::cont::DynamicArrayHandle> arrays;
+  std::vector<vtkm::cont::VariantArrayHandle> arrays;
   arrays.reserve(blocksToReallyRead.size());
 
   for(auto blockId : blocksToReallyRead)
@@ -321,7 +321,7 @@ std::vector<vtkm::cont::DynamicArrayHandle> GetDimensionsInternal(
       break; \
   } \
 
-std::vector<vtkm::cont::DynamicArrayHandle> DataSource::GetVariableDimensions(
+std::vector<vtkm::cont::VariantArrayHandle> DataSource::GetVariableDimensions(
     const std::string& varName,
     const adis::metadata::MetaData& selections)
 {
@@ -346,7 +346,7 @@ std::vector<vtkm::cont::DynamicArrayHandle> DataSource::GetVariableDimensions(
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::vector<vtkm::cont::DynamicArrayHandle>
+std::vector<vtkm::cont::VariantArrayHandle>
   DataSource::ReadVariable(const std::string& varName,
                            const adis::metadata::MetaData& selections,
                            IsVector isit)

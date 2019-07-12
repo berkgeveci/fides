@@ -39,7 +39,7 @@ void Value::ProcessJSON(const rapidjson::Value& json,
   this->ValueImpl->ProcessJSON(json, sources);
 }
 
-std::vector<vtkm::cont::DynamicArrayHandle> Value::Read(
+std::vector<vtkm::cont::VariantArrayHandle> Value::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const adis::metadata::MetaData& selections)
@@ -54,7 +54,7 @@ size_t Value::GetNumberOfBlocks(
   return this->ValueImpl->GetNumberOfBlocks(paths, sources);
 }
 
-std::vector<vtkm::cont::DynamicArrayHandle> ValueVariableDimensions::Read(
+std::vector<vtkm::cont::VariantArrayHandle> ValueVariableDimensions::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const adis::metadata::MetaData& selections)
@@ -103,12 +103,12 @@ void ValueArray::ProcessJSON(const rapidjson::Value& json,
   }
 }
 
-std::vector<vtkm::cont::DynamicArrayHandle> ValueArray::Read(
+std::vector<vtkm::cont::VariantArrayHandle> ValueArray::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const adis::metadata::MetaData& selections)
 {
-  std::vector<vtkm::cont::DynamicArrayHandle> retVal;
+  std::vector<vtkm::cont::VariantArrayHandle> retVal;
   retVal.push_back(
     vtkm::cont::make_ArrayHandle(this->Values, vtkm::CopyFlag::On));
   return retVal;

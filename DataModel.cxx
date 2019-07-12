@@ -17,7 +17,7 @@ namespace adis
 namespace datamodel
 {
 
-std::vector<vtkm::cont::DynamicArrayHandle> DataModelBase::ReadSelf(
+std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelf(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const adis::metadata::MetaData& selections)
@@ -35,7 +35,7 @@ std::vector<vtkm::cont::DynamicArrayHandle> DataModelBase::ReadSelf(
   const auto& ds = sources[this->DataSourceName];
   std::string path = itr->second + ds->FileName;
   ds->OpenSource(path);
-  std::vector<vtkm::cont::DynamicArrayHandle> var =
+  std::vector<vtkm::cont::VariantArrayHandle> var =
     ds->ReadVariable(this->VariableName, selections);
   if (this->IsStatic)
   {

@@ -46,20 +46,20 @@ std::vector<vtkm::cont::CoordinateSystem> CoordinateSystem::Read(
   using CoordinateStorageTypes =
     vtkm::ListTagBase<vtkm::cont::ArrayHandleUniformPointCoordinates::StorageTag,
                       vtkm::cont::StorageTagBasic>;
-  using VecType = vtkm::Vec<float, 3>;
-  std::vector<vtkm::cont::DynamicArrayHandle> arrays =
+  // using VecType = vtkm::Vec<float, 3>;
+  std::vector<vtkm::cont::VariantArrayHandle> arrays =
     this->Array->Read(paths, sources, selections);
   std::vector<vtkm::cont::CoordinateSystem> coordSystems;
   // coordSystems.reserve(arrays.size());
-  using CoordsHandleType = vtkm::cont::ArrayHandle<VecType>;
+  // using CoordsHandleType = vtkm::cont::ArrayHandle<VecType>;
   for(auto& array : arrays)
   {
-    auto expandedTypeArray = array.ResetStorageList(CoordinateStorageTypes{});
+    // auto expandedTypeArray = array.ResetStorageList(CoordinateStorageTypes{});
     // CoordsHandleType coordsHandle = array.Cast<CoordsHandleType>();
     // coordSystems.push_back(
     //   vtkm::cont::CoordinateSystem("coordinates", coordsHandle));
     coordSystems.push_back(
-      vtkm::cont::CoordinateSystem("coordinates", expandedTypeArray));
+      vtkm::cont::CoordinateSystem("coordinates", array));
   }
   return coordSystems;
 }
