@@ -18,6 +18,10 @@
 
 #include <iostream>
 
+#ifdef ADIOS2_HAVE_MPI
+#include <mpi.h>
+#endif
+
 namespace adis
 {
 namespace io
@@ -30,8 +34,12 @@ void DataSource::OpenSource(const std::string& fname)
     return;
   }
 
+#ifdef ADIOS2_HAVE_MPI
   this->Adios.reset(
     new adios2::ADIOS(MPI_COMM_WORLD, adios2::DebugON));
+#else
+  this->Adios.reset(new adios2::ADIOS(adios2::DebugON));
+#endif
 
   this->AdiosIO = this->Adios->DeclareIO("adios-io-read");
   this->AdiosIO.SetEngine("bp3");

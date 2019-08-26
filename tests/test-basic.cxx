@@ -10,7 +10,6 @@
 
 #include "DataSetReader.h"
 
-#include <mpi.h>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -19,6 +18,10 @@
 #include <vtkm/worklet/DispatcherMapTopology.h>
 #include <vtkm/worklet/WorkletMapTopology.h>
 #include <vtkm/worklet/ScatterPermutation.h>
+
+#ifdef USE_MPI
+#include <mpi.h>
+#endif
 
 class CheckTopology : public vtkm::worklet::WorkletMapPointToCell
 {
@@ -49,7 +52,15 @@ public:
 
 int main(int argc, char** argv)
 {
+#ifdef USE_MPI
   MPI_Init(&argc, &argv);
+#endif
+
+  if(argc != 3)
+  {
+    std::cerr << "Usage: " << argv[0] << "/path/to.json /path/to/dataroot\n";
+    return 1;
+  }
 
   int retVal = 0;
   adis::io::DataSetReader reader(argv[1]);
@@ -118,6 +129,9 @@ int main(int argc, char** argv)
     retVal = 1;
   }
 
+#ifdef USE_MPI
   MPI_Finalize();
+#endif
+
   return retVal;
 }
