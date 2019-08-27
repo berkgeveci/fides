@@ -24,13 +24,13 @@
 #include <mpi.h>
 #endif
 
-class CheckTopology : public vtkm::worklet::WorkletMapPointToCell
+class CheckTopology : public vtkm::worklet::WorkletVisitCellsWithPoints
 {
 public:
   using ControlSignature = void(CellSetIn cellset,
                                 FieldInCell trueConn,
                                 FieldOutCell outCells);
-  using ExecutionSignature = void(FromIndices, _2, _3);
+  using ExecutionSignature = void(PointIndices, _2, _3);
   using InputDomain = _1;
   using ScatterType = vtkm::worklet::ScatterPermutation<>;
 
