@@ -32,6 +32,8 @@ struct ValueBase : public DataModelBase
   virtual size_t GetNumberOfBlocks(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources) = 0;
+
+    virtual ~ValueBase() {};
 };
 
 /// \brief Class to handle values needed at dataset creation time.
