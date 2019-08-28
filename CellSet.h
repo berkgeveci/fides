@@ -36,6 +36,7 @@ struct CellSetBase : public DataModelBase
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections) = 0;
 
+    virtual ~CellSetBase() {};
 };
 
 /// \brief Data model object for VTK-m cell sets.

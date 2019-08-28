@@ -37,6 +37,8 @@ struct ArrayBase : public DataModelBase
   virtual size_t GetNumberOfBlocks(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources) = 0;
+
+    virtual ~ArrayBase() {};
 };
 
 /// \brief Class to read \c ArrayHandle objects.
