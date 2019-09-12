@@ -167,14 +167,19 @@ std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
   const adis::metadata::MetaData& selections,
   IsVector isit=IsVector::Auto)
 {
+  std::vector<vtkm::cont::VariantArrayHandle> arrays;
+  if (selections.Has(adis::keys::BLOCK_SELECTION()) &&
+      selections.Get<adis::metadata::Vector<size_t> >(
+        adis::keys::BLOCK_SELECTION()).Data.empty())
+  {
+    return arrays;
+  }
   auto varADIOS2 =
       adiosIO.InquireVariable<VariableType>(varName);
 
   auto blocksInfo =  bpReader.BlocksInfo(varADIOS2, 0);
   std::vector<size_t> blocksToReallyRead;
-  if (!selections.Has(adis::keys::BLOCK_SELECTION()) ||
-      selections.Get<adis::metadata::Vector<size_t> >(
-        adis::keys::BLOCK_SELECTION()).Data.empty())
+  if (!selections.Has(adis::keys::BLOCK_SELECTION()))
   {
     size_t nBlocks = blocksInfo.size();
     blocksToReallyRead.resize(nBlocks);
@@ -189,7 +194,6 @@ std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
         adis::keys::BLOCK_SELECTION()).Data;
     blocksToReallyRead = blocksToRead;
   }
-  std::vector<vtkm::cont::VariantArrayHandle> arrays;
   arrays.reserve(blocksToReallyRead.size());
 
   if (selections.Has(adis::keys::STEP_SELECTION()) &&
