@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include "DataSetReader.h"
+#include <adis/DataSetReader.h>
 
 #include <string>
 #include <unordered_map>

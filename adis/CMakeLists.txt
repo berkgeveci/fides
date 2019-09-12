@@ -33,7 +33,7 @@ target_link_libraries(adis PUBLIC vtkm_cont adios2::adios2 PRIVATE
   RapidJSON::RapidJSON)
 target_include_directories(adis PUBLIC
   $<BUILD_INTERFACE:${VTKm_INCLUDE_DIRS}>
-  $<BUILD_INTERFACE:${ADIS_SOURCE_DIR}/adis>
+  $<BUILD_INTERFACE:${ADIS_SOURCE_DIR}>
   $<BUILD_INTERFACE:${ADIS_BINARY_DIR}/adis>
   $<INSTALL_INTERFACE:include>
   )
