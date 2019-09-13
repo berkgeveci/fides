@@ -42,13 +42,13 @@ target_include_directories(adis PUBLIC
 # generate the config file that includes the exports
 include(CMakePackageConfigHelpers)
 configure_package_config_file(${ADIS_SOURCE_DIR}/cmake/Config.cmake.in
-  "${CMAKE_CURRENT_BINARY_DIR}/ADIS-Config.cmake"
+  "${ADIS_BINARY_DIR}/ADIS-Config.cmake"
   INSTALL_DESTINATION lib/cmake/adis
   NO_SET_AND_CHECK_MACRO
   NO_CHECK_REQUIRED_COMPONENTS_MACRO
   )
 
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/ADIS-Config.cmake" DESTINATION lib/cmake/adis)
+install(FILES "${ADIS_BINARY_DIR}/ADIS-Config.cmake" DESTINATION lib/cmake/adis)
 
 install(TARGETS adis DESTINATION lib
         EXPORT ADISTargets)
