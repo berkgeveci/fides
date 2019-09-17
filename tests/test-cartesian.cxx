@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include "DataSetReader.h"
+#include <adis/DataSetReader.h>
 
 #include <mpi.h>
 #include <string>
