@@ -73,7 +73,8 @@ protected:
   std::vector<vtkm::cont::VariantArrayHandle> ReadSelf(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
-    const adis::metadata::MetaData& selections);
+    const adis::metadata::MetaData& selections,
+    adis::io::IsVector isItVector=adis::io::IsVector::Auto);
 
   std::vector<vtkm::cont::VariantArrayHandle> Cache;
 };

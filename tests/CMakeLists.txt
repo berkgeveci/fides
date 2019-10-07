@@ -51,3 +51,12 @@ add_test(NAME test-cartesian
     ${CMAKE_CURRENT_SOURCE_DIR}/cartesian.json
     ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
+
+add_executable(test-structured test-structured.cxx)
+target_compile_definitions(test-structured PRIVATE ${MPI_DEFS})
+target_link_libraries(test-structured PRIVATE adis adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-structured
+  COMMAND test-structured
+    ${CMAKE_CURRENT_SOURCE_DIR}/structured.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
