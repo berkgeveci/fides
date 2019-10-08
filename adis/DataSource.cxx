@@ -280,11 +280,17 @@ std::vector<vtkm::cont::VariantArrayHandle> GetDimensionsInternal(
       break; \
     } \
     case 'i': \
-    { \
-      using adis_TT = int; \
-      return call; \
+      if (type == "int") \
+      { \
+        using adis_TT = int; \
+        return call; \
+      } \
+      else if (type == "int64_t") \
+      { \
+        using adis_TT = int64_t; \
+        return call; \
+      } \
       break; \
-    } \
     case 'l': \
       if (type == "long long int") \
       { \
