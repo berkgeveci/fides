@@ -60,6 +60,28 @@ void ArrayBasic::ProcessJSON(const rapidjson::Value& json,
                              DataSourcesType& sources)
 {
   this->ArrayBase::ProcessJSON(json, sources);
+
+  if (json.HasMember("is_vector"))
+  {
+    const std::string& isVector = json["is_vector"].GetString();
+    if (isVector == "true")
+    {
+      this->IsVector = adis::io::IsVector::Yes;
+    }
+    else if (isVector == "false")
+    {
+      this->IsVector = adis::io::IsVector::No;
+    }
+    else if (isVector == "auto")
+    {
+      this->IsVector = adis::io::IsVector::Auto;
+    }
+    else
+    {
+      throw std::runtime_error(
+        "Unrecognized value for is_vector: " + isVector);
+    }
+  }
 }
 
 std::vector<vtkm::cont::VariantArrayHandle> ArrayBasic::Read(
@@ -67,7 +89,7 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayBasic::Read(
   DataSourcesType& sources,
   const adis::metadata::MetaData& selections)
 {
-  return this->ReadSelf(paths, sources, selections);
+  return this->ReadSelf(paths, sources, selections, this->IsVector);
 }
 
 size_t ArrayBasic::GetNumberOfBlocks(

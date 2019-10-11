@@ -20,7 +20,8 @@ namespace datamodel
 std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelf(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const adis::metadata::MetaData& selections)
+  const adis::metadata::MetaData& selections,
+  adis::io::IsVector isItVector)
 {
   if(this->IsStatic && !this->Cache.empty())
   {
@@ -36,7 +37,7 @@ std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelf(
   std::string path = itr->second + ds->FileName;
   ds->OpenSource(path);
   std::vector<vtkm::cont::VariantArrayHandle> var =
-    ds->ReadVariable(this->VariableName, selections);
+    ds->ReadVariable(this->VariableName, selections, isItVector);
   if (this->IsStatic)
   {
     this->Cache = var;

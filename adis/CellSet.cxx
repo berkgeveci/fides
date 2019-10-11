@@ -176,7 +176,10 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetStructured::Read(
                         dimsPortal.Get(2));
     vtkm::cont::CellSetStructured<3> cellSet("cells");
     cellSet.SetPointDimensions(dimValues);
-
+    vtkm::Id3 start(dimsPortal.Get(3),
+                    dimsPortal.Get(4),
+                    dimsPortal.Get(5));
+    cellSet.SetGlobalPointIndexStart(start);
     ret.push_back(cellSet);
   }
   return ret;
