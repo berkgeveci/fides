@@ -41,6 +41,40 @@ struct ArrayBase : public DataModelBase
     virtual ~ArrayBase() {};
 };
 
+/// \brief Data model object for VTK-m array handles.
+///
+/// \c adis::datamodel::Array is responsible of creating
+/// VTK-m \c ArrayHandles by loading data defined by the ADIS
+/// data model. This class delegates its responsibilities to
+/// one of the specialized \c ArrayBase subclasses it creates
+/// during JSON parsing.
+struct Array : public DataModelBase
+{
+  /// Overridden to handle Array specific items.
+  /// This will create an internal ArrayBase subclass
+  /// depending on the array_type value.
+  void ProcessJSON(const rapidjson::Value& json,
+                   DataSourcesType& sources) override;
+
+  /// Reads and returns array handles. Handled by the
+  /// internal ArrayBase subclass.
+  std::vector<vtkm::cont::VariantArrayHandle> Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const adis::metadata::MetaData& selections);
+
+  /// Returns the number of blocks in the underlying variable.
+  /// Used by the reader to provide meta-data on blocks.
+  /// Handled by the internal ArrayBase subclass.
+  size_t GetNumberOfBlocks(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources);
+
+private:
+  std::unique_ptr<ArrayBase> ArrayImpl = nullptr;
+};
+
+
 /// \brief Class to read \c ArrayHandle objects.
 ///
 /// \c ArrayBasic reads ArrayHandle objects with basic storage.
@@ -103,37 +137,31 @@ private:
   std::unique_ptr<Value> Spacing = nullptr;
 };
 
-/// \brief Data model object for VTK-m array handles.
-///
-/// \c adis::datamodel::Array is responsible of creating
-/// VTK-m \c ArrayHandles by loading data defined by the ADIS
-/// data model. This class delegates its responsibilities to
-/// one of the specialized \c ArrayBase subclasses it creates
-/// during JSON parsing.
-struct Array : public DataModelBase
+struct ArrayCartesianProduct : public ArrayBase
 {
-  /// Overridden to handle Array specific items.
-  /// This will create an internal ArrayBase subclass
-  /// depending on the array_type value.
+  /// Overridden to handle ArrayCartesianProduct specific items.
   void ProcessJSON(const rapidjson::Value& json,
                    DataSourcesType& sources) override;
 
-  /// Reads and returns array handles. Handled by the
-  /// internal ArrayBase subclass.
+  /// Reads and returns array handles. This class depends on
+  /// three separate (basic) array  objects that form the
+  /// cartesian product.
   std::vector<vtkm::cont::VariantArrayHandle> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
-    const adis::metadata::MetaData& selections);
+    const adis::metadata::MetaData& selections) override;
 
   /// Returns the number of blocks in the underlying variable.
   /// Used by the reader to provide meta-data on blocks.
-  /// Handled by the internal ArrayBase subclass.
+  /// Uses the number of blocks in the first (x) array.
   size_t GetNumberOfBlocks(
     const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources);
+    DataSourcesType& sources) override;
 
 private:
-  std::unique_ptr<ArrayBase> ArrayImpl = nullptr;
+  std::unique_ptr<Array> XArray = nullptr;
+  std::unique_ptr<Array> YArray = nullptr;
+  std::unique_ptr<Array> ZArray = nullptr;
 };
 
 

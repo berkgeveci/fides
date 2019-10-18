@@ -49,6 +49,10 @@ void Array::ProcessJSON(const rapidjson::Value& json,
   {
     this->ArrayImpl.reset(new ArrayUniformPointCoordinates());
   }
+  else if (arrayType == "cartesian_product")
+  {
+    this->ArrayImpl.reset(new ArrayCartesianProduct());
+  }
   else
   {
     throw std::runtime_error(arrayType + " is not a valid array type.");
@@ -207,5 +211,95 @@ size_t ArrayUniformPointCoordinates::GetNumberOfBlocks(
   return this->Dimensions->GetNumberOfBlocks(paths, sources);
 }
 
+void ArrayCartesianProduct::ProcessJSON(const rapidjson::Value& json,
+                                        DataSourcesType& sources)
+{
+  if (!json.HasMember("x-array") || !json["x-array"].IsObject())
+  {
+    throw std::runtime_error(
+      this->ObjectName  + " must provide a x-array object.");
+  }
+  this->XArray.reset(new Array());
+  const auto& xarray = json["x-array"];
+  this->XArray->ProcessJSON(xarray, sources);
+
+  if (!json.HasMember("y-array") || !json["y-array"].IsObject())
+  {
+    throw std::runtime_error(
+      this->ObjectName  + " must provide a y-array object.");
+  }
+  this->YArray.reset(new Array());
+  const auto& yarray = json["y-array"];
+  this->YArray->ProcessJSON(yarray, sources);
+
+  if (!json.HasMember("z-array") || !json["z-array"].IsObject())
+  {
+    throw std::runtime_error(
+      this->ObjectName  + " must provide a z-array object.");
+  }
+  this->ZArray.reset(new Array());
+  const auto& zarray = json["z-array"];
+  this->ZArray->ProcessJSON(zarray, sources);
+
+}
+
+std::vector<vtkm::cont::VariantArrayHandle>
+  ArrayCartesianProduct::Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const adis::metadata::MetaData& selections)
+{
+  std::vector<vtkm::cont::VariantArrayHandle> retVal;
+  std::vector<vtkm::cont::VariantArrayHandle> xarrays =
+    this->XArray->Read(paths, sources, selections);
+  std::vector<vtkm::cont::VariantArrayHandle> yarrays =
+    this->YArray->Read(paths, sources, selections);
+  std::vector<vtkm::cont::VariantArrayHandle> zarrays =
+    this->ZArray->Read(paths, sources, selections);
+  size_t nArrays = xarrays.size();
+  for(size_t i=0; i<nArrays; i++)
+  {
+    auto& xarray = xarrays[i];
+    auto& yarray = yarrays[i];
+    auto& zarray = zarrays[i];
+    using floatType = vtkm::cont::ArrayHandle<float>;
+    using doubleType = vtkm::cont::ArrayHandle<double>;
+    if (xarray.IsType<floatType>() &&
+        yarray.IsType<floatType>() &&
+        zarray.IsType<floatType>())
+    {
+      auto xarrayF = xarray.Cast<floatType>();
+      auto yarrayF = yarray.Cast<floatType>();
+      auto zarrayF = zarray.Cast<floatType>();
+      retVal.push_back(
+        vtkm::cont::make_ArrayHandleCartesianProduct(
+          xarrayF, yarrayF, zarrayF));
+    }
+    else if (xarray.IsType<doubleType>() &&
+             yarray.IsType<doubleType>() &&
+             zarray.IsType<doubleType>())
+    {
+      auto xarrayD = xarray.Cast<doubleType>();
+      auto yarrayD = yarray.Cast<doubleType>();
+      auto zarrayD = zarray.Cast<doubleType>();
+      retVal.push_back(
+        vtkm::cont::make_ArrayHandleCartesianProduct(
+          xarrayD, yarrayD, zarrayD));
+    }
+    else
+    {
+      throw std::runtime_error(
+        "Only float and double arrays are supported in cartesian products.");
+    }
+  }
+  return retVal;
+}
+
+size_t ArrayCartesianProduct::GetNumberOfBlocks(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources)
+{
+  return this->XArray->GetNumberOfBlocks(paths, sources);
+}
 }
 }
