@@ -9,8 +9,9 @@
 //============================================================================
 
 #include <adis/DataSetReader.h>
-
+#ifdef USE_MPI
 #include <mpi.h>
+#endif
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -23,7 +24,9 @@
 
 int main(int argc, char** argv)
 {
+#ifdef USE_MPI
   MPI_Init(&argc, &argv);
+#endif
 
   int retVal = 0;
   adis::io::DataSetReader reader(argv[1]);
@@ -46,6 +49,8 @@ int main(int argc, char** argv)
   auto dims = css.GetPointDimensions();
   std::cout << dims[0] << " " << dims[1] << " " << dims[2] << std::endl;
 
+#ifdef USE_MPI
   MPI_Finalize();
+#endif
   return retVal;
 }
