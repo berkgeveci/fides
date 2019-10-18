@@ -35,14 +35,14 @@ int main(int argc, char** argv)
 
   auto metaData = reader.ReadMetaData(paths);
 
-  vtkm::cont::MultiBlock output = reader.ReadDataSet(
+  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(
     paths, adis::metadata::MetaData());
-  if (output.GetNumberOfBlocks() != 2)
+  if (output.GetNumberOfPartitions() != 2)
   {
-    std::cerr << "Error: expected 2 output blocks, got " << output.GetNumberOfBlocks() << std::endl;
+    std::cerr << "Error: expected 2 output blocks, got " << output.GetNumberOfPartitions() << std::endl;
     retVal = 1;
   }
-  vtkm::cont::DataSet ds = output.GetBlock(0);
+  vtkm::cont::DataSet ds = output.GetPartition(0);
   vtkm::cont::DynamicCellSet cellSet = ds.GetCellSet();
   vtkm::cont::CellSetStructured<3> css = cellSet.Cast<
     vtkm::cont::CellSetStructured<3> >();

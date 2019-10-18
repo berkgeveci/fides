@@ -344,11 +344,11 @@ adis::metadata::MetaData DataSetReader::ReadMetaData(
   return this->Impl->ReadMetaData(paths);
 }
 
-vtkm::cont::MultiBlock DataSetReader::ReadDataSet(
+vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSet(
   const std::unordered_map<std::string, std::string>& paths,
   const adis::metadata::MetaData& selections)
 {
-  vtkm::cont::MultiBlock ds = this->ReadDataSetInternal(
+  vtkm::cont::PartitionedDataSet ds = this->ReadDataSetInternal(
     paths, selections);
   this->Impl->DoAllReads();
 
@@ -362,12 +362,12 @@ vtkm::cont::MultiBlock DataSetReader::ReadDataSet(
   return ds;
 }
 
-vtkm::cont::MultiBlock DataSetReader::ReadDataSetNextStep(
+vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetNextStep(
   const std::unordered_map<std::string, std::string>& paths,
   const adis::metadata::MetaData& selections)
 {
   this->Impl->BeginStep(paths);
-  vtkm::cont::MultiBlock ds = this->ReadDataSetInternal(
+  vtkm::cont::PartitionedDataSet ds = this->ReadDataSetInternal(
     paths, selections);
   this->Impl->EndStep();
 
@@ -381,7 +381,7 @@ vtkm::cont::MultiBlock DataSetReader::ReadDataSetNextStep(
   return ds;
 }
 
-vtkm::cont::MultiBlock DataSetReader::ReadDataSetInternal(
+vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
   const std::unordered_map<std::string, std::string>& paths,
   const adis::metadata::MetaData& selections)
 {
@@ -394,7 +394,7 @@ vtkm::cont::MultiBlock DataSetReader::ReadDataSetInternal(
   for(size_t i=0; i<nPartitions; i++)
   {
     dataSets[i].AddCoordinateSystem(coordSystems[i]);
-    dataSets[i].AddCellSet(cellSets[i]);
+    dataSets[i].SetCellSet(cellSets[i]);
   }
 
   if (selections.Has(adis::keys::FIELDS()))
@@ -430,7 +430,7 @@ vtkm::cont::MultiBlock DataSetReader::ReadDataSetInternal(
     }
   }
 
-  return vtkm::cont::MultiBlock(dataSets);
+  return vtkm::cont::PartitionedDataSet(dataSets);
 }
 
 } // end namespace io
