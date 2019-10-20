@@ -11,7 +11,7 @@ To use ADIS, you must first create a `.json` file which has information relevant
 
 ADIS depends of VTK-m and ADIOS2.
 
-A commit of VTK-m which is known to work is 919bd3957e23ed18ff6210d42d2d913ad034e284.
+A commit of VTK-m which is known to work is 30733609e.
 
 ## Testing
 
@@ -28,4 +28,3 @@ The tests are managed by `ctest`, so in the build directory just run
 ```
 build_adis$ ctest -V
 ```
-
