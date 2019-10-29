@@ -287,7 +287,7 @@ std::vector<vtkm::cont::VariantArrayHandle> GetDimensionsInternal(
       } \
       else if (type == "int64_t") \
       { \
-        using adis_TT = int64_t; \
+        using adis_TT = vtkm::Id; \
         return call; \
       } \
       break; \

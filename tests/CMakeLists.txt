@@ -1,6 +1,6 @@
 if(ADIOS2_HAVE_MPI)
   set(MPI_DEFS USE_MPI)
-  set(MPI_LIBS MPI::MPI_C)
+  set(MPI_LIBS MPI::MPI_CXX)
 endif()
 
 add_executable(test-basic test-basic.cxx)
