@@ -13,8 +13,10 @@
 
 #include "DataModel.h"
 #include "Value.h"
+#include "Array.h"
 
 #include <vtkm/cont/DynamicCellSet.h>
+#include <vtkm/cont/PartitionedDataSet.h>
 
 namespace adis
 {
@@ -35,6 +37,15 @@ struct CellSetBase : public DataModelBase
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections) = 0;
+
+  /// This is called after all data is read from disk/buffers,
+  /// enabling any work that needs to access array values and other
+  /// dataset data.
+  virtual void PostRead(
+    vtkm::cont::PartitionedDataSet& partitions,
+    const adis::metadata::MetaData& selections)
+  {}
+
 
     virtual ~CellSetBase() {};
 };
@@ -60,6 +71,13 @@ struct CellSet : public DataModelBase
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections);
 
+  /// This is called after all data is read from disk/buffers,
+  /// enabling any work that needs to access array values and other
+  /// dataset data.
+  void PostRead(
+    vtkm::cont::PartitionedDataSet& partitions,
+    const adis::metadata::MetaData& selections);
+
 private:
   std::unique_ptr<CellSetBase> CellSetImpl = nullptr;
 };
@@ -82,9 +100,50 @@ struct CellSetSingleType : public CellSetBase
     DataSourcesType& sources,
     const adis::metadata::MetaData& selections) override;
 
+  /// This is called after all data is read from disk/buffers,
+  /// enabling any work that needs to access array values and other
+  /// dataset data. In this case, it is necessary to know the number
+  /// of points to create the VTK-m cellset.
+  virtual void PostRead(
+    vtkm::cont::PartitionedDataSet& partitions,
+    const adis::metadata::MetaData& selections) override;
+
 protected:
   std::pair<unsigned char, int> CellInformation;
   std::vector<vtkm::cont::DynamicCellSet> CellSetCache;
+  std::vector<vtkm::cont::VariantArrayHandle> ConnectivityArrays;
+};
+
+struct CellSetExplicit : public CellSetBase
+{
+  /// Overridden to handle CellSetSingleType specific items.
+  void ProcessJSON(const rapidjson::Value& json,
+                   DataSourcesType& sources) override;
+
+  /// Reads and returns the cell sets.
+  /// The paths are passed to the \c DataSources to create
+  /// file paths. \c selections restrict the data that is loaded.
+  std::vector<vtkm::cont::DynamicCellSet> Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const adis::metadata::MetaData& selections) override;
+
+  /// This is called after all data is read from disk/buffers,
+  /// enabling any work that needs to access array values and other
+  /// dataset data. In this case, it is necessary to know the number
+  /// of points to create the VTK-m cellset.
+  virtual void PostRead(
+    vtkm::cont::PartitionedDataSet& partitions,
+    const adis::metadata::MetaData& selections) override;
+
+protected:
+  std::vector<vtkm::cont::DynamicCellSet> CellSetCache;
+  std::unique_ptr<Array> CellTypes = nullptr;
+  std::unique_ptr<Array> NumberOfVertices = nullptr;
+  std::unique_ptr<Array> Connectivity = nullptr;
+  std::vector<vtkm::cont::VariantArrayHandle> CellTypesArrays;
+  std::vector<vtkm::cont::VariantArrayHandle> NumberOfVerticesArrays;
+  std::vector<vtkm::cont::VariantArrayHandle> ConnectivityArrays;
 };
 
 /// \brief Class to read structured grids.

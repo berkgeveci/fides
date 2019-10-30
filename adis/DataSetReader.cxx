@@ -284,6 +284,12 @@ public:
     return metaData;
   }
 
+  void PostRead(vtkm::cont::PartitionedDataSet& pds,
+                const adis::metadata::MetaData& selections)
+  {
+    this->CellSet->PostRead(pds, selections);
+  }
+
   void DoAllReads()
   {
     for(auto source : this->DataSources)
@@ -351,12 +357,13 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSet(
   vtkm::cont::PartitionedDataSet ds = this->ReadDataSetInternal(
     paths, selections);
   this->Impl->DoAllReads();
+  this->Impl->PostRead(ds, selections);
 
-  // for(size_t i=0; i<ds.GetNumberOfBlocks(); i++)
+  // for(size_t i=0; i<ds.GetNumberOfPartitions(); i++)
   // {
   //   vtkm::io::writer::VTKDataSetWriter writer(
   //     "output" + std::to_string(i) + ".vtk");
-  //   writer.WriteDataSet(ds.GetBlock(i));
+  //   writer.WriteDataSet(ds.GetPartition(i));
   // }
 
   return ds;
@@ -370,6 +377,7 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetNextStep(
   vtkm::cont::PartitionedDataSet ds = this->ReadDataSetInternal(
     paths, selections);
   this->Impl->EndStep();
+  this->Impl->PostRead(ds, selections);
 
   // for(size_t i=0; i<ds.GetNumberOfBlocks(); i++)
   // {

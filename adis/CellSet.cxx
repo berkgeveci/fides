@@ -10,6 +10,7 @@
 
 #include "CellSet.h"
 
+#include <vtkm/cont/Algorithm.h>
 #include <vtkm/CellShape.h>
 
 namespace adis
@@ -34,6 +35,10 @@ void CellSet::ProcessJSON(const rapidjson::Value& json,
   {
     this->CellSetImpl.reset(new CellSetSingleType());
   }
+  else if (cellSetType == "explicit")
+  {
+    this->CellSetImpl.reset(new CellSetExplicit());
+  }
   else
   {
     throw std::runtime_error(cellSetType + " is not a valid cell_set type.");
@@ -47,6 +52,13 @@ std::vector<vtkm::cont::DynamicCellSet> CellSet::Read(
   const adis::metadata::MetaData& selections)
 {
   return this->CellSetImpl->Read(paths, sources, selections);
+}
+
+void CellSet::PostRead(
+  vtkm::cont::PartitionedDataSet& partitions,
+  const adis::metadata::MetaData& selections)
+{
+  this->CellSetImpl->PostRead(partitions, selections);
 }
 
 void CellSetSingleType::ProcessJSON(const rapidjson::Value& json,
@@ -122,20 +134,19 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetSingleType::Read(
   // caching the array also.
   bool isStatic = this->IsStatic;
   this->IsStatic = false;
-  std::vector<vtkm::cont::VariantArrayHandle> arrays =
-    this->ReadSelf(paths, sources, selections);
+  this->ConnectivityArrays = this->ReadSelf(paths, sources, selections);
   this->IsStatic = isStatic;
   std::vector<vtkm::cont::DynamicCellSet> cellSets;
-  cellSets.reserve(arrays.size());
-  for(auto array: arrays)
+  cellSets.reserve(this->ConnectivityArrays.size());
+  for(auto array: this->ConnectivityArrays)
   {
     vtkm::cont::CellSetSingleType<> cellSet;
-    vtkm::cont::ArrayHandle<vtkm::Id> cellSetArray =
-      array.Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
-    cellSet.Fill(array.GetNumberOfValues(),
-                 this->CellInformation.first,
-                 this->CellInformation.second,
-                 cellSetArray);
+    // vtkm::cont::ArrayHandle<vtkm::Id> cellSetArray =
+    //   array.Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
+    // cellSet.Fill(array.GetNumberOfValues(),
+    //              this->CellInformation.first,
+    //              this->CellInformation.second,
+    //              cellSetArray);
     cellSets.push_back(cellSet);
   }
   if (this->IsStatic)
@@ -143,6 +154,119 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetSingleType::Read(
     this->CellSetCache = cellSets;
   }
   return cellSets;
+}
+
+void CellSetSingleType::PostRead(
+  vtkm::cont::PartitionedDataSet& partitions,
+  const adis::metadata::MetaData& selections)
+{
+  size_t nParts = partitions.GetNumberOfPartitions();
+  for(size_t i=0; i<nParts; i++)
+  {
+    const auto& pds = partitions.GetPartition(i);
+    vtkm::cont::ArrayHandle<vtkm::Id> connCasted =
+      this->ConnectivityArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
+    auto cellSet = pds.GetCellSet().Cast<vtkm::cont::CellSetSingleType<>>();
+    cellSet.Fill(pds.GetNumberOfPoints(),
+                 this->CellInformation.first,
+                 this->CellInformation.second,
+                 connCasted);
+  }
+  if (!this->IsStatic)
+  {
+    this->ConnectivityArrays.clear();
+  }
+}
+
+void CellSetExplicit::ProcessJSON(const rapidjson::Value& json,
+                                    DataSourcesType& sources)
+{
+  if (!json.HasMember("cell-types") || !json["cell-types"].IsObject())
+  {
+    throw std::runtime_error(
+      this->ObjectName  + " must provide a cell-types object.");
+  }
+  this->CellTypes.reset(new Array());
+  const auto& cellTypes = json["cell-types"];
+  this->CellTypes->ProcessJSON(cellTypes, sources);
+
+  if (!json.HasMember("number-of-vertices") || !json["number-of-vertices"].IsObject())
+  {
+    throw std::runtime_error(
+      this->ObjectName  + " must provide a number-of-vertices object.");
+  }
+  this->NumberOfVertices.reset(new Array());
+  const auto& numVertices = json["number-of-vertices"];
+  this->NumberOfVertices->ProcessJSON(numVertices, sources);
+
+  if (!json.HasMember("connectivity") || !json["connectivity"].IsObject())
+  {
+    throw std::runtime_error(
+      this->ObjectName  + " must provide a connectivity object.");
+  }
+  this->Connectivity.reset(new Array());
+  const auto& conn = json["connectivity"];
+  this->Connectivity->ProcessJSON(conn, sources);
+}
+
+std::vector<vtkm::cont::DynamicCellSet> CellSetExplicit::Read(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const adis::metadata::MetaData& selections)
+{
+  if(this->IsStatic && !this->CellSetCache.empty())
+  {
+    return this->CellSetCache;
+  }
+
+  this->ConnectivityArrays =
+    this->Connectivity->Read(paths, sources, selections);
+  this->NumberOfVerticesArrays =
+    this->NumberOfVertices->Read(paths, sources, selections);
+  this->CellTypesArrays =
+    this->CellTypes->Read(paths, sources, selections);
+
+  std::vector<vtkm::cont::DynamicCellSet> cellSets;
+  size_t nArrays = this->ConnectivityArrays.size();
+  cellSets.reserve(nArrays);
+  for(size_t i=0; i<nArrays; i++)
+  {
+    vtkm::cont::CellSetExplicit<> cellSet;
+    cellSets.push_back(cellSet);
+  }
+  if (this->IsStatic)
+  {
+    this->CellSetCache = cellSets;
+  }
+  return cellSets;
+}
+
+void CellSetExplicit::PostRead(
+  vtkm::cont::PartitionedDataSet& partitions,
+  const adis::metadata::MetaData& selections)
+{
+  size_t nParts = partitions.GetNumberOfPartitions();
+  for(size_t i=0; i<nParts; i++)
+  {
+    const auto& pds = partitions.GetPartition(i);
+    vtkm::cont::ArrayHandle<vtkm::IdComponent> nVertsCasted =
+      this->NumberOfVerticesArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::IdComponent> >();
+    // vtkm::cont::ArrayHandle<vtkm::Id> offsets;
+    // vtkm::cont::Algorithm::ScanExclusive(
+    //   vtkm::cont::make_ArrayHandleCast<vtkm::Id, vtkm::cont::ArrayHandle<vtkm::IdComponent>>(nVertsCasted), offsets);
+    vtkm::cont::ArrayHandle<vtkm::Id> connCasted =
+      this->ConnectivityArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
+    vtkm::cont::ArrayHandle<vtkm::UInt8> typesCasted =
+      this->CellTypesArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::UInt8> >();
+    auto cellSet = pds.GetCellSet().Cast<vtkm::cont::CellSetExplicit<>>();
+    cellSet.Fill(pds.GetNumberOfPoints(), typesCasted, nVertsCasted, connCasted/*, offsets*/);
+  }
+  if (!this->IsStatic)
+  {
+    this->ConnectivityArrays.clear();
+    this->NumberOfVerticesArrays.clear();
+    this->CellTypesArrays.clear();
+  }
 }
 
 void CellSetStructured::ProcessJSON(const rapidjson::Value& json,
