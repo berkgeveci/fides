@@ -114,9 +114,13 @@ protected:
   std::vector<vtkm::cont::VariantArrayHandle> ConnectivityArrays;
 };
 
+/// \brief Class to read unstructured grids of mixed cell types.
+///
+/// This class implements the \c CellSetBase API for reading
+/// \c CellSetExplicit objects.
 struct CellSetExplicit : public CellSetBase
 {
-  /// Overridden to handle CellSetSingleType specific items.
+  /// Overridden to handle CellSetExplicit specific items.
   void ProcessJSON(const rapidjson::Value& json,
                    DataSourcesType& sources) override;
 
