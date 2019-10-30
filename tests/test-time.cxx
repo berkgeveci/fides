@@ -95,14 +95,14 @@ int main(int argc, char** argv)
   selections.Set(adis::keys::FIELDS(), fieldSelection);
   adis::metadata::Index idx(2);
   selections.Set(adis::keys::STEP_SELECTION(), idx);
-  vtkm::cont::MultiBlock output =
+  vtkm::cont::PartitionedDataSet output =
     reader.ReadDataSetNextStep(paths, selections);
-  if (output.GetNumberOfBlocks() != 1)
+  if (output.GetNumberOfPartitions() != 1)
   {
-    std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfBlocks() << std::endl;
+    std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfPartitions() << std::endl;
     retVal = 1;
   }
-  vtkm::cont::DataSet ds = output.GetBlock(0);
+  vtkm::cont::DataSet ds = output.GetPartition(0);
   vtkm::IdComponent nFields = ds.GetNumberOfFields();
   if (nFields != 1)
   {
@@ -117,7 +117,7 @@ int main(int argc, char** argv)
   std::vector<vtkm::Id3> groundTruth = {{2,8,0}, {8, 14, 0}};
   groundTruth.resize(24);
   vtkm::cont::ArrayHandle<bool> result;
-  auto cellSet = ds.GetCellSet(0).Cast<vtkm::cont::CellSetSingleType<> >();
+  auto cellSet = ds.GetCellSet().Cast<vtkm::cont::CellSetSingleType<> >();
   std::vector<vtkm::Id> cellsToVisit;
   cellsToVisit.push_back(0);
   cellsToVisit.push_back(1);

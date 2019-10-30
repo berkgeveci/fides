@@ -129,7 +129,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetSingleType::Read(
   cellSets.reserve(arrays.size());
   for(auto array: arrays)
   {
-    vtkm::cont::CellSetSingleType<> cellSet("cells");
+    vtkm::cont::CellSetSingleType<> cellSet;
     vtkm::cont::ArrayHandle<vtkm::Id> cellSetArray =
       array.Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
     cellSet.Fill(array.GetNumberOfValues(),
@@ -174,7 +174,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetStructured::Read(
     vtkm::Id3 dimValues(dimsPortal.Get(0),
                         dimsPortal.Get(1),
                         dimsPortal.Get(2));
-    vtkm::cont::CellSetStructured<3> cellSet("cells");
+    vtkm::cont::CellSetStructured<3> cellSet;
     cellSet.SetPointDimensions(dimValues);
     vtkm::Id3 start(dimsPortal.Get(3),
                     dimsPortal.Get(4),

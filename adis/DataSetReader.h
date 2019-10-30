@@ -14,7 +14,7 @@
 #include "MetaData.h"
 
 #include <vtkm/cont/DataSet.h>
-#include <vtkm/cont/MultiBlock.h>
+#include <vtkm/cont/PartitionedDataSet.h>
 
 #include <memory>
 #include <string>
@@ -52,7 +52,7 @@ public:
   /// the paths (filenames usually) corresponding to each data source.
   /// The \c selections argument provides support for reading a subset of
   /// the data by providing choices for things such as time and blocks.
-  vtkm::cont::MultiBlock ReadDataSet(
+  vtkm::cont::PartitionedDataSet ReadDataSet(
     const std::unordered_map<std::string,
       std::string>& paths,
     const adis::metadata::MetaData& selections);
@@ -60,7 +60,7 @@ public:
   /// Same as \c ReadDataSet except that it moves the time step read forward
   /// in every call. It will read the first time when called for the first
   /// time.
-  vtkm::cont::MultiBlock ReadDataSetNextStep(
+  vtkm::cont::PartitionedDataSet ReadDataSetNextStep(
     const std::unordered_map<std::string,
       std::string>& paths,
     const adis::metadata::MetaData& selections);
@@ -69,7 +69,7 @@ private:
   class DataSetReaderImpl;
   std::unique_ptr<DataSetReaderImpl> Impl;
 
-  vtkm::cont::MultiBlock ReadDataSetInternal(
+  vtkm::cont::PartitionedDataSet ReadDataSetInternal(
     const std::unordered_map<std::string,
       std::string>& paths,
     const adis::metadata::MetaData& selections);
