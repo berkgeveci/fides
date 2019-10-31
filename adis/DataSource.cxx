@@ -285,6 +285,21 @@ std::vector<vtkm::cont::VariantArrayHandle> GetDimensionsInternal(
         using adis_TT = int; \
         return call; \
       } \
+      else if (type == "int8_t") \
+      { \
+        using adis_TT = int8_t; \
+        return call; \
+      } \
+      else if (type == "int16_t") \
+      { \
+        using adis_TT = int16_t; \
+        return call; \
+      } \
+      else if (type == "int32_t") \
+      { \
+        using adis_TT = int32_t; \
+        return call; \
+      } \
       else if (type == "int64_t") \
       { \
         using adis_TT = vtkm::Id; \
@@ -334,6 +349,26 @@ std::vector<vtkm::cont::VariantArrayHandle> GetDimensionsInternal(
       else if (type == "unsigned long long int") \
       { \
         using adis_TT = unsigned long long int; \
+        return call; \
+      } \
+      else if (type == "uint8_t") \
+      { \
+        using adis_TT = uint8_t; \
+        return call; \
+      } \
+      else if (type == "uint16_t") \
+      { \
+        using adis_TT = uint16_t; \
+        return call; \
+      } \
+      else if (type == "uint32_t") \
+      { \
+        using adis_TT = uint32_t; \
+        return call; \
+      } \
+      else if (type == "uint64_t") \
+      { \
+        using adis_TT = uint64_t; \
         return call; \
       } \
       break; \

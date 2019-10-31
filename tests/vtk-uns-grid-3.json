@@ -1,0 +1,37 @@
+{
+  "VTK_Unstr_3": {
+    "data_sources": [
+      {
+      "name": "source",
+      "filename_mode": "input"
+      }
+    ],
+    "coordinate_system" : {
+      "array" : {
+        "array_type" : "basic",
+        "data_source": "source",
+        "variable" : "points",
+        "static" : true
+      }
+    },
+    "cell_set": {
+      "cell_set_type" : "explicit",
+       "connectivity" : {
+        "array_type" : "basic",
+        "data_source": "source",
+        "variable" : "connectivity"
+        },
+       "cell_types" : {
+        "array_type" : "basic",
+        "data_source": "source",
+        "variable" : "cell_types"
+        },
+       "number_of_vertices" : {
+        "array_type" : "basic",
+        "data_source": "source",
+        "variable" : "num_verts"
+        },
+     "static" : true
+    }
+  }
+}

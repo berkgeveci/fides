@@ -1,15 +1,15 @@
 {
-  "VTK-Structured-grid": {
+  "VTK_Structured_Grid": {
     "data_sources": [
       {
-      "name": "the-source",
+      "name": "source",
       "filename_mode": "input"
       }
     ],
     "coordinate_system" : {
       "array" : {
         "array_type" : "basic",
-        "data_source": "the-source",
+        "data_source": "source",
         "variable" : "points",
         "is_vector" : "true",
         "static" : true
@@ -18,8 +18,8 @@
     "cell_set": {
       "cell_set_type" : "structured",
         "dimensions" : {
-          "source" : "variable-dimensions",
-          "data_source": "the-source",
+          "source" : "variable_dimensions",
+          "data_source": "source",
           "variable" : "density"
           }
     },
@@ -29,7 +29,7 @@
         "association": "points",
         "array" : {
           "array_type" : "basic",
-          "data_source": "the-source",
+          "data_source": "source",
           "variable" : "density"
         }
       }

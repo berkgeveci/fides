@@ -214,31 +214,31 @@ size_t ArrayUniformPointCoordinates::GetNumberOfBlocks(
 void ArrayCartesianProduct::ProcessJSON(const rapidjson::Value& json,
                                         DataSourcesType& sources)
 {
-  if (!json.HasMember("x-array") || !json["x-array"].IsObject())
+  if (!json.HasMember("x_array") || !json["x_array"].IsObject())
   {
     throw std::runtime_error(
-      this->ObjectName  + " must provide a x-array object.");
+      this->ObjectName  + " must provide a x_array object.");
   }
   this->XArray.reset(new Array());
-  const auto& xarray = json["x-array"];
+  const auto& xarray = json["x_array"];
   this->XArray->ProcessJSON(xarray, sources);
 
-  if (!json.HasMember("y-array") || !json["y-array"].IsObject())
+  if (!json.HasMember("y_array") || !json["y_array"].IsObject())
   {
     throw std::runtime_error(
-      this->ObjectName  + " must provide a y-array object.");
+      this->ObjectName  + " must provide a y_array object.");
   }
   this->YArray.reset(new Array());
-  const auto& yarray = json["y-array"];
+  const auto& yarray = json["y_array"];
   this->YArray->ProcessJSON(yarray, sources);
 
-  if (!json.HasMember("z-array") || !json["z-array"].IsObject())
+  if (!json.HasMember("z_array") || !json["z_array"].IsObject())
   {
     throw std::runtime_error(
-      this->ObjectName  + " must provide a z-array object.");
+      this->ObjectName  + " must provide a z_array object.");
   }
   this->ZArray.reset(new Array());
-  const auto& zarray = json["z-array"];
+  const auto& zarray = json["z_array"];
   this->ZArray->ProcessJSON(zarray, sources);
 
 }

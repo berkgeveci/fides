@@ -12,6 +12,15 @@ add_test(NAME test-basic
     ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
+add_executable(test-explicit test-explicit.cxx)
+target_compile_definitions(test-explicit PRIVATE ${MPI_DEFS})
+target_link_libraries(test-explicit PRIVATE adis adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-explicit
+  COMMAND test-explicit
+    ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-3.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+
 add_executable(test-streaming test-streaming.cxx)
 target_compile_definitions(test-streaming PRIVATE ${MPI_DEFS})
 target_link_libraries(test-streaming PRIVATE adis adios2::adios2 ${MPI_LIBS})

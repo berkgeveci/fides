@@ -30,7 +30,7 @@ int main(int argc, char** argv)
   int retVal = 0;
   adis::io::DataSetReader reader(argv[1]);
   std::unordered_map<std::string, std::string> paths;
-  paths["the-source"] = std::string(argv[2]) + "/rectilinear.bp";
+  paths["source"] = std::string(argv[2]) + "/rectilinear.bp";
 
   auto metaData = reader.ReadMetaData(paths);
 

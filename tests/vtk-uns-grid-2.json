@@ -1,15 +1,15 @@
 {
-  "VTK-Unstr-1": {
+  "VTK_Unstr_2": {
     "data_sources": [
       {
-      "name": "the-source",
+      "name": "source",
       "filename_mode": "input"
       }
     ],
     "coordinate_system" : {
       "array" : {
         "array_type" : "basic",
-        "data_source": "the-source",
+        "data_source": "source",
         "variable" : "points",
         "static" : true
       }
@@ -17,7 +17,7 @@
     "cell_set": {
       "cell_set_type" : "single_type",
       "cell_type" : "triangle",
-      "data_source": "the-source",
+      "data_source": "source",
       "variable" : "connectivity",
       "static" : true
     },
@@ -27,7 +27,7 @@
         "association": "points",
         "array" : {
           "array_type" : "basic",
-          "data_source": "the-source",
+          "data_source": "source",
           "variable" : "dpot"
         }
       },
@@ -36,7 +36,7 @@
         "association": "points",
         "array" : {
           "array_type" : "basic",
-          "data_source": "the-source",
+          "data_source": "source",
           "variable" : "dpot2"
         }
       }
