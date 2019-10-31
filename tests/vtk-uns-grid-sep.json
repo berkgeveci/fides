@@ -1,5 +1,5 @@
 {
-  "VTK-Unstr-1": {
+  "VTK_Unstr_sep": {
     "data_sources": [
       {
       "name": "mesh",

@@ -181,22 +181,22 @@ void CellSetSingleType::PostRead(
 void CellSetExplicit::ProcessJSON(const rapidjson::Value& json,
                                     DataSourcesType& sources)
 {
-  if (!json.HasMember("cell-types") || !json["cell-types"].IsObject())
+  if (!json.HasMember("cell_types") || !json["cell_types"].IsObject())
   {
     throw std::runtime_error(
-      this->ObjectName  + " must provide a cell-types object.");
+      this->ObjectName  + " must provide a cell_types object.");
   }
   this->CellTypes.reset(new Array());
-  const auto& cellTypes = json["cell-types"];
+  const auto& cellTypes = json["cell_types"];
   this->CellTypes->ProcessJSON(cellTypes, sources);
 
-  if (!json.HasMember("number-of-vertices") || !json["number-of-vertices"].IsObject())
+  if (!json.HasMember("number_of_vertices") || !json["number_of_vertices"].IsObject())
   {
     throw std::runtime_error(
-      this->ObjectName  + " must provide a number-of-vertices object.");
+      this->ObjectName  + " must provide a number_of_vertices object.");
   }
   this->NumberOfVertices.reset(new Array());
-  const auto& numVertices = json["number-of-vertices"];
+  const auto& numVertices = json["number_of_vertices"];
   this->NumberOfVertices->ProcessJSON(numVertices, sources);
 
   if (!json.HasMember("connectivity") || !json["connectivity"].IsObject())

@@ -24,7 +24,7 @@ void Value::ProcessJSON(const rapidjson::Value& json,
       this->ObjectName  + " must provide a valid source.");
   }
   const std::string& source = json["source"].GetString();
-  if (source == "variable-dimensions")
+  if (source == "variable_dimensions")
   {
     this->ValueImpl.reset(new ValueVariableDimensions());
   }

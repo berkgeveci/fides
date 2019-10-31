@@ -1,8 +1,8 @@
 {
-  "VTK-Cartesian-grid": {
+  "VTK_Cartesian_grid": {
     "data_sources": [
       {
-      "name": "the-source",
+      "name": "source",
       "filename_mode": "input"
       }
     ],
@@ -10,8 +10,8 @@
       "array" : {
         "array_type" : "uniform_point_coordinates",
         "dimensions" : {
-          "source" : "variable-dimensions",
-          "data_source": "the-source",
+          "source" : "variable_dimensions",
+          "data_source": "source",
           "variable" : "density"
           },
         "origin" : {
@@ -27,8 +27,8 @@
     "cell_set": {
       "cell_set_type" : "structured",
         "dimensions" : {
-          "source" : "variable-dimensions",
-          "data_source": "the-source",
+          "source" : "variable_dimensions",
+          "data_source": "source",
           "variable" : "density"
           }
     },
@@ -38,7 +38,7 @@
         "association": "points",
         "array" : {
           "array_type" : "basic",
-          "data_source": "the-source",
+          "data_source": "source",
           "variable" : "density"
         }
       }

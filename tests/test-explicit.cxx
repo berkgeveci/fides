@@ -65,8 +65,7 @@ int main(int argc, char** argv)
   int retVal = 0;
   adis::io::DataSetReader reader(argv[1]);
   std::unordered_map<std::string, std::string> paths;
-  // paths["the-source"] = "tris.bp";
-  paths["the-source"] = std::string(argv[2]) + "/tris-explicit.bp";
+  paths["source"] = std::string(argv[2]) + "/tris-explicit.bp";
   auto metaData = reader.ReadMetaData(paths);
   auto& nBlocks =
     metaData.Get<adis::metadata::Size>(adis::keys::NUMBER_OF_BLOCKS());
