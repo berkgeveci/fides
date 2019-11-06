@@ -102,7 +102,7 @@ int main(int argc, char** argv)
   vtkm::IdComponent nFields = ds.GetNumberOfFields();
   if (nFields != 1)
   {
-    std::cerr << "Error: expected 1 output arry, got " << nFields << std::endl;
+    std::cerr << "Error: expected 1 output array, got " << nFields << std::endl;
     retVal = 1;
   }
   if (!ds.HasField("dpot2", vtkm::cont::Field::Association::POINTS))
@@ -125,6 +125,25 @@ int main(int argc, char** argv)
   if (!ret)
   {
     std::cerr << "Error: The topology does not match the ground truth." << std::endl;
+    retVal = 1;
+  }
+
+  const auto& dpot2Field = ds.GetField("dpot2");
+  const auto& dpot2Handle =
+    dpot2Field.GetData().Cast<vtkm::cont::ArrayHandle<float> >();
+  vtkm::cont::ArrayHandle <vtkm::Range> rangeArray =
+    vtkm::cont::ArrayRangeCompute(dpot2Handle);
+  auto rangePortal = rangeArray.GetPortalConstControl();
+  if (rangePortal.Get(0).Min > 0.1487 || rangePortal.Get(0).Min < 0.1486)
+  {
+    std::cerr << "Unexpected dpot2 min range. Got " <<
+      rangePortal.Get(0).Min << std::endl;
+    retVal = 1;
+  }
+  if (rangePortal.Get(0).Max > 0.851331 || rangePortal.Get(0).Max < 0.8513)
+  {
+    std::cerr << "Unexpected dpot2 max range. Got " <<
+      rangePortal.Get(0).Max << std::endl;
     retVal = 1;
   }
 

@@ -48,6 +48,30 @@ int main(int argc, char** argv)
     vtkm::cont::CellSetStructured<3> >();
   auto dims = css.GetPointDimensions();
   std::cout << dims[0] << " " << dims[1] << " " << dims[2] << std::endl;
+  if (dims[0] != 6 || dims[1] != 6 || dims[2] != 9)
+  {
+    std::cerr << "Dimensions do not match for partitions 0. Expected 9 6 6" << std::endl;
+    retVal = 1;
+  }
+
+  const auto& denField = ds.GetField("density");
+  const auto& denHandle =
+    denField.GetData().Cast<vtkm::cont::ArrayHandle<float> >();
+  vtkm::cont::ArrayHandle <vtkm::Range> rangeArray =
+    vtkm::cont::ArrayRangeCompute(denHandle);
+  auto rangePortal = rangeArray.GetPortalConstControl();
+  if (rangePortal.Get(0).Min > 0.20301 || rangePortal.Get(0).Min < 0.2029)
+  {
+    std::cerr << "Unexpected density min range. Got " <<
+      rangePortal.Get(0).Min << std::endl;
+    retVal = 1;
+  }
+  if (rangePortal.Get(0).Max > 0.71042 || rangePortal.Get(0).Max < 0.7104)
+  {
+    std::cerr << "Unexpected density max range. Got " <<
+      rangePortal.Get(0).Max << std::endl;
+    retVal = 1;
+  }
 
 #ifdef USE_MPI
   MPI_Finalize();
