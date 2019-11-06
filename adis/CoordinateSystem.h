@@ -11,9 +11,9 @@
 #ifndef adis_datamodel_CoordinateSystem_H_
 #define adis_datamodel_CoordinateSystem_H_
 
-#include "Array.h"
-#include "DataModel.h"
-#include "MetaData.h"
+#include <adis/Array.h>
+#include <adis/DataModel.h>
+#include <adis/MetaData.h>
 
 #include <vtkm/cont/CoordinateSystem.h>
 

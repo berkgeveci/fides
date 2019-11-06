@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include "Array.h"
+#include <adis/Array.h>
 
 #include <vtkm/cont/ArrayHandleUniformPointCoordinates.h>
 

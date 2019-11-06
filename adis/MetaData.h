@@ -11,7 +11,7 @@
 #ifndef adis_metadata_MetaData_H_
 #define adis_metadata_MetaData_H_
 
-#include "Keys.h"
+#include <adis/Keys.h>
 
 #include <vtkm/cont/Field.h>
 

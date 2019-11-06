@@ -11,8 +11,8 @@
 #ifndef adis_datamodel_Field_H_
 #define adis_datamodel_Field_H_
 
-#include "DataModel.h"
-#include "Array.h"
+#include <adis/DataModel.h>
+#include <adis/Array.h>
 
 #include <vtkm/cont/Field.h>
 

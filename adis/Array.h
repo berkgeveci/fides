@@ -13,8 +13,8 @@
 
 #include <vtkm/cont/VariantArrayHandle.h>
 
-#include "DataModel.h"
-#include "Value.h"
+#include <adis/DataModel.h>
+#include <adis/Value.h>
 
 namespace adis
 {
