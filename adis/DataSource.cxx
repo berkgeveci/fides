@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include "DataSource.h"
+#include <adis/DataSource.h>
 
 #include <vtkm/cont/ArrayHandle.h>
 #include <vtkm/cont/Storage.h>

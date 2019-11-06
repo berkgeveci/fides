@@ -11,9 +11,9 @@
 #ifndef adis_datamodel_CellSet_H_
 #define adis_datamodel_CellSet_H_
 
-#include "DataModel.h"
-#include "Value.h"
-#include "Array.h"
+#include <adis/DataModel.h>
+#include <adis/Value.h>
+#include <adis/Array.h>
 
 #include <vtkm/cont/DynamicCellSet.h>
 #include <vtkm/cont/PartitionedDataSet.h>

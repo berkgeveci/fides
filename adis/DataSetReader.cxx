@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include "DataSetReader.h"
+#include <adis/DataSetReader.h>
 
 #include <ios>
 #include <stdexcept>
@@ -22,15 +22,11 @@
 #include <vtkm/cont/DataSet.h>
 #include <vtkm/cont/DynamicCellSet.h>
 
-#include "DataSource.h"
-#include "CellSet.h"
-#include "CoordinateSystem.h"
-#include "Field.h"
-#include "Keys.h"
-
-// #include <vtkm/io/writer/VTKDataSetWriter.h>
-
-// #include <iostream>
+#include <adis/DataSource.h>
+#include <adis/CellSet.h>
+#include <adis/CoordinateSystem.h>
+#include <adis/Field.h>
+#include <adis/Keys.h>
 
 namespace adis
 {

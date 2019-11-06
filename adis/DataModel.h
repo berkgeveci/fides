@@ -11,7 +11,7 @@
 #ifndef adis_datamodel_DataModel_H_
 #define adis_datamodel_DataModel_H_
 
-#include "DataSource.h"
+#include <adis/DataSource.h>
 
 #include <vtkm/cont/VariantArrayHandle.h>
 
