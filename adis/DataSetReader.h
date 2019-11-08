@@ -11,6 +11,7 @@
 #ifndef adis_io_DataSetReader_h
 #define adis_io_DataSetReader_h
 
+#include "ADISTypes.h"
 #include "MetaData.h"
 
 #include <vtkm/cont/DataSet.h>
@@ -38,9 +39,24 @@ class ADIS_EXPORT DataSetReader
 public:
   /// Constructor. The \c dataModelFilename argument is the path
   /// to a json file describing the data model to be used by the reader.
-  DataSetReader(const std::string dataModelFilename);
+  /// The optional \c params argument is a map of ADIOS engine parameters to be
+  /// used for each data source.
+  DataSetReader(const std::string dataModelFilename,
+    const Params& params = Params());
 
   ~DataSetReader();
+
+  /// Sets the parameters for a given data source. The \c source argument
+  /// should match a data_sources name given in the JSON file.
+  /// The \c params argument is a map of parameters and their values.
+  /// Currently, only the inline engine requires this to be called, which
+  //must happen before attempting to read.
+  void SetDataSourceParameters(const std::string source,
+    const DataSourceParams& params);
+
+  /// Set the IO for a given \c source. This call is only required when
+  /// using the inline engine and must be called before attempting to read.
+  void SetDataSourceIO(const std::string source, void* io);
 
   /// Read and return meta-data. This includes information such as the
   /// number of blocks, available fields etc.

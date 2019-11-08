@@ -78,3 +78,11 @@ add_test(NAME test-rectilinear
     ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear.json
     ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
+
+add_executable(test-inline test-inline.cxx)
+target_compile_definitions(test-inline PRIVATE ${MPI_DEFS})
+target_link_libraries(test-inline PRIVATE adis adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-inline
+  COMMAND test-inline
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-inline.json
+)
