@@ -11,8 +11,8 @@
 #ifndef adis_io_DataSetReader_h
 #define adis_io_DataSetReader_h
 
-#include "ADISTypes.h"
-#include "MetaData.h"
+#include <adis/ADISTypes.h>
+#include <adis/MetaData.h>
 
 #include <vtkm/cont/DataSet.h>
 #include <vtkm/cont/PartitionedDataSet.h>
@@ -95,4 +95,3 @@ private:
 } // end namespace adis
 
 #endif // adis_io_DataSetReader_h
-

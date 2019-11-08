@@ -8,9 +8,9 @@
 //
 //============================================================================
 
-#include "DataModel.h"
+#include <adis/DataModel.h>
 
-#include "DataSource.h"
+#include <adis/DataSource.h>
 
 namespace adis
 {

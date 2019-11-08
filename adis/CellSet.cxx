@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include "CellSet.h"
+#include <adis/CellSet.h>
 
 #include <vtkm/cont/Algorithm.h>
 #include <vtkm/CellShape.h>

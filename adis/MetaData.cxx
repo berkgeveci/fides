@@ -7,7 +7,7 @@
 //  PURPOSE.  See the above copyright notice for more information.
 //
 //============================================================================
-#include "MetaData.h"
+#include <adis/MetaData.h>
 
 namespace adis
 {

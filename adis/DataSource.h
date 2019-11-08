@@ -11,8 +11,8 @@
 #ifndef adis_datamodel_DataSource_H_
 #define adis_datamodel_DataSource_H_
 
-#include "ADISTypes.h"
-#include "MetaData.h"
+#include <adis/ADISTypes.h>
+#include <adis/MetaData.h>
 
 #include <adios2.h>
 #include <vector>
