@@ -5,11 +5,13 @@
 # - Ubuntu 18 (.gitlab/ci/docker/ubuntu18)
 #
 
+.only_settings: &only_settings
+    - merge_requests
+    - branches@vtk/adis
+    - tags@vtk/adis
+
 .ubuntu18: &ubuntu18
     image: "kitware/vtk:ci-adis-latest"
-    tags:
-        - docker
-        - linux
 
     variables:
         GIT_SUBMODULE_STRATEGY: recursive
@@ -25,6 +27,12 @@
 
 .cmake_build_unix: &cmake_build_unix
     stage: build
+    only: *only_settings
+    tags:
+        - build
+        - docker
+        - linux
+        #- vtk
 
     script:
         - export GIT_CEILING_DIRECTORIES=$PWD
@@ -65,6 +73,12 @@
 
 .cmake_test_unix: &cmake_test_unix
     stage: test
+    only: *only_settings
+    tags:
+        - build
+        - docker
+        - linux
+        #- vtk
 
     script:
         - cd build
