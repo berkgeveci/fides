@@ -12,6 +12,7 @@
 
 #include <vtkm/cont/Algorithm.h>
 #include <vtkm/CellShape.h>
+#include <vtkm/cont/CellSetExtrude.h>
 
 namespace adis
 {
@@ -38,6 +39,10 @@ void CellSet::ProcessJSON(const rapidjson::Value& json,
   else if (cellSetType == "explicit")
   {
     this->CellSetImpl.reset(new CellSetExplicit());
+  }
+  else if (cellSetType == "xgc")
+  {
+    this->CellSetImpl.reset(new CellSetXGC());
   }
   else
   {
@@ -302,6 +307,124 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetStructured::Read(
     ret.push_back(cellSet);
   }
   return ret;
+}
+
+
+void CellSetXGC::ProcessJSON(const rapidjson::Value& json,
+                                    DataSourcesType& sources)
+{
+    if (!json.HasMember("cells") || !json["cells"].IsObject())
+    {
+      throw std::runtime_error("must provide a cells object for XGC CellSet.");
+    }
+    this->CellConnectivity.reset(new Array());
+    this->CellConnectivity->ProcessJSON(json["cells"], sources);
+
+    if (!json.HasMember("plane_connectivity") || !json["plane_connectivity"].IsObject())
+    {
+      throw std::runtime_error("must provide a plane_connectivity object for XGC CellSet.");
+    }
+    this->PlaneConnectivity.reset(new Array());
+    this->PlaneConnectivity->ProcessJSON(json["plane_connectivity"], sources);
+
+    if (json.HasMember("periodic") && json["periodic"].IsBool())
+    {
+      this->IsPeriodic = json["periodic"].GetBool();
+    }
+}
+
+std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const adis::metadata::MetaData& selections)
+{
+  if(this->IsStatic && !this->CellSetCache.empty())
+  {
+    return this->CellSetCache;
+  }
+
+  if (this->NumberOfPlanes < 0)
+  {
+    this->NumberOfPlanes = this->CommonImpl->GetNumberOfPlanes(paths, sources);
+  }
+
+  adis::metadata::MetaData newSelections = selections;
+  newSelections.Remove(adis::keys::BLOCK_SELECTION());
+
+  std::vector<vtkm::cont::DynamicCellSet> cellSets;
+
+  //load the connect_list
+  std::vector<vtkm::cont::VariantArrayHandle> connectivityVec =
+    this->CellConnectivity->Read(paths, sources, newSelections);
+  if (connectivityVec.size() != 1)
+  {
+    throw std::runtime_error("XGC CellConnectivity should have one Array");
+  }
+
+  using intType = vtkm::cont::ArrayHandle<vtkm::Int32>;
+  intType connectivityAH;
+  if (connectivityVec[0].IsType<intType>())
+  {
+    connectivityVec[0].CopyTo(connectivityAH);
+  }
+  else
+  {
+    throw std::runtime_error(
+      "Only int arrays are supported for XGC cell connectivity.");
+  }
+
+  std::vector<vtkm::cont::VariantArrayHandle> planeConnectivityVec =
+      this->PlaneConnectivity->Read(paths, sources, newSelections);
+
+  if (planeConnectivityVec.size() > 1)
+  {
+    throw std::runtime_error("xgc nextNode is supposed to be included in one array.");
+  }
+  intType planeConnectivityAH;
+  if (planeConnectivityVec[0].IsType<intType>())
+  {
+    planeConnectivityVec[0].CopyTo(planeConnectivityAH);
+  }
+  else
+  {
+    throw std::runtime_error(
+      "Only int arrays are supported for XGC plane connectivity.");
+  }
+
+  auto numPointsPerPlane = planeConnectivityVec[0].GetNumberOfValues();
+  // blocks info doesn't need to be added to the selection for CellSet, since
+  // it's not needed for reading the data
+  std::vector<XGCBlockInfo> blocksInfo;
+  if (selections.Has(adis::keys::BLOCK_SELECTION()))
+  {
+    blocksInfo = this->CommonImpl->GetXGCBlockInfo(
+        selections.Get<adis::metadata::Vector<size_t> >(adis::keys::BLOCK_SELECTION()).Data);
+  }
+  else
+  {
+    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>());
+  }
+  if (blocksInfo.empty())
+  {
+    throw std::runtime_error("No XGC block info returned. May want to double check block selection.");
+  }
+
+  for (size_t i = 0; i < blocksInfo.size(); ++i)
+  {
+    const auto& block = blocksInfo[i];
+    auto xgcCell = vtkm::cont::CellSetExtrude(connectivityAH,
+      static_cast<vtkm::Int32>(numPointsPerPlane),
+      static_cast<vtkm::Int32>(block.NumberOfPlanesOwned),
+      planeConnectivityAH, this->IsPeriodic);
+
+    cellSets.push_back(xgcCell);
+  }
+
+  if (this->IsStatic)
+  {
+    this->CellSetCache = cellSets;
+  }
+  return cellSets;
 }
 
 }

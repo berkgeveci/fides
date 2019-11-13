@@ -14,6 +14,7 @@
 #include <adis/DataModel.h>
 #include <adis/Value.h>
 #include <adis/Array.h>
+#include <adis/xgc/XGCCommon.h>
 
 #include <vtkm/cont/DynamicCellSet.h>
 #include <vtkm/cont/PartitionedDataSet.h>
@@ -45,7 +46,6 @@ struct CellSetBase : public DataModelBase
     vtkm::cont::PartitionedDataSet&,
     const adis::metadata::MetaData&)
   {}
-
 
   virtual ~CellSetBase() {};
 };
@@ -170,6 +170,37 @@ struct CellSetStructured : public CellSetBase
 
 private:
   std::unique_ptr<Value> Dimensions = nullptr;
+};
+
+
+/// \brief Class to read XGC 2.5D cell set.
+///
+/// This class implements the \c CellSetBase API for reading
+/// \c CellSetXGC objects.
+struct CellSetXGC : public CellSetBase
+{
+  CellSetXGC() : CommonImpl(new XGCCommon()) {}
+
+  /// Overridden to handle CellSetXGC specific items.
+  void ProcessJSON(const rapidjson::Value& json,
+                   DataSourcesType& sources) override;
+
+  /// Reads and returns the cell sets.
+  /// The paths are passed to the \c DataSources to create
+  /// file paths. \c selections restrict the data that is loaded.
+  std::vector<vtkm::cont::DynamicCellSet> Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const adis::metadata::MetaData& selections) override;
+
+private:
+  std::vector<vtkm::cont::DynamicCellSet> CellSetCache;
+  std::unique_ptr<Array> CellConnectivity = nullptr;
+  std::unique_ptr<Array> PlaneConnectivity = nullptr;
+  vtkm::Id NumberOfPlanes = -1;
+  bool IsPeriodic = true;
+  std::unique_ptr<XGCCommon> CommonImpl;
+
 };
 
 }

@@ -30,7 +30,7 @@ enum class FileNameMode
   Relative
 };
 
-enum class ADIOSEngineType
+enum class EngineType
 {
   BPFile,
   SST,
@@ -112,6 +112,21 @@ struct DataSource
     const adis::metadata::MetaData& selections,
     IsVector isit=IsVector::Auto);
 
+  /// Similar to\c ReadVariable() but for XGC 3D variables.
+  /// adis::keys::PLANE_SELECTION to determine which ADIOS blocks to read and returns a
+  /// map of plane ids to the associated ArrayHandle.
+  /// As with \c ReadVariable(), actual reading happens when \c DoAllReads() or
+  /// \c EndStep() is called.
+  std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> ReadXGC3DVariable(
+    const std::string& varName,
+    const adis::metadata::MetaData& selections);
+
+  /// Reads a scalar variable and can be used when when an
+  /// actual value is needed immediately.
+  std::vector<vtkm::cont::VariantArrayHandle> GetScalarVariable(
+      const std::string& varName,
+      const adis::metadata::MetaData& selections);
+
   /// Returns the dimensions and start of an n-dimensional variable.
   /// The first n values are the dimensions and the last n the start.
   /// Unlike ReadVariable(), the values are accessible immediately.
@@ -121,6 +136,9 @@ struct DataSource
 
   /// Returns the total number of steps available to the data source.
   size_t GetNumberOfSteps();
+
+  /// Get the shape (dimensions) of a variable
+  std::vector<size_t> GetVariableShape(std::string& varName);
 
   /// Perform all scheduled reads for this data source. This can be one
   /// or more variables.
@@ -139,12 +157,15 @@ struct DataSource
   /// Update the available variables for current time step
   void Refresh();
 
+  /// Returns the engine type being used for this data source
+  EngineType GetEngineType() { return this->AdiosEngineType; }
+
 private:
 
   std::unique_ptr<adios2::ADIOS> Adios = nullptr;
   adios2::IO AdiosIO;
   adios2::Engine Reader;
-  ADIOSEngineType AdiosEngineType = ADIOSEngineType::BPFile;
+  EngineType AdiosEngineType = EngineType::BPFile;
   DataSourceParams SourceParams;
 
   enum class VarType

@@ -39,5 +39,10 @@ KeyType STEP_SELECTION()
   return reinterpret_cast<KeyType>(&STEP_SELECTION);
 }
 
+KeyType PLANE_SELECTION()
+{
+  return reinterpret_cast<KeyType>(&PLANE_SELECTION);
+}
+
 }
 }

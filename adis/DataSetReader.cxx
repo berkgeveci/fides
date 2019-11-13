@@ -276,6 +276,12 @@ public:
     }
     this->ProcessDataSources(obj["data_sources"].GetArray());
 
+    if (obj.HasMember("number_of_planes"))
+    {
+      auto& nPlanes = obj["number_of_planes"];
+      adis::datamodel::XGCCommon::ProcessNumberOfPlanes(nPlanes, this->DataSources);
+    }
+
     if (!obj.HasMember("coordinate_system"))
     {
       throw std::runtime_error("Missing coordinate_system member.");
@@ -475,8 +481,14 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
     this->Impl->ReadCellSet(paths, selections);
   for(size_t i=0; i<nPartitions; i++)
   {
-    dataSets[i].AddCoordinateSystem(coordSystems[i]);
-    dataSets[i].SetCellSet(cellSets[i]);
+    if (i < coordSystems.size())
+    {
+      dataSets[i].AddCoordinateSystem(coordSystems[i]);
+    }
+    if (i < cellSets.size())
+    {
+      dataSets[i].SetCellSet(cellSets[i]);
+    }
   }
 
   if (selections.Has(adis::keys::FIELDS()))
@@ -494,7 +506,10 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
           itr->second->Read(paths, this->Impl->DataSources, selections);
         for(size_t i=0; i<nPartitions; i++)
         {
-          dataSets[i].AddField(fieldVec[i]);
+          if (i < fieldVec.size())
+          {
+            dataSets[i].AddField(fieldVec[i]);
+          }
         }
       }
     }
@@ -507,7 +522,10 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
         field.second->Read(paths, this->Impl->DataSources, selections);
       for(size_t i=0; i<nPartitions; i++)
       {
-        dataSets[i].AddField(fields[i]);
+        if (i < fields.size())
+        {
+          dataSets[i].AddField(fields[i]);
+        }
       }
     }
   }

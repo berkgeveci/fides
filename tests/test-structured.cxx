@@ -9,7 +9,7 @@
 //============================================================================
 
 #include <adis/DataSetReader.h>
-#ifdef USE_MPI
+#ifdef ADIS_USE_MPI
 #include <mpi.h>
 #endif
 #include <string>
@@ -24,7 +24,7 @@
 
 int main(int argc, char** argv)
 {
-#ifdef USE_MPI
+#ifdef ADIS_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -73,7 +73,7 @@ int main(int argc, char** argv)
     retVal = 1;
   }
 
-#ifdef USE_MPI
+#ifdef ADIS_USE_MPI
   MPI_Finalize();
 #endif
   return retVal;

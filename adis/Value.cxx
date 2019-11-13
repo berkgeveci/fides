@@ -32,6 +32,10 @@ void Value::ProcessJSON(const rapidjson::Value& json,
   {
     this->ValueImpl.reset(new ValueArray());
   }
+  else if (source == "scalar")
+  {
+    this->ValueImpl.reset(new ValueScalar());
+  }
   else
   {
     throw std::runtime_error(source + " is not a valid source type.");
@@ -112,6 +116,23 @@ std::vector<vtkm::cont::VariantArrayHandle> ValueArray::Read(
   retVal.push_back(
     vtkm::cont::make_ArrayHandle(this->Values, vtkm::CopyFlag::On));
   return retVal;
+}
+
+std::vector<vtkm::cont::VariantArrayHandle> ValueScalar::Read(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const adis::metadata::MetaData& selections)
+{
+  auto itr = paths.find(this->DataSourceName);
+  if (itr == paths.end())
+  {
+    throw std::runtime_error("Could not find data_source with name "
+      + this->DataSourceName + " among the input paths.");
+  }
+  const auto& ds = sources[this->DataSourceName];
+  std::string path = itr->second + ds->FileName;
+  ds->OpenSource(path);
+  return ds->GetScalarVariable(this->VariableName, selections);
 }
 
 }

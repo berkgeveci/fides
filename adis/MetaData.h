@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <set>
 #include <unordered_map>
 
 namespace adis
@@ -31,8 +32,16 @@ protected:
   // This method needs to be here for the class to
   // support dynamic_cast<>
   virtual void MakePolymorphic() {}
+
+  // added so metadata could be copied
+  virtual MetaDataItem* CloneImpl() const = 0;
+
 public:
   virtual ~MetaDataItem() {}
+  std::unique_ptr<MetaDataItem> Clone() const
+  {
+    return std::unique_ptr<MetaDataItem>(CloneImpl());
+  }
 };
 
 /// \brief Meta-data item to store size of things such as number of blocks.
@@ -40,6 +49,12 @@ struct Size : public MetaDataItem
 {
   Size(size_t nItems) : NumberOfItems(nItems) {}
   size_t NumberOfItems;
+
+protected:
+  virtual Size* CloneImpl() const override
+  {
+    return new Size(*this);
+  }
 };
 
 /// \brief Meta-data item to store an index to a container.
@@ -47,6 +62,12 @@ struct Index : public MetaDataItem
 {
   Index(size_t idx) : Data(idx) {}
   size_t Data;
+
+protected:
+  virtual Index* CloneImpl() const override
+  {
+    return new Index(*this);
+  }
 };
 
 /// \brief Simple struct representing field information.
@@ -68,6 +89,27 @@ struct Vector : public MetaDataItem
   Vector(std::vector<T> vec) : Data(vec) {}
   Vector() {}
   std::vector<T> Data;
+
+protected:
+  virtual Vector* CloneImpl() const override
+  {
+    return new Vector(*this);
+  }
+};
+
+/// \brief Meta-data item to store a set.
+template<typename T>
+struct Set : public MetaDataItem
+{
+  Set(std::set<T> data) : Data(data) {}
+  Set() {}
+  std::set<T> Data;
+
+protected:
+  virtual Set* CloneImpl() const override
+  {
+    return new Set(*this);
+  }
 };
 
 /// \brief Container of meta-data items.
@@ -78,6 +120,28 @@ struct Vector : public MetaDataItem
 class MetaData
 {
 public:
+  MetaData() = default;
+  ~MetaData() = default;
+  MetaData(MetaData&& other) = default;
+  MetaData& operator=(MetaData&& other) = default;
+
+  MetaData(const MetaData& other)
+  {
+    for (auto& datum : other.Data)
+    {
+      this->Data[datum.first] = datum.second->Clone();
+    }
+  }
+
+  MetaData& operator=(const MetaData& other)
+  {
+    for (auto& datum : other.Data)
+    {
+      this->Data[datum.first] = datum.second->Clone();
+    }
+    return *this;
+  }
+
   /// Add a meta-data item to the map. Supports subclasses
   /// of \c MetaDataItem only.
   template<typename T>
@@ -105,6 +169,12 @@ public:
       throw std::runtime_error("Item is not of requested type.");
     }
     return *value;
+  }
+
+  /// Given a key, removes the item from the map
+  void Remove(adis::keys::KeyType key)
+  {
+    this->Data.erase(key);
   }
 
   /// Given a key, checks whether an item exists.

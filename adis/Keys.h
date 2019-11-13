@@ -42,6 +42,11 @@ ADIS_EXPORT KeyType FIELDS();
 /// Uses adis::metadata::Index
 ADIS_EXPORT KeyType STEP_SELECTION();
 
+/// Key used for selecting planes for XGC data.
+/// Should only be used internally.
+/// Uses adis::metadata::Set
+ADIS_EXPORT KeyType PLANE_SELECTION();
+
 }
 }
 

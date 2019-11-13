@@ -25,11 +25,23 @@ set(headers
   Value.h
 )
 
+set(xgc_headers
+  xgc/ArrayHandleXGCField.h
+  xgc/ArrayHandleXGCCoords.h
+  xgc/StorageXGC.h
+  xgc/XGCCommon.h
+)
+
+set(xgc_srcs
+  xgc/XGCCommon.cxx
+)
+
 include(${ADIS_SOURCE_DIR}/cmake/adis_generate_export_header.cmake)
-add_library(adis ${srcs})
+add_library(adis ${srcs} ${xgc_srcs})
 
 adis_generate_export_header(adis)
 
+target_compile_definitions(adis PRIVATE ${MPI_DEFS})
 target_link_libraries(adis PUBLIC vtkm_cont adios2::adios2 PRIVATE
   adis_rapidjson)
 
@@ -60,5 +72,5 @@ export(EXPORT ${ADIS_EXPORT_NAME}
   FILE ADISTargets.cmake
   )
 
-install(FILES ${headers} ${CMAKE_CURRENT_BINARY_DIR}/adis_export.h
+install(FILES ${headers} ${xgc_headers} ${CMAKE_CURRENT_BINARY_DIR}/adis_export.h
   DESTINATION ${ADIS_INSTALL_INCLUDE_DIR})

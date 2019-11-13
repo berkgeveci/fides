@@ -9,6 +9,8 @@
 //============================================================================
 
 #include <adis/Array.h>
+#include <adis/xgc/ArrayHandleXGCCoords.h>
+#include <adis/xgc/ArrayHandleXGCField.h>
 
 #include <vtkm/cont/ArrayHandleUniformPointCoordinates.h>
 
@@ -52,6 +54,14 @@ void Array::ProcessJSON(const rapidjson::Value& json,
   else if (arrayType == "cartesian_product")
   {
     this->ArrayImpl.reset(new ArrayCartesianProduct());
+  }
+  else if (arrayType == "xgc_coordinates")
+  {
+    this->ArrayImpl.reset(new ArrayXGCCoordinates());
+  }
+  else if (arrayType == "xgc_field")
+  {
+    this->ArrayImpl.reset(new ArrayXGCField());
   }
   else
   {
@@ -301,5 +311,298 @@ size_t ArrayCartesianProduct::GetNumberOfBlocks(
 {
   return this->XArray->GetNumberOfBlocks(paths, sources);
 }
+
+ArrayXGC::ArrayXGC()
+  : CommonImpl(new XGCCommon()) {}
+
+size_t ArrayXGC::GetNumberOfBlocks(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType &sources)
+{
+  if (this->NumberOfPlanes < 0)
+  {
+    this->NumberOfPlanes =
+      this->CommonImpl->GetNumberOfPlanes(paths, sources);
+  }
+  return this->CommonImpl->GetNumberOfBlocks();
+}
+
+void ArrayXGC::CheckEngineType(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources, std::string& dataSourceName)
+{
+  auto itr = paths.find(dataSourceName);
+  if (itr == paths.end())
+  {
+    throw std::runtime_error("Could not find data_source with name " +
+      dataSourceName + " among the input paths.");
+  }
+  const auto &ds = sources[dataSourceName];
+
+  if (ds->GetEngineType() == adis::io::EngineType::Inline)
+  {
+    throw std::runtime_error("Inline engine not supported for XGC."
+      "Must use BP files and/or SST.");
+  }
+  this->EngineChecked = true;
+}
+
+std::vector<size_t> ArrayXGC::GetShape(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources)
+{
+  auto itr = paths.find(this->DataSourceName);
+  if (itr == paths.end())
+  {
+    throw std::runtime_error("Could not find data_source with name " +
+      this->DataSourceName + " among the input paths.");
+  }
+  const auto &ds = sources[this->DataSourceName];
+  std::string path = itr->second + ds->FileName;
+  ds->OpenSource(path);
+  return ds->GetVariableShape(this->VariableName);
+}
+
+/// Functor created so that VariantArrayHandle's CastAndCall() will handle making the
+/// appropriate cast to an ArrayHandle.
+/// The specialization is because it tries to use other StorageTags when compiling,
+/// but we only want to support StorageTagBasic.
+struct ArrayXGCCoordinates::AddToVectorFunctor
+{
+  template<typename T, typename S>
+  VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T, S>&,
+    std::vector<vtkm::cont::VariantArrayHandle>&,
+    vtkm::Id, vtkm::Id, vtkm::Id, bool) const {}
+
+  /// This version is for creating the coordinates AHs.
+  template<typename T>
+  VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T, vtkm::cont::StorageTagBasic>& array,
+    std::vector<vtkm::cont::VariantArrayHandle>& retVal,
+    vtkm::Id numberOfPlanes, vtkm::Id numberOfPlanesOwned,
+    vtkm::Id planeStartId, bool isCylindrical) const
+  {
+    retVal.push_back(
+      vtkm::cont::make_ArrayHandleXGCCoords(
+        array, numberOfPlanes, numberOfPlanesOwned,
+        planeStartId, isCylindrical));
+  }
+};
+
+void ArrayXGCCoordinates::ProcessJSON(const rapidjson::Value& json,
+  DataSourcesType& sources)
+{
+  this->ArrayXGC::ProcessJSON(json, sources);
+  if (!json.HasMember("is_cylindrical") || !json["is_cylindrical"].IsBool())
+  {
+    throw std::runtime_error(
+      this->ObjectName + " must provide a coordinates_type.");
+  }
+  this->IsCylindrical = json["is_cylindrical"].GetBool();
+}
+
+std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCCoordinates::Read(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const adis::metadata::MetaData& selections)
+{
+  if (!this->EngineChecked)
+  {
+    this->CheckEngineType(paths, sources, this->DataSourceName);
+  }
+
+  if (this->NumberOfPlanes < 0)
+  {
+    this->NumberOfPlanes =
+      this->CommonImpl->GetNumberOfPlanes(paths, sources);
+  }
+
+  adis::metadata::MetaData newSelections = selections;
+  // Removing because for XGC ADIS blocks are not the same as ADIOS blocks
+  newSelections.Remove(adis::keys::BLOCK_SELECTION());
+
+  std::vector<vtkm::cont::VariantArrayHandle> retVal;
+
+  auto coordArrays = this->ReadSelf(paths, sources, newSelections, adis::io::IsVector::No);
+  if (coordArrays.size() != 1)
+  {
+    throw std::runtime_error("ArrayXGCCoordinates supports only one coordinates array");
+  }
+
+  auto& coordsAH = coordArrays[0];
+  std::vector<XGCBlockInfo> blocksInfo;
+  if (selections.Has(adis::keys::BLOCK_SELECTION()))
+  {
+    blocksInfo = this->CommonImpl->GetXGCBlockInfo(
+      selections.Get<adis::metadata::Vector<size_t> >(adis::keys::BLOCK_SELECTION()).Data);
+  }
+  else
+  {
+    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>());
+  }
+  if (blocksInfo.empty())
+  {
+    throw std::runtime_error("No XGC block info returned. May want to double check block selection.");
+  }
+
+  for (size_t i = 0; i < blocksInfo.size(); ++i)
+  {
+    const auto& block = blocksInfo[i];
+    coordsAH.ResetTypes(vtkm::TypeListFieldScalar()).CastAndCall(
+        AddToVectorFunctor(), retVal, NumberOfPlanes, block.NumberOfPlanesOwned,
+        block.PlaneStartId, this->IsCylindrical);
+  }
+  return retVal;
+}
+
+/// Functor created so that VariantArrayHandle's CastAndCall() will handle making the
+/// appropriate cast to an ArrayHandle.
+/// The specialization is because it tries to use other StorageTags when compiling,
+/// but we only want to support StorageTagBasic.
+struct ArrayXGCField::AddToVectorFunctor
+{
+  template<typename T, typename S>
+  VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T, S>&,
+    std::vector<vtkm::cont::VariantArrayHandle>&,
+    std::vector<vtkm::cont::VariantArrayHandle>&,
+    vtkm::Id,
+    bool) const {}
+
+  /// This version is for creating the field AHs
+  template<typename T>
+  VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T, vtkm::cont::StorageTagBasic>& array,
+    std::vector<vtkm::cont::VariantArrayHandle>& allPlanes,
+    std::vector<vtkm::cont::VariantArrayHandle>& retVal,
+    vtkm::Id numberOfPlanesOwned,
+    bool is2dField) const
+  {
+    std::vector<vtkm::cont::ArrayHandle<T> > planesCasted;
+    planesCasted.push_back(array);
+    for (size_t i = 1; i < allPlanes.size(); i++)
+    {
+      planesCasted.push_back(allPlanes[i].Cast<vtkm::cont::ArrayHandle<T> >());
+    }
+
+    retVal.push_back(
+      vtkm::cont::make_ArrayHandleXGCField(
+        planesCasted, numberOfPlanesOwned, is2dField));
+  }
+};
+
+std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> ArrayXGCField::Read3DVariable(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const adis::metadata::MetaData& selections)
+{
+  auto itr = paths.find(this->DataSourceName);
+  if (itr == paths.end())
+  {
+    throw std::runtime_error("Could not find data_source with name "
+      + this->DataSourceName + " among the input paths.");
+  }
+  const auto& ds = sources[this->DataSourceName];
+  std::string path = itr->second + ds->FileName;
+  ds->OpenSource(path);
+  return ds->ReadXGC3DVariable(this->VariableName, selections);
+}
+
+std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCField::Read(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const adis::metadata::MetaData& selections)
+{
+  if (!this->EngineChecked)
+  {
+    this->CheckEngineType(paths, sources, this->DataSourceName);
+  }
+
+  if (this->NumberOfPlanes < 0)
+  {
+    this->NumberOfPlanes =
+      this->CommonImpl->GetNumberOfPlanes(paths, sources);
+  }
+
+  if (!this->FieldDimsChecked)
+  {
+    auto shape = this->GetShape(paths, sources);
+    if (shape.size() == 1 || shape.size() == 2)
+    {
+      // shape.size() is 2 for 3d variables
+      // and size is 1 for 2d variables
+      for (auto& s : shape)
+      {
+        if (s == static_cast<size_t>(this->NumberOfPlanes))
+        {
+          // In this case, we know the variable has a dimension for the plane,
+          // so it's a 3D variable
+          this->Is2DField = false;
+        }
+      }
+    }
+
+    this->FieldDimsChecked = true;
+  }
+
+  std::vector<vtkm::cont::VariantArrayHandle> retVal;
+
+  metadata::MetaData newSelections = selections;
+  // Removing because for XGC ADIS blocks are not the same as ADIOS blocks
+  newSelections.Remove(adis::keys::BLOCK_SELECTION());
+  std::pair<std::vector<XGCBlockInfo>, adis::metadata::Set<size_t> > info;
+  if (selections.Has(adis::keys::BLOCK_SELECTION()))
+  {
+    info = this->CommonImpl->GetXGCBlockInfoWithPlaneSelection(
+        selections.Get<adis::metadata::Vector<size_t> >(adis::keys::BLOCK_SELECTION()).Data);
+  }
+  else
+  {
+    info = this->CommonImpl->GetXGCBlockInfoWithPlaneSelection(std::vector<size_t>());
+  }
+  auto& blocksInfo = info.first;
+  auto& planesToRead = info.second;
+  if (blocksInfo.empty())
+  {
+    throw std::runtime_error("No XGC block info returned. May want to double check block selection.");
+  }
+
+  if (this->Is2DField)
+  {
+    auto fieldData = this->ReadSelf(paths, sources, newSelections, adis::io::IsVector::No);
+    assert(fieldData.size() == 1);
+    auto& fieldAH = fieldData[0];
+    for (size_t i = 0; i < blocksInfo.size(); ++i)
+    {
+      const auto& block = blocksInfo[i];
+      fieldAH.ResetTypes(vtkm::TypeListScalarAll()).CastAndCall(
+        AddToVectorFunctor(), fieldData, retVal, block.NumberOfPlanesOwned, this->Is2DField);
+    }
+  }
+  else
+  {
+    newSelections.Set(adis::keys::PLANE_SELECTION(), planesToRead);
+    // read all planes (if its in a requested blocks) once only
+    auto planeData = this->Read3DVariable(paths, sources, newSelections);
+    for (const auto& block : blocksInfo)
+    {
+      std::vector<vtkm::cont::VariantArrayHandle> planes;
+      for (vtkm::Id i = block.PlaneStartId; i < block.PlaneStartId + block.NumberOfPlanesOwned; ++i)
+      {
+        vtkm::Id planeId = i;
+        if (planeId == this->NumberOfPlanes)
+        {
+          // to handle last plane on n-1 block
+          planeId = 0;
+        }
+        auto& plane = planeData[static_cast<size_t>(planeId)];
+        planes.push_back(plane);
+      }
+      auto& fieldAH = planes[0];
+      fieldAH.ResetTypes(vtkm::TypeListScalarAll()).CastAndCall(
+        AddToVectorFunctor(), planes, retVal, block.NumberOfPlanesOwned, this->Is2DField);
+    }
+  }
+
+  return retVal;
+}
+
 }
 }

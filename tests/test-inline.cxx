@@ -10,7 +10,7 @@
 
 #include <adis/DataSetReader.h>
 
-#ifdef USE_MPI
+#ifdef ADIS_USE_MPI
 #include <mpi.h>
 #endif
 #include <adios2.h>
@@ -101,7 +101,7 @@ void analysis(adis::io::DataSetReader& reader, int min, int max)
 
 int main(int argc, char** argv)
 {
-#ifdef USE_MPI
+#ifdef ADIS_USE_MPI
   MPI_Init(&argc, &argv);
   adios2::ADIOS adios(MPI_COMM_WORLD, adios2::DebugON);
 #else
@@ -150,7 +150,7 @@ int main(int argc, char** argv)
   }
 
   writer.Close();
-#ifdef USE_MPI
+#ifdef ADIS_USE_MPI
   MPI_Finalize();
 #endif
   return 0;
