@@ -31,6 +31,8 @@ protected:
   // This method needs to be here for the class to
   // support dynamic_cast<>
   virtual void MakePolymorphic() {}
+public:
+  virtual ~MetaDataItem() {}
 };
 
 /// \brief Meta-data item to store size of things such as number of blocks.
