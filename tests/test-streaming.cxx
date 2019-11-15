@@ -67,6 +67,7 @@ int main(int argc, char** argv)
   adis::io::DataSetReader reader(argv[1]);
   std::unordered_map<std::string, std::string> paths;
   paths["source"] = std::string(argv[2]) + "/tris-blocks-time.bp";
+  reader.PrepareNextStep(paths);
   auto metaData = reader.ReadMetaData(paths);
   auto& nBlocks =
     metaData.Get<adis::metadata::Size>(adis::keys::NUMBER_OF_BLOCKS());
@@ -92,10 +93,12 @@ int main(int argc, char** argv)
     adis::metadata::FieldInformation(
       "dpot2", vtkm::cont::Field::Association::POINTS));
   selections.Set(adis::keys::FIELDS(), fieldSelection);
-  reader.ReadDataSetNextStep(paths, selections);
-  reader.ReadDataSetNextStep(paths, selections);
+  reader.ReadStep(paths, selections);
+  reader.PrepareNextStep(paths);
+  reader.ReadStep(paths, selections);
+  reader.PrepareNextStep(paths);
   vtkm::cont::PartitionedDataSet output =
-    reader.ReadDataSetNextStep(paths, selections);
+    reader.ReadStep(paths, selections);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfPartitions() << std::endl;
