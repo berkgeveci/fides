@@ -71,6 +71,52 @@
             - build/DartConfiguration.tcl
     interruptible: true
 
+.cmake_build_unix_asan: &cmake_build_unix_asan
+    stage: build
+    only: *only_settings
+    tags:
+        - build
+        - docker
+        - linux
+        #- vtk
+
+    script:
+        - export GIT_CEILING_DIRECTORIES=$PWD
+        - .gitlab/ci/sccache.sh
+        - export PATH=$PATH:$PWD/.gitlab
+        - export _MALLOC_PERTURB=$(( ( $RANDOM % 255 ) + 1 ))
+        - export _MALLOC_CHECK=3
+        - mkdir build
+        - cd build
+        - sccache --start-server
+        - sccache --show-stats
+        - "$CMAKE --version"
+        - "$LAUNCHER $CMAKE -GNinja $CMAKE_VARIABLES -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_FLAGS_DEBUG='-g -fsanitize=address -fsanitize=undefined' .."
+        - "$LAUNCHER $CMAKE --build . -- -j`nproc`"
+        - sccache --show-stats
+
+    artifacts:
+        expire_in: 1d
+        paths:
+            # The artifacts of the build.
+            - build/adis/
+            - build/tests/
+            # Generated headers.
+            # XXX(globbing): Can be simplified with support from
+            # https://gitlab.com/gitlab-org/gitlab-runner/issues/4840
+            - build/*/*.h
+            - build/*/*/*.h
+
+            # CTest files.
+            # XXX(globbing): Can be simplified with support from
+            # https://gitlab.com/gitlab-org/gitlab-runner/issues/4840
+            - build/CTestTestfile.cmake
+            - build/*/CTestTestfile.cmake
+
+            # CDash files.
+            - build/DartConfiguration.tcl
+    interruptible: true
+
 .cmake_test_unix: &cmake_test_unix
     stage: test
     only: *only_settings
@@ -78,6 +124,21 @@
         - build
         - docker
         - linux
+        #- vtk
+
+    script:
+        - cd build
+        - "$CTEST -j`nproc` --output-on-failure"
+
+    interruptible: true
+
+.cmake_test_unix_asan: &cmake_test_unix_asan
+    stage: test
+    only: *only_settings
+    tags:
+        - docker
+        - linux
+        - privileged
         #- vtk
 
     script:
@@ -103,3 +164,17 @@ test:ubuntu18:
         - build:ubuntu18
     needs:
         - build:ubuntu18
+
+build:ubuntu18:asan:
+    <<:
+        - *ubuntu18
+        - *cmake_build_unix_asan
+
+test:ubuntu18:asan:
+    <<:
+        - *ubuntu18
+        - *cmake_test_unix_asan
+    dependencies:
+        - build:ubuntu18:asan
+    needs:
+        - build:ubuntu18:asan
