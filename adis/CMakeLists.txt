@@ -12,6 +12,7 @@ set(srcs
 )
 
 set(headers
+  AdisTypes.h
   Array.h
   CellSet.h
   CoordinateSystem.h
