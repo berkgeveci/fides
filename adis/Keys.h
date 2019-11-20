@@ -24,6 +24,10 @@ using KeyType = std::uintptr_t;
 /// Uses adis::metadata::Size
 KeyType NUMBER_OF_BLOCKS();
 
+/// Key used for storing number of steps meta-data.
+/// Uses adis::metadata::Size
+KeyType NUMBER_OF_STEPS();
+
 /// Key used for selecting a set of blocks. Uses
 /// adis::metadata::Vector<size_t>
 KeyType BLOCK_SELECTION();

@@ -188,6 +188,34 @@ public:
     }
   }
 
+  size_t GetNumberOfSteps()
+  {
+    if(this->StepSource.empty())
+    {
+      return 0;
+    }
+    auto sourceIter = this->DataSources.find(this->StepSource);
+    if (sourceIter == this->DataSources.end())
+    {
+      return 0;
+    }
+    return sourceIter->second->GetNumberOfSteps();
+  }
+
+  void ProcessStepInformation(const rapidjson::Value& sinf)
+  {
+    if(!sinf.IsObject())
+    {
+      throw std::runtime_error("step_information needs to be an object.");
+    }
+    auto sInf = sinf.GetObject();
+    if(!sInf.HasMember("data_source"))
+    {
+      throw std::runtime_error("step_information needs a data_source.");
+    }
+    this->StepSource = sInf["data_source"].GetString();
+  }
+
   template <typename ValueType>
   const rapidjson::Value& FindAndReturnObject(ValueType& root,
     const std::string name)
@@ -267,6 +295,11 @@ public:
       this->ProcessFields(fields);
     }
 
+    if (obj.HasMember("step_information"))
+    {
+      auto& sinf = obj["step_information"];
+      this->ProcessStepInformation(sinf);
+    }
   }
 
   std::vector<vtkm::cont::CoordinateSystem> ReadCoordinateSystem(
@@ -318,6 +351,12 @@ public:
       metaData.Set(adis::keys::FIELDS(), fields);
     }
 
+    size_t nSteps = this->GetNumberOfSteps();
+    if (nSteps > 0)
+    {
+      adis::metadata::Size nStepsM(nSteps);
+      metaData.Set(adis::keys::NUMBER_OF_STEPS(), nStepsM);
+    }
     return metaData;
   }
 
@@ -369,6 +408,7 @@ public:
   using FieldsKeyType =
     std::pair<std::string, vtkm::cont::Field::Association>;
   std::map<FieldsKeyType, std::shared_ptr<adis::datamodel::Field> > Fields;
+  std::string StepSource;
 };
 
 DataSetReader::DataSetReader(const std::string dataModelFilename,

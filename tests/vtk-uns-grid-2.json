@@ -6,6 +6,9 @@
       "filename_mode": "input"
       }
     ],
+    "step_information" : {
+      "data_source" : "source"
+      },
     "coordinate_system" : {
       "array" : {
         "array_type" : "basic",
