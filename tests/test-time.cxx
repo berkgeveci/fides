@@ -95,7 +95,7 @@ int main(int argc, char** argv)
   adis::metadata::Index idx(2);
   selections.Set(adis::keys::STEP_SELECTION(), idx);
   vtkm::cont::PartitionedDataSet output =
-    reader.ReadDataSetNextStep(paths, selections);
+    reader.ReadDataSet(paths, selections);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfPartitions() << std::endl;

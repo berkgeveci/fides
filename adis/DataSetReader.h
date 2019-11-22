@@ -73,10 +73,15 @@ public:
       std::string>& paths,
     const adis::metadata::MetaData& selections);
 
-  /// Same as \c ReadDataSet except that it moves the time step read forward
-  /// in every call. It will read the first time when called for the first
-  /// time.
-  vtkm::cont::PartitionedDataSet ReadDataSetNextStep(
+  /// When reading in streaming mode, this method has to be called before
+  /// reading any meta-data or heavy data. It will also move the reader
+  /// to the next step.
+  void PrepareNextStep(
+    const std::unordered_map<std::string, std::string>& paths);
+
+  /// Same as \c ReadDataSet except that it works in streaming mode and
+  /// needs to be preceeded by PrepareStep.
+  vtkm::cont::PartitionedDataSet ReadStep(
     const std::unordered_map<std::string,
       std::string>& paths,
     const adis::metadata::MetaData& selections);

@@ -34,6 +34,7 @@ void analysis(adis::io::DataSetReader& reader, int min, int max)
   std::unordered_map<std::string, std::string> paths;
   paths["the_source"] = "DataReader";
 
+  reader.PrepareNextStep(paths);
   auto metaData = reader.ReadMetaData(paths);
   using FieldInfoType =
     adis::metadata::Vector<adis::metadata::FieldInformation>;
@@ -56,7 +57,7 @@ void analysis(adis::io::DataSetReader& reader, int min, int max)
       "testvar", vtkm::cont::Field::Association::POINTS));
   selections.Set(adis::keys::FIELDS(), fieldSelection);
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadDataSetNextStep(paths, selections);
+  vtkm::cont::PartitionedDataSet output = reader.ReadStep(paths, selections);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::stringstream ss;

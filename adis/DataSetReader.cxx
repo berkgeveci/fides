@@ -399,22 +399,20 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSet(
   return ds;
 }
 
-vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetNextStep(
+void DataSetReader::PrepareNextStep(
+  const std::unordered_map<std::string, std::string>& paths)
+{
+  this->Impl->BeginStep(paths);
+}
+
+vtkm::cont::PartitionedDataSet DataSetReader::ReadStep(
   const std::unordered_map<std::string, std::string>& paths,
   const adis::metadata::MetaData& selections)
 {
-  this->Impl->BeginStep(paths);
   vtkm::cont::PartitionedDataSet ds = this->ReadDataSetInternal(
     paths, selections);
   this->Impl->EndStep();
   this->Impl->PostRead(ds, selections);
-
-  // for(size_t i=0; i<ds.GetNumberOfBlocks(); i++)
-  // {
-  //   vtkm::io::writer::VTKDataSetWriter writer(
-  //     "output" + std::to_string(i) + ".vtk");
-  //   writer.WriteDataSet(ds.GetBlock(i));
-  // }
 
   return ds;
 }
