@@ -8,7 +8,7 @@ cd /tmp/Software
 git clone -n https://gitlab.kitware.com/vtk/vtk-m.git
 cd vtk-m
 # master - Sep 5, 2019
-git checkout 30733609eb46eb8389e32eef301f43b6383501f7
+git checkout 64ad158124a0c0c720143b5286719327cc64c130
 cd ..
 mkdir -p vtkm-build
 cd vtkm-build

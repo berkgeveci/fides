@@ -11,7 +11,7 @@
     - tags@vtk/adis
 
 .ubuntu18_ompi: &ubuntu18_ompi
-    image: "kitware/vtk:ci-adis-ompi-latest"
+    image: "kitware/vtk:ci-adis-ompi-vtkm64ad158-latest"
 
     variables:
         GIT_SUBMODULE_STRATEGY: recursive
@@ -26,7 +26,7 @@
         SCCACHE_REDIS: redis://minmus:6379
 
 .ubuntu18: &ubuntu18
-    image: "kitware/vtk:ci-adis-latest"
+    image: "kitware/vtk:ci-adis-vtkm64ad158-latest"
 
     variables:
         GIT_SUBMODULE_STRATEGY: recursive

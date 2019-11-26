@@ -251,15 +251,15 @@ void CellSetExplicit::PostRead(
     const auto& pds = partitions.GetPartition(i);
     vtkm::cont::ArrayHandle<vtkm::IdComponent> nVertsCasted =
       this->NumberOfVerticesArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::IdComponent> >();
-    // vtkm::cont::ArrayHandle<vtkm::Id> offsets;
-    // vtkm::cont::Algorithm::ScanExclusive(
-    //   vtkm::cont::make_ArrayHandleCast<vtkm::Id, vtkm::cont::ArrayHandle<vtkm::IdComponent>>(nVertsCasted), offsets);
+    vtkm::cont::ArrayHandle<vtkm::Id> offsets;
+    vtkm::cont::Algorithm::ScanExtended(
+      vtkm::cont::make_ArrayHandleCast<vtkm::Id, vtkm::cont::ArrayHandle<vtkm::IdComponent>>(nVertsCasted), offsets);
     vtkm::cont::ArrayHandle<vtkm::Id> connCasted =
       this->ConnectivityArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
     vtkm::cont::ArrayHandle<vtkm::UInt8> typesCasted =
       this->CellTypesArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::UInt8> >();
     auto cellSet = pds.GetCellSet().Cast<vtkm::cont::CellSetExplicit<>>();
-    cellSet.Fill(pds.GetNumberOfPoints(), typesCasted, nVertsCasted, connCasted/*, offsets*/);
+    cellSet.Fill(pds.GetNumberOfPoints(), typesCasted, connCasted, offsets);
   }
   if (!this->IsStatic)
   {
