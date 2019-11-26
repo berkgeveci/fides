@@ -17,6 +17,7 @@
 
 #include <rapidjson/document.h>
 #include <rapidjson/filereadstream.h>
+#include <rapidjson/error/en.h>
 
 #include <vtkm/cont/CoordinateSystem.h>
 #include <vtkm/cont/DataSet.h>
@@ -211,7 +212,7 @@ public:
     FILE *fp = std::fopen(dataModelFileName.c_str(), "rb");
     if(!fp)
     {
-      throw std::ios_base::failure("Unable to open metadata file");
+      throw std::ios_base::failure("Unable to open metadata file; does '" + dataModelFileName + "' exist?");
     }
 
     std::vector<char> buffer(65536);
@@ -222,16 +223,22 @@ public:
     document.ParseStream(is);
     std::fclose(fp);
 
-    assert(document.IsObject());
+    if (document.HasParseError()) {
+      throw std::logic_error("Unable to parse '" + dataModelFileName + "' as a json file. Error: " + rapidjson::GetParseError_En(document.GetParseError()));
+
+    }
+    if (!document.IsObject()) {
+        throw std::logic_error("Unable to parse '" + dataModelFileName + "' as a json file; is it valid json?");
+    }
 
     auto m = document.GetObject().begin();
     if(m == document.GetObject().end())
     {
-      return;
+      throw std::logic_error("There is no data in '" + dataModelFileName + "'; there is nothing that can be achieved with this file.");
     }
     if(!m->value.IsObject())
     {
-      return;
+      throw std::logic_error("Unable to create a sensible object from '" + dataModelFileName + "'; aborting.");
     }
     const auto obj = m->value.GetObject();
     if (!obj.HasMember("data_sources"))
