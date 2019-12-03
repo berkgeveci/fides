@@ -35,8 +35,7 @@ int main(int argc, char** argv)
 
   auto metaData = reader.ReadMetaData(paths);
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(
-    paths, adis::metadata::MetaData());
+  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, metaData);
   if (output.GetNumberOfPartitions() != 2)
   {
     std::cerr << "Error: expected 2 output blocks, got " << output.GetNumberOfPartitions() << std::endl;
