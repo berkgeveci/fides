@@ -10,37 +10,33 @@
     - branches@vtk/adis
     - tags@vtk/adis
 
-.ubuntu18_ompi: &ubuntu18_ompi
-    image: "kitware/vtk:ci-adis-ompi-vtkm64ad158-latest"
+.vars: &vars
+    GIT_SUBMODULE_STRATEGY: recursive
+    CMAKE: cmake
+    CTEST: ctest
+    CMAKE_VARIABLES: >
+        -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+        -DCMAKE_C_COMPILER_LAUNCHER=sccache
+        -DADIS_ENABLE_TESTING:BOOL=ON
+        -DVTKm_DIR=/opt/vtkm/lib/cmake/
+        -DADIOS2_DIR=/opt/adios2/lib/cmake/adios2
+    SCCACHE_REDIS: redis://minmus:6379
 
-    variables:
-        GIT_SUBMODULE_STRATEGY: recursive
-        CMAKE: cmake
-        CTEST: ctest
-        CMAKE_VARIABLES: >
-            -DADIS_ENABLE_TESTING:BOOL=ON
-            -DVTKm_DIR=/opt/vtkm/lib/cmake
-            -DADIOS2_DIR=/opt/adios2/lib/cmake/adios2
-            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-            -DCMAKE_C_COMPILER_LAUNCHER=sccache
-        SCCACHE_REDIS: redis://minmus:6379
+.vars_asan: &vars_asan
+    <<: *vars
+    ASAN_CMAKE_VARIABLES: >
+        -DCMAKE_BUILD_TYPE=Debug
+        -DCMAKE_CXX_FLAGS_DEBUG=-g -fsanitize=address -fsanitize=undefined
+
+.ubuntu18_ompi: &ubuntu18_ompi
+    image: "kitware/vtk:ci-adis-vtkm64ad1581-ompi-latest"
+
+    variables: *vars
 
 .ubuntu18: &ubuntu18
-    image: "kitware/vtk:ci-adis-vtkm64ad158-latest"
+    image: "kitware/vtk:ci-adis-vtkm64ad1581-latest"
 
-    variables:
-        GIT_SUBMODULE_STRATEGY: recursive
-        CMAKE: cmake
-        CTEST: ctest
-        CMAKE_VARIABLES: >
-            -DADIS_ENABLE_TESTING:BOOL=ON
-            -DVTKm_DIR=/opt/vtkm/lib/cmake
-            -DADIOS2_DIR=/opt/adios2/lib/cmake/adios2
-            -DCMAKE_BUILD_TYPE=Debug
-            -DCMAKE_CXX_FLAGS_DEBUG=-g -fsanitize=address -fsanitize=undefined
-            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
-            -DCMAKE_C_COMPILER_LAUNCHER=sccache
-        SCCACHE_REDIS: redis://minmus:6379
+    variables: *vars_asan
 
 .cmake_build_unix: &cmake_build_unix
     stage: build
@@ -62,7 +58,9 @@
         - sccache --start-server
         - sccache --show-stats
         - "$CMAKE --version"
-        - "$LAUNCHER $CMAKE -GNinja $CMAKE_VARIABLES .."
+          # ASAN_CMAKE_VARIBLES will be empty in some builds
+        - echo $ASAN_CMAKE_VARIABLES
+        - "$LAUNCHER $CMAKE -GNinja $CMAKE_VARIABLES $ASAN_CMAKE_VARIABLES .."
         - "$LAUNCHER $CMAKE --build . -- -j`nproc`"
         - sccache --show-stats
 
@@ -113,8 +111,10 @@
         #- vtk
 
     script:
+        - export LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libasan.so.4
         - cd build
         - "$CTEST -j`nproc` --output-on-failure"
+        - unset LD_PRELOAD
 
     interruptible: true
 
