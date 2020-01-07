@@ -43,9 +43,9 @@ std::vector<vtkm::cont::CoordinateSystem> CoordinateSystem::Read(
   DataSourcesType& sources,
   const adis::metadata::MetaData& selections)
 {
-  using CoordinateStorageTypes =
-    vtkm::ListTagBase<vtkm::cont::ArrayHandleUniformPointCoordinates::StorageTag,
-                      vtkm::cont::StorageTagBasic>;
+  //using CoordinateStorageTypes =
+  //  vtkm::List<vtkm::cont::ArrayHandleUniformPointCoordinates::StorageTag,
+  //                    vtkm::cont::StorageTagBasic>;
   // using VecType = vtkm::Vec<float, 3>;
   std::vector<vtkm::cont::VariantArrayHandle> arrays =
     this->Array->Read(paths, sources, selections);
