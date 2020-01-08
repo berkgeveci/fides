@@ -1,7 +1,7 @@
 #!/bin/sh
 
-# master - Sep 5, 2019
-VTKM_HASH=64ad158124a0c0c720143b5286719327cc64c130
+# master - Dec 19, 2019
+VTKM_HASH=b30827215cfbfaae05943699d176ff1ca0e10471
 SHORT_HASH=${VTKM_HASH:0:8}
 
 cp install_adios2.sh ubuntu18

@@ -29,12 +29,12 @@
         -DCMAKE_CXX_FLAGS_DEBUG=-g -fsanitize=address -fsanitize=undefined
 
 .ubuntu18_ompi: &ubuntu18_ompi
-    image: "kitware/vtk:ci-adis-vtkm64ad1581-ompi-latest"
+    image: "kitware/vtk:ci-adis-vtkmb3082721-ompi-latest"
 
     variables: *vars
 
 .ubuntu18: &ubuntu18
-    image: "kitware/vtk:ci-adis-vtkm64ad1581-latest"
+    image: "kitware/vtk:ci-adis-vtkmb3082721-latest"
 
     variables: *vars_asan
 
