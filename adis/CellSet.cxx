@@ -163,10 +163,10 @@ void CellSetSingleType::PostRead(
   size_t nParts = partitions.GetNumberOfPartitions();
   for(size_t i=0; i<nParts; i++)
   {
-    const auto& pds = partitions.GetPartition(i);
+    auto& pds = partitions.GetPartition(i);
     vtkm::cont::ArrayHandle<vtkm::Id> connCasted =
       this->ConnectivityArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
-    auto cellSet = pds.GetCellSet().Cast<vtkm::cont::CellSetSingleType<>>();
+    auto& cellSet = pds.GetCellSet().Cast<vtkm::cont::CellSetSingleType<>>();
     cellSet.Fill(pds.GetNumberOfPoints(),
                  this->CellInformation.first,
                  this->CellInformation.second,
@@ -258,7 +258,7 @@ void CellSetExplicit::PostRead(
       this->ConnectivityArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
     vtkm::cont::ArrayHandle<vtkm::UInt8> typesCasted =
       this->CellTypesArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::UInt8> >();
-    auto cellSet = pds.GetCellSet().Cast<vtkm::cont::CellSetExplicit<>>();
+    auto& cellSet = pds.GetCellSet().Cast<vtkm::cont::CellSetExplicit<>>();
     cellSet.Fill(pds.GetNumberOfPoints(), typesCasted, connCasted, offsets);
   }
   if (!this->IsStatic)

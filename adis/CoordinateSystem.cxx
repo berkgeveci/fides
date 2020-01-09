@@ -35,7 +35,13 @@ size_t CoordinateSystem::GetNumberOfBlocks(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources)
 {
-  return this->Array->GetNumberOfBlocks(paths, sources);
+  if (!this->NumberOfBlocksInitialized)
+  {
+    this->NumberOfBlocks =
+      this->Array->GetNumberOfBlocks(paths, sources);
+    this->NumberOfBlocksInitialized = true;
+  }
+  return this->NumberOfBlocks;
 }
 
 std::vector<vtkm::cont::CoordinateSystem> CoordinateSystem::Read(

@@ -19,6 +19,11 @@ KeyType NUMBER_OF_BLOCKS()
   return reinterpret_cast<KeyType>(&NUMBER_OF_BLOCKS);
 }
 
+KeyType NUMBER_OF_STEPS()
+{
+  return reinterpret_cast<KeyType>(&NUMBER_OF_STEPS);
+}
+
 KeyType BLOCK_SELECTION()
 {
   return reinterpret_cast<KeyType>(&BLOCK_SELECTION);

@@ -119,6 +119,9 @@ struct DataSource
       const std::string& varName,
       const adis::metadata::MetaData& selections);
 
+  /// Returns the total number of steps available to the data source.
+  size_t GetNumberOfSteps();
+
   /// Perform all scheduled reads for this data source. This can be one
   /// or more variables.
   void DoAllReads();

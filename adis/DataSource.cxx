@@ -156,6 +156,13 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(
   IsVector isit=IsVector::Auto)
 {
   auto blocksInfo =  reader.BlocksInfo(varADIOS2, reader.CurrentStep());
+  if(blockId >= blocksInfo.size())
+  {
+    std::stringstream ss;
+    ss << "Cannot read block " << blockId << " for variable "
+       << varADIOS2.Name() << ".";
+    throw std::invalid_argument(ss.str());
+  }
   const auto& shape = blocksInfo[blockId].Count;
   size_t bufSize = 1;
   for(auto n : shape)
@@ -591,6 +598,26 @@ size_t DataSource::GetNumberOfBlocks(const std::string& varName)
       this->AdiosIO, this->Reader, varName));
 
   throw std::runtime_error("Unsupported variable type " + type);
+}
+
+size_t DataSource::GetNumberOfSteps()
+{
+  if(!this->Reader)
+  {
+    throw std::runtime_error("Cannot read variable without setting the adios engine.");
+  }
+  size_t nSteps;
+  try
+  {
+    nSteps = this->Reader.Steps();
+  }
+  // This is here to handle cases that do not support Steps()
+  // such as the SST engine.
+  catch (std::invalid_argument)
+  {
+    nSteps = 0;
+  }
+  return nSteps;
 }
 
 void DataSource::DoAllReads()
