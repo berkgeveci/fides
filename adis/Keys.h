@@ -11,6 +11,8 @@
 #ifndef adis_keys_Keys_H_
 #define adis_keys_Keys_H_
 
+#include "adis_export.h"
+
 #include <cstdint>
 
 namespace adis
@@ -22,23 +24,23 @@ using KeyType = std::uintptr_t;
 
 /// Key used for storing number of blocks meta-data.
 /// Uses adis::metadata::Size
-KeyType NUMBER_OF_BLOCKS();
+ADIS_EXPORT KeyType NUMBER_OF_BLOCKS();
 
 /// Key used for storing number of steps meta-data.
 /// Uses adis::metadata::Size
-KeyType NUMBER_OF_STEPS();
+ADIS_EXPORT KeyType NUMBER_OF_STEPS();
 
 /// Key used for selecting a set of blocks. Uses
 /// adis::metadata::Vector<size_t>
-KeyType BLOCK_SELECTION();
+ADIS_EXPORT KeyType BLOCK_SELECTION();
 
 /// Key used for available array meta-data and array
 /// selection. Uses adis::metadata::Vector<adis::metadata::FieldInformation>
-KeyType FIELDS();
+ADIS_EXPORT KeyType FIELDS();
 
 /// Key used for selecting time step.
 /// Uses adis::metadata::Index
-KeyType STEP_SELECTION();
+ADIS_EXPORT KeyType STEP_SELECTION();
 
 }
 }
