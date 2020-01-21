@@ -3,6 +3,12 @@ project(ADIS LANGUAGES C CXX VERSION 0.1)
 
 list(INSERT CMAKE_MODULE_PATH 0 "${PROJECT_SOURCE_DIR}/cmake")
 
+# Add options for performing sanitization
+include(cmake/ADISSanitize.cmake)
+
+# Add options for performing code coverage tests
+include(cmake/ADISCoverage.cmake)
+
 find_package(RapidJSON REQUIRED)
 find_package(ADIOS2 REQUIRED)
 find_package(VTKm REQUIRED)
@@ -18,3 +24,24 @@ if (ADIS_ENABLE_TESTING)
   include(CTest)
   add_subdirectory(tests)
 endif()
+
+if (ADIS_ENABLE_SANITIZER)
+  set(preload_libraries)
+  if (ADIS_SANITIZER MATCHES "address")
+    find_library(ADIS_ASAN_LIBRARY NAMES libasan.so.5 DOC "ASan library")
+    mark_as_advanced(ADIS_ASAN_LIBRARY)
+
+    list(APPEND preload_libraries
+      "${ADIS_ASAN_LIBRARY}")
+  endif ()
+endif()
+
+set(ADIS_COVERAGE_ENABLED OFF)
+if (ADIS_ENABLE_COVERAGE)
+  set(ADIS_COVERAGE_ENABLED ON)
+endif()
+
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CTestCustom.cmake.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/CTestCustom.cmake"
+  )
