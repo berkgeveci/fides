@@ -98,8 +98,8 @@ struct ValueArray : public ValueBase
 {
   /// These values are assumed to be global so always returns 1.
   size_t GetNumberOfBlocks(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources) override {return 1;}
+    const std::unordered_map<std::string, std::string>&,
+    DataSourcesType&) override {return 1;}
 
   /// Overridden to parse the value array.
   void ProcessJSON(const rapidjson::Value& json,

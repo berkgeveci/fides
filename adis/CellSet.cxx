@@ -137,16 +137,11 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetSingleType::Read(
   this->ConnectivityArrays = this->ReadSelf(paths, sources, selections);
   this->IsStatic = isStatic;
   std::vector<vtkm::cont::DynamicCellSet> cellSets;
-  cellSets.reserve(this->ConnectivityArrays.size());
-  for(auto array: this->ConnectivityArrays)
+  size_t nArrays = this->ConnectivityArrays.size();
+  cellSets.reserve(nArrays);
+  for(size_t i=0; i<nArrays; i++)
   {
     vtkm::cont::CellSetSingleType<> cellSet;
-    // vtkm::cont::ArrayHandle<vtkm::Id> cellSetArray =
-    //   array.Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
-    // cellSet.Fill(array.GetNumberOfValues(),
-    //              this->CellInformation.first,
-    //              this->CellInformation.second,
-    //              cellSetArray);
     cellSets.push_back(cellSet);
   }
   if (this->IsStatic)
@@ -158,12 +153,12 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetSingleType::Read(
 
 void CellSetSingleType::PostRead(
   vtkm::cont::PartitionedDataSet& partitions,
-  const adis::metadata::MetaData& selections)
+  const adis::metadata::MetaData& adisNotUsed(selections))
 {
-  size_t nParts = partitions.GetNumberOfPartitions();
+  size_t nParts = static_cast<size_t>(partitions.GetNumberOfPartitions());
   for(size_t i=0; i<nParts; i++)
   {
-    auto& pds = partitions.GetPartition(i);
+    auto& pds = partitions.GetPartition(static_cast<vtkm::Id>(i));
     vtkm::cont::ArrayHandle<vtkm::Id> connCasted =
       this->ConnectivityArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
     auto& cellSet = pds.GetCellSet().Cast<vtkm::cont::CellSetSingleType<>>();
@@ -243,12 +238,12 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetExplicit::Read(
 
 void CellSetExplicit::PostRead(
   vtkm::cont::PartitionedDataSet& partitions,
-  const adis::metadata::MetaData& selections)
+  const adis::metadata::MetaData& adisNotUsed(selections))
 {
-  size_t nParts = partitions.GetNumberOfPartitions();
+  size_t nParts = static_cast<size_t>(partitions.GetNumberOfPartitions());
   for(size_t i=0; i<nParts; i++)
   {
-    const auto& pds = partitions.GetPartition(i);
+    const auto& pds = partitions.GetPartition(static_cast<vtkm::Id>(i));
     vtkm::cont::ArrayHandle<vtkm::IdComponent> nVertsCasted =
       this->NumberOfVerticesArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::IdComponent> >();
     vtkm::cont::ArrayHandle<vtkm::Id> offsets;
@@ -295,14 +290,14 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetStructured::Read(
   {
     auto dimsB = array.Cast<vtkm::cont::ArrayHandle<size_t> >();
     auto dimsPortal = dimsB.GetPortalConstControl();
-    vtkm::Id3 dimValues(dimsPortal.Get(0),
-                        dimsPortal.Get(1),
-                        dimsPortal.Get(2));
+    vtkm::Id3 dimValues(static_cast<vtkm::Id>(dimsPortal.Get(0)),
+                        static_cast<vtkm::Id>(dimsPortal.Get(1)),
+                        static_cast<vtkm::Id>(dimsPortal.Get(2)));
     vtkm::cont::CellSetStructured<3> cellSet;
     cellSet.SetPointDimensions(dimValues);
-    vtkm::Id3 start(dimsPortal.Get(3),
-                    dimsPortal.Get(4),
-                    dimsPortal.Get(5));
+    vtkm::Id3 start(static_cast<vtkm::Id>(dimsPortal.Get(3)),
+                    static_cast<vtkm::Id>(dimsPortal.Get(4)),
+                    static_cast<vtkm::Id>(dimsPortal.Get(5)));
     cellSet.SetGlobalPointIndexStart(start);
     ret.push_back(cellSet);
   }

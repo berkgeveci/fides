@@ -13,6 +13,8 @@
 
 #include <unordered_map>
 
+#define adisNotUsed(parameter_name)
+
 namespace adis
 {
 

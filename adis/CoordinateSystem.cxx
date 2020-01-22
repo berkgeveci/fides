@@ -56,7 +56,7 @@ std::vector<vtkm::cont::CoordinateSystem> CoordinateSystem::Read(
   std::vector<vtkm::cont::VariantArrayHandle> arrays =
     this->Array->Read(paths, sources, selections);
   std::vector<vtkm::cont::CoordinateSystem> coordSystems;
-  // coordSystems.reserve(arrays.size());
+   coordSystems.reserve(arrays.size());
   // using CoordsHandleType = vtkm::cont::ArrayHandle<VecType>;
   for(auto& array : arrays)
   {

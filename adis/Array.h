@@ -38,7 +38,7 @@ struct ArrayBase : public DataModelBase
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources) = 0;
 
-    virtual ~ArrayBase() {};
+  virtual ~ArrayBase() {};
 };
 
 /// \brief Data model object for VTK-m array handles.

@@ -368,7 +368,7 @@ public:
 
   void DoAllReads()
   {
-    for(auto source : this->DataSources)
+    for(const auto& source : this->DataSources)
     {
       source.second->DoAllReads();
     }
@@ -377,7 +377,7 @@ public:
   void BeginStep(
     const std::unordered_map<std::string, std::string>& paths)
   {
-    for(auto source : this->DataSources)
+    for(const auto& source : this->DataSources)
     {
       auto& ds = *(source.second);
       std::string name = source.first;
@@ -395,7 +395,7 @@ public:
 
   void EndStep()
   {
-    for(auto source : this->DataSources)
+    for(const auto& source : this->DataSources)
     {
       source.second->EndStep();
     }
@@ -417,9 +417,7 @@ DataSetReader::DataSetReader(const std::string dataModelFilename,
 {
 }
 
-DataSetReader::~DataSetReader()
-{
-}
+DataSetReader::~DataSetReader() = default;
 
 adis::metadata::MetaData DataSetReader::ReadMetaData(
   const std::unordered_map<std::string, std::string>& paths)

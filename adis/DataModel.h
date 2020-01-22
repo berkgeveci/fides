@@ -56,6 +56,8 @@ struct DataModelBase
   virtual void ProcessJSON(const rapidjson::Value& json,
                            DataSourcesType& sources);
 
+  virtual ~DataModelBase() {}
+
   std::string ObjectName = "";
   std::string DataSourceName = "";
   std::string VariableName = "";

@@ -133,7 +133,7 @@ int main(int argc, char** argv)
   int min = INT_MAX, max = 0;
   for (int ii = 0; ii < num_steps; ++ii)
   {
-    for (int idx = 0; idx < data.size(); ++idx)
+    for (size_t idx = 0; idx < data.size(); ++idx)
     {
       data[idx] += idx;
       if (data[idx] < min)
