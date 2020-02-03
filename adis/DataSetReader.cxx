@@ -15,9 +15,10 @@
 #include <unordered_map>
 #include <vector>
 
-#include <rapidjson/document.h>
-#include <rapidjson/filereadstream.h>
-#include <rapidjson/error/en.h>
+#include <adis_rapidjson.h>
+#include ADIS_RAPIDJSON(rapidjson/document.h)
+#include ADIS_RAPIDJSON(rapidjson/filereadstream.h)
+#include ADIS_RAPIDJSON(rapidjson/error/en.h)
 
 #include <vtkm/cont/CoordinateSystem.h>
 #include <vtkm/cont/DataSet.h>

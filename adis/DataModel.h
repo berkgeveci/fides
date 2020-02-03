@@ -15,7 +15,8 @@
 
 #include <vtkm/cont/VariantArrayHandle.h>
 
-#include <rapidjson/document.h>
+#include <adis_rapidjson.h>
+#include ADIS_RAPIDJSON(rapidjson/document.h)
 
 #include <string>
 #include <unordered_map>
