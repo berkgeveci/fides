@@ -5,5 +5,6 @@ if(@ADIS_COVERAGE_ENABLED@)
   set(CTEST_CUSTOM_COVERAGE_EXCLUDE
     "tests"
     "CMakeFiles"
+    "thirdparty"
     )
 endif()
