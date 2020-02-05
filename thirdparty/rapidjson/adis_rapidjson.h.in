@@ -11,7 +11,13 @@
 #ifndef adis_thirdparty_rapidjson_h
 #define adis_thirdparty_rapidjson_h
 
-#define ADIS_RAPIDJSON(header) <adisrapidjson/include/header>
-#define rapidjson adisrapidjson
+#cmakedefine01 ADIS_USE_EXTERNAL_RAPIDJSON
+
+#if ADIS_USE_EXTERNAL_RAPIDJSON
+#  define ADIS_RAPIDJSON(header) <header>
+#else
+#  define ADIS_RAPIDJSON(header) <adisrapidjson/include/header>
+#  define rapidjson adisrapidjson
+#endif
 
 #endif

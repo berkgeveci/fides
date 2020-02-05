@@ -18,6 +18,12 @@ option(BUILD_SHARED_LIBS "Build adis with shared libraries" ON)
 set(ADIS_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
 option(ADIS_ENABLE_TESTING "Enable ADIS Testing" ON)
 
+option(ADIS_USE_EXTERNAL_RAPIDJSON "Use external RapidJSON" OFF)
+mark_as_advanced(ADIS_USE_EXTERNAL_RAPIDJSON)
+if (ADIS_USE_EXTERNAL_RAPIDJSON)
+  find_package(RapidJSON REQUIRED)
+endif()
+
 if (NOT DEFINED ADIS_INSTALL_INCLUDE_DIR)
   set(ADIS_INSTALL_INCLUDE_DIR "include/adis")
 endif()

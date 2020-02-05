@@ -32,6 +32,7 @@ adis_generate_export_header(adis)
 
 target_link_libraries(adis PUBLIC vtkm_cont adios2::adios2 PRIVATE
   adis_rapidjson)
+
 target_include_directories(adis PUBLIC
   $<BUILD_INTERFACE:${ADIS_SOURCE_DIR}>
   $<BUILD_INTERFACE:${ADIS_BINARY_DIR}/adis>
