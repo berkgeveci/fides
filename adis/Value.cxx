@@ -88,7 +88,7 @@ size_t ValueVariableDimensions::GetNumberOfBlocks(
 }
 
 void ValueArray::ProcessJSON(const rapidjson::Value& json,
-                             DataSourcesType& sources)
+                             DataSourcesType& adisNotUsed(sources))
 {
   if (!json.HasMember("values") || !json["values"].IsArray())
   {
@@ -104,9 +104,9 @@ void ValueArray::ProcessJSON(const rapidjson::Value& json,
 }
 
 std::vector<vtkm::cont::VariantArrayHandle> ValueArray::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const adis::metadata::MetaData& selections)
+  const std::unordered_map<std::string, std::string>& adisNotUsed(paths),
+  DataSourcesType& adisNotUsed(sources),
+  const adis::metadata::MetaData& adisNotUsed(selections))
 {
   std::vector<vtkm::cont::VariantArrayHandle> retVal;
   retVal.push_back(

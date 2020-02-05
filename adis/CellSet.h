@@ -42,12 +42,12 @@ struct CellSetBase : public DataModelBase
   /// enabling any work that needs to access array values and other
   /// dataset data.
   virtual void PostRead(
-    vtkm::cont::PartitionedDataSet& partitions,
-    const adis::metadata::MetaData& selections)
+    vtkm::cont::PartitionedDataSet&,
+    const adis::metadata::MetaData&)
   {}
 
 
-    virtual ~CellSetBase() {};
+  virtual ~CellSetBase() {};
 };
 
 /// \brief Data model object for VTK-m cell sets.

@@ -165,9 +165,9 @@ std::vector<vtkm::cont::VariantArrayHandle>
     // const auto& array = dims[i];
     auto dimsB = array.Cast<vtkm::cont::ArrayHandle<size_t> >();
     auto dimsPortal = dimsB.GetPortalConstControl();
-    vtkm::Id3 dimValues(dimsPortal.Get(0),
-                        dimsPortal.Get(1),
-                        dimsPortal.Get(2));
+    vtkm::Id3 dimValues(static_cast<vtkm::Id>(dimsPortal.Get(0)),
+                        static_cast<vtkm::Id>(dimsPortal.Get(1)),
+                        static_cast<vtkm::Id>(dimsPortal.Get(2)));
     vtkm::Vec<vtkm::FloatDefault, 3> originA;
     originA = vtkm::Vec<vtkm::FloatDefault, 3>(0.0, 0.0, 0.0);
     vtkm::Vec<vtkm::FloatDefault, 3> spacingA;
@@ -193,7 +193,7 @@ std::vector<vtkm::cont::VariantArrayHandle>
     // Shift origin to a local value. We have to do this because
     // VTK-m works with dimensions rather than extents and therefore
     // needs local origin.
-    for(size_t i=0; i<3; i++)
+    for(vtkm::IdComponent i=0; i<3; i++)
     {
       originA[i] = originA[i] + spacingA[i] * dimsPortal.Get(i+3);
     }

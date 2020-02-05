@@ -129,7 +129,7 @@ void DataSource::Refresh()
 
 template <typename VariableType, typename VecType>
 vtkm::cont::VariantArrayHandle AllocateArrayHandle(
-  size_t bufSize, VariableType*& buffer)
+  vtkm::Id bufSize, VariableType*& buffer)
 {
   vtkm::cont::internal::Storage<
     VecType, vtkm::cont::StorageTagBasic> storage;
@@ -140,7 +140,7 @@ vtkm::cont::VariantArrayHandle AllocateArrayHandle(
 
 template <typename VariableType, vtkm::IdComponent Dim>
 vtkm::cont::VariantArrayHandle AllocateArrayHandle(
-  const VariableType* vecData, size_t bufSize)
+  const VariableType* vecData, vtkm::Id bufSize)
 {
   vtkm::cont::ArrayHandle<VariableType> arrayHandle =
     vtkm::cont::make_ArrayHandle(vecData, bufSize);
@@ -164,14 +164,30 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(
     throw std::invalid_argument(ss.str());
   }
   const auto& shape = blocksInfo[blockId].Count;
-  size_t bufSize = 1;
+  vtkm::Id bufSize = 1;
   for(auto n : shape)
   {
     bufSize *= n;
   }
+  if (bufSize <= 0)
+  {
+    // ADIOS Dims are size_t, but vtk-m uses signed integers (32- or 64-bit
+    // depending on build) for allocating storage for the arrayhandle (num values,
+    // not bytes). I think it's unlikely that we'd actually get overflow, but just
+    // in case...
+    if (sizeof(vtkm::Id) == 4)
+    {
+      throw std::runtime_error("Overflow in number of values being read detected."
+          "Building VTK-m with VTKm_USE_64BIT_IDS should fix this.");
+    }
+    else
+    {
+      throw std::runtime_error("Overflow in number of values being read detected.");
+    }
+  }
 
   vtkm::cont::VariantArrayHandle retVal;
-  VariableType* buffer;
+  VariableType* buffer = nullptr;
 
   if (engineType == ADIOSEngineType::Inline)
   {
@@ -199,7 +215,7 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(
   else
   {
     // Otherwise, use what the data model says.
-    isVector = (isit == IsVector::Yes) ? true : false;
+    isVector = isit == IsVector::Yes;
   }
 
   if (!isVector)
@@ -232,7 +248,7 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(
       throw std::runtime_error("1D array cannot be a vector");
     }
 
-    size_t bufSize2 = 1;
+    vtkm::Id bufSize2 = 1;
     for(size_t i=0; i<nDims-1; i++)
     {
       bufSize2 *= shape[i];
@@ -283,8 +299,8 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(
         default:
           break;
       }
+      reader.Get(varADIOS2, buffer);
     }
-    reader.Get(varADIOS2, buffer);
   }
 
   return retVal;
@@ -373,7 +389,7 @@ std::vector<vtkm::cont::VariantArrayHandle> GetDimensionsInternal(
       adiosIO.InquireVariable<VariableType>(varName);
   size_t currentStep = reader.CurrentStep();
   auto blocksInfo =  reader.BlocksInfo(varADIOS2, currentStep);
-  if(blocksInfo.size() == 0)
+  if(blocksInfo.empty())
   {
     throw std::runtime_error("blocksInfo is 0 for variable: " + varName);
   }
