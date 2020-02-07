@@ -12,6 +12,7 @@
 #define adis_ADISTypes_H_
 
 #include <unordered_map>
+#include <string>
 
 #define adisNotUsed(parameter_name)
 

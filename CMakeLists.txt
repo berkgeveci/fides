@@ -9,7 +9,8 @@ include(cmake/ADISSanitize.cmake)
 # Add options for performing code coverage tests
 include(cmake/ADISCoverage.cmake)
 
-find_package(RapidJSON REQUIRED)
+include(ADISModule)
+
 find_package(ADIOS2 REQUIRED)
 find_package(VTKm REQUIRED)
 
@@ -17,7 +18,24 @@ option(BUILD_SHARED_LIBS "Build adis with shared libraries" ON)
 set(ADIS_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
 option(ADIS_ENABLE_TESTING "Enable ADIS Testing" ON)
 
+option(ADIS_USE_EXTERNAL_RAPIDJSON "Use external RapidJSON" OFF)
+mark_as_advanced(ADIS_USE_EXTERNAL_RAPIDJSON)
+if (ADIS_USE_EXTERNAL_RAPIDJSON)
+  find_package(RapidJSON REQUIRED)
+endif()
+
+if (NOT DEFINED ADIS_INSTALL_INCLUDE_DIR)
+  set(ADIS_INSTALL_INCLUDE_DIR "include/adis")
+endif()
+
+if (NOT DEFINED ADIS_EXPORT_NAME)
+  set(ADIS_EXPORT_NAME "ADISTargets")
+endif()
+
 add_subdirectory(adis)
+
+# add third party
+add_subdirectory(thirdparty/rapidjson)
 
 if (ADIS_ENABLE_TESTING)
   enable_testing()

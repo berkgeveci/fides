@@ -31,9 +31,9 @@ add_library(adis ${srcs})
 adis_generate_export_header(adis)
 
 target_link_libraries(adis PUBLIC vtkm_cont adios2::adios2 PRIVATE
-  RapidJSON::RapidJSON)
+  adis_rapidjson)
+
 target_include_directories(adis PUBLIC
-  $<BUILD_INTERFACE:${VTKm_INCLUDE_DIRS}>
   $<BUILD_INTERFACE:${ADIS_SOURCE_DIR}>
   $<BUILD_INTERFACE:${ADIS_BINARY_DIR}/adis>
   $<INSTALL_INTERFACE:include>
@@ -52,14 +52,13 @@ configure_package_config_file(${ADIS_SOURCE_DIR}/cmake/Config.cmake.in
 install(FILES "${ADIS_BINARY_DIR}/ADISConfig.cmake" DESTINATION lib/cmake/adis)
 
 install(TARGETS adis DESTINATION lib
-        EXPORT ADISTargets)
+  EXPORT ${ADIS_EXPORT_NAME})
 
-install(EXPORT ADISTargets FILE ADISTargets.cmake DESTINATION lib/cmake/adis)
+install(EXPORT ${ADIS_EXPORT_NAME} FILE ADISTargets.cmake DESTINATION lib/cmake/adis)
 
-export(EXPORT ADISTargets
+export(EXPORT ${ADIS_EXPORT_NAME}
   FILE ADISTargets.cmake
   )
 
 install(FILES ${headers} ${CMAKE_CURRENT_BINARY_DIR}/adis_export.h
-  DESTINATION include/adis
-  )
+  DESTINATION ${ADIS_INSTALL_INCLUDE_DIR})
