@@ -20,3 +20,5 @@ Dockerfile text
 *.png binary
 *.jpg binary
 *.json binary
+
+* -whitespace
