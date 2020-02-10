@@ -8,7 +8,7 @@ readonly name="rapidjson"
 readonly ownership="RapidJSON Upstream <kwrobot@kitware.com>"
 readonly subtree="thirdparty/$name/adis$name"
 readonly repo="https://gitlab.kitware.com/third-party/rapidjson.git"
-readonly tag="for/adis-20200204-master"
+readonly tag="for/adis-20200210-master"
 readonly paths="
 .gitattributes
 include
