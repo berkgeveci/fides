@@ -15,6 +15,7 @@
 
 #include <adis/DataModel.h>
 #include <adis/Value.h>
+#include <adis/xgc/XGCCommon.h>
 
 namespace adis
 {
@@ -164,7 +165,76 @@ private:
   std::unique_ptr<Array> ZArray = nullptr;
 };
 
+/// \brief Class for handling XGC data and contains common functionality
+/// for handling both XGC coordinates and fields.
+struct ArrayXGC : public ArrayBase
+{
+  ArrayXGC();
 
+  /// Returns the number of blocks in the underlying variable.
+  /// Used by the reader to provide meta-data on blocks.
+  size_t GetNumberOfBlocks(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources) override;
+
+protected:
+  std::unique_ptr<XGCCommon> CommonImpl;
+  vtkm::Id NumberOfPlanes = -1;
+  bool EngineChecked = false;
+
+  /// Ensures that the inline engine isn't being used since it's not
+  /// supported for XGC
+  void CheckEngineType(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources, std::string& dataSourceName);
+
+  /// Gets the shape of the variable
+  std::vector<size_t> GetShape(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources);
+};
+
+/// \brief Class to read \c ArrayXGCCoordinates objects.
+struct ArrayXGCCoordinates : public ArrayXGC
+{
+  /// Overridden to handle ArrayXGCCoordinates specific items.
+  void ProcessJSON(const rapidjson::Value& json,
+                   DataSourcesType& sources) override;
+
+  /// Reads and returns array handles.
+  std::vector<vtkm::cont::VariantArrayHandle> Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const adis::metadata::MetaData& selections) override;
+
+private:
+  bool IsCylindrical = true;
+  struct AddToVectorFunctor;
+};
+
+/// \brief Class to read \c ArrayXGCField objects.
+struct ArrayXGCField : public ArrayXGC
+{
+  /// Reads and returns array handles.
+  std::vector<vtkm::cont::VariantArrayHandle> Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const adis::metadata::MetaData& selections) override;
+
+  /// Special handling for reading 3D variables. Use instead of the superclass's
+  /// ReadSelf()
+  std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> Read3DVariable(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const adis::metadata::MetaData& selections);
+
+private:
+  /// If Is2DField, then that means the variable is duplicated for each plane
+  /// If false, then each plane has its own set of values.
+  bool Is2DField = true;
+  bool FieldDimsChecked = false;
+  struct AddToVectorFunctor;
+};
 }
 }
 

@@ -1,0 +1,85 @@
+{
+  "xgc_test": {
+    "data_sources": [
+      {
+        "name": "mesh",
+        "filename_mode": "relative",
+        "filename": "xgc.mesh.bp"
+      },
+      {
+        "name": "3d",
+        "filename_mode": "relative",
+        "filename": "xgc.3d.bp"
+      },
+      {
+        "name": "bfield",
+        "filename_mode": "relative",
+        "filename": "xgc.bfield.bp"
+      }
+    ],
+    "coordinate_system": {
+      "array": {
+        "array_type": "xgc_coordinates",
+        "data_source": "mesh",
+        "variable": "rz",
+        "static": true,
+        "is_cylindrical": true
+      }
+    },
+    "cell_set": {
+      "cell_set_type": "xgc",
+      "periodic": true,
+      "cells": {
+        "array_type": "basic",
+        "data_source": "mesh",
+        "variable": "nd_connect_list",
+        "static": true,
+        "is_vector": "false"
+      },
+      "plane_connectivity": {
+        "array_type": "basic",
+        "data_source": "mesh",
+        "variable": "nextnode",
+        "static": true,
+        "is_vector": "false"
+      }
+    },
+    "fields": [
+      {
+        "name": "dpot",
+        "association": "points",
+        "array": {
+          "array_type": "xgc_field",
+          "data_source": "3d",
+          "variable": "dpot"
+        }
+      },
+      {
+        "name": "pot0",
+        "association": "points",
+        "array": {
+          "array_type": "xgc_field",
+          "data_source": "3d",
+          "variable": "pot0"
+        }
+      },
+      {
+        "name": "node_data1",
+        "association": "points",
+        "array": {
+          "array_type": "xgc_field",
+          "data_source": "bfield",
+          "variable": "/node_data[1]/values",
+          "static": true,
+          "is_vector": "false"
+        }
+      }
+    ],
+    "number_of_planes":
+    {
+      "source": "scalar",
+      "data_source": "3d",
+      "variable": "nphi"
+    }
+  }
+}

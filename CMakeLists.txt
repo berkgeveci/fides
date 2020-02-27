@@ -17,6 +17,12 @@ find_package(VTKm REQUIRED)
 option(BUILD_SHARED_LIBS "Build adis with shared libraries" ON)
 set(ADIS_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
 option(ADIS_ENABLE_TESTING "Enable ADIS Testing" ON)
+option(ADIS_ENABLE_EXAMPLES "Build ADIS Examples" OFF)
+
+if(ADIOS2_HAVE_MPI)
+  set(MPI_DEFS ADIS_USE_MPI)
+  set(MPI_LIBS MPI::MPI_CXX)
+endif()
 
 option(ADIS_USE_EXTERNAL_RAPIDJSON "Use external RapidJSON" OFF)
 mark_as_advanced(ADIS_USE_EXTERNAL_RAPIDJSON)
@@ -63,3 +69,7 @@ configure_file(
   "${CMAKE_CURRENT_SOURCE_DIR}/cmake/CTestCustom.cmake.in"
   "${CMAKE_CURRENT_BINARY_DIR}/CTestCustom.cmake"
   )
+
+if (ADIS_ENABLE_EXAMPLES)
+  add_subdirectory(examples)
+endif()

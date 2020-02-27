@@ -113,6 +113,23 @@ struct ValueArray : public ValueBase
 
   std::vector<double> Values;
 };
+
+/// \brief \c ValueBase subclass that can read and immediately return a
+/// scalar value from a data source.
+struct ValueScalar : public ValueBase
+{
+  /// Always a single value, so always returns 1.
+  size_t GetNumberOfBlocks(
+    const std::unordered_map<std::string, std::string>&,
+    DataSourcesType&) override {return 1;}
+
+  /// Reads the variable
+  std::vector<vtkm::cont::VariantArrayHandle> Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const adis::metadata::MetaData& selections) override;
+};
+
 }
 }
 

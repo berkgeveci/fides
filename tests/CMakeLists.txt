@@ -1,8 +1,3 @@
-if(ADIOS2_HAVE_MPI)
-  set(MPI_DEFS USE_MPI)
-  set(MPI_LIBS MPI::MPI_CXX)
-endif()
-
 add_executable(test-basic test-basic.cxx)
 target_compile_definitions(test-basic PRIVATE ${MPI_DEFS})
 target_link_libraries(test-basic PRIVATE adis adios2::adios2 ${MPI_LIBS})
@@ -85,4 +80,13 @@ target_link_libraries(test-inline PRIVATE adis adios2::adios2 ${MPI_LIBS})
 add_test(NAME test-inline
   COMMAND test-inline
     ${CMAKE_CURRENT_SOURCE_DIR}/test-inline.json
+)
+
+add_executable(test-xgc test-xgc.cxx)
+target_compile_definitions(test-xgc PRIVATE ${MPI_DEFS})
+target_link_libraries(test-xgc PRIVATE adis adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-xgc
+  COMMAND test-xgc
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
 )

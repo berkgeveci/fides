@@ -51,13 +51,13 @@ struct DataModelBase
     }
   }
 
+  virtual ~DataModelBase() = default;
+
   /// Perform basic parsing of the JSON object, filling in
   /// common data members such as the data source and variable
   /// name.
   virtual void ProcessJSON(const rapidjson::Value& json,
                            DataSourcesType& sources);
-
-  virtual ~DataModelBase() {}
 
   std::string ObjectName = "";
   std::string DataSourceName = "";
