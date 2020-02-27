@@ -89,6 +89,7 @@
             - build/adis/*.h
             - build/adis/*.so
             - build/tests/test-*
+            - build/tests/validate-schema
             - build/*/*.h
 
             # CTest files.
@@ -250,8 +251,10 @@ test:ubuntu18-coverage:
             # Generated headers.
             # XXX(globbing): Can be simplified with support from
             # https://gitlab.com/gitlab-org/gitlab-runner/issues/4840
-            - build/adis/
-            - build/tests/
+            - build/adis/*.h
+            - build/adis/*.so
+            - build/tests/test-*
+            - build/tests/validate-schema
             - build/*/*.h
 
             # CTest files.

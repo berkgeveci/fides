@@ -90,3 +90,34 @@ add_test(NAME test-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json
     ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
+
+add_executable(validate-schema validate-schema.cxx)
+target_link_libraries(validate-schema PRIVATE adis_rapidjson)
+add_test(NAME validate-vtk-uns-grid-2
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/adis-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-2.json)
+add_test(NAME validate-vtk-uns-grid-3
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/adis-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-3.json)
+add_test(NAME validate-vtk-uns-grid-sep
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/adis-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-sep.json)
+add_test(NAME validate-cartesian
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/adis-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/cartesian.json)
+add_test(NAME validate-rectilinear
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/adis-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear.json)
+add_test(NAME validate-structured
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/adis-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/structured.json)
+add_test(NAME validate-inline
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/adis-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-inline.json)
