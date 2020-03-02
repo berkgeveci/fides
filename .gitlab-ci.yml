@@ -18,7 +18,7 @@
         CMAKE: cmake
         CTEST: ctest
         CMAKE_CONFIGURATION: ubuntu18
-        SCCACHE_REDIS: redis://minmus:6379
+        SCCACHE_REDIS: redis://redis.kitware.com:6380
 
 .ubuntu18_tidy: &ubuntu18_tidy
     extends: .ubuntu18
