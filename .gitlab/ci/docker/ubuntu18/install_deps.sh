@@ -9,3 +9,4 @@ apt-get install build-essential sudo curl \
                 git git-lfs vim \
                 libssl-dev \
                 -y
+git lfs install
