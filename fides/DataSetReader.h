@@ -115,6 +115,9 @@ public:
   /// Get a pointer to the field data manager
   std::shared_ptr<fides::datamodel::FieldDataManager> GetFieldData();
 
+  /// Get vector of DataSource names.
+  std::vector<std::string> GetDataSourceNames();
+
 private:
   class DataSetReaderImpl;
   std::unique_ptr<DataSetReaderImpl> Impl;

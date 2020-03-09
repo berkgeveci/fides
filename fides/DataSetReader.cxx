@@ -720,5 +720,15 @@ std::shared_ptr<fides::datamodel::FieldDataManager> DataSetReader::GetFieldData(
   return this->Impl->FDManager;
 }
 
+std::vector<std::string> DataSetReader::GetDataSourceNames()
+{
+  std::vector<std::string> names;
+  for (const auto& source : this->Impl->DataSources)
+  {
+    names.push_back(source.first);
+  }
+  return names;
+}
+
 } // end namespace io
 } // end namespace fides
