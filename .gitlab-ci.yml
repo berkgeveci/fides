@@ -18,6 +18,7 @@
         CMAKE: cmake
         CTEST: ctest
         CMAKE_CONFIGURATION: ubuntu18
+        GIT_CLONE_PATH: $CI_BUILDS_DIR/gitlab-kitware-sciviz-ci
         SCCACHE_REDIS: redis://redis.kitware.com:6380
 
 .ubuntu18_tidy: &ubuntu18_tidy
