@@ -224,6 +224,7 @@ build:ubuntu18-tidy:
         - linux
 
     script:
+        - apt-get update
         - apt-get install -y clang clang-tidy
         - .gitlab/ci/sccache.sh
         - export PATH=$PATH:$PWD/.gitlab
