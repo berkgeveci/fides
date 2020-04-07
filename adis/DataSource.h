@@ -167,6 +167,7 @@ private:
   adios2::Engine Reader;
   EngineType AdiosEngineType = EngineType::BPFile;
   DataSourceParams SourceParams;
+  std::string ReaderID = "inline-reader"; // Only used for Inline Engine
 
   enum class VarType
   {

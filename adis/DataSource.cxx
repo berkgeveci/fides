@@ -41,6 +41,7 @@ void DataSource::SetDataSourceIO(void* io)
   }
   this->AdiosIO = *(reinterpret_cast<adios2::IO*>(io));
   this->SetupEngine();
+  this->OpenSource(this->ReaderID);
 }
 
 void DataSource::SetupEngine()
@@ -78,6 +79,8 @@ void DataSource::SetupEngine()
       throw std::runtime_error("Inline engine requires a valid writer_id.");
     }
     this->AdiosIO.SetParameter("writerID", it->second);
+
+    this->AdiosIO.SetParameter("readerID", this->ReaderID);
   }
   else
   {
