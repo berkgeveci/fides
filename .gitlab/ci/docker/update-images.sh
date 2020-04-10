@@ -1,7 +1,7 @@
 #!/bin/sh
 
-# master - Dec 19, 2019
-VTKM_HASH=b30827215cfbfaae05943699d176ff1ca0e10471
+# master - Apr 9, 2020
+VTKM_HASH=c48a8bcc2ecd032406f06d45d1c383cd018cca1a
 SHORT_HASH=${VTKM_HASH:0:8}
 
 cp install_cmake.sh ubuntu18

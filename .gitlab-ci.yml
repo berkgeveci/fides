@@ -11,7 +11,7 @@
     - tags@vtk/adis
 
 .ubuntu18: &ubuntu18
-    image: "kitware/vtk:ci-adis-vtkmb3082721-ompi-latest"
+    image: "kitware/vtk:ci-adis-vtkmc48a8bcc-ompi-latest"
 
     variables:
         GIT_SUBMODULE_STRATEGY: recursive
@@ -23,7 +23,7 @@
 
 .ubuntu18_tidy: &ubuntu18_tidy
     extends: .ubuntu18
-    image: "kitware/vtk:ci-adis-vtkmb3082721-ompi-latest"
+    image: "kitware/vtk:ci-adis-vtkmc48a8bcc-ompi-latest"
 
     variables:
         CMAKE_CONFIGURATION: ubuntu18_tidy
@@ -31,14 +31,14 @@
 
 .ubuntu18_memcheck: &ubuntu18_memcheck
     extends: .ubuntu18
-    image: "kitware/vtk:ci-adis-vtkmb3082721-latest"
+    image: "kitware/vtk:ci-adis-vtkmc48a8bcc-latest"
 
     variables:
         CMAKE_BUILD_TYPE: RelWithDebInfo
 
 .ubuntu18_asan: &ubuntu18_asan
     extends: .ubuntu18_memcheck
-    image: "kitware/vtk:ci-adis-vtkmb3082721-latest"
+    image: "kitware/vtk:ci-adis-vtkmc48a8bcc-latest"
 
     variables:
         CMAKE_CONFIGURATION: ubuntu18_asan
@@ -46,7 +46,7 @@
 
 .ubuntu18_ubsan: &ubuntu18_ubsan
     extends: .ubuntu18_memcheck
-    image: "kitware/vtk:ci-adis-vtkmb3082721-latest"
+    image: "kitware/vtk:ci-adis-vtkmc48a8bcc-latest"
 
     variables:
         CMAKE_CONFIGURATION: ubuntu18_ubsan
