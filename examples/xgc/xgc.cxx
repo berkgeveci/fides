@@ -115,7 +115,7 @@ int main(int argc, char **argv)
   vtkm::cont::CoordinateSystem coordSys = ds.GetCoordinateSystem(0);
   std::cout << "coord sys # of points: " << coordSys.GetNumberOfPoints() << std::endl;
   auto range = coordSys.GetRangeAsArrayHandle();
-  auto csRangePortal = range.GetPortalConstControl();
+  auto csRangePortal = range.ReadPortal();
   std::cout << "Min: " << csRangePortal.Get(0).Min << ", Max: " <<
     csRangePortal.Get(0).Max << std::endl;
   std::cout << "Min: " << csRangePortal.Get(1).Min << ", Max: " <<
@@ -148,11 +148,11 @@ int main(int argc, char **argv)
       double, vtkm::cont::internal::StorageTagXGCPlane> >();
     vtkm::cont::ArrayHandle<vtkm::Range> rangeArray =
       vtkm::cont::ArrayRangeCompute(arrHandle);
-    auto rangePortal = rangeArray.GetPortalConstControl();
+    auto rangePortal = rangeArray.ReadPortal();
     std::cout << "pot0 Min: " << rangePortal.Get(0).Min << ", Max: " <<
       rangePortal.Get(0).Max << std::endl;
 
-    auto pot0Portal = arrHandle.GetPortalConstControl();
+    auto pot0Portal = arrHandle.ReadPortal();
     std::cout << pot0Portal.GetNumberOfValues() << std::endl;
   }
 
@@ -162,7 +162,7 @@ int main(int argc, char **argv)
       = ds.GetField("potm0").GetData().Cast<vtkm::cont::ArrayHandle<
       double, vtkm::cont::internal::StorageTagXGCPlane> >();
     auto rangeArray = vtkm::cont::ArrayRangeCompute(potmAH);
-    auto rangePortal = rangeArray.GetPortalConstControl();
+    auto rangePortal = rangeArray.ReadPortal();
     std::cout << "potm0 Min: " << rangePortal.Get(0).Min << ", Max: " <<
       rangePortal.Get(0).Max << std::endl;
   }
@@ -173,7 +173,7 @@ int main(int argc, char **argv)
       = ds.GetField("dpot").GetData().Cast<vtkm::cont::ArrayHandle<
       double, vtkm::cont::internal::StorageTagXGCPlane> >();
     auto rangeArray = vtkm::cont::ArrayRangeCompute(dpotAH);
-    auto rangePortal = rangeArray.GetPortalConstControl();
+    auto rangePortal = rangeArray.ReadPortal();
     std::cout << "dpot Min: " << rangePortal.Get(0).Min << ", Max: " <<
       rangePortal.Get(0).Max << std::endl;
   }
@@ -184,7 +184,7 @@ int main(int argc, char **argv)
       = ds.GetField("node_data1").GetData().Cast<vtkm::cont::ArrayHandle<
       double, vtkm::cont::internal::StorageTagXGCPlane> >();
     auto rangeArray = vtkm::cont::ArrayRangeCompute(nd1);
-    auto rangePortal = rangeArray.GetPortalConstControl();
+    auto rangePortal = rangeArray.ReadPortal();
     std::cout << "node_data1 Min: " << rangePortal.Get(0).Min << ", Max: " <<
       rangePortal.Get(0).Max << std::endl;
   }

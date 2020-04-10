@@ -174,7 +174,7 @@ std::vector<vtkm::cont::VariantArrayHandle>
   {
     // const auto& array = dims[i];
     auto dimsB = array.Cast<vtkm::cont::ArrayHandle<size_t> >();
-    auto dimsPortal = dimsB.GetPortalConstControl();
+    auto dimsPortal = dimsB.ReadPortal();
     vtkm::Id3 dimValues(static_cast<vtkm::Id>(dimsPortal.Get(0)),
                         static_cast<vtkm::Id>(dimsPortal.Get(1)),
                         static_cast<vtkm::Id>(dimsPortal.Get(2)));
@@ -186,7 +186,7 @@ std::vector<vtkm::cont::VariantArrayHandle>
     {
       const auto& origin = origins[0];
       auto originB = origin.Cast<vtkm::cont::ArrayHandle<double> >();
-      auto originPortal = originB.GetPortalConstControl();
+      auto originPortal = originB.ReadPortal();
       originA = vtkm::Vec<vtkm::FloatDefault, 3>(originPortal.Get(0),
                                                  originPortal.Get(1),
                                                  originPortal.Get(2));
@@ -195,7 +195,7 @@ std::vector<vtkm::cont::VariantArrayHandle>
     {
       const auto& spacing = spacings[0];
       auto spacingB = spacing.Cast<vtkm::cont::ArrayHandle<double> >();
-      auto spacingPortal = spacingB.GetPortalConstControl();
+      auto spacingPortal = spacingB.ReadPortal();
       spacingA = vtkm::Vec<vtkm::FloatDefault, 3>(spacingPortal.Get(0),
                                                   spacingPortal.Get(1),
                                                   spacingPortal.Get(2));

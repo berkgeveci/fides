@@ -32,7 +32,7 @@ class XGCCommon::XGCCommonImpl
     VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T, S>& array,
       vtkm::Id& value) const
     {
-      value = static_cast<vtkm::Id>(array.GetPortalConstControl().Get(0));
+      value = static_cast<vtkm::Id>(array.ReadPortal().Get(0));
     }
   };
 
