@@ -83,7 +83,7 @@ void analysis(adis::io::DataSetReader& reader, int min, int max)
     = ds.GetField("testvar").GetData().Cast<vtkm::cont::ArrayHandle<int> >();
   vtkm::cont::ArrayHandle <vtkm::Range> rangeArray =
     vtkm::cont::ArrayRangeCompute(arrHandle);
-  auto rangePortal = rangeArray.GetPortalConstControl();
+  auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min != min)
   {
     std::stringstream ss;

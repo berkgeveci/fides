@@ -58,7 +58,7 @@ int main(int argc, char** argv)
     scalarField.GetData().Cast<vtkm::cont::ArrayHandle<float> >();
   vtkm::cont::ArrayHandle <vtkm::Range> rangeArray =
     vtkm::cont::ArrayRangeCompute(scalarHandle);
-  auto rangePortal = rangeArray.GetPortalConstControl();
+  auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min != 0)
   {
     std::cerr << "Unexpected density min. Got " <<

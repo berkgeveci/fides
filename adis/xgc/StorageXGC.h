@@ -177,7 +177,7 @@ public:
     portals.reserve(this->Arrays.size());
     for (auto& array : this->Arrays)
     {
-      portals.push_back(array.GetPortalConstControl());
+      portals.push_back(array.ReadPortal());
     }
     return PortalConstType(portals,
       this->NumberOfPlanesOwned, this->Is2DField);
@@ -237,7 +237,7 @@ public:
   //meant to be an invalid writeable execution portal
   using PortalExecution = typename StorageType::PortalType;
   using PortalConstExecution = vtkm::exec::ArrayPortalXGCPlane<decltype(
-    vtkm::cont::ArrayHandle<T>{}.PrepareForInput(Device{}))>;
+    vtkm::cont::ArrayHandle<T>{}.PrepareForInput(Device{}, std::declval<vtkm::cont::Token&>()))>;
 
   VTKM_CONT
   ArrayTransfer(StorageType* storage)
@@ -248,12 +248,12 @@ public:
   vtkm::Id GetNumberOfValues() const { return this->ControlData->GetNumberOfValues(); }
 
   VTKM_CONT
-  PortalConstExecution PrepareForInput(bool vtkmNotUsed(updateData))
+  PortalConstExecution PrepareForInput(bool vtkmNotUsed(updateData), vtkm::cont::Token& token)
   {
     std::vector<typename HandleType::template ExecutionTypes<Device>::PortalConst> portals;
     for (auto& array : this->ControlData->Arrays)
     {
-      portals.push_back(array.PrepareForInput(Device()));
+      portals.push_back(array.PrepareForInput(Device(), token));
     }
 
     return PortalConstExecution(portals,
@@ -262,14 +262,14 @@ public:
   }
 
   VTKM_CONT
-  PortalExecution PrepareForInPlace(bool& vtkmNotUsed(updateData))
+  PortalExecution PrepareForInPlace(bool& vtkmNotUsed(updateData), vtkm::cont::Token& vtkmNotUsed(token))
   {
     throw vtkm::cont::ErrorBadType("ArrayPortalXGCPlane read only. "
                                    "Cannot be used for in-place operations.");
   }
 
   VTKM_CONT
-  PortalExecution PrepareForOutput(vtkm::Id vtkmNotUsed(numberOfValues))
+  PortalExecution PrepareForOutput(vtkm::Id vtkmNotUsed(numberOfValues), vtkm::cont::Token& vtkmNotUsed(token))
   {
     throw vtkm::cont::ErrorBadType("ArrayPortalXGCPlane read only. Cannot be used as output.");
   }
@@ -505,7 +505,7 @@ public:
   PortalConstType GetPortalConst() const
   {
     VTKM_ASSERT(this->Array.GetNumberOfValues() >= 0);
-    return PortalConstType(this->Array.GetPortalConstControl(),
+    return PortalConstType(this->Array.ReadPortal(),
                            this->Array.GetNumberOfValues(),
                            this->NumberOfPlanes,
                            this->NumberOfPlanesOwned,
@@ -558,7 +558,7 @@ template <typename T, typename Device>
 class VTKM_ALWAYS_EXPORT ArrayTransfer<T, internal::StorageTagXGC, Device>
 {
   using BaseT = typename VecTraits<T>::BaseComponentType;
-  using TPortalType = decltype(vtkm::cont::ArrayHandle<BaseT>{}.PrepareForInput(Device{}));
+  using TPortalType = decltype(vtkm::cont::ArrayHandle<BaseT>{}.PrepareForInput(Device{}, std::declval<vtkm::cont::Token&>()));
 
 public:
   using ValueType = T;
@@ -580,10 +580,10 @@ public:
   vtkm::Id GetNumberOfValues() const { return this->ControlData->GetNumberOfValues(); }
 
   VTKM_CONT
-  PortalConstExecution PrepareForInput(bool vtkmNotUsed(updateData))
+  PortalConstExecution PrepareForInput(bool vtkmNotUsed(updateData), vtkm::cont::Token& token)
   {
     return PortalConstExecution(
-      this->ControlData->Array.PrepareForInput(Device()),
+      this->ControlData->Array.PrepareForInput(Device(), token),
       this->ControlData->Array.GetNumberOfValues(),
       this->ControlData->GetNumberOfPlanes(),
       this->ControlData->GetNumberOfPlanesOwned(),
@@ -592,14 +592,14 @@ public:
   }
 
   VTKM_CONT
-  PortalExecution PrepareForInPlace(bool& vtkmNotUsed(updateData))
+  PortalExecution PrepareForInPlace(bool& vtkmNotUsed(updateData), vtkm::cont::Token& vtkmNotUsed(token))
   {
     throw vtkm::cont::ErrorBadType("StorageXGC read only. "
                                    "Cannot be used for in-place operations.");
   }
 
   VTKM_CONT
-  PortalExecution PrepareForOutput(vtkm::Id vtkmNotUsed(numberOfValues))
+  PortalExecution PrepareForOutput(vtkm::Id vtkmNotUsed(numberOfValues), vtkm::cont::Token& vtkmNotUsed(token))
   {
     throw vtkm::cont::ErrorBadType("StorageXGC read only. Cannot be used as output.");
   }

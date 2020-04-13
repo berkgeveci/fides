@@ -112,7 +112,7 @@ int main(int argc, char **argv)
     = ds.GetField("pot0").GetData().Cast<vtkm::cont::ArrayHandle<
       double, vtkm::cont::internal::StorageTagXGCPlane> >();
   auto rangeArray = vtkm::cont::ArrayRangeCompute(arrHandle);
-  auto rangePortal = rangeArray.GetPortalConstControl();
+  auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min < 1.67863 || rangePortal.Get(0).Min > 1.67865)
   {
     throw std::runtime_error("pot0 min is incorrect");
@@ -126,7 +126,7 @@ int main(int argc, char **argv)
     = ds.GetField("dpot").GetData().Cast<vtkm::cont::ArrayHandle<
     double, vtkm::cont::internal::StorageTagXGCPlane> >();
   rangeArray = vtkm::cont::ArrayRangeCompute(dpotAH);
-  rangePortal = rangeArray.GetPortalConstControl();
+  rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min < -15.1787 || rangePortal.Get(0).Min > -15.1785)
   {
     throw std::runtime_error("dpot min is incorrect");
@@ -140,7 +140,7 @@ int main(int argc, char **argv)
     = ds.GetField("node_data1").GetData().Cast<vtkm::cont::ArrayHandle<
       double, vtkm::cont::internal::StorageTagXGCPlane> >();
   rangeArray = vtkm::cont::ArrayRangeCompute(nd1);
-  rangePortal = rangeArray.GetPortalConstControl();
+  rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min != 0)
   {
     throw std::runtime_error("node_data min is incorrect");

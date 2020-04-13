@@ -58,7 +58,7 @@ int main(int argc, char** argv)
     denField.GetData().Cast<vtkm::cont::ArrayHandle<float> >();
   vtkm::cont::ArrayHandle <vtkm::Range> rangeArray =
     vtkm::cont::ArrayRangeCompute(denHandle);
-  auto rangePortal = rangeArray.GetPortalConstControl();
+  auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min > 0.20301 || rangePortal.Get(0).Min < 0.2029)
   {
     std::cerr << "Unexpected density min range. Got " <<

@@ -294,7 +294,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetStructured::Read(
   for(const auto& array : dims)
   {
     auto dimsB = array.Cast<vtkm::cont::ArrayHandle<size_t> >();
-    auto dimsPortal = dimsB.GetPortalConstControl();
+    auto dimsPortal = dimsB.ReadPortal();
     vtkm::Id3 dimValues(static_cast<vtkm::Id>(dimsPortal.Get(0)),
                         static_cast<vtkm::Id>(dimsPortal.Get(1)),
                         static_cast<vtkm::Id>(dimsPortal.Get(2)));

@@ -133,7 +133,7 @@ int main(int argc, char** argv)
     dpot2Field.GetData().Cast<vtkm::cont::ArrayHandle<float> >();
   vtkm::cont::ArrayHandle <vtkm::Range> rangeArray =
     vtkm::cont::ArrayRangeCompute(dpot2Handle);
-  auto rangePortal = rangeArray.GetPortalConstControl();
+  auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min > 0.1487 || rangePortal.Get(0).Min < 0.1486)
   {
     std::cerr << "Unexpected dpot2 min range. Got " <<
