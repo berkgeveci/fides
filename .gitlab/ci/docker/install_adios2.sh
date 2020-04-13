@@ -5,7 +5,10 @@ mkdir -p Software
 
 # Install ADIOS2
 cd /tmp/Software
-git clone https://github.com/ornladios/ADIOS2.git --single-branch --branch v2.5.0 --depth 1
+git clone https://github.com/ornladios/ADIOS2.git --single-branch --branch master
+cd ADIOS2
+git checkout $ADIOS_HASH_ENV
+cd ..
 mkdir -p ADIOS2-build
 cd ADIOS2-build
 cmake -GNinja \
