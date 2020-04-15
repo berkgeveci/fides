@@ -41,6 +41,7 @@ void DataSource::SetDataSourceIO(void* io)
   }
   this->AdiosIO = *(reinterpret_cast<adios2::IO*>(io));
   this->SetupEngine();
+  this->OpenSource(this->ReaderID);
 }
 
 void DataSource::SetupEngine()
@@ -78,6 +79,8 @@ void DataSource::SetupEngine()
       throw std::runtime_error("Inline engine requires a valid writer_id.");
     }
     this->AdiosIO.SetParameter("writerID", it->second);
+
+    this->AdiosIO.SetParameter("readerID", this->ReaderID);
   }
   else
   {
@@ -107,9 +110,11 @@ void DataSource::OpenSource(const std::string& fname)
       //reset the implementation
 #ifdef ADIS_USE_MPI
       this->Adios.reset(
-        new adios2::ADIOS(MPI_COMM_WORLD, adios2::DebugON));
+        new adios2::ADIOS(MPI_COMM_WORLD));
 #else
-      this->Adios.reset(new adios2::ADIOS(adios2::DebugON));
+      // The ADIOS2 docs say "do not use () for the empty constructor"
+      // See here: https://adios2.readthedocs.io/en/latest/components/components.html#components-overview
+      this->Adios.reset(new adios2::ADIOS);
 #endif
     }
     //if the factory is not empty, generate the io used by adis internally

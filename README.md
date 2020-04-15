@@ -13,7 +13,7 @@ ADIS depends of VTK-m and ADIOS2.
 
 A commit of VTK-m which is known to work is c48a8bcc2e.
 
-A commit of ADIOS2 which is known to work is e36391e354, but we have never found a commit that doesn't work, so this is not a huge worry.
+Due to recent fixes in ADIOS, use commit 3324c77f95 (from Apr 13, 2020) or later.
 Run the unit tests if doubt arises.
 
 

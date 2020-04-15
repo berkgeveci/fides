@@ -103,9 +103,9 @@ int main(int argc, char** argv)
 {
 #ifdef ADIS_USE_MPI
   MPI_Init(&argc, &argv);
-  adios2::ADIOS adios(MPI_COMM_WORLD, adios2::DebugON);
+  adios2::ADIOS adios(MPI_COMM_WORLD);
 #else
-  adios2::ADIOS adios(adios2::DebugON);
+  adios2::ADIOS adios;
 #endif
 
   const std::string writer_id = "output.bp";
