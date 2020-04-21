@@ -11,7 +11,7 @@ ENV PATH=/opt/cmake/bin:$PATH
 ARG ADIOS_HASH
 ENV ADIOS_HASH_ENV=$ADIOS_HASH
 COPY install_adios2.sh /root/install_adios2.sh
-RUN sh /root/install_adios2.sh
+RUN sh /root/install_adios2.sh "asan"
 
 ARG VTKM_HASH
 ENV VTKM_HASH_ENV=$VTKM_HASH
