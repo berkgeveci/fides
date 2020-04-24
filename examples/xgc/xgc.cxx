@@ -38,9 +38,10 @@ int main(int argc, char **argv)
   if (argc < 3)
   {
     // output method is 1 for writing VTK files (default), 0 to use VTK-m rendering
-    std::cout << "./xgc <name of the json file> <path of data source folder> <optional output method>"
-      << "\n";
-    return 0;
+    std::cerr << "Usage ./xgc <name of the json file> <path of data source folder> <optional output method>\n";
+    std::cerr << "Example 1: ./xgc ~/adis/examples/xgc/xgc-reader.json ~/adis/tests/data 0\n\tThis outputs the data in .png format using VTK-m rendering.\n";
+    std::cerr << "Example 2: ./xgc ~/adis/examples/xgc/xgc-reader.json ~/adis/tests/data 1\n\tThis outputs the data in .vtk format.\n";
+    return 1;
   }
 
 #ifdef ADIS_USE_MPI
@@ -61,6 +62,7 @@ int main(int argc, char **argv)
 
   std::unordered_map<std::string, std::string> paths;
 
+  // This would be so much easier with C++17 filesystem!
   std::string data_dir = std::string(argv[2]);
   if (data_dir.back() != '/') {
     data_dir += '/';
@@ -202,7 +204,6 @@ int main(int argc, char **argv)
     vtkm::io::writer::VTKDataSetWriter writer("xgc-output.vtk");
     writer.WriteDataSet(outputData);
   }
-#ifdef USE_VTKM_RENDERING
   else
   {
     std::cout << "rendering image using vtk-m...\n";
@@ -232,10 +233,9 @@ int main(int argc, char **argv)
     vtkm::Float32 zoom = 0.5;
     camera.Zoom(zoom);
     view.Paint();
-    std::string filename = "xgc.ppm";
+    std::string filename = "xgc.png";
     view.SaveAs(filename);
   }
-#endif
 
 #ifdef ADIS_USE_MPI
   MPI_Finalize();
