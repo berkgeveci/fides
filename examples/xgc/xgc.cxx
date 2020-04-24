@@ -61,9 +61,13 @@ int main(int argc, char **argv)
 
   std::unordered_map<std::string, std::string> paths;
 
-  paths["mesh"] = std::string(argv[2]);
-  paths["3d"] = std::string(argv[2]);
-  paths["bfield"] = std::string(argv[2]);
+  std::string data_dir = std::string(argv[2]);
+  if (data_dir.back() != '/') {
+    data_dir += '/';
+  }
+  paths["mesh"] = data_dir;
+  paths["3d"] = data_dir;
+  paths["bfield"] = data_dir;
 
   auto metaData = reader.ReadMetaData(paths);
   auto& nBlocks =
