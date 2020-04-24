@@ -17,7 +17,7 @@ find_package(VTKm REQUIRED)
 option(BUILD_SHARED_LIBS "Build adis with shared libraries" ON)
 set(ADIS_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
 option(ADIS_ENABLE_TESTING "Enable ADIS Testing" ON)
-option(ADIS_ENABLE_EXAMPLES "Build ADIS Examples" OFF)
+option(ADIS_ENABLE_EXAMPLES "Build ADIS Examples" ON)
 
 if(ADIOS2_HAVE_MPI)
   set(MPI_DEFS ADIS_USE_MPI)

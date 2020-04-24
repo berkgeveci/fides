@@ -204,6 +204,7 @@ int main(int argc, char **argv)
     vtkm::io::writer::VTKDataSetWriter writer("xgc-output.vtk");
     writer.WriteDataSet(outputData);
   }
+#ifdef USE_VTKM_RENDERING
   else
   {
     std::cout << "rendering image using vtk-m...\n";
@@ -236,7 +237,7 @@ int main(int argc, char **argv)
     std::string filename = "xgc.png";
     view.SaveAs(filename);
   }
-
+#endif
 #ifdef ADIS_USE_MPI
   MPI_Finalize();
 #endif
