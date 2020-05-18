@@ -12,9 +12,9 @@
         "filename": "xgc.3d.bp"
       },
       {
-        "name": "bfield",
+        "name": "diag",
         "filename_mode": "relative",
-        "filename": "xgc.bfield.bp"
+        "filename": "xgc.oneddiag.bp"
       }
     ],
     "coordinate_system": {
@@ -46,6 +46,78 @@
     },
     "fields": [
       {
+        "name": "psi",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "mesh",
+          "variable": "psi"
+        }
+      },
+      {
+        "name": "nphi",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "3d",
+          "variable": "nphi"
+        }
+      },
+      {
+        "name": "n_n",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "mesh",
+          "variable": "n_n"
+        }
+      },
+      {
+        "name": "n_t",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "mesh",
+          "variable": "n_t"
+        }
+      },
+      {
+        "name": "psi_mks",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "diag",
+          "variable": "psi_mks"
+        }
+      },
+      {
+        "name": "i_gc_density_1d",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "diag",
+          "variable": "i_gc_density_1d"
+        }
+      },
+      {
+        "name": "i_perp_temperature_df_1d",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "diag",
+          "variable": "i_perp_temperature_df_1d"
+        }
+      },
+      {
+        "name": "i_parallel_mean_en_df_1d",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "diag",
+          "variable": "i_parallel_mean_en_df_1d"
+        }
+      },
+      {
         "name": "dpot",
         "association": "points",
         "array": {
@@ -56,34 +128,26 @@
       },
       {
         "name": "pot0",
-        "association": "points",
+        "association": "field_data",
         "array": {
-          "array_type": "xgc_field",
+          "array_type": "basic",
           "data_source": "3d",
           "variable": "pot0"
         }
       },
       {
         "name": "potm0",
-        "association": "points",
+        "association": "field_data",
         "array": {
-          "array_type": "xgc_field",
+          "array_type": "basic",
           "data_source": "3d",
           "variable": "potm0"
         }
-      },
-      {
-        "name": "node_data1",
-        "association": "points",
-        "array": {
-          "array_type": "xgc_field",
-          "data_source": "bfield",
-          "variable": "/node_data[1]/values",
-          "static": true,
-          "is_vector": "false"
-        }
       }
     ],
+    "step_information" : {
+      "data_source" : "3d"
+    },
     "number_of_planes":
     {
       "source": "scalar",
