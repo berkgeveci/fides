@@ -25,19 +25,8 @@ set(headers
   Value.h
 )
 
-set(xgc_headers
-  xgc/ArrayHandleXGCField.h
-  xgc/ArrayHandleXGCCoords.h
-  xgc/StorageXGC.h
-  xgc/XGCCommon.h
-)
-
-set(xgc_srcs
-  xgc/XGCCommon.cxx
-)
-
 include(${ADIS_SOURCE_DIR}/cmake/adis_generate_export_header.cmake)
-add_library(adis ${srcs} ${xgc_srcs})
+add_library(adis ${srcs})
 
 adis_generate_export_header(adis)
 
@@ -50,6 +39,8 @@ target_include_directories(adis PUBLIC
   $<BUILD_INTERFACE:${ADIS_BINARY_DIR}/adis>
   $<INSTALL_INTERFACE:include>
   )
+
+add_subdirectory(xgc)
 
 #-------------------------------------------------------------------------------
 # generate the config file that includes the exports
@@ -72,5 +63,5 @@ export(EXPORT ${ADIS_EXPORT_NAME}
   FILE ADISTargets.cmake
   )
 
-install(FILES ${headers} ${xgc_headers} ${CMAKE_CURRENT_BINARY_DIR}/adis_export.h
+install(FILES ${headers} ${CMAKE_CURRENT_BINARY_DIR}/adis_export.h
   DESTINATION ${ADIS_INSTALL_INCLUDE_DIR})
