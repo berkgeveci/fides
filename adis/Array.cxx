@@ -19,6 +19,39 @@ namespace adis
 namespace datamodel
 {
 
+void ArrayPlaceholder::ProcessJSON(const rapidjson::Value& json,
+                 DataSourcesType&)
+{
+  if (!json.HasMember("array_type") || !json["array_type"].IsString())
+  {
+    throw std::runtime_error(
+        this->ObjectName + " must provide a valid array_type.");
+  }
+  this->ArrayType = json["array_type"].GetString();
+
+  if (!json.HasMember("data_source") || !json["data_source"].IsString())
+  {
+    throw std::runtime_error(
+        this->ObjectName + " must provide a valid data_source.");
+  }
+  this->DataSourceName = json["data_source"].GetString();
+}
+
+std::vector<vtkm::cont::VariantArrayHandle> ArrayPlaceholder::Read(
+  const std::unordered_map<std::string, std::string>&,
+  DataSourcesType&,
+  const adis::metadata::MetaData&)
+{
+  throw std::runtime_error("ArrayPlaceholder::Read should not be called");
+}
+
+size_t ArrayPlaceholder::GetNumberOfBlocks(
+  const std::unordered_map<std::string, std::string>&,
+  DataSourcesType&)
+{
+  throw std::runtime_error("ArrayPlaceholder::GetNumberOfBlocks should not be called");
+}
+
 std::vector<vtkm::cont::VariantArrayHandle> Array::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
@@ -68,6 +101,17 @@ void Array::ProcessJSON(const rapidjson::Value& json,
     throw std::runtime_error(arrayType + " is not a valid array type.");
   }
   this->ArrayImpl->ProcessJSON(json, sources);
+}
+
+void Array::CreatePlaceholder(const rapidjson::Value& json,
+    DataSourcesType& sources)
+{
+  if (this->ArrayImpl)
+  {
+    throw std::runtime_error("ArrayPlaceholders should not have set ArrayImpl");
+  }
+  this->Placeholder.reset(new ArrayPlaceholder());
+  this->Placeholder->ProcessJSON(json, sources);
 }
 
 void ArrayBasic::ProcessJSON(const rapidjson::Value& json,

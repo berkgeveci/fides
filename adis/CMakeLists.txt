@@ -41,6 +41,7 @@ target_include_directories(adis PUBLIC
   )
 
 add_subdirectory(xgc)
+add_subdirectory(predefined)
 
 #-------------------------------------------------------------------------------
 # generate the config file that includes the exports

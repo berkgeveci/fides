@@ -42,6 +42,42 @@ struct ArrayBase : public DataModelBase
   virtual ~ArrayBase() {};
 };
 
+/// \brief A placeholder for setting up Wildcard Fields.
+///
+/// When a wildcard field is specified in a data model,
+/// ADIS first creates \c ArrayPlacholder object for its
+/// data. When reading metadata, ADIS is able to read ADIOS
+/// files (or streams) and expand the wildcard fields.
+/// At this point the actual Arrays to be used for the fields
+/// can be created. ArrayPlaceholders should no longer exist
+/// after metadata is read and thus Read and GetNumberOfBlocks
+/// will throw errors if they are used.
+struct ArrayPlaceholder : public ArrayBase
+{
+  /// Overridden to process the JSON for an array belonging
+  /// to a wildcard field
+  void ProcessJSON(const rapidjson::Value& json,
+                   DataSourcesType& sources) override;
+
+  /// Throws error because this Array class is a placeholder for
+  /// arrays belonging to wildcard fields that will eventually
+  /// be expanded
+  std::vector<vtkm::cont::VariantArrayHandle> Read(
+    const std::unordered_map<std::string, std::string>&,
+    DataSourcesType&,
+    const adis::metadata::MetaData&) override;
+
+  /// Throws error because this Array class is a placeholder for
+  /// arrays belonging to wildcard fields that will eventually
+  /// be expanded
+  size_t GetNumberOfBlocks(
+    const std::unordered_map<std::string, std::string>&,
+    DataSourcesType&) override;
+
+private:
+  std::string ArrayType;
+};
+
 /// \brief Data model object for VTK-m array handles.
 ///
 /// \c adis::datamodel::Array is responsible of creating
@@ -56,6 +92,12 @@ struct Array : public DataModelBase
   /// depending on the array_type value.
   void ProcessJSON(const rapidjson::Value& json,
                    DataSourcesType& sources) override;
+
+  /// Sets up an ArrayPlaceholder for a wildcard field.
+  /// Should be used by wildcard fields instead of
+  /// ProcessJSON.
+  void CreatePlaceholder(const rapidjson::Value& json,
+      DataSourcesType& sources);
 
   /// Reads and returns array handles. Handled by the
   /// internal ArrayBase subclass.
@@ -73,8 +115,9 @@ struct Array : public DataModelBase
 
 private:
   std::unique_ptr<ArrayBase> ArrayImpl = nullptr;
+  // only used when this array belongs to a wildcard field
+  std::unique_ptr<ArrayPlaceholder> Placeholder = nullptr;
 };
-
 
 /// \brief Class to read \c ArrayHandle objects.
 ///

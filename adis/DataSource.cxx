@@ -838,5 +838,16 @@ std::vector<size_t> DataSource::GetVariableShape(std::string& varName)
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
+std::string DataSource::GetAttributeType(const std::string& attrName)
+{
+  auto itr = this->AvailAtts.find(attrName);
+  if (itr == this->AvailAtts.end())
+  {
+    // Attributes can be optional so just return empty string if it isn't found
+    return "";
+  }
+  return itr->second["Type"];
+}
+
 }
 }
