@@ -1,6 +1,7 @@
 import adios2
 from mpi4py import MPI
 import numpy
+import sys
 
 comm = MPI.COMM_WORLD
 rank = comm.Get_rank()
@@ -30,6 +31,25 @@ count = sr.GetOutput().GetDimensions()
 
 from vtk.numpy_interface import dataset_adapter as dsa
 
+attrOutput = False
+if len(sys.argv) == 2 and sys.argv[1] == "attributes":
+    attrOutput = True
+
+if attrOutput:
+    bpIO.DefineAttribute("ADIS_Data_Model", "uniform")
+    bpIO.DefineAttribute("ADIS_Dimension_Variable", "density")
+
+    origin = [0, 0, 0]
+    spacing = [0.1, 0.1, 0.1]
+    bpIO.DefineAttribute("ADIS_Origin", numpy.array(origin))
+    bpIO.DefineAttribute("ADIS_Spacing", numpy.array(spacing))
+
+    varList = ["density"]
+    bpIO.DefineAttribute("ADIS_Variable_List", varList)
+
+    varAssoc = ["points"]
+    bpIO.DefineAttribute("ADIS_Variable_Associations", varAssoc)
+
 sg = sr.GetOutput()
 dens = dsa.vtkDataArrayToVTKArray(sg.GetPointData().GetArray("Density"))
 # print(sg.GetDimensions())
@@ -43,7 +63,11 @@ if rank == 1:
 # print(sp, sg.GetDimensions())
 densityVar = bpIO.DefineVariable("density", density, numpy.array(wExt[5::-2])+1, ext[4::-2], count[::-1], adios2.ConstantDims)
 
-bpFileWriter = bpIO.Open("cartesian.bp", adios2.Mode.Write)
+bpFileWriter = None
+if attrOutput:
+    bpFileWriter = bpIO.Open("cartesian-attr.bp", adios2.Mode.Write)
+else:
+    bpFileWriter = bpIO.Open("cartesian.bp", adios2.Mode.Write)
 bpFileWriter.Put(densityVar, density, adios2.Mode.Sync)
 bpFileWriter.Close()
 

@@ -1,7 +1,7 @@
 import adios2
 from mpi4py import MPI
 import numpy
-
+import sys
 
 adios = adios2.ADIOS(MPI.COMM_WORLD, adios2.DebugON)
 bpIO = adios.DeclareIO("BPFile")
@@ -16,6 +16,13 @@ tris = pd.GetPolys()
 triIds = tris.GetData()
 
 from vtk.numpy_interface import dataset_adapter as dsa
+
+attrOutput = False
+if len(sys.argv) == 2 and sys.argv[1] == "attributes":
+    attrOutput = True
+
+if attrOutput:
+    bpIO.DefineAttribute("ADIS_Data_Model", "unstructured")
 
 tris = dsa.vtkDataArrayToVTKArray(triIds)
 vtkm_conn = tris.reshape([96,4])[:,1:4].flatten()
@@ -32,7 +39,11 @@ pts = dsa.vtkDataArrayToVTKArray(pd.GetPoints().GetData())
 sp = pts.shape
 ptsVar = bpIO.DefineVariable("points", pts, list(sp), [0, 0], list(sp), adios2.ConstantDims)
 
-bpFileWriter = bpIO.Open("tris-explicit.bp", adios2.Mode.Write)
+bpFileWriter = None
+if attrOutput:
+    bpFileWriter = bpIO.Open("tris-explicit-attr.bp", adios2.Mode.Write)
+else:
+    bpFileWriter = bpIO.Open("tris-explicit.bp", adios2.Mode.Write)
 bpFileWriter.Put(conVar, vtkm_conn, adios2.Mode.Sync)
 bpFileWriter.Put(typesVar, cellTypes, adios2.Mode.Sync)
 bpFileWriter.Put(numVar, numVerts, adios2.Mode.Sync)

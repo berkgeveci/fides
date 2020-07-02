@@ -24,7 +24,12 @@
           "$ref": "#/definitions/cellset_alltype"
         },
         "step_information": {
-
+          "data_source": {
+            "type": "string"
+          }
+        },
+        "number_of_planes": {
+          "$ref": "#/definitions/value_scalar"
         }
       },
       "additionalProperties": false,
@@ -86,14 +91,24 @@
             "cell_set"
           ]
         },
+        "variable_list_attribute_name": {
+          "type": "string"
+        },
+        "variable_association_attribute_name": {
+          "type": "string"
+        },
+        "variable_sources_attribute_name": {
+          "type": "string"
+        },
+        "variable_arrays_attribute_name": {
+          "type": "string"
+        },
         "array": {
           "$ref": "#/definitions/array_basic"
         }
       },
       "additionalProperties": false,
       "required": [
-        "name",
-        "association",
         "array"
       ]
     },
@@ -107,6 +122,9 @@
         },
         {
           "$ref": "#/definitions/cellset_explicit"
+        },
+        {
+          "$ref": "#/definitions/cellset_xgc"
         }
       ]
     },
@@ -192,6 +210,34 @@
         "connectivity"
       ]
     },
+    "cellset_xgc": {
+      "description": "The cell set in vtkm",
+      "type": "object",
+      "properties": {
+        "cell_set_type": {
+          "type": "string",
+          "const": "xgc"
+        },
+        "periodic": {
+          "type": "boolean"
+        },
+        "cells": {
+          "$ref": "#/definitions/array_alltype"
+        },
+        "plane_connectivity": {
+          "$ref": "#/definitions/array_alltype"
+        },
+        "static": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cell_set_type",
+        "cells",
+        "plane_connectivity"
+      ]
+    },
     "array_alltype": {
       "anyOf": [
         {
@@ -202,6 +248,12 @@
         },
         {
           "$ref": "#/definitions/array_cartesian_product"
+        },
+        {
+          "$ref": "#/definitions/array_xgc_coordinates"
+        },
+        {
+          "$ref": "#/definitions/array_xgc_field"
         }
       ]
     },
@@ -285,6 +337,57 @@
         "z_array"
       ]
     },
+    "array_xgc_coordinates": {
+      "type": "object",
+      "properties": {
+        "array_type": {
+          "type": "string",
+          "enum": [
+            "xgc_coordinates"
+          ]
+        },
+        "data_source": {
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
+        },
+        "static": {
+          "type": "boolean"
+        },
+        "is_cylindrical": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "data_source",
+        "variable"
+      ]
+    },
+    "array_xgc_field": {
+      "type": "object",
+      "properties": {
+        "array_type": {
+          "type": "string",
+          "enum": [
+            "xgc_field_plane"
+          ]
+        },
+        "data_source": {
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
+        },
+        "static": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "data_source",
+        "variable"
+      ]
+    },
     "value_alltype": {
       "anyOf": [
         {
@@ -292,6 +395,9 @@
         },
         {
           "$ref": "#/definitions/value_array"
+        },
+        {
+          "$ref": "#/definitions/value_scalar"
         }
       ]
     },
@@ -311,6 +417,27 @@
         },
         "static": {
           "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "data_source",
+        "variable"
+      ]
+    },
+    "value_scalar": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "const": "scalar"
+        },
+        "data_source": {
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
         }
       },
       "additionalProperties": false,
