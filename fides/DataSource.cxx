@@ -786,16 +786,27 @@ void DataSource::DoAllReads()
   }
 }
 
-void DataSource::BeginStep()
+StepStatus DataSource::BeginStep()
 {
   if(!this->Reader)
   {
     throw std::runtime_error("Cannot read variables without setting the adios engine.");
   }
 
-  if (this->Reader.BeginStep() == adios2::StepStatus::OK)
+  auto retVal = this->Reader.BeginStep();
+  switch (retVal)
   {
-    this->Refresh();
+    case adios2::StepStatus::OK:
+      this->Refresh();
+      return StepStatus::OK;
+    case adios2::StepStatus::NotReady:
+      return StepStatus::NotReady;
+    case adios2::StepStatus::EndOfStream:
+      return StepStatus::EndOfStream;
+    case adios2::StepStatus::OtherError:
+      return StepStatus::NotReady;
+    default:
+      throw std::runtime_error("DataSource::BeginStep received unknown StepStatus from ADIOS");
   }
 }
 

@@ -47,6 +47,14 @@ using DataSourceParams = std::unordered_map<std::string, std::string>;
 /// The key must match the name given for the data source in the JSON file.
 using Params = std::unordered_map<std::string, DataSourceParams>;
 
+/// Possible return values when using Fides in a streaming mode
+enum class StepStatus
+{
+  OK,
+  NotReady,
+  EndOfStream
+};
+
 // used with the type macros above
 template <class T>
 std::string GetType();

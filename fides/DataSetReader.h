@@ -97,8 +97,11 @@ public:
 
   /// When reading in streaming mode, this method has to be called before
   /// reading any meta-data or heavy data. It will also move the reader
-  /// to the next step.
-  void PrepareNextStep(
+  /// to the next step. Fides will loop on a data source while ADIOS
+  /// reports that it is NotReady, but the user should also check the return
+  /// which could return fides::StepStatus::OK or fides::StepStatus::EndOfStream.
+  /// If EndOfStream, all steps have been read.
+  StepStatus PrepareNextStep(
     const std::unordered_map<std::string, std::string>& paths);
 
   /// Same as \c ReadDataSet except that it works in streaming mode and

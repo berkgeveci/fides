@@ -488,9 +488,23 @@ public:
     }
   }
 
-  void BeginStep(
+  // For BeginStep, we loop on a DataSource if its status is NotReady, because
+  // otherwise with multiple sources, we can get into a weird situation where
+  // step i for DataSource A may take longer to write than step i for DataSource B.
+  // So if we return NotReady in this situation, then on the next call to BeginStep,
+  // DataSource A may finally be ready for step i, but it's possible that DataSource
+  // B is ready for i+1. Or we could run into an ADIOS error, due to not having an
+  // EndStep for DataSource B before the next BeginStep in this type of situation.
+  // Also this function only returns EndOfStream when all DataSources have reached
+  // EndOfStream. In a situation with multiple source, users shouldn't need to worry
+  // about when a single DataSource reaches EndOfStream, because Fides handles this internally
+  // (e.g., having the variables making up a mesh marked as static and only reading initially).
+  // So the user should only care about PrepareNextStep returning EndOfStream when all
+  // DataSources are at the end of their Streams.
+  StepStatus BeginStep(
     const std::unordered_map<std::string, std::string>& paths)
   {
+    StepStatus retVal = StepStatus::EndOfStream;
     for(const auto& source : this->DataSources)
     {
       auto& ds = *(source.second);
@@ -503,8 +517,17 @@ public:
       }
       std::string path = itr->second + ds.FileName;
       ds.OpenSource(path);
-      ds.BeginStep();
+      auto rc = ds.BeginStep();
+      while (rc == StepStatus::NotReady)
+      {
+        rc = ds.BeginStep();
+      }
+      if (rc == StepStatus::OK)
+      {
+        retVal = StepStatus::OK;
+      }
     }
+    return retVal;
   }
 
   void EndStep()
@@ -579,10 +602,10 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSet(
   return ds;
 }
 
-void DataSetReader::PrepareNextStep(
+StepStatus DataSetReader::PrepareNextStep(
   const std::unordered_map<std::string, std::string>& paths)
 {
-  this->Impl->BeginStep(paths);
+  return this->Impl->BeginStep(paths);
 }
 
 vtkm::cont::PartitionedDataSet DataSetReader::ReadStep(
