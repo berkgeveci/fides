@@ -12,6 +12,7 @@
 #define fides_metadata_MetaData_H_
 
 #include <fides/Keys.h>
+#include <fides/FidesTypes.h>
 
 #include <vtkm/cont/Field.h>
 
@@ -76,12 +77,18 @@ protected:
 struct FIDES_EXPORT FieldInformation
 {
   FieldInformation(std::string name, vtkm::cont::Field::Association assoc) :
+    Name(name)
+  {
+    this->Association = ConvertVTKmAssociationToFides(assoc);
+  }
+
+  FieldInformation(std::string name, fides::Association assoc) :
     Name(name), Association(assoc) {}
 
   // Name of the field.
   std::string Name;
-  // Association. See VTK-m field association for details.
-  vtkm::cont::Field::Association Association;
+  // Association. See FidesTypes.h for details.
+  fides::Association Association;
 };
 
 /// \brief Meta-data item to store a vector.

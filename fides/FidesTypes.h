@@ -14,6 +14,10 @@
 #include <unordered_map>
 #include <string>
 
+#include <vtkm/cont/Field.h>
+
+#include "fides_export.h"
+
 #define fidesNotUsed(parameter_name)
 
 // copied from ADIOS2/source/adios2/common/ADIOSMacros.h
@@ -54,6 +58,23 @@ enum class StepStatus
   NotReady,
   EndOfStream
 };
+
+/// Association for fields, based on VTK-m's association enum, but
+/// also includes a value for representing field data.
+enum class Association
+{
+  POINTS,
+  CELL_SET,
+  FIELD_DATA
+};
+
+/// Converts an fides::Association to a vtkm::cont::Field::Association.
+/// Throws a runtime error if trying to convert fides::Association::FIELD_DATA
+vtkm::cont::Field::Association FIDES_EXPORT ConvertToVTKmAssociation(Association assoc);
+
+/// Converts vtkm::cont::Field::Association to fides::Association.
+/// Throws an error if assoc is not either POINTS or CELL_SET
+Association FIDES_EXPORT ConvertVTKmAssociationToFides(vtkm::cont::Field::Association assoc);
 
 // used with the type macros above
 template <class T>

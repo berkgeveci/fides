@@ -13,6 +13,7 @@
 
 #include <fides/FidesTypes.h>
 #include <fides/MetaData.h>
+#include <fides/FieldDataManager.h>
 
 #include <vtkm/cont/DataSet.h>
 #include <vtkm/cont/PartitionedDataSet.h>
@@ -110,6 +111,9 @@ public:
     const std::unordered_map<std::string,
       std::string>& paths,
     const fides::metadata::MetaData& selections);
+
+  /// Get a pointer to the field data manager
+  std::shared_ptr<fides::datamodel::FieldDataManager> GetFieldData();
 
 private:
   class DataSetReaderImpl;

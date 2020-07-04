@@ -9,6 +9,7 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
+#include <fides/FieldData.h>
 #include <fides/predefined/DataModelFactory.h>
 #include <fides/predefined/DataModelHelperFunctions.h>
 #include <fides/predefined/InternalMetadataSource.h>
@@ -47,6 +48,7 @@ class DataSetReader::DataSetReaderImpl
 public:
   DataSetReaderImpl(const std::string dataModel,
     DataModelInput inputType, const Params& params)
+    : FDManager(new fides::datamodel::FieldDataManager())
   {
     this->Cleanup();
     if (inputType == DataModelInput::BPFile)
@@ -544,9 +546,10 @@ public:
     CoordinateSystem = nullptr;
   std::shared_ptr<fides::datamodel::CellSet> CellSet = nullptr;
   using FieldsKeyType =
-    std::pair<std::string, vtkm::cont::Field::Association>;
+    std::pair<std::string, Association>;
   std::map<FieldsKeyType, std::shared_ptr<fides::datamodel::Field> > Fields;
   std::string StepSource;
+  std::shared_ptr<fides::datamodel::FieldDataManager> FDManager = nullptr;
 };
 
 bool DataSetReader::CheckForDataModelAttribute(
@@ -642,6 +645,7 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
     }
   }
 
+  this->Impl->FDManager->Clear();
   if (selections.Has(fides::keys::FIELDS()))
   {
     using FieldInfoType =
@@ -653,6 +657,14 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
         std::make_pair(field.Name, field.Association));
       if (itr != this->Impl->Fields.end())
       {
+        if (field.Association == Association::FIELD_DATA)
+        {
+          // this var shouldn't be saved in the vtkm dataset
+          datamodel::FieldData fieldData =
+            itr->second->ReadFieldData(paths, this->Impl->DataSources, selections);
+          this->Impl->FDManager->AddField(field.Name, fieldData);
+          continue;
+        }
         std::vector<vtkm::cont::Field> fieldVec =
           itr->second->Read(paths, this->Impl->DataSources, selections);
         for(size_t i=0; i<nPartitions; i++)
@@ -669,6 +681,14 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
   {
     for(auto& field : this->Impl->Fields)
     {
+      if (field.second->Association == Association::FIELD_DATA)
+      {
+        // this var shouldn't be saved in the vtkm dataset
+        datamodel::FieldData fieldData =
+          field.second->ReadFieldData(paths, this->Impl->DataSources, selections);
+        this->Impl->FDManager->AddField(field.second->Name, fieldData);
+        continue;
+      }
       std::vector<vtkm::cont::Field> fields =
         field.second->Read(paths, this->Impl->DataSources, selections);
       for(size_t i=0; i<nPartitions; i++)
@@ -693,6 +713,11 @@ void DataSetReader::SetDataSourceParameters(const std::string source,
 void DataSetReader::SetDataSourceIO(const std::string source, void* io)
 {
   this->Impl->SetDataSourceIO(source, io);
+}
+
+std::shared_ptr<fides::datamodel::FieldDataManager> DataSetReader::GetFieldData()
+{
+  return this->Impl->FDManager;
 }
 
 } // end namespace io
