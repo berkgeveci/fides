@@ -17,6 +17,7 @@
 #include <vtkm/cont/ErrorBadType.h>
 #include <vtkm/cont/serial/DeviceAdapterSerial.h>
 #include <vtkm/cont/tbb/DeviceAdapterTBB.h>
+#include <vtkm/cont/ArrayPortal.h>
 
 namespace vtkm
 {
@@ -103,6 +104,39 @@ public:
     return result;
   }
 
+  VTKM_SUPPRESS_EXEC_WARNINGS
+  template <typename Writable_ = Writable,
+            typename = typename std::enable_if<Writable_::value>::type>
+  VTKM_EXEC_CONT
+  void Set(vtkm::Id index, const ValueType& value) const
+  {
+    vtkm::Id realIdx = index % this->NumberOfValuesPerPlane;
+    vtkm::Id planeIdx = 0;
+    if (!this->Is2DField)
+    {
+      planeIdx = index / this->NumberOfValuesPerPlane;
+    }
+    VTKM_ASSERT(static_cast<size_t>(planeIdx) < this->Portals.size());
+    this->Portals[static_cast<size_t>(planeIdx)].Set(realIdx, value);
+  }
+
+  VTKM_SUPPRESS_EXEC_WARNINGS
+  template <typename Writable_ = Writable,
+            typename = typename std::enable_if<Writable_::value>::type>
+  VTKM_EXEC_CONT
+  void Set(vtkm::Id2 index, const ValueType& value) const
+  {
+    vtkm::Id realIdx = index[0];
+    vtkm::Id planeIdx = 0;
+    if (!this->Is2DField)
+    {
+      planeIdx = index[1];
+    }
+    VTKM_ASSERT(realIdx < this->NumberOfValuesPerPlane);
+    VTKM_ASSERT(planeIdx < this->Portals.size());
+    this->Portals[planeIdx].Set(realIdx, value);
+  }
+
   std::vector<PortalType> Portals;
   vtkm::Id NumberOfPlanesOwned;
   vtkm::Id NumberOfValuesPerPlane;
@@ -130,25 +164,41 @@ class VTKM_ALWAYS_EXPORT Storage<T, internal::StorageTagXGCPlane>
 public:
   using ValueType = T;
 
+  using PortalType =
+    vtkm::exec::ArrayPortalXGCPlane<typename HandleType::PortalControl>;
+
   using PortalConstType =
     vtkm::exec::ArrayPortalXGCPlane<typename HandleType::PortalConstControl>;
 
-  // Note that this array is read only, so you really should only be getting the const
-  // version of the portal. If you actually try to write to this portal, you will
-  // get an error.
-  using PortalType = PortalConstType;
-
+  VTKM_CONT
   Storage()
     : NumberOfPlanesOwned(0)
     , NumberOfValuesPerPlane(0)
     , Is2DField(true)
+    , Valid(false)
+    , Owner(false)
   {
   }
 
+  VTKM_CONT
+  Storage(vtkm::Id numberOfPlanes, vtkm::Id numberOfValuesPerPlane, bool is2dField)
+    : NumberOfPlanesOwned(numberOfPlanes)
+    , NumberOfValuesPerPlane(numberOfValuesPerPlane)
+    , Is2DField(is2dField)
+    , Valid(true)
+    , Owner(true)
+  {
+    VTKM_ASSERT(this->NumberOfPlanesOwned > 0);
+    VTKM_ASSERT(this->NumberOfValuesPerPlane > 0);
+  }
+
+  VTKM_CONT
   Storage(const HandleType& array, vtkm::Id numberOfPlanes,
       bool is2dField)
     : NumberOfPlanesOwned(numberOfPlanes)
     , Is2DField(is2dField)
+    , Valid(true)
+    , Owner(false)
   {
     VTKM_ASSERT(this->NumberOfPlanesOwned > 0);
     this->Arrays.push_back(array);
@@ -156,25 +206,40 @@ public:
     this->NumberOfValuesPerPlane = this->Arrays[0].GetNumberOfValues();
   }
 
+  VTKM_CONT
   Storage(const std::vector<HandleType>& arrays, vtkm::Id numberOfPlanes,
       bool is2dField)
     : Arrays(arrays)
     , NumberOfPlanesOwned(numberOfPlanes)
     , Is2DField(is2dField)
+    , Valid(true)
+    , Owner(false)
   {
     VTKM_ASSERT(this->NumberOfPlanesOwned > 0);
     VTKM_ASSERT(!this->Arrays.empty());
     this->NumberOfValuesPerPlane = this->Arrays[0].GetNumberOfValues();
   }
 
+  VTKM_CONT
   PortalType GetPortal()
   {
-    throw vtkm::cont::ErrorBadType(
-      "XGC ArrayHandles are read only. Cannot get writable portal.");
+    VTKM_ASSERT(this->Valid);
+    VTKM_ASSERT(this->Arrays.size() >= 1);
+    VTKM_ASSERT(this->Arrays[0].GetNumberOfValues() >= 0);
+    std::vector<typename HandleType::PortalControl> portals;
+    portals.reserve(this->Arrays.size());
+    for (auto& array : this->Arrays)
+    {
+      portals.push_back(array.WritePortal());
+    }
+    return PortalType(portals,
+      this->NumberOfPlanesOwned, this->Is2DField);
   }
 
+  VTKM_CONT
   PortalConstType GetPortalConst() const
   {
+    VTKM_ASSERT(this->Valid);
     VTKM_ASSERT(this->Arrays.size() >= 1);
     VTKM_ASSERT(this->Arrays[0].GetNumberOfValues() >= 0);
     std::vector<typename HandleType::PortalConstControl> portals;
@@ -187,44 +252,66 @@ public:
       this->NumberOfPlanesOwned, this->Is2DField);
   }
 
+  VTKM_CONT
   vtkm::Id GetNumberOfValues() const
   {
+    VTKM_ASSERT(this->Valid);
     return this->Arrays[0].GetNumberOfValues() * this->NumberOfPlanesOwned;
   }
 
+  VTKM_CONT
   vtkm::Id GetNumberOfValuesPerPlane() const
   {
+    VTKM_ASSERT(this->Valid);
     return this->NumberOfValuesPerPlane;
   }
 
+  VTKM_CONT
   vtkm::Id GetNumberOfPlanes() const { return this->NumberOfPlanesOwned; }
 
-  void Allocate(vtkm::Id vtkmNotUsed(numberOfValues))
+  VTKM_CONT
+  void Allocate(vtkm::Id numberOfValues)
   {
-    throw vtkm::cont::ErrorBadType("ArrayPortalXGCPlane is read only. It cannot be allocated.");
+    VTKM_ASSERT(this->Valid);
+    VTKM_ASSERT(numberOfValues == this->NumberOfPlanesOwned * this->NumberOfValuesPerPlane);
+    this->Arrays.resize(static_cast<size_t>(this->NumberOfPlanesOwned));
+    for (auto& array : this->Arrays)
+    {
+      array.Allocate(this->NumberOfValuesPerPlane);
+    }
   }
 
+  VTKM_CONT
   void Shrink(vtkm::Id vtkmNotUsed(numberOfValues))
   {
-    throw vtkm::cont::ErrorBadType("ArrayPortalXGCPlane is read only. It cannot shrink.");
+    throw vtkm::cont::ErrorBadType("ArrayPortalXGCPlane::Shrink() is not supported.");
   }
 
+  VTKM_CONT
   void ReleaseResources()
   {
-    // This request is ignored since we don't own the memory that was passed
-    // to us
+    // Only do this if we created the arrays
+    if (this->Owner)
+    {
+      VTKM_ASSERT(this->Valid);
+      for (auto& array : this->Arrays)
+      {
+        array.ReleaseResources();
+      }
+    }
   }
 
+  VTKM_CONT
   bool IsField2D() const { return this->Is2DField; }
 
-  // we'll have just one array with all the planes stored here
-  //vtkm::cont::ArrayHandle<T> Array;
   std::vector<HandleType> Arrays;
 
 private:
   vtkm::Id NumberOfPlanesOwned;
   vtkm::Id NumberOfValuesPerPlane;
   bool Is2DField;
+  bool Valid;
+  bool Owner;
 };
 
 template <typename T, typename Device>
@@ -233,15 +320,20 @@ class VTKM_ALWAYS_EXPORT ArrayTransfer<T, internal::StorageTagXGCPlane, Device>
   using HandleType = vtkm::cont::ArrayHandle<T>;
 public:
   using ValueType = T;
-  using StorageType = vtkm::cont::internal::Storage<T, internal::StorageTagXGCPlane>;
 
+private:
+  using StorageTag = internal::StorageTagXGCPlane;
+  using StorageType = vtkm::cont::internal::Storage<T, StorageTag>;
+
+  using BasePortalExecution = typename HandleType::template ExecutionTypes<Device>::Portal;
+  using BasePortalConstExecution = typename HandleType::template ExecutionTypes<Device>::PortalConst;
+
+public:
   using PortalControl = typename StorageType::PortalType;
   using PortalConstControl = typename StorageType::PortalConstType;
 
-  //meant to be an invalid writeable execution portal
-  using PortalExecution = typename StorageType::PortalType;
-  using PortalConstExecution = vtkm::exec::ArrayPortalXGCPlane<decltype(
-    vtkm::cont::ArrayHandle<T>{}.PrepareForInput(Device{}, std::declval<vtkm::cont::Token&>()))>;
+  using PortalExecution = vtkm::exec::ArrayPortalXGCPlane<BasePortalExecution>;
+  using PortalConstExecution = vtkm::exec::ArrayPortalXGCPlane<BasePortalConstExecution>;
 
   VTKM_CONT
   ArrayTransfer(StorageType* storage)
@@ -249,12 +341,13 @@ public:
   {
   }
 
+  VTKM_CONT
   vtkm::Id GetNumberOfValues() const { return this->ControlData->GetNumberOfValues(); }
 
   VTKM_CONT
   PortalConstExecution PrepareForInput(bool vtkmNotUsed(updateData), vtkm::cont::Token& token)
   {
-    std::vector<typename HandleType::template ExecutionTypes<Device>::PortalConst> portals;
+    std::vector<BasePortalConstExecution> portals;
     for (auto& array : this->ControlData->Arrays)
     {
       portals.push_back(array.PrepareForInput(Device(), token));
@@ -266,25 +359,36 @@ public:
   }
 
   VTKM_CONT
-  PortalExecution PrepareForInPlace(bool& vtkmNotUsed(updateData), vtkm::cont::Token& vtkmNotUsed(token))
+  PortalExecution PrepareForInPlace(bool& vtkmNotUsed(updateData), vtkm::cont::Token& token)
   {
-    throw vtkm::cont::ErrorBadType("ArrayPortalXGCPlane read only. "
-                                   "Cannot be used for in-place operations.");
+    std::vector<BasePortalExecution> portals;
+    for (auto& array : this->ControlData->Arrays)
+    {
+      portals.push_back(array.PrepareForInPlace(Device(), token));
+    }
+
+    return PortalExecution(portals,
+      this->ControlData->GetNumberOfPlanes(),
+      this->ControlData->IsField2D());
   }
 
   VTKM_CONT
-  PortalExecution PrepareForOutput(vtkm::Id vtkmNotUsed(numberOfValues), vtkm::cont::Token& vtkmNotUsed(token))
+  PortalExecution PrepareForOutput(vtkm::Id vtkmNotUsed(numberOfValues), vtkm::cont::Token& token)
   {
-    throw vtkm::cont::ErrorBadType("ArrayPortalXGCPlane read only. Cannot be used as output.");
+    std::vector<BasePortalExecution> portals;
+    for (auto& array : this->ControlData->Arrays)
+    {
+      portals.push_back(array.PrepareForOutput(this->ControlData->GetNumberOfValuesPerPlane(), Device(), token));
+    }
+
+    return PortalExecution(portals,
+      this->ControlData->GetNumberOfPlanes(),
+      this->ControlData->IsField2D());
   }
 
   VTKM_CONT
   void RetrieveOutputData(StorageType* vtkmNotUsed(storage)) const
   {
-    throw vtkm::cont::ErrorInternal(
-      "ArrayPortalXGCPlane read only. "
-      "There should be no occurance of the ArrayHandle trying to pull "
-      "data from the execution environment.");
   }
 
   VTKM_CONT
@@ -296,12 +400,11 @@ public:
   VTKM_CONT
   void ReleaseResources()
   {
-    // This request is ignored since we don't own the memory that was past
-    // to us
+    this->ControlData->ReleaseResources();
   }
 
 private:
-  const StorageType* const ControlData;
+  StorageType* ControlData;
 };
 }
 }
@@ -389,7 +492,8 @@ ArrayPortalXGC<PortalType>::ArrayPortalXGC::Get(vtkm::Id index) const
   }
   else
   {
-    return ValueType(r * vtkm::Cos(phi), r * vtkm::Sin(phi), z);
+    return ValueType(static_cast<CompType>(r * vtkm::Cos(phi)),
+      static_cast<CompType>(r * vtkm::Sin(phi)), z);
   }
 }
 
