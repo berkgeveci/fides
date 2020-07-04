@@ -291,6 +291,7 @@ need to store arrays of the cell types and number of vertices.
 | `Fides_Data_Model`                     | string: `xgc`                                                   |                   |
 | `Fides_XGC_Mesh_Filename`              | string: filename of mesh data (not full path)                   | `xgc.mesh.bp`     |
 | `Fides_XGC_3d_Filename`                | string: filename of 3d data (not full path)                     | `xgc.3d.bp`       |
+| `Fides_XGC_Diag_Filename`              | string: filename of diag data (not full path)                   | `xgc.oneddiag.bp` |
 | `Fides_Coordinates_Variable`           | string: name of plane coordinates variable                      | `rz`              |
 | `Fides_Triangle_Connectivity_Variable` | string: name of variable containing triangle connectivity       | `nd_connect_list` |
 | `Fides_Plane_Connectivity_Variable`    | string: name of variable containing connectivity between planes | `nextnode`        |
@@ -310,6 +311,11 @@ need to store arrays of the cell types and number of vertices.
                 "name": "3d",
                 "filename_mode": "relative",
                 "filename": "xgc.3d.bp"
+            },
+            {
+                "name": "diag",
+                "filename_mode": "relative",
+                "filename": "xgc.oneddiag.bp"
             }
         ],
         "coordinate_system": {
