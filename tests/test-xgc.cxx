@@ -40,7 +40,7 @@ int main(int argc, char **argv)
   std::unordered_map<std::string, std::string> paths;
   paths["mesh"] = std::string(argv[2]) + "/";
   paths["3d"] = std::string(argv[2]) + "/";
-  paths["bfield"] = std::string(argv[2]) + "/";
+  paths["diag"] = std::string(argv[2]) + "/";
 
   auto metaData = reader.ReadMetaData(paths);
 
@@ -53,13 +53,10 @@ int main(int argc, char **argv)
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
     fides::metadata::FieldInformation(
-      "pot0", vtkm::cont::Field::Association::POINTS));
+      "pot0", fides::Association::FIELD_DATA));
   fieldSelection.Data.push_back(
     fides::metadata::FieldInformation(
-      "dpot", vtkm::cont::Field::Association::POINTS));
-  fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation(
-      "node_data1", vtkm::cont::Field::Association::POINTS));
+      "dpot", fides::Association::POINTS));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
   vtkm::cont::PartitionedDataSet output =
@@ -108,9 +105,14 @@ int main(int argc, char **argv)
   }
 
   // Fields checks
-  const auto& arrHandle
-    = ds.GetField("pot0").GetData().Cast<vtkm::cont::ArrayHandle<
-      double, vtkm::cont::internal::StorageTagXGCPlane> >();
+  // pot0 now is stored as field data, instead of an ArrayHandleXGCField
+  auto fieldDataManager = reader.GetFieldData();
+  if (!fieldDataManager->HasField("pot0"))
+  {
+    throw std::runtime_error("pot0 was not found in the field data");
+  }
+  const auto& pot0 = fieldDataManager->GetField("pot0").GetData();
+  const auto& arrHandle = pot0[0].Cast<vtkm::cont::ArrayHandle<double>>();
   auto rangeArray = vtkm::cont::ArrayRangeCompute(arrHandle);
   auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min < 1.67863 || rangePortal.Get(0).Min > 1.67865)
@@ -134,20 +136,6 @@ int main(int argc, char **argv)
   if (rangePortal.Get(0).Max < 15.5977 || rangePortal.Get(0).Max > 15.5979)
   {
     throw std::runtime_error("dpot max is incorrect");
-  }
-
-  const auto& nd1
-    = ds.GetField("node_data1").GetData().Cast<vtkm::cont::ArrayHandle<
-      double, vtkm::cont::internal::StorageTagXGCPlane> >();
-  rangeArray = vtkm::cont::ArrayRangeCompute(nd1);
-  rangePortal = rangeArray.ReadPortal();
-  if (rangePortal.Get(0).Min != 0)
-  {
-    throw std::runtime_error("node_data min is incorrect");
-  }
-  if (rangePortal.Get(0).Max < 0.22297 || rangePortal.Get(0).Max > 0.22299)
-  {
-    throw std::runtime_error("node_data max is incorrect");
   }
 
 #ifdef FIDES_USE_MPI
