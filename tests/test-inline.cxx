@@ -21,7 +21,6 @@
 #include <sstream>
 
 #include <vtkm/cont/Algorithm.h>
-#include <vtkm/cont/CoordinateSystem.hxx>
 #include <vtkm/worklet/DispatcherMapTopology.h>
 #include <vtkm/worklet/WorkletMapTopology.h>
 #include <vtkm/worklet/ScatterPermutation.h>

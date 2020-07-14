@@ -11,7 +11,6 @@
 #include <adis/DataSetReader.h>
 #include <vtkm/cont/CellSetExtrude.h>
 #include <vtkm/cont/ColorTable.h>
-#include <vtkm/filter/PolicyExtrude.h>
 #include <vtkm/filter/CleanGrid.h>
 
 #ifdef USE_VTKM_RENDERING
@@ -91,7 +90,7 @@ int main(int argc, char** argv)
       continue;
     }
     vtkm::filter::CleanGrid clean;
-    auto outputDataPDS = clean.Execute(output, vtkm::filter::PolicyExtrude());
+    auto outputDataPDS = clean.Execute(output);
 
 #ifdef USE_VTKM_RENDERING
     // Create a mapper, canvas and view that will be used to render the scene
@@ -112,7 +111,6 @@ int main(int argc, char** argv)
             colorTable));
     }
     vtkm::rendering::View3D view(scene, mapper, canvas);
-    view.Initialize();
     auto& camera = view.GetCamera();
     camera.SetViewUp(vtkm::Vec3f_64{0.5, -0.2, 0.8});
     camera.SetPosition(vtkm::Vec3f_32{-9, 5, 7});

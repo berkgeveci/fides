@@ -136,11 +136,10 @@ template <typename VariableType, typename VecType>
 vtkm::cont::VariantArrayHandle AllocateArrayHandle(
   vtkm::Id bufSize, VariableType*& buffer)
 {
-  vtkm::cont::internal::Storage<
-    VecType, vtkm::cont::StorageTagBasic> storage;
-  storage.Allocate(bufSize);
-  buffer = reinterpret_cast<VariableType*>(storage.GetArray());
-  return vtkm::cont::ArrayHandle<VecType>(std::move(storage));
+  vtkm::cont::ArrayHandleBasic<VecType> arrayHandle;
+  arrayHandle.Allocate(bufSize);
+  buffer = reinterpret_cast<VariableType*>(arrayHandle.GetWritePointer());
+  return arrayHandle;
 }
 
 template <typename VariableType, vtkm::IdComponent Dim>
@@ -234,11 +233,9 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(
     }
     else
     {
-      vtkm::cont::internal::Storage<
-        VariableType, vtkm::cont::StorageTagBasic> storage;
-      storage.Allocate(bufSize);
-      buffer = storage.GetArray();
-      vtkm::cont::ArrayHandle<VariableType> arrayHandle(std::move(storage));
+      vtkm::cont::ArrayHandleBasic<VariableType> arrayHandle;
+      arrayHandle.Allocate(bufSize);
+      buffer = arrayHandle.GetWritePointer();
       retVal = arrayHandle;
       reader.Get(varADIOS2, buffer);
     }
@@ -511,11 +508,9 @@ std::vector<vtkm::cont::VariantArrayHandle> GetScalarVariableInternal(
 
   std::vector<vtkm::cont::VariantArrayHandle> retVal;
   vtkm::cont::VariantArrayHandle valueAH;
-  vtkm::cont::internal::Storage<
-    VariableType, vtkm::cont::StorageTagBasic> storage;
-  storage.Allocate(1);
-  VariableType* buffer = storage.GetArray();
-  vtkm::cont::ArrayHandle<VariableType> arrayHandle(std::move(storage));
+  vtkm::cont::ArrayHandleBasic<VariableType> arrayHandle;
+  arrayHandle.Allocate(1);
+  VariableType* buffer = arrayHandle.GetWritePointer();
   valueAH = arrayHandle;
   reader.Get(varADIOS2, buffer);
   retVal.push_back(valueAH);

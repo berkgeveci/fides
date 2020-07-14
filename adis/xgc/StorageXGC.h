@@ -26,6 +26,10 @@ namespace exec
 template <typename PortalType>
 struct VTKM_ALWAYS_EXPORT ArrayPortalXGCPlane
 {
+private:
+  using Writable = vtkm::internal::PortalSupportsSets<PortalType>;
+
+public:
   using ValueType = typename PortalType::ValueType;
 
   VTKM_SUPPRESS_EXEC_WARNINGS

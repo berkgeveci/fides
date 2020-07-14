@@ -11,7 +11,6 @@
 #include <adis/DataSetReader.h>
 #include <adis/xgc/StorageXGC.h>
 
-#include <vtkm/filter/PolicyExtrude.h>
 #include <vtkm/cont/CellSetExtrude.h>
 #include <vtkm/cont/ColorTable.h>
 #include <vtkm/cont/Initialize.h>
@@ -196,12 +195,12 @@ int main(int argc, char **argv)
   }
 
   vtkm::filter::CleanGrid clean;
-  auto outputDataPDS = clean.Execute(output, vtkm::filter::PolicyExtrude());
+  auto outputDataPDS = clean.Execute(output);
   if (outputVTK)
   {
     auto& outputData = outputDataPDS.GetPartition(0);
     std::cout << "writing output in vtk format...\n";
-    vtkm::io::writer::VTKDataSetWriter writer("xgc-output.vtk");
+    vtkm::io::VTKDataSetWriter writer("xgc-output.vtk");
     writer.WriteDataSet(outputData);
   }
 #ifdef USE_VTKM_RENDERING
@@ -227,7 +226,6 @@ int main(int argc, char **argv)
             colorTable));
     }
     vtkm::rendering::View3D view(scene, mapper, canvas);
-    view.Initialize();
     auto& camera = view.GetCamera();
     camera.SetViewUp(vtkm::Vec3f_64{0.5, -0.2, 0.8});
     camera.SetPosition(vtkm::Vec3f_32{-9, 5, 7});
