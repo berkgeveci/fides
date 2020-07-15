@@ -20,4 +20,4 @@ RUN sh /root/install_vtkm.sh "asan"
 
 ENV PYTHONPATH=/usr/local/lib/python3.6/site-packages/:/opt/adios2/lib/python3.6/site-packages
 ENV PATH=/opt/adios2/bin:$PATH
-ENV LD_LIBRARY_PATH=/usr/local/lib:/opt/adios2/lib
+ENV LD_LIBRARY_PATH=/usr/local/lib:/opt/adios2/lib:/opt/vtkm/lib

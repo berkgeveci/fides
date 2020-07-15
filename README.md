@@ -11,7 +11,7 @@ To use ADIS, you must first create a `.json` file which has information relevant
 
 ADIS depends of VTK-m and ADIOS2.
 
-A commit of VTK-m which is known to work is c48a8bcc2e.
+A commit of VTK-m which is known to work is 502c310c (from July 16).
 
 Due to recent fixes in ADIOS, use commit 3324c77f95 (from Apr 13, 2020) or later.
 Run the unit tests if doubt arises.
