@@ -18,6 +18,7 @@ if [ "$1" = "asan" ]; then
     -DCMAKE_BUILD_TYPE=Debug \
     -DCMAKE_CXX_FLAGS_DEBUG='-g -fsanitize=address -fsanitize=undefined' \
     -DVTKm_ENABLE_TESTING=OFF \
+    -DVTKm_USE_DOUBLE_PRECISION=ON \
     ../vtk-m
 else
   cmake -GNinja \
@@ -25,6 +26,7 @@ else
     -DBUILD_SHARED_LIBS=ON \
     -DCMAKE_BUILD_TYPE=Debug \
     -DVTKm_ENABLE_TESTING=OFF \
+    -DVTKm_USE_DOUBLE_PRECISION=ON \
     ../vtk-m
 fi
 ninja

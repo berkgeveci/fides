@@ -10,8 +10,6 @@
 
 #include <adis/CoordinateSystem.h>
 
-#include <vtkm/cont/CoordinateSystem.hxx>
-
 namespace adis
 {
 namespace datamodel
