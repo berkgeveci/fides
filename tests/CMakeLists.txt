@@ -91,6 +91,40 @@ add_test(NAME test-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
+add_executable(test-predefined-model test-predefined-models.cxx)
+target_compile_definitions(test-predefined-model PRIVATE ${MPI_DEFS})
+target_link_libraries(test-predefined-model PRIVATE adis adios2::adios2 adis_rapidjson ${MPI_LIBS})
+add_test(NAME test-predefined-model-uniform
+  COMMAND test-predefined-model
+    uniform
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+    ${CMAKE_CURRENT_SOURCE_DIR}/adis-schema.json
+)
+add_test(NAME test-predefined-model-rectilinear
+  COMMAND test-predefined-model
+    rectilinear
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+    ${CMAKE_CURRENT_SOURCE_DIR}/adis-schema.json
+)
+add_test(NAME test-predefined-model-unstructured
+  COMMAND test-predefined-model
+    unstructured
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+    ${CMAKE_CURRENT_SOURCE_DIR}/adis-schema.json
+)
+add_test(NAME test-predefined-model-unstructured-single
+  COMMAND test-predefined-model
+    unstructured_single
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+    ${CMAKE_CURRENT_SOURCE_DIR}/adis-schema.json
+)
+add_test(NAME test-predefined-model-xgc
+  COMMAND test-predefined-model
+    xgc
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+    ${CMAKE_CURRENT_SOURCE_DIR}/adis-schema.json
+)
+
 add_executable(validate-schema validate-schema.cxx)
 target_link_libraries(validate-schema PRIVATE adis_rapidjson)
 add_test(NAME validate-vtk-uns-grid-2

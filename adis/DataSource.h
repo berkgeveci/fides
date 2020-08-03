@@ -160,6 +160,15 @@ struct DataSource
   /// Returns the engine type being used for this data source
   EngineType GetEngineType() { return this->AdiosEngineType; }
 
+  /// Returns the attribute type in a string. If attribute isn't found,
+  /// returns an empty string.
+  std::string GetAttributeType(const std::string& attrName);
+
+  /// Reads an attribute from ADIOS and returns in an std::vector.
+  /// If an attribute is not found, returns an empty std::vector<AttributeType>.
+  template <typename AttributeType>
+  std::vector<AttributeType> ReadAttribute(const std::string& attrName);
+
 private:
 
   std::unique_ptr<adios2::ADIOS> Adios = nullptr;
@@ -179,6 +188,23 @@ private:
 
   void SetupEngine();
 };
+
+template <typename AttributeType>
+std::vector<AttributeType> DataSource::ReadAttribute(const std::string& attrName)
+{
+  if(!this->AdiosIO)
+  {
+    throw std::runtime_error("Cannot read attribute without setting the adios engine.");
+  }
+  auto attr = this->AdiosIO.InquireAttribute<AttributeType>(attrName);
+  if (!attr)
+  {
+    // just return empty vector here, since attributes
+    // aren't always required for ADIS to run correctly
+    return std::vector<AttributeType>();
+  }
+  return attr.Data();
+}
 
 }
 }

@@ -1,6 +1,7 @@
 import adios2
 from mpi4py import MPI
 import numpy
+import sys
 
 comm = MPI.COMM_WORLD
 rank = comm.Get_rank()
@@ -32,6 +33,20 @@ xcoordsVar = bpIO.DefineVariable("x", xcoords, [wExt[1]+1], [ext[0]], [count[0]]
 ycoordsVar = bpIO.DefineVariable("y", ycoords, [wExt[3]+1], [ext[2]], [count[1]], adios2.ConstantDims)
 zcoordsVar = bpIO.DefineVariable("z", zcoords, [wExt[5]+1], [ext[4]], [count[2]], adios2.ConstantDims)
 
+attrOutput = False
+if len(sys.argv) == 2 and sys.argv[1] == "attributes":
+    attrOutput = True
+
+if attrOutput:
+    bpIO.DefineAttribute("ADIS_Data_Model", "rectilinear")
+    bpIO.DefineAttribute("ADIS_Dimension_Variable", "scalars")
+
+    varList = ["scalars"]
+    bpIO.DefineAttribute("ADIS_Variable_List", varList)
+
+    varAssoc = ["points"]
+    bpIO.DefineAttribute("ADIS_Variable_Associations", varAssoc)
+
 scalars = dsa.vtkDataArrayToVTKArray(rg.GetPointData().GetArray("scalars"))
 scalars = scalars.reshape(rg.GetDimensions()[::-1], order='C')
 scalarsVar = bpIO.DefineVariable("scalars", scalars, numpy.array(wExt[5::-2])+1, ext[4::-2], count[::-1], adios2.ConstantDims)
@@ -40,12 +55,17 @@ vectors = dsa.vtkDataArrayToVTKArray(rg.GetPointData().GetArray("vectors"))
 vectors = vectors.reshape(rg.GetDimensions()[::-1]+(3,), order='C')
 vectorsVar = bpIO.DefineVariable("vectors", vectors, numpy.array(wExt[5::-2]+(2,))+1, ext[4::-2]+(0,), count[::-1]+(3,), adios2.ConstantDims)
 
-bpFileWriter = bpIO.Open("rectilinear.bp", adios2.Mode.Write)
+bpFileWriter = None
+if attrOutput:
+    bpFileWriter = bpIO.Open("rectilinear-attr.bp", adios2.Mode.Write)
+else:
+    bpFileWriter = bpIO.Open("rectilinear.bp", adios2.Mode.Write)
 bpFileWriter.Put(xcoordsVar, xcoords, adios2.Mode.Sync)
 bpFileWriter.Put(ycoordsVar, ycoords, adios2.Mode.Sync)
 bpFileWriter.Put(zcoordsVar, zcoords, adios2.Mode.Sync)
 bpFileWriter.Put(scalarsVar, scalars, adios2.Mode.Sync)
 bpFileWriter.Put(vectorsVar, vectors, adios2.Mode.Sync)
+bpFileWriter.EndStep()
 bpFileWriter.Close()
 
 # pts = dsa.vtkDataArrayToVTKArray(sg.GetPoints().GetData())

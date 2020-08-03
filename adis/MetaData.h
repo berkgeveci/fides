@@ -20,13 +20,15 @@
 #include <set>
 #include <unordered_map>
 
+#include "adis_export.h"
+
 namespace adis
 {
 namespace metadata
 {
 
 /// \brief Superclass for all meta-data classes.
-struct MetaDataItem
+struct ADIS_EXPORT MetaDataItem
 {
 protected:
   // This method needs to be here for the class to
@@ -45,7 +47,7 @@ public:
 };
 
 /// \brief Meta-data item to store size of things such as number of blocks.
-struct Size : public MetaDataItem
+struct ADIS_EXPORT Size : public MetaDataItem
 {
   Size(size_t nItems) : NumberOfItems(nItems) {}
   size_t NumberOfItems;
@@ -58,7 +60,7 @@ protected:
 };
 
 /// \brief Meta-data item to store an index to a container.
-struct Index : public MetaDataItem
+struct ADIS_EXPORT Index : public MetaDataItem
 {
   Index(size_t idx) : Data(idx) {}
   size_t Data;
@@ -71,7 +73,7 @@ protected:
 };
 
 /// \brief Simple struct representing field information.
-struct FieldInformation
+struct ADIS_EXPORT FieldInformation
 {
   FieldInformation(std::string name, vtkm::cont::Field::Association assoc) :
     Name(name), Association(assoc) {}
@@ -84,7 +86,7 @@ struct FieldInformation
 
 /// \brief Meta-data item to store a vector.
 template<typename T>
-struct Vector : public MetaDataItem
+struct ADIS_EXPORT Vector : public MetaDataItem
 {
   Vector(std::vector<T> vec) : Data(vec) {}
   Vector() {}
@@ -99,7 +101,7 @@ protected:
 
 /// \brief Meta-data item to store a set.
 template<typename T>
-struct Set : public MetaDataItem
+struct ADIS_EXPORT Set : public MetaDataItem
 {
   Set(std::set<T> data) : Data(data) {}
   Set() {}

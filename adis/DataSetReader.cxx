@@ -9,6 +9,9 @@
 //============================================================================
 
 #include <adis/DataSetReader.h>
+#include <adis/predefined/DataModelFactory.h>
+#include <adis/predefined/DataModelHelperFunctions.h>
+#include <adis/predefined/InternalMetadataSource.h>
 
 #include <ios>
 #include <stdexcept>
@@ -42,10 +45,26 @@ using DataSourcesType =
 class DataSetReader::DataSetReaderImpl
 {
 public:
-  DataSetReaderImpl(const std::string dataModelFileName,
-    const Params& params)
+  DataSetReaderImpl(const std::string dataModel,
+    DataModelInput inputType, const Params& params)
   {
-    this->ReadJSONFile(dataModelFileName);
+    this->Cleanup();
+    if (inputType == DataModelInput::BPFile)
+    {
+      // in this case the bp file passed in becomes our MetadataSource
+      // which is used to select a predefined data model
+      this->MetadataSource.reset(new adis::predefined::InternalMetadataSource(dataModel));
+      auto dm =
+        predefined::DataModelFactory::GetInstance().CreateDataModel(this->MetadataSource);
+      this->ReadJSON(dm->GetDOM());
+    }
+    else
+    {
+      rapidjson::Document doc = this->GetJSONDocument(dataModel, inputType);
+      this->ParsingChecks(doc, dataModel, inputType);
+      this->ReadJSON(doc);
+    }
+
     this->SetDataSourceParameters(params);
   }
 
@@ -59,6 +78,33 @@ public:
     this->DataSources.clear();
     this->CoordinateSystem.reset();
     this->CellSet.reset();
+  }
+
+  rapidjson::Document GetJSONDocument(const std::string& dataModel, DataModelInput inputType)
+  {
+    rapidjson::Document d;
+    if (inputType == DataModelInput::JSONFile)
+    {
+      FILE *fp = std::fopen(dataModel.c_str(), "rb");
+      if(!fp)
+      {
+        throw std::ios_base::failure("Unable to open metadata file; does '" + dataModel + "' exist?");
+      }
+      std::vector<char> buffer(65536);
+      rapidjson::FileReadStream is(fp, buffer.data(), buffer.size());
+      d.ParseStream(is);
+      std::fclose(fp);
+    }
+    else if (inputType == DataModelInput::JSONString)
+    {
+      rapidjson::StringStream s(dataModel.c_str());
+      d.ParseStream(s);
+    }
+    else
+    {
+      throw std::runtime_error("DataModelInput should be either Filename or String containing JSON");
+    }
+    return d;
   }
 
   void SetDataSourceParameters(const Params& params)
@@ -233,42 +279,43 @@ public:
     return val;
   }
 
-  void ReadJSONFile(const std::string dataModelFileName)
+  void ParsingChecks(rapidjson::Document& document,
+    const std::string& fileName, DataModelInput inputType)
   {
-    this->Cleanup();
-
-    // Parse the JSON metadata file
-    FILE *fp = std::fopen(dataModelFileName.c_str(), "rb");
-    if(!fp)
+    std::string nameStr;
+    if (inputType == DataModelInput::JSONFile)
     {
-      throw std::ios_base::failure("Unable to open metadata file; does '" + dataModelFileName + "' exist?");
+      nameStr = fileName;
+    }
+    else if (inputType == DataModelInput::JSONString)
+    {
+      nameStr = "the passed string";
     }
 
-    std::vector<char> buffer(65536);
-
-    rapidjson::FileReadStream is(fp, buffer.data(), buffer.size());
-
-    rapidjson::Document document;
-    document.ParseStream(is);
-    std::fclose(fp);
-
     if (document.HasParseError()) {
-      throw std::logic_error("Unable to parse '" + dataModelFileName + "' as a json file. Error: " + rapidjson::GetParseError_En(document.GetParseError()));
+      throw std::logic_error("Unable to parse " + nameStr +
+        " as a json file. Error: " + rapidjson::GetParseError_En(document.GetParseError()));
 
     }
     if (!document.IsObject()) {
-        throw std::logic_error("Unable to parse '" + dataModelFileName + "' as a json file; is it valid json?");
+        throw std::logic_error("Unable to parse '" + nameStr + "' as a json file; is it valid json?");
     }
 
     auto m = document.GetObject().begin();
     if(m == document.GetObject().end())
     {
-      throw std::logic_error("There is no data in '" + dataModelFileName + "'; there is nothing that can be achieved with this file.");
+      throw std::logic_error("There is no data in '" + nameStr +
+          "'; there is nothing that can be achieved with this file/string.");
     }
     if(!m->value.IsObject())
     {
-      throw std::logic_error("Unable to create a sensible object from '" + dataModelFileName + "'; aborting.");
+      throw std::logic_error("Unable to create a sensible object from '" + nameStr + "'; aborting.");
     }
+  }
+
+  void ReadJSON(rapidjson::Document& document)
+  {
+    auto m = document.GetObject().begin();
     const auto obj = m->value.GetObject();
     if (!obj.HasMember("data_sources"))
     {
@@ -333,6 +380,64 @@ public:
       paths, this->DataSources, selections);
   }
 
+  // updates this->Fields if we have any wildcard fields. Should be used
+  // in ReadMetaData()
+  void ExpandWildcardFields()
+  {
+    auto it = this->Fields.begin();
+    while (it != this->Fields.end())
+    {
+      auto& origField = it->second;
+      // find fields to expand
+      if (origField->IsWildcardField())
+      {
+        auto lists = origField->GetWildcardFieldLists(this->MetadataSource);
+        // need to add each name, association pair to Fields
+        // as well as create the associated Field object
+        auto& names = lists.Names;
+        auto& associations = lists.Associations;
+        // next 2 are optional; if we don't find them, just assume for all variables
+        // that data_source is "source" and array_type is "basic"
+        auto& sources = lists.Sources;
+        auto& arrayTypes = lists.ArrayTypes;
+
+        for (size_t i = 0; i < names.size(); ++i)
+        {
+          // the wildcard field uses an ArrayPlaceholder. Now we have enough info
+          // to create the actual JSON for the Array object for this Field. This can
+          // then be passed to Field.ProcessExpandedField which will use it to create
+          // the actual array object.
+          rapidjson::Document arrayObj;
+          if (sources.empty() || arrayTypes.empty())
+          {
+            arrayObj = predefined::CreateFieldArrayDoc(names[i], "source", "basic");
+          }
+          else
+          {
+            arrayObj = predefined::CreateFieldArrayDoc(names[i], sources[i], arrayTypes[i]);
+          }
+
+          if (!arrayObj.HasMember("array"))
+          {
+            throw std::runtime_error("Field Array Object was not created correctly");
+          }
+          auto fieldPtr = std::make_shared<adis::datamodel::Field>();
+          fieldPtr->ProcessExpandedField(names[i], associations[i], arrayObj, this->DataSources);
+          fieldPtr->ObjectName = "field";
+          this->Fields[std::make_pair(fieldPtr->Name, fieldPtr->Association)] =
+            fieldPtr;
+        }
+
+        // remove the wildcard field now that we're done expanding it
+        it = this->Fields.erase(it);
+      }
+      else
+      {
+        ++it;
+      }
+    }
+  }
+
   adis::metadata::MetaData ReadMetaData(
     const std::unordered_map<std::string, std::string>& paths)
   {
@@ -348,6 +453,8 @@ public:
 
     if (!this->Fields.empty())
     {
+      // updates this->Fields if necessary
+      this->ExpandWildcardFields();
       adis::metadata::Vector<adis::metadata::FieldInformation> fields;
       for(auto& item : this->Fields)
       {
@@ -409,6 +516,7 @@ public:
   }
 
   DataSourcesType DataSources;
+  std::shared_ptr<adis::predefined::InternalMetadataSource> MetadataSource = nullptr;
   std::shared_ptr<adis::datamodel::CoordinateSystem>
     CoordinateSystem = nullptr;
   std::shared_ptr<adis::datamodel::CellSet> CellSet = nullptr;
@@ -418,9 +526,29 @@ public:
   std::string StepSource;
 };
 
-DataSetReader::DataSetReader(const std::string dataModelFilename,
-  const Params& params)
-: Impl(new DataSetReaderImpl(dataModelFilename, params))
+bool DataSetReader::CheckForDataModelAttribute(
+  const std::string& filename,
+  const std::string& attrName/*="ADIS_Data_Model"*/)
+{
+  auto source = std::make_shared<DataSourceType>();
+  source->Mode = adis::io::FileNameMode::Relative;
+  source->FileName = filename;
+  source->OpenSource(filename);
+  if (source->GetAttributeType(attrName) != "string")
+  {
+    throw std::runtime_error("Attribute " + attrName + " should have type string");
+  }
+  std::vector<std::string> result = source->ReadAttribute<std::string>(attrName);
+  if (result.empty())
+  {
+    return false;
+  }
+  return predefined::DataModelSupported(result[0]);
+}
+
+DataSetReader::DataSetReader(const std::string dataModel,
+  DataModelInput inputType/*=DataModelInput::JSONFile*/, const Params& params)
+: Impl(new DataSetReaderImpl(dataModel, inputType, params))
 {
 }
 
