@@ -124,9 +124,9 @@ int main(int argc, char** argv)
   cellsToVisit.push_back(0);
   cellsToVisit.push_back(1);
   vtkm::worklet::ScatterPermutation<> scatter(vtkm::cont::make_ArrayHandle(
-    cellsToVisit));
+    cellsToVisit, vtkm::CopyFlag::Off));
   vtkm::worklet::DispatcherMapTopology<CheckTopology> dispatcher(scatter);
-  dispatcher.Invoke(cellSet, vtkm::cont::make_ArrayHandle(groundTruth), result);
+  dispatcher.Invoke(cellSet, vtkm::cont::make_ArrayHandle(groundTruth, vtkm::CopyFlag::Off), result);
   bool ret = vtkm::cont::Algorithm::Reduce(result, true, vtkm::Product{});
   if (!ret)
   {

@@ -147,7 +147,7 @@ vtkm::cont::VariantArrayHandle AllocateArrayHandle(
   const VariableType* vecData, vtkm::Id bufSize)
 {
   vtkm::cont::ArrayHandle<VariableType> arrayHandle =
-    vtkm::cont::make_ArrayHandle(vecData, bufSize);
+    vtkm::cont::make_ArrayHandle(vecData, bufSize, vtkm::CopyFlag::Off);
   return vtkm::cont::make_ArrayHandleGroupVec<Dim>(arrayHandle);
 }
 
@@ -228,7 +228,7 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(
     {
       const VariableType* vecData = blocksInfo[blockId].Data();
       vtkm::cont::ArrayHandle<VariableType> arrayHandle =
-        vtkm::cont::make_ArrayHandle(vecData, bufSize);
+        vtkm::cont::make_ArrayHandle(vecData, bufSize, vtkm::CopyFlag::Off);
       retVal = arrayHandle;
     }
     else
