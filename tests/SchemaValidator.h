@@ -14,18 +14,18 @@
 #include <memory>
 #include <string>
 
-#include <adis_rapidjson.h>
-#include ADIS_RAPIDJSON(rapidjson/error/en.h)
-#include ADIS_RAPIDJSON(rapidjson/filereadstream.h)
-#include ADIS_RAPIDJSON(rapidjson/schema.h)
-#include ADIS_RAPIDJSON(rapidjson/stringbuffer.h)
-#include ADIS_RAPIDJSON(rapidjson/prettywriter.h)
+#include <fides_rapidjson.h>
+#include FIDES_RAPIDJSON(rapidjson/error/en.h)
+#include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
+#include FIDES_RAPIDJSON(rapidjson/schema.h)
+#include FIDES_RAPIDJSON(rapidjson/stringbuffer.h)
+#include FIDES_RAPIDJSON(rapidjson/prettywriter.h)
 
-class ADISSchemaValidator
+class SchemaValidator
 {
 public:
   // Sets up the schema document
-  ADISSchemaValidator(const std::string& schemaFilename)
+  SchemaValidator(const std::string& schemaFilename)
   {
     FILE *schemafp = std::fopen(schemaFilename.c_str(), "rb");
     if (!schemafp)

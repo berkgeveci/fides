@@ -8,8 +8,8 @@
 //
 //============================================================================
 
-#include <adis/DataSetReader.h>
-#ifdef ADIS_USE_MPI
+#include <fides/DataSetReader.h>
+#ifdef FIDES_USE_MPI
 #include <mpi.h>
 #endif
 #include <string>
@@ -23,12 +23,12 @@
 
 int main(int argc, char** argv)
 {
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
   int retVal = 0;
-  adis::io::DataSetReader reader(argv[1]);
+  fides::io::DataSetReader reader(argv[1]);
   std::unordered_map<std::string, std::string> paths;
   paths["source"] = std::string(argv[2]) + "/cartesian.bp";
 
@@ -71,7 +71,7 @@ int main(int argc, char** argv)
     retVal = 1;
   }
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return retVal;

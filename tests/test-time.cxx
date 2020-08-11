@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <adis/DataSetReader.h>
+#include <fides/DataSetReader.h>
 
 #include <string>
 #include <unordered_map>
@@ -20,7 +20,7 @@
 #include <vtkm/worklet/WorkletMapTopology.h>
 #include <vtkm/worklet/ScatterPermutation.h>
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -53,7 +53,7 @@ public:
 
 int main(int argc, char** argv)
 {
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -64,36 +64,36 @@ int main(int argc, char** argv)
   }
 
   int retVal = 0;
-  adis::io::DataSetReader reader(argv[1]);
+  fides::io::DataSetReader reader(argv[1]);
   std::unordered_map<std::string, std::string> paths;
   paths["source"] = std::string(argv[2]) + "/tris-blocks-time.bp";
   auto metaData = reader.ReadMetaData(paths);
   auto& nBlocks =
-    metaData.Get<adis::metadata::Size>(adis::keys::NUMBER_OF_BLOCKS());
+    metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
   if (nBlocks.NumberOfItems != 4)
   {
     std::cerr << "Error: expected 4 blocks, got " << nBlocks.NumberOfItems << std::endl;
     retVal = 1;
   }
   using FieldInfoType =
-    adis::metadata::Vector<adis::metadata::FieldInformation>;
-  auto& fields = metaData.Get<FieldInfoType>(adis::keys::FIELDS());
+    fides::metadata::Vector<fides::metadata::FieldInformation>;
+  auto& fields = metaData.Get<FieldInfoType>(fides::keys::FIELDS());
   if (fields.Data.size() != 2)
   {
     std::cerr << "Error: expected 2 arrays, got " << fields.Data.size() << std::endl;
     retVal = 1;
   }
-  adis::metadata::MetaData selections;
-  adis::metadata::Vector<size_t> blockSelection;
+  fides::metadata::MetaData selections;
+  fides::metadata::Vector<size_t> blockSelection;
   blockSelection.Data.push_back(1);
-  selections.Set(adis::keys::BLOCK_SELECTION(), blockSelection);
+  selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    adis::metadata::FieldInformation(
+    fides::metadata::FieldInformation(
       "dpot2", vtkm::cont::Field::Association::POINTS));
-  selections.Set(adis::keys::FIELDS(), fieldSelection);
-  adis::metadata::Index idx(2);
-  selections.Set(adis::keys::STEP_SELECTION(), idx);
+  selections.Set(fides::keys::FIELDS(), fieldSelection);
+  fides::metadata::Index idx(2);
+  selections.Set(fides::keys::STEP_SELECTION(), idx);
   vtkm::cont::PartitionedDataSet output =
     reader.ReadDataSet(paths, selections);
   if (output.GetNumberOfPartitions() != 1)
@@ -147,7 +147,7 @@ int main(int argc, char** argv)
     retVal = 1;
   }
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Finalize();
 #endif
 

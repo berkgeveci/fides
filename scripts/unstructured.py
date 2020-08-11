@@ -22,7 +22,7 @@ if len(sys.argv) == 2 and sys.argv[1] == "attributes":
     attrOutput = True
 
 if attrOutput:
-    bpIO.DefineAttribute("ADIS_Data_Model", "unstructured")
+    bpIO.DefineAttribute("Fides_Data_Model", "unstructured")
 
 tris = dsa.vtkDataArrayToVTKArray(triIds)
 vtkm_conn = tris.reshape([96,4])[:,1:4].flatten()

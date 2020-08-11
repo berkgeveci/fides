@@ -38,14 +38,14 @@ if len(sys.argv) == 2 and sys.argv[1] == "attributes":
     attrOutput = True
 
 if attrOutput:
-    bpIO.DefineAttribute("ADIS_Data_Model", "rectilinear")
-    bpIO.DefineAttribute("ADIS_Dimension_Variable", "scalars")
+    bpIO.DefineAttribute("Fides_Data_Model", "rectilinear")
+    bpIO.DefineAttribute("Fides_Dimension_Variable", "scalars")
 
     varList = ["scalars"]
-    bpIO.DefineAttribute("ADIS_Variable_List", varList)
+    bpIO.DefineAttribute("Fides_Variable_List", varList)
 
     varAssoc = ["points"]
-    bpIO.DefineAttribute("ADIS_Variable_Associations", varAssoc)
+    bpIO.DefineAttribute("Fides_Variable_Associations", varAssoc)
 
 scalars = dsa.vtkDataArrayToVTKArray(rg.GetPointData().GetArray("scalars"))
 scalars = scalars.reshape(rg.GetDimensions()[::-1], order='C')

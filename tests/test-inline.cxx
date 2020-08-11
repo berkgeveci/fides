@@ -8,9 +8,9 @@
 //
 //============================================================================
 
-#include <adis/DataSetReader.h>
+#include <fides/DataSetReader.h>
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
 #include <mpi.h>
 #endif
 #include <adios2.h>
@@ -28,7 +28,7 @@
 static const int num_steps = 10;
 static const int size = 5;
 
-void analysis(adis::io::DataSetReader& reader, int min, int max)
+void analysis(fides::io::DataSetReader& reader, int min, int max)
 {
   std::unordered_map<std::string, std::string> paths;
   paths["the_source"] = "DataReader";
@@ -36,8 +36,8 @@ void analysis(adis::io::DataSetReader& reader, int min, int max)
   reader.PrepareNextStep(paths);
   auto metaData = reader.ReadMetaData(paths);
   using FieldInfoType =
-    adis::metadata::Vector<adis::metadata::FieldInformation>;
-  auto& fields = metaData.Get<FieldInfoType>(adis::keys::FIELDS());
+    fides::metadata::Vector<fides::metadata::FieldInformation>;
+  auto& fields = metaData.Get<FieldInfoType>(fides::keys::FIELDS());
   if (fields.Data.size() != 1)
   {
     std::stringstream ss;
@@ -45,16 +45,16 @@ void analysis(adis::io::DataSetReader& reader, int min, int max)
     throw std::runtime_error(ss.str());
   }
 
-  adis::metadata::MetaData selections;
-  adis::metadata::Vector<size_t> blockSelection;
+  fides::metadata::MetaData selections;
+  fides::metadata::Vector<size_t> blockSelection;
   blockSelection.Data.push_back(0);
-  selections.Set(adis::keys::BLOCK_SELECTION(), blockSelection);
+  selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
 
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    adis::metadata::FieldInformation(
+    fides::metadata::FieldInformation(
       "testvar", vtkm::cont::Field::Association::POINTS));
-  selections.Set(adis::keys::FIELDS(), fieldSelection);
+  selections.Set(fides::keys::FIELDS(), fieldSelection);
 
   vtkm::cont::PartitionedDataSet output = reader.ReadStep(paths, selections);
   if (output.GetNumberOfPartitions() != 1)
@@ -100,7 +100,7 @@ void analysis(adis::io::DataSetReader& reader, int min, int max)
 
 int main(int argc, char** argv)
 {
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Init(&argc, &argv);
   adios2::ADIOS adios(MPI_COMM_WORLD);
 #else
@@ -110,11 +110,11 @@ int main(int argc, char** argv)
   const std::string writer_id = "output.bp";
   const std::string source_name = "the_source";
 
-  // First set up ADIOS and ADIS
+  // First set up ADIOS and Fides
   adios2::IO io = adios.DeclareIO("DataWriter");
   //params["verbose"] = "5"; // optional; sets verbose in ADIOS
-  adis::io::DataSetReader reader(argv[1]);
-  adis::DataSourceParams params;
+  fides::io::DataSetReader reader(argv[1]);
+  fides::DataSourceParams params;
   params["engine_type"] = "Inline";
   params["writer_id"] = writer_id;
   reader.SetDataSourceParameters(source_name, std::move(params));
@@ -123,9 +123,9 @@ int main(int argc, char** argv)
   adios2::Variable<int> testVar = io.DefineVariable<int>("testvar",
       {size, size, size}, {0, 0, 0}, {size, size, size});
 
-  // in the application if you call io.Open before setting up ADIS,
+  // in the application if you call io.Open before setting up Fides,
   // you'll have to call io.SetEngine("Inline") as well.
-  // If ADIS is set up before the io.Open() call, ADIS handles it.
+  // If Fides is set up before the io.Open() call, Fides handles it.
   adios2::Engine writer = io.Open(writer_id, adios2::Mode::Write);
 
   std::vector<int> data(size * size * size, 0);
@@ -149,7 +149,7 @@ int main(int argc, char** argv)
   }
 
   writer.Close();
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return 0;

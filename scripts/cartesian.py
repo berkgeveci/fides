@@ -36,19 +36,19 @@ if len(sys.argv) == 2 and sys.argv[1] == "attributes":
     attrOutput = True
 
 if attrOutput:
-    bpIO.DefineAttribute("ADIS_Data_Model", "uniform")
-    bpIO.DefineAttribute("ADIS_Dimension_Variable", "density")
+    bpIO.DefineAttribute("Fides_Data_Model", "uniform")
+    bpIO.DefineAttribute("Fides_Dimension_Variable", "density")
 
     origin = [0, 0, 0]
     spacing = [0.1, 0.1, 0.1]
-    bpIO.DefineAttribute("ADIS_Origin", numpy.array(origin))
-    bpIO.DefineAttribute("ADIS_Spacing", numpy.array(spacing))
+    bpIO.DefineAttribute("Fides_Origin", numpy.array(origin))
+    bpIO.DefineAttribute("Fides_Spacing", numpy.array(spacing))
 
     varList = ["density"]
-    bpIO.DefineAttribute("ADIS_Variable_List", varList)
+    bpIO.DefineAttribute("Fides_Variable_List", varList)
 
     varAssoc = ["points"]
-    bpIO.DefineAttribute("ADIS_Variable_Associations", varAssoc)
+    bpIO.DefineAttribute("Fides_Variable_Associations", varAssoc)
 
 sg = sr.GetOutput()
 dens = dsa.vtkDataArrayToVTKArray(sg.GetPointData().GetArray("Density"))

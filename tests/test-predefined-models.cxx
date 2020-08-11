@@ -8,21 +8,21 @@
 //
 //============================================================================
 
-#include <adis/DataSetReader.h>
-#include <adis/predefined/SupportedDataModels.h>
-#include <adis/predefined/InternalMetadataSource.h>
-#include <adis/predefined/DataModelFactory.h>
+#include <fides/DataSetReader.h>
+#include <fides/predefined/SupportedDataModels.h>
+#include <fides/predefined/InternalMetadataSource.h>
+#include <fides/predefined/DataModelFactory.h>
 
-#include <adis_rapidjson.h>
-#include ADIS_RAPIDJSON(rapidjson/error/en.h)
-#include ADIS_RAPIDJSON(rapidjson/filereadstream.h)
-#include ADIS_RAPIDJSON(rapidjson/schema.h)
-#include ADIS_RAPIDJSON(rapidjson/stringbuffer.h)
-#include ADIS_RAPIDJSON(rapidjson/prettywriter.h)
+#include <fides_rapidjson.h>
+#include FIDES_RAPIDJSON(rapidjson/error/en.h)
+#include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
+#include FIDES_RAPIDJSON(rapidjson/schema.h)
+#include FIDES_RAPIDJSON(rapidjson/stringbuffer.h)
+#include FIDES_RAPIDJSON(rapidjson/prettywriter.h)
 
 #include "SchemaValidator.h"
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -38,17 +38,17 @@ std::vector<std::string> bpFiles =
 
 void testReader(const std::string& dir, const std::string& dataModelStr)
 {
-  auto dataModel = adis::predefined::ConvertDataModelToEnum(dataModelStr);
+  auto dataModel = fides::predefined::ConvertDataModelToEnum(dataModelStr);
   std::string filename = dir + "/" + bpFiles[static_cast<size_t>(dataModel)];
-  auto rc = adis::io::DataSetReader::CheckForDataModelAttribute(filename);
-  if (dataModel != adis::predefined::DataModelTypes::UNSUPPORTED && !rc)
+  auto rc = fides::io::DataSetReader::CheckForDataModelAttribute(filename);
+  if (dataModel != fides::predefined::DataModelTypes::UNSUPPORTED && !rc)
   {
     throw std::runtime_error("Data model " + dataModelStr + " does not appear to be a supported "
         "predefined data model");
   }
 
   std::unordered_map<std::string, std::string> paths;
-  if (dataModel == adis::predefined::DataModelTypes::XGC)
+  if (dataModel == fides::predefined::DataModelTypes::XGC)
   {
     paths["3d"] = dir + "/";
     paths["mesh"] = dir + "/";
@@ -57,30 +57,30 @@ void testReader(const std::string& dir, const std::string& dataModelStr)
   {
     paths["source"] = filename;
   }
-  adis::io::DataSetReader reader(filename,
-    adis::io::DataSetReader::DataModelInput::BPFile);
+  fides::io::DataSetReader reader(filename,
+    fides::io::DataSetReader::DataModelInput::BPFile);
   auto metadata = reader.ReadMetaData(paths);
 
   reader.PrepareNextStep(paths);
-  adis::metadata::MetaData selections;
+  fides::metadata::MetaData selections;
   auto output = reader.ReadStep(paths, selections);
 }
 
 void validateSchema(const std::string& dir, const std::string& dataModelStr, const std::string& schemaFile)
 {
-  auto dataModel = adis::predefined::ConvertDataModelToEnum(dataModelStr);
+  auto dataModel = fides::predefined::ConvertDataModelToEnum(dataModelStr);
   std::string filename = dir + "/" + bpFiles[static_cast<size_t>(dataModel)];
-  std::shared_ptr<adis::predefined::InternalMetadataSource> metadataSource(
-      new adis::predefined::InternalMetadataSource(filename));
+  std::shared_ptr<fides::predefined::InternalMetadataSource> metadataSource(
+      new fides::predefined::InternalMetadataSource(filename));
   auto dm =
-    adis::predefined::DataModelFactory::GetInstance().CreateDataModel(metadataSource);
+    fides::predefined::DataModelFactory::GetInstance().CreateDataModel(metadataSource);
   auto& doc = dm->GetDOM(true);
   rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
   doc.Accept(writer);
 
   // run through validator
-  ADISSchemaValidator validator(schemaFile);
+  SchemaValidator validator(schemaFile);
   if (!validator.SetDocument(buffer.GetString()))
   {
     throw std::runtime_error("Converting JSON string to document failed");
@@ -94,37 +94,37 @@ void validateSchema(const std::string& dir, const std::string& dataModelStr, con
 
 int main(int argc, char** argv)
 {
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
   if(argc != 4)
   {
-    std::cerr << "Usage: " << argv[0] << "predefined-model-name /path/to/dataroot adis-schema.json\n";
+    std::cerr << "Usage: " << argv[0] << "predefined-model-name /path/to/dataroot fides-schema.json\n";
     return 1;
   }
 
   std::string dataModelStr = argv[1];
-  auto dataModel = adis::predefined::ConvertDataModelToEnum(dataModelStr);
+  auto dataModel = fides::predefined::ConvertDataModelToEnum(dataModelStr);
   switch (dataModel)
   {
-    case adis::predefined::DataModelTypes::UNIFORM:
+    case fides::predefined::DataModelTypes::UNIFORM:
       testReader(argv[2], dataModelStr);
       validateSchema(argv[2], dataModelStr, argv[3]);
       break;
-    case adis::predefined::DataModelTypes::RECTILINEAR:
+    case fides::predefined::DataModelTypes::RECTILINEAR:
       testReader(argv[2], dataModelStr);
       validateSchema(argv[2], dataModelStr, argv[3]);
       break;
-    case adis::predefined::DataModelTypes::UNSTRUCTURED:
+    case fides::predefined::DataModelTypes::UNSTRUCTURED:
       testReader(argv[2], dataModelStr);
       validateSchema(argv[2], dataModelStr, argv[3]);
       break;
-    case adis::predefined::DataModelTypes::UNSTRUCTURED_SINGLE:
+    case fides::predefined::DataModelTypes::UNSTRUCTURED_SINGLE:
       testReader(argv[2], dataModelStr);
       validateSchema(argv[2], dataModelStr, argv[3]);
       break;
-    case adis::predefined::DataModelTypes::XGC:
+    case fides::predefined::DataModelTypes::XGC:
       testReader(argv[2], dataModelStr);
       validateSchema(argv[2], dataModelStr, argv[3]);
       break;
@@ -132,7 +132,7 @@ int main(int argc, char** argv)
       throw std::runtime_error("Not a supported data model");
   }
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return 0;

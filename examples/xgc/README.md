@@ -37,8 +37,8 @@ Here is an example of how to specify the `number_of_planes`:
 The source must be set to scalar. In this case, the data is stored in the nphi variable in the
 data source named 3d.
 There is an optional `planes_per_block` that can be set as well.
-This determines how ADIS handles blocks of XGC data.
-The default value in ADIS is 8 planes per block.
+This determines how Fides handles blocks of XGC data.
+The default value in Fides is 8 planes per block.
 It is possible that each block has more than the set number of planes per block, if it does not
 evenly divide the total number of planes.
 In addition, each block has access to the first plane of the following block.
