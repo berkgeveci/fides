@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <adis/DataSetReader.h>
+#include <fides/DataSetReader.h>
 #include <vtkm/cont/CellSetExtrude.h>
 #include <vtkm/cont/ColorTable.h>
 #include <vtkm/filter/CleanGrid.h>
@@ -21,7 +21,7 @@
 #include <vtkm/rendering/View3D.h>
 #endif
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -30,7 +30,7 @@
 #include <vector>
 
 using FieldInfoType =
-  adis::metadata::Vector<adis::metadata::FieldInformation>;
+  fides::metadata::Vector<fides::metadata::FieldInformation>;
 
 int main(int argc, char** argv)
 {
@@ -41,12 +41,12 @@ int main(int argc, char** argv)
       return 0;
   }
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
   std::string dataModelFile = std::string(argv[1]);
-  adis::io::DataSetReader reader(dataModelFile);
+  fides::io::DataSetReader reader(dataModelFile);
   std::cout << "XGC Reader started\n";
 
   std::unordered_map<std::string, std::string> paths;
@@ -57,7 +57,7 @@ int main(int argc, char** argv)
 
   // Data to read using SST
   paths["3d"] = std::string(argv[2]);
-  adis::DataSourceParams params;
+  fides::DataSourceParams params;
   params["engine_type"] = "SST";
   reader.SetDataSourceParameters("3d", params);
 
@@ -66,22 +66,22 @@ int main(int argc, char** argv)
   {
     reader.PrepareNextStep(paths);
     auto metaData = reader.ReadMetaData(paths);
-    adis::metadata::MetaData selections;
+    fides::metadata::MetaData selections;
 
     FieldInfoType fieldSelection;
     fieldSelection.Data.push_back(
-      adis::metadata::FieldInformation(
+      fides::metadata::FieldInformation(
         "pot0", vtkm::cont::Field::Association::POINTS));
     fieldSelection.Data.push_back(
-      adis::metadata::FieldInformation(
+      fides::metadata::FieldInformation(
         "potm0", vtkm::cont::Field::Association::POINTS));
     fieldSelection.Data.push_back(
-      adis::metadata::FieldInformation(
+      fides::metadata::FieldInformation(
         "dpot", vtkm::cont::Field::Association::POINTS));
     fieldSelection.Data.push_back(
-      adis::metadata::FieldInformation(
+      fides::metadata::FieldInformation(
         "node_data1", vtkm::cont::Field::Association::POINTS));
-    selections.Set(adis::keys::FIELDS(), fieldSelection);
+    selections.Set(fides::keys::FIELDS(), fieldSelection);
 
     auto output = reader.ReadStep(paths, selections);
 
@@ -124,7 +124,7 @@ int main(int argc, char** argv)
 #endif
   }
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return 0;

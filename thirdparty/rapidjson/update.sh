@@ -6,9 +6,9 @@ shopt -s dotglob
 
 readonly name="rapidjson"
 readonly ownership="RapidJSON Upstream <kwrobot@kitware.com>"
-readonly subtree="thirdparty/$name/adis$name"
+readonly subtree="thirdparty/$name/fides$name"
 readonly repo="https://gitlab.kitware.com/third-party/rapidjson.git"
-readonly tag="for/adis-20200210-master"
+readonly tag="for/fides-20200811-master"
 readonly paths="
 .gitattributes
 include
@@ -19,7 +19,7 @@ readme.md
 extract_source () {
     git_archive
     pushd "$extractdir/$name-reduced"
-    mv include/rapidjson include/adisrapidjson
+    mv include/rapidjson include/fidesrapidjson
     popd
 }
 

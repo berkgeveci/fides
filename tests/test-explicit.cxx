@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <adis/DataSetReader.h>
+#include <fides/DataSetReader.h>
 
 #include <string>
 #include <unordered_map>
@@ -19,7 +19,7 @@
 #include <vtkm/worklet/WorkletMapTopology.h>
 #include <vtkm/worklet/ScatterPermutation.h>
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -52,7 +52,7 @@ public:
 
 int main(int argc, char** argv)
 {
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -63,18 +63,18 @@ int main(int argc, char** argv)
   }
 
   int retVal = 0;
-  adis::io::DataSetReader reader(argv[1]);
+  fides::io::DataSetReader reader(argv[1]);
   std::unordered_map<std::string, std::string> paths;
   paths["source"] = std::string(argv[2]) + "/tris-explicit.bp";
   auto metaData = reader.ReadMetaData(paths);
   auto& nBlocks =
-    metaData.Get<adis::metadata::Size>(adis::keys::NUMBER_OF_BLOCKS());
+    metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
   if (nBlocks.NumberOfItems != 1)
   {
     std::cerr << "Error: expected 1 blocks, got " << nBlocks.NumberOfItems << std::endl;
     retVal = 1;
   }
-  adis::metadata::MetaData selections;
+  fides::metadata::MetaData selections;
   vtkm::cont::PartitionedDataSet output =
     reader.ReadDataSet(paths, selections);
   if (output.GetNumberOfPartitions() != 1)
@@ -102,7 +102,7 @@ int main(int argc, char** argv)
     retVal = 1;
   }
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Finalize();
 #endif
 

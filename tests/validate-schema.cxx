@@ -24,7 +24,7 @@ int main(int argc, char *argv[])
     return EXIT_FAILURE;
   }
 
-  ADISSchemaValidator validator((std::string(argv[1])));
+  SchemaValidator validator((std::string(argv[1])));
   if (!validator.SetJSONFile(std::string(argv[2])))
   {
     std::cerr << "Opening " << std::string(argv[2]) << " failed" << std::endl;

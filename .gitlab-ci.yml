@@ -1,4 +1,4 @@
-# CI strategy for ADIS.
+# CI strategy for Fides.
 #
 # Builders:
 #
@@ -7,11 +7,11 @@
 
 .only_settings: &only_settings
     - merge_requests
-    - branches@vtk/adis
-    - tags@vtk/adis
+    - branches@vtk/fides
+    - tags@vtk/fides
 
 .ubuntu18: &ubuntu18
-    image: "kitware/vtk:ci-adis-vtkm4d010fee-adios3324c77f-ompi-latest"
+    image: "kitware/vtk:ci-fides-vtkm4d010fee-adios3324c77f-ompi-latest"
 
     variables:
         GIT_SUBMODULE_STRATEGY: recursive
@@ -23,7 +23,7 @@
 
 .ubuntu18_tidy: &ubuntu18_tidy
     extends: .ubuntu18
-    image: "kitware/vtk:ci-adis-vtkm4d010fee-adios3324c77f-ompi-latest"
+    image: "kitware/vtk:ci-fides-vtkm4d010fee-adios3324c77f-ompi-latest"
 
     variables:
         CMAKE_CONFIGURATION: ubuntu18_tidy
@@ -31,14 +31,14 @@
 
 .ubuntu18_memcheck: &ubuntu18_memcheck
     extends: .ubuntu18
-    image: "kitware/vtk:ci-adis-vtkm4d010fee-adios3324c77f-latest"
+    image: "kitware/vtk:ci-fides-vtkm4d010fee-adios3324c77f-latest"
 
     variables:
         CMAKE_BUILD_TYPE: RelWithDebInfo
 
 .ubuntu18_asan: &ubuntu18_asan
     extends: .ubuntu18_memcheck
-    image: "kitware/vtk:ci-adis-vtkm4d010fee-adios3324c77f-latest"
+    image: "kitware/vtk:ci-fides-vtkm4d010fee-adios3324c77f-latest"
 
     variables:
         CMAKE_CONFIGURATION: ubuntu18_asan
@@ -46,7 +46,7 @@
 
 .ubuntu18_ubsan: &ubuntu18_ubsan
     extends: .ubuntu18_memcheck
-    image: "kitware/vtk:ci-adis-vtkm4d010fee-adios3324c77f-latest"
+    image: "kitware/vtk:ci-fides-vtkm4d010fee-adios3324c77f-latest"
 
     variables:
         CMAKE_CONFIGURATION: ubuntu18_ubsan
@@ -87,8 +87,8 @@
             # Generated headers.
             # XXX(globbing): Can be simplified with support from
             # https://gitlab.com/gitlab-org/gitlab-runner/issues/4840
-            - build/adis/*.h
-            - build/adis/*.so
+            - build/fides/*.h
+            - build/fides/*.so
             - build/tests/test-*
             - build/tests/validate-schema
             - build/*/*.h
@@ -253,8 +253,8 @@ test:ubuntu18-coverage:
             # Generated headers.
             # XXX(globbing): Can be simplified with support from
             # https://gitlab.com/gitlab-org/gitlab-runner/issues/4840
-            - build/adis/*.h
-            - build/adis/*.so
+            - build/fides/*.h
+            - build/fides/*.so
             - build/tests/test-*
             - build/tests/validate-schema
             - build/*/*.h

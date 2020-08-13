@@ -10,11 +10,11 @@ adios = adios2.ADIOS(MPI.COMM_WORLD, adios2.DebugON)
 bpIO = adios.DeclareIO("BPFile")
 bpIO.SetEngine('bp4')
 
-bpIO.DefineAttribute("ADIS_Data_Model", "xgc")
+bpIO.DefineAttribute("Fides_Data_Model", "xgc")
 
 varList = ["dpot", "pot0", "potm0"]
 
-bpIO.DefineAttribute("ADIS_Variable_List", varList)
+bpIO.DefineAttribute("Fides_Variable_List", varList)
 
 varAssoc = []
 varSources = []
@@ -24,9 +24,9 @@ for i in range(len(varList)):
     varAssoc.append("points")
     arrayTypes.append("xgc_field")
 
-bpIO.DefineAttribute("ADIS_Variable_Associations", varAssoc)
-bpIO.DefineAttribute("ADIS_Variable_Sources", varSources)
-bpIO.DefineAttribute("ADIS_Variable_Array_Types", arrayTypes)
+bpIO.DefineAttribute("Fides_Variable_Associations", varAssoc)
+bpIO.DefineAttribute("Fides_Variable_Sources", varSources)
+bpIO.DefineAttribute("Fides_Variable_Array_Types", arrayTypes)
 
 bpFileWriter = bpIO.Open("xgc-attr.bp", adios2.Mode.Write)
 bpFileWriter.Close()

@@ -29,14 +29,14 @@ if len(sys.argv) == 2 and sys.argv[1] == "attributes":
     attrOutput = True
 
 if attrOutput:
-    bpIO.DefineAttribute("ADIS_Data_Model", "unstructured_single")
-    bpIO.DefineAttribute("ADIS_Cell_Type", "triangle")
+    bpIO.DefineAttribute("Fides_Data_Model", "unstructured_single")
+    bpIO.DefineAttribute("Fides_Cell_Type", "triangle")
 
     varList = ["dpot", "dpot2"]
-    bpIO.DefineAttribute("ADIS_Variable_List", varList)
+    bpIO.DefineAttribute("Fides_Variable_List", varList)
 
     varAssoc = ["points", "points"]
-    bpIO.DefineAttribute("ADIS_Variable_Associations", varAssoc)
+    bpIO.DefineAttribute("Fides_Variable_Associations", varAssoc)
 
 tris = dsa.vtkDataArrayToVTKArray(triIds)
 ntris = int(tris.shape[0] / 4)

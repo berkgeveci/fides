@@ -8,8 +8,8 @@
 //
 //============================================================================
 
-#include <adis/DataSetReader.h>
-#include <adis/xgc/StorageXGC.h>
+#include <fides/DataSetReader.h>
+#include <fides/xgc/StorageXGC.h>
 
 #include <vtkm/cont/CellSetExtrude.h>
 #include <vtkm/cont/ColorTable.h>
@@ -24,7 +24,7 @@
 #endif
 #include <vtkm/io/writer/VTKDataSetWriter.h>
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -38,12 +38,12 @@ int main(int argc, char **argv)
   {
     // output method is 1 for writing VTK files (default), 0 to use VTK-m rendering
     std::cerr << "Usage ./xgc <name of the json file> <path of data source folder> <optional output method>\n";
-    std::cerr << "Example 1: ./xgc ~/adis/examples/xgc/xgc-reader.json ~/adis/tests/data 0\n\tThis outputs the data in .png format using VTK-m rendering.\n";
-    std::cerr << "Example 2: ./xgc ~/adis/examples/xgc/xgc-reader.json ~/adis/tests/data 1\n\tThis outputs the data in .vtk format.\n";
+    std::cerr << "Example 1: ./xgc ~/fides/examples/xgc/xgc-reader.json ~/fides/tests/data 0\n\tThis outputs the data in .png format using VTK-m rendering.\n";
+    std::cerr << "Example 2: ./xgc ~/fides/examples/xgc/xgc-reader.json ~/fides/tests/data 1\n\tThis outputs the data in .vtk format.\n";
     return 1;
   }
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -57,7 +57,7 @@ int main(int argc, char **argv)
   std::string dataModelFile = std::string(argv[1]);
   std::cout << "data-model: " << dataModelFile << "\n";
 
-  adis::io::DataSetReader reader(dataModelFile);
+  fides::io::DataSetReader reader(dataModelFile);
 
   std::unordered_map<std::string, std::string> paths;
 
@@ -72,41 +72,41 @@ int main(int argc, char **argv)
 
   auto metaData = reader.ReadMetaData(paths);
   auto& nBlocks =
-    metaData.Get<adis::metadata::Size>(adis::keys::NUMBER_OF_BLOCKS());
+    metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
   std::cout << "num blocks " << nBlocks.NumberOfItems << std::endl;
 
-  adis::metadata::MetaData selections;
-  adis::metadata::Index idx(2);
-  selections.Set(adis::keys::STEP_SELECTION(), idx);
+  fides::metadata::MetaData selections;
+  fides::metadata::Index idx(2);
+  selections.Set(fides::keys::STEP_SELECTION(), idx);
 
   using FieldInfoType =
-    adis::metadata::Vector<adis::metadata::FieldInformation>;
+    fides::metadata::Vector<fides::metadata::FieldInformation>;
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    adis::metadata::FieldInformation(
+    fides::metadata::FieldInformation(
       "pot0", vtkm::cont::Field::Association::POINTS));
   fieldSelection.Data.push_back(
-    adis::metadata::FieldInformation(
+    fides::metadata::FieldInformation(
       "potm0", vtkm::cont::Field::Association::POINTS));
   fieldSelection.Data.push_back(
-    adis::metadata::FieldInformation(
+    fides::metadata::FieldInformation(
       "dpot", vtkm::cont::Field::Association::POINTS));
   fieldSelection.Data.push_back(
-    adis::metadata::FieldInformation(
+    fides::metadata::FieldInformation(
       "node_data1", vtkm::cont::Field::Association::POINTS));
 
-  selections.Set(adis::keys::FIELDS(), fieldSelection);
-  adis::metadata::Vector<size_t> blockSelection;
+  selections.Set(fides::keys::FIELDS(), fieldSelection);
+  fides::metadata::Vector<size_t> blockSelection;
   blockSelection.Data.push_back(0);
   blockSelection.Data.push_back(1);
-  selections.Set(adis::keys::BLOCK_SELECTION(), blockSelection);
+  selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
 
   vtkm::cont::PartitionedDataSet output =
     reader.ReadDataSet(paths, selections);
 
   if (output.GetNumberOfPartitions() == 0)
   {
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
     MPI_Finalize();
 #endif
     return 0;
@@ -236,7 +236,7 @@ int main(int argc, char **argv)
     view.SaveAs(filename);
   }
 #endif
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return retVal;

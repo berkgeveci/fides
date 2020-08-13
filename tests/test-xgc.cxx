@@ -8,12 +8,12 @@
 //
 //============================================================================
 
-#include <adis/DataSetReader.h>
-#include <adis/xgc/StorageXGC.h>
+#include <fides/DataSetReader.h>
+#include <fides/xgc/StorageXGC.h>
 
 #include <vtkm/cont/CellSetExtrude.h>
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -29,13 +29,13 @@ int main(int argc, char **argv)
   }
 
   int rank = 0;
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Init(&argc, &argv);
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
 #endif
 
   std::string dataModelFile = std::string(argv[1]);
-  adis::io::DataSetReader reader(dataModelFile);
+  fides::io::DataSetReader reader(dataModelFile);
 
   std::unordered_map<std::string, std::string> paths;
   paths["mesh"] = std::string(argv[2]) + "/";
@@ -44,30 +44,30 @@ int main(int argc, char **argv)
 
   auto metaData = reader.ReadMetaData(paths);
 
-  adis::metadata::MetaData selections;
-  adis::metadata::Index idx(2);
-  selections.Set(adis::keys::STEP_SELECTION(), idx);
+  fides::metadata::MetaData selections;
+  fides::metadata::Index idx(2);
+  selections.Set(fides::keys::STEP_SELECTION(), idx);
 
   using FieldInfoType =
-    adis::metadata::Vector<adis::metadata::FieldInformation>;
+    fides::metadata::Vector<fides::metadata::FieldInformation>;
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    adis::metadata::FieldInformation(
+    fides::metadata::FieldInformation(
       "pot0", vtkm::cont::Field::Association::POINTS));
   fieldSelection.Data.push_back(
-    adis::metadata::FieldInformation(
+    fides::metadata::FieldInformation(
       "dpot", vtkm::cont::Field::Association::POINTS));
   fieldSelection.Data.push_back(
-    adis::metadata::FieldInformation(
+    fides::metadata::FieldInformation(
       "node_data1", vtkm::cont::Field::Association::POINTS));
-  selections.Set(adis::keys::FIELDS(), fieldSelection);
+  selections.Set(fides::keys::FIELDS(), fieldSelection);
 
   vtkm::cont::PartitionedDataSet output =
     reader.ReadDataSet(paths, selections);
 
   if (output.GetNumberOfPartitions() == 0)
   {
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
     MPI_Finalize();
 #endif
     return 0;
@@ -150,7 +150,7 @@ int main(int argc, char **argv)
     throw std::runtime_error("node_data max is incorrect");
   }
 
-#ifdef ADIS_USE_MPI
+#ifdef FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return 0;

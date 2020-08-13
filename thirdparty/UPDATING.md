@@ -1,7 +1,7 @@
 # Updating Third Party Projects
 
 When updating a third party project, any changes to the imported project
-itself (e.g., the `rapidjson/adisrapidjson` directory for RapidJSON), should go through the
+itself (e.g., the `rapidjson/fidesrapidjson` directory for RapidJSON), should go through the
 `update.sh` framework. This framework ensures that all patches to the third
 party projects are tracked externally and available for (preferably) upstream
 or other projects also embedding the library.
@@ -12,7 +12,7 @@ Once converted, a project should be updated by applying patches to the
 repository specified in its `update.sh` script. Once the changes are merged,
 pulling the changes involves running the `update.sh` script. This will update
 the local copy of the project to the version specified in `update.sh` (usually
-a `for/foo` branch, like `for/adis` for example, but may be `master` or any
+a `for/foo` branch, like `for/fides` for example, but may be `master` or any
 other Git reference) and merge it into the main tree.
 
 This requires a Git 2.5 or higher due the `worktree` tool being used to
@@ -23,15 +23,15 @@ starting with updating the third-party repo
 
 ```sh
 $ cd rapidjson
-$ git checkout for/adis
+$ git checkout for/fides
 $ git fetch origin
 $ git rebase master
 $ git push
 ```
-In the third-party/rapidJSON repo, create a tag on the `for/adis` branch called
-`for/adis-yyyymmdd-master`.
+In the third-party/rapidJSON repo, create a tag on the `for/fides` branch called
+`for/fides-yyyymmdd-master`.
 
-Now import into ADIS. You need to first update the tag in update.sh.
+Now import into Fides. You need to first update the tag in update.sh.
 
 ```sh
 $ cd thirdparty/rapidjson
@@ -50,8 +50,8 @@ may be existing conversions available on Github already). The project's
 description should indicate where the source repository lives.
 
 Once a mirror of the project is created, a branch named `for/foo` should be
-created where patches for the `foo` project will be applied (i.e., `for/adis`
-for ADIS's patches to the project). Usually, changes to the build system, the
+created where patches for the `foo` project will be applied (i.e., `for/fides`
+for Fides's patches to the project). Usually, changes to the build system, the
 source code for mangling, the addition of `.gitattributes` files, and other
 changes belong here. Functional changes should be submitted upstream (but may
 still be tracked so that they may be used).
@@ -64,8 +64,8 @@ $ cd rapidjson/
 $ git remote add kitware git@gitlab.kitware.com:third-party/rapidjson.git
 $ git push -u kitware
 $ git push -u kitware --tags
-$ git checkout -b for/adis
-$ git push --set-upstream kitware for/adis
+$ git checkout -b for/fides
+$ git push --set-upstream kitware for/fides
 ```
 
 Making the initial import involves filling out the project's `update.sh`

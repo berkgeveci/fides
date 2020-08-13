@@ -1,28 +1,28 @@
-add_library(adis_rapidjson INTERFACE)
+add_library(fides_rapidjson INTERFACE)
 
-adis_get_kit_name(kit_name kit_dir)
+fides_get_kit_name(kit_name kit_dir)
 
 configure_file(
-  "${CMAKE_CURRENT_SOURCE_DIR}/adis_rapidjson.h.in"
-  "${CMAKE_CURRENT_BINARY_DIR}/adis_rapidjson.h")
+  "${CMAKE_CURRENT_SOURCE_DIR}/fides_rapidjson.h.in"
+  "${CMAKE_CURRENT_BINARY_DIR}/fides_rapidjson.h")
 
-target_include_directories(adis_rapidjson INTERFACE
+target_include_directories(fides_rapidjson INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
   $<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>
-  $<INSTALL_INTERFACE:${ADIS_INSTALL_INCLUDE_DIR}/thirdparty/rapidjson>)
+  $<INSTALL_INTERFACE:${FIDES_INSTALL_INCLUDE_DIR}/thirdparty/rapidjson>)
 
-if (ADIS_USE_EXTERNAL_RAPIDJSON)
-  target_link_libraries(adis_rapidjson INTERFACE RapidJSON::RapidJSON)
+if (FIDES_USE_EXTERNAL_RAPIDJSON)
+  target_link_libraries(fides_rapidjson INTERFACE RapidJSON::RapidJSON)
 endif()
 
-install(TARGETS adis_rapidjson
-  EXPORT ${ADIS_EXPORT_NAME})
+install(TARGETS fides_rapidjson
+  EXPORT ${FIDES_EXPORT_NAME})
 
-if (NOT ADIS_USE_EXTERNAL_RAPIDJSON)
-  install(DIRECTORY adisrapidjson
-    DESTINATION ${ADIS_INSTALL_INCLUDE_DIR}/${kit_dir}/)
+if (NOT FIDES_USE_EXTERNAL_RAPIDJSON)
+  install(DIRECTORY fidesrapidjson
+    DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}/${kit_dir}/)
 endif()
 install(FILES
-  ${CMAKE_CURRENT_BINARY_DIR}/adis_rapidjson.h
-  DESTINATION ${ADIS_INSTALL_INCLUDE_DIR}/${kit_dir}/)
+  ${CMAKE_CURRENT_BINARY_DIR}/fides_rapidjson.h
+  DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}/${kit_dir}/)
 
