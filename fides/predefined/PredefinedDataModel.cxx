@@ -352,6 +352,8 @@ void XGCDataModel::CreateDataSources(rapidjson::Value& parent)
   this->CreateDataSource(allSources, "mesh", "relative", meshFilename);
   auto dFilename = GetOptionalVariableName(this->MetadataSource, "Fides_XGC_3d_Filename", "xgc.3d.bp");
   this->CreateDataSource(allSources, "3d", "relative", dFilename);
+  auto diagFilename = GetOptionalVariableName(this->MetadataSource, "Fides_XGC_Diag_Filename", "xgc.oneddiag.bp");
+  this->CreateDataSource(allSources, "diag", "relative", diagFilename);
   parent.AddMember("data_sources", allSources, this->Doc.GetAllocator());
 }
 

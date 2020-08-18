@@ -9,6 +9,7 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
+#include <fides/FieldData.h>
 #include <fides/predefined/DataModelFactory.h>
 #include <fides/predefined/DataModelHelperFunctions.h>
 #include <fides/predefined/InternalMetadataSource.h>
@@ -47,6 +48,7 @@ class DataSetReader::DataSetReaderImpl
 public:
   DataSetReaderImpl(const std::string dataModel,
     DataModelInput inputType, const Params& params)
+    : FDManager(new fides::datamodel::FieldDataManager())
   {
     this->Cleanup();
     if (inputType == DataModelInput::BPFile)
@@ -488,9 +490,23 @@ public:
     }
   }
 
-  void BeginStep(
+  // For BeginStep, we loop on a DataSource if its status is NotReady, because
+  // otherwise with multiple sources, we can get into a weird situation where
+  // step i for DataSource A may take longer to write than step i for DataSource B.
+  // So if we return NotReady in this situation, then on the next call to BeginStep,
+  // DataSource A may finally be ready for step i, but it's possible that DataSource
+  // B is ready for i+1. Or we could run into an ADIOS error, due to not having an
+  // EndStep for DataSource B before the next BeginStep in this type of situation.
+  // Also this function only returns EndOfStream when all DataSources have reached
+  // EndOfStream. In a situation with multiple source, users shouldn't need to worry
+  // about when a single DataSource reaches EndOfStream, because Fides handles this internally
+  // (e.g., having the variables making up a mesh marked as static and only reading initially).
+  // So the user should only care about PrepareNextStep returning EndOfStream when all
+  // DataSources are at the end of their Streams.
+  StepStatus BeginStep(
     const std::unordered_map<std::string, std::string>& paths)
   {
+    StepStatus retVal = StepStatus::EndOfStream;
     for(const auto& source : this->DataSources)
     {
       auto& ds = *(source.second);
@@ -503,8 +519,17 @@ public:
       }
       std::string path = itr->second + ds.FileName;
       ds.OpenSource(path);
-      ds.BeginStep();
+      auto rc = ds.BeginStep();
+      while (rc == StepStatus::NotReady)
+      {
+        rc = ds.BeginStep();
+      }
+      if (rc == StepStatus::OK)
+      {
+        retVal = StepStatus::OK;
+      }
     }
+    return retVal;
   }
 
   void EndStep()
@@ -521,9 +546,10 @@ public:
     CoordinateSystem = nullptr;
   std::shared_ptr<fides::datamodel::CellSet> CellSet = nullptr;
   using FieldsKeyType =
-    std::pair<std::string, vtkm::cont::Field::Association>;
+    std::pair<std::string, Association>;
   std::map<FieldsKeyType, std::shared_ptr<fides::datamodel::Field> > Fields;
   std::string StepSource;
+  std::shared_ptr<fides::datamodel::FieldDataManager> FDManager = nullptr;
 };
 
 bool DataSetReader::CheckForDataModelAttribute(
@@ -579,10 +605,10 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSet(
   return ds;
 }
 
-void DataSetReader::PrepareNextStep(
+StepStatus DataSetReader::PrepareNextStep(
   const std::unordered_map<std::string, std::string>& paths)
 {
-  this->Impl->BeginStep(paths);
+  return this->Impl->BeginStep(paths);
 }
 
 vtkm::cont::PartitionedDataSet DataSetReader::ReadStep(
@@ -619,6 +645,7 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
     }
   }
 
+  this->Impl->FDManager->Clear();
   if (selections.Has(fides::keys::FIELDS()))
   {
     using FieldInfoType =
@@ -630,6 +657,14 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
         std::make_pair(field.Name, field.Association));
       if (itr != this->Impl->Fields.end())
       {
+        if (field.Association == Association::FIELD_DATA)
+        {
+          // this var shouldn't be saved in the vtkm dataset
+          datamodel::FieldData fieldData =
+            itr->second->ReadFieldData(paths, this->Impl->DataSources, selections);
+          this->Impl->FDManager->AddField(field.Name, fieldData);
+          continue;
+        }
         std::vector<vtkm::cont::Field> fieldVec =
           itr->second->Read(paths, this->Impl->DataSources, selections);
         for(size_t i=0; i<nPartitions; i++)
@@ -646,6 +681,14 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
   {
     for(auto& field : this->Impl->Fields)
     {
+      if (field.second->Association == Association::FIELD_DATA)
+      {
+        // this var shouldn't be saved in the vtkm dataset
+        datamodel::FieldData fieldData =
+          field.second->ReadFieldData(paths, this->Impl->DataSources, selections);
+        this->Impl->FDManager->AddField(field.second->Name, fieldData);
+        continue;
+      }
       std::vector<vtkm::cont::Field> fields =
         field.second->Read(paths, this->Impl->DataSources, selections);
       for(size_t i=0; i<nPartitions; i++)
@@ -670,6 +713,21 @@ void DataSetReader::SetDataSourceParameters(const std::string source,
 void DataSetReader::SetDataSourceIO(const std::string source, void* io)
 {
   this->Impl->SetDataSourceIO(source, io);
+}
+
+std::shared_ptr<fides::datamodel::FieldDataManager> DataSetReader::GetFieldData()
+{
+  return this->Impl->FDManager;
+}
+
+std::vector<std::string> DataSetReader::GetDataSourceNames()
+{
+  std::vector<std::string> names;
+  for (const auto& source : this->Impl->DataSources)
+  {
+    names.push_back(source.first);
+  }
+  return names;
 }
 
 } // end namespace io

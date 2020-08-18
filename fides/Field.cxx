@@ -42,11 +42,15 @@ void Field::ProcessJSON(const rapidjson::Value& json,
     const std::string& assoc = json["association"].GetString();
     if (assoc == "points")
     {
-      this->Association = vtkm::cont::Field::Association::POINTS;
+      this->Association = Association::POINTS;
     }
     else if (assoc == "cell_set")
     {
-      this->Association = vtkm::cont::Field::Association::CELL_SET;
+      this->Association = Association::CELL_SET;
+    }
+    else if (assoc == "field_data")
+    {
+      this->Association = Association::FIELD_DATA;
     }
     else
     {
@@ -77,7 +81,6 @@ void Field::ProcessJSON(const rapidjson::Value& json,
     this->ArrayTypesAttributeName = json["variable_arrays_attribute_name"].GetString();
   }
 
-
   if (!json.HasMember("array") || !json["array"].IsObject())
   {
     throw std::runtime_error(
@@ -102,11 +105,15 @@ void Field::ProcessExpandedField(const std::string& name, const std::string& ass
   this->WildcardField = false; // no longer a wildcard field now
   if (assoc == "points")
   {
-    this->Association = vtkm::cont::Field::Association::POINTS;
+    this->Association = Association::POINTS;
   }
   else if (assoc == "cell_set")
   {
-    this->Association = vtkm::cont::Field::Association::CELL_SET;
+    this->Association = Association::CELL_SET;
+  }
+  else if (assoc == "field_data")
+  {
+    this->Association = Association::FIELD_DATA;
   }
   else
   {
@@ -131,11 +138,21 @@ std::vector<vtkm::cont::Field> Field::Read(
   fields.reserve(nFields);
   for(size_t i=0; i<nFields; i++)
   {
-    vtkm::cont::Field fld(this->Name, this->Association, arrays[i]);
+    vtkm::cont::Field fld(this->Name, ConvertToVTKmAssociation(this->Association), arrays[i]);
     fields.push_back(fld);
   }
 
   return fields;
+}
+
+FieldData Field::ReadFieldData(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections)
+{
+  std::vector<vtkm::cont::VariantArrayHandle> arrays =
+    this->Array->Read(paths, sources, selections);
+  return FieldData(this->Name, std::move(arrays));
 }
 
 Field::WildcardFieldInfo

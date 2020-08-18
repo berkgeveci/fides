@@ -37,9 +37,12 @@ int main(int argc, char **argv)
   if (argc < 3)
   {
     // output method is 1 for writing VTK files (default), 0 to use VTK-m rendering
-    std::cerr << "Usage ./xgc <name of the json file> <path of data source folder> <optional output method>\n";
-    std::cerr << "Example 1: ./xgc ~/fides/examples/xgc/xgc-reader.json ~/fides/tests/data 0\n\tThis outputs the data in .png format using VTK-m rendering.\n";
-    std::cerr << "Example 2: ./xgc ~/fides/examples/xgc/xgc-reader.json ~/fides/tests/data 1\n\tThis outputs the data in .vtk format.\n";
+    std::cerr << "Usage ./xgc <name of the json file> <path of data source folder> "
+      "<optional output method>\n";
+    std::cerr << "Example 1: ./xgc ~/fides/examples/xgc/xgc-reader.json ~/fides/tests/data 0\n"
+      "\tThis outputs the data in .png format using VTK-m rendering.\n";
+    std::cerr << "Example 2: ./xgc ~/fides/examples/xgc/xgc-reader.json ~/fides/tests/data 1\n"
+      "\tThis outputs the data in .vtk format.\n";
     return 1;
   }
 
@@ -68,7 +71,7 @@ int main(int argc, char **argv)
   }
   paths["mesh"] = data_dir;
   paths["3d"] = data_dir;
-  paths["bfield"] = data_dir;
+  paths["diag"] = data_dir;
 
   auto metaData = reader.ReadMetaData(paths);
   auto& nBlocks =
@@ -79,28 +82,6 @@ int main(int argc, char **argv)
   fides::metadata::Index idx(2);
   selections.Set(fides::keys::STEP_SELECTION(), idx);
 
-  using FieldInfoType =
-    fides::metadata::Vector<fides::metadata::FieldInformation>;
-  FieldInfoType fieldSelection;
-  fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation(
-      "pot0", vtkm::cont::Field::Association::POINTS));
-  fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation(
-      "potm0", vtkm::cont::Field::Association::POINTS));
-  fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation(
-      "dpot", vtkm::cont::Field::Association::POINTS));
-  fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation(
-      "node_data1", vtkm::cont::Field::Association::POINTS));
-
-  selections.Set(fides::keys::FIELDS(), fieldSelection);
-  fides::metadata::Vector<size_t> blockSelection;
-  blockSelection.Data.push_back(0);
-  blockSelection.Data.push_back(1);
-  selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
-
   vtkm::cont::PartitionedDataSet output =
     reader.ReadDataSet(paths, selections);
 
@@ -110,88 +91,6 @@ int main(int argc, char **argv)
     MPI_Finalize();
 #endif
     return 0;
-  }
-  vtkm::cont::DataSet ds = output.GetPartition(0);
-  //ds.PrintSummary(std::cout);
-
-  // check that rz was read correctly into the coordinate system
-  std::cout << "--Checking Coordinate System--" << std::endl;
-  std::cout << "num coord systems: " << ds.GetNumberOfCoordinateSystems() << std::endl;
-  vtkm::cont::CoordinateSystem coordSys = ds.GetCoordinateSystem(0);
-  std::cout << "coord sys # of points: " << coordSys.GetNumberOfPoints() << std::endl;
-  auto range = coordSys.GetRangeAsArrayHandle();
-  auto csRangePortal = range.ReadPortal();
-  std::cout << "Min: " << csRangePortal.Get(0).Min << ", Max: " <<
-    csRangePortal.Get(0).Max << std::endl;
-  std::cout << "Min: " << csRangePortal.Get(1).Min << ", Max: " <<
-    csRangePortal.Get(1).Max << std::endl;
-  std::cout << "Min: " << csRangePortal.Get(2).Min << ", Max: " <<
-    csRangePortal.Get(2).Max << std::endl;
-
-  std::cout << "--Checking CellSet--" << std::endl;
-  auto& cellSet = ds.GetCellSet();
-  //std::cout << "Number of planes: " << cellSet.GetNumberOfPlanes() << std::endl;
-  std::cout << "Total Cells: " << cellSet.GetNumberOfCells() << std::endl;
-  std::cout << "Total Points: " << cellSet.GetNumberOfPoints() << std::endl;
-  vtkm::Id ptids[6];
-  if (cellSet.IsType<vtkm::cont::CellSetExtrude>())
-  {
-    auto& csXGC = cellSet.Cast<vtkm::cont::CellSetExtrude>();
-    csXGC.GetCellPointIds(0, ptids);
-    std::cout << "Cell 0 Point Ids: " << ptids[0] << ", " << ptids[1] << ", " <<
-      ptids[2] << ", " << ptids[3] << ", " << ptids[4] << ", " << ptids[5] << std::endl;
-  }
-
-  std::cout << "--Checking Fields--" << std::endl;
-  vtkm::IdComponent nFields = ds.GetNumberOfFields();
-  std::cout << "nFields: " << nFields << std::endl;
-
-  if (ds.HasField("pot0"))
-  {
-    const auto& arrHandle
-      = ds.GetField("pot0").GetData().Cast<vtkm::cont::ArrayHandle<
-      double, vtkm::cont::internal::StorageTagXGCPlane> >();
-    vtkm::cont::ArrayHandle<vtkm::Range> rangeArray =
-      vtkm::cont::ArrayRangeCompute(arrHandle);
-    auto rangePortal = rangeArray.ReadPortal();
-    std::cout << "pot0 Min: " << rangePortal.Get(0).Min << ", Max: " <<
-      rangePortal.Get(0).Max << std::endl;
-
-    auto pot0Portal = arrHandle.ReadPortal();
-    std::cout << pot0Portal.GetNumberOfValues() << std::endl;
-  }
-
-  if (ds.HasField("potm0"))
-  {
-    const auto& potmAH
-      = ds.GetField("potm0").GetData().Cast<vtkm::cont::ArrayHandle<
-      double, vtkm::cont::internal::StorageTagXGCPlane> >();
-    auto rangeArray = vtkm::cont::ArrayRangeCompute(potmAH);
-    auto rangePortal = rangeArray.ReadPortal();
-    std::cout << "potm0 Min: " << rangePortal.Get(0).Min << ", Max: " <<
-      rangePortal.Get(0).Max << std::endl;
-  }
-
-  if (ds.HasField("dpot"))
-  {
-    const auto& dpotAH
-      = ds.GetField("dpot").GetData().Cast<vtkm::cont::ArrayHandle<
-      double, vtkm::cont::internal::StorageTagXGCPlane> >();
-    auto rangeArray = vtkm::cont::ArrayRangeCompute(dpotAH);
-    auto rangePortal = rangeArray.ReadPortal();
-    std::cout << "dpot Min: " << rangePortal.Get(0).Min << ", Max: " <<
-      rangePortal.Get(0).Max << std::endl;
-  }
-
-  if (ds.HasField("node_data1"))
-  {
-    const auto& nd1
-      = ds.GetField("node_data1").GetData().Cast<vtkm::cont::ArrayHandle<
-      double, vtkm::cont::internal::StorageTagXGCPlane> >();
-    auto rangeArray = vtkm::cont::ArrayRangeCompute(nd1);
-    auto rangePortal = rangeArray.ReadPortal();
-    std::cout << "node_data1 Min: " << rangePortal.Get(0).Min << ", Max: " <<
-      rangePortal.Get(0).Max << std::endl;
   }
 
   vtkm::filter::CleanGrid clean;

@@ -11,8 +11,9 @@
 #ifndef fides_datamodel_Field_H_
 #define fides_datamodel_Field_H_
 
-#include <fides/DataModel.h>
 #include <fides/Array.h>
+#include <fides/DataModel.h>
+#include <fides/FieldData.h>
 #include <fides/predefined/InternalMetadataSource.h>
 
 #include <vtkm/cont/Field.h>
@@ -51,6 +52,16 @@ struct Field : public DataModelBase
     DataSourcesType& sources,
     const fides::metadata::MetaData& selections);
 
+  /// Similar to Read() but to be used when reading field data instead of regular
+  /// fields. The heavy-lifting is
+  /// handled by the underlying Array object.
+  /// The paths are passed to the \c DataSources to create
+  /// file paths. \c selections restrict the data that is loaded.
+  FieldData ReadFieldData(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const fides::metadata::MetaData& selections);
+
   /// Returns true if this is a wildcard field
   bool IsWildcardField() { return this->WildcardField; }
 
@@ -72,9 +83,8 @@ struct Field : public DataModelBase
   /// Name of the array.
   std::string Name;
 
-  /// The associate of the array. See VTK-m association for
-  /// details.
-  vtkm::cont::Field::Association Association;
+  /// The association of the array, either POINTS, CELL_SET, or FIELD_DATA
+  fides::Association Association;
 
 private:
   std::shared_ptr<fides::datamodel::Array> Array;

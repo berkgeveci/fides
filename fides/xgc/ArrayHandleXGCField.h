@@ -34,12 +34,16 @@ public:
   {
   }
 
-  vtkm::Int32 GetNumberOfValuesPerPlane() const
+  ArrayHandleXGCField(StorageType& storage)
+    : Superclass(storage)
+  {}
+
+  vtkm::Id GetNumberOfValuesPerPlane() const
   {
     return this->GetStorage().GetNumberOfValuesPerPlane();
   }
 
-  vtkm::Int32 GetNumberOfPlanes() const { return this->GetStorage().GetNumberOfPlanes(); }
+  vtkm::Id GetNumberOfPlanes() const { return this->GetStorage().GetNumberOfPlanes(); }
 
   const vtkm::cont::ArrayHandle<T>& GetArray() const { return this->GetStorage().Array; }
 };
@@ -96,6 +100,17 @@ vtkm::cont::ArrayHandleXGCField<T> make_ArrayHandleXGCField(
 {
   using StorageType = vtkm::cont::internal::Storage<T, internal::StorageTagXGCPlane>;
   auto storage = StorageType(arrays, numberOfPlanes, is2dField);
+  return ArrayHandleXGCField<T>(storage);
+}
+
+template <typename T>
+vtkm::cont::ArrayHandleXGCField<T> make_ArrayHandleXGCField(
+  vtkm::Id numberOfPlanes,
+  vtkm::Id numberOfValuesPerPlane,
+  bool is2dField)
+{
+  using StorageType = vtkm::cont::internal::Storage<T, internal::StorageTagXGCPlane>;
+  auto storage = StorageType(numberOfPlanes, numberOfValuesPerPlane, is2dField);
   return ArrayHandleXGCField<T>(storage);
 }
 

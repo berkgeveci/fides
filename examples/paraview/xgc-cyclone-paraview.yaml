@@ -1,0 +1,39 @@
+
+steps: 10
+jobname: xgc-paraview
+walltime: 3600
+rundir: jobs/xgc-paraview
+
+machine:
+  name: local
+
+run:
+
+  xgc:
+    processes: 8
+    processes-per-node: 8
+    executable_path: /path/to/XGC1/xgc1-es
+
+    pre-submit-commands: ["mkdir timing"]
+    copy-contents:
+      - /home/adios/Software/XGC-runs/cyclone
+      - /home/adios/Software/fides/tests/data/xgc-attr.bp
+    file-edit:
+      input:
+        - ['^\s*sml_mstep\s*=.*$', 'sml_mstep=${steps}']
+
+    .diagnosis.1d:
+      output_path: xgc.oneddiag.bp
+      adios_engine: BP4
+
+    .field3D:
+      output_path: xgc.3d.bp
+      adios_engine: BP4
+
+  paraview:
+    processes: 1
+    executable_path: /home/adios/Software/fides/examples/paraview/xgc.py
+    commandline_options:
+        fides_attributes: ${rundir}/xgc/xgc-attr.bp
+        output_path: /home/adios/xgc-test
+        varname: dpot

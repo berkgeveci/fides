@@ -491,7 +491,7 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCCoordinates::Read(
   for (size_t i = 0; i < blocksInfo.size(); ++i)
   {
     const auto& block = blocksInfo[i];
-    coordsAH.ResetTypes(vtkm::TypeListFieldScalar()).CastAndCall(
+    coordsAH.ResetTypes(vtkm::TypeListScalarAll()).CastAndCall(
         AddToVectorFunctor(), retVal, NumberOfPlanes, block.NumberOfPlanesOwned,
         block.PlaneStartId, this->IsCylindrical);
   }

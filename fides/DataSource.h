@@ -145,7 +145,7 @@ struct DataSource
   void DoAllReads();
 
   /// Start the next time step.
-  void BeginStep();
+  StepStatus BeginStep();
 
   /// get CurrentStep number
   size_t CurrentStep();

@@ -1,4 +1,5 @@
 set(srcs
+  FidesTypes.cxx
   Array.cxx
   CellSet.cxx
   CoordinateSystem.cxx
@@ -6,6 +7,8 @@ set(srcs
   DataSetReader.cxx
   DataSource.cxx
   Field.cxx
+  FieldData.cxx
+  FieldDataManager.cxx
   Keys.cxx
   MetaData.cxx
   Value.cxx
@@ -20,6 +23,8 @@ set(headers
   DataSetReader.h
   DataSource.h
   Field.h
+  FieldData.h
+  FieldDataManager.h
   Keys.h
   MetaData.h
   Value.h

@@ -52,6 +52,7 @@ void testReader(const std::string& dir, const std::string& dataModelStr)
   {
     paths["3d"] = dir + "/";
     paths["mesh"] = dir + "/";
+    paths["diag"] = dir + "/";
   }
   else
   {
