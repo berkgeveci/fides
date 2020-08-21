@@ -14,6 +14,37 @@
 # import sys
 # sys.path.insert(0, os.path.abspath('.'))
 
+import subprocess, os
+
+base_dir = '../../../'
+doxy_dir = "docs/api_doxygen/"
+
+def configureDoxyfile(input_dir, output_dir):
+    with open(base_dir + doxy_dir + 'Doxyfile.in', 'r') as file :
+        print("input doxyfile opened")
+        filedata = file.read()
+
+    filedata = filedata.replace('@DOXYGEN_INPUT_DIR@', input_dir)
+    filedata = filedata.replace('@DOXYGEN_OUTPUT_DIR@', output_dir)
+
+    with open('Doxyfile', 'w') as file:
+        print("output doxyfile opened")
+        file.write(filedata)
+
+# Check if we're running on Read the Docs' servers
+read_the_docs_build = os.environ.get('READTHEDOCS', None) == 'True'
+
+breathe_projects = {}
+
+if read_the_docs_build:
+    input_dir = base_dir + 'fides'
+    print(input_dir)
+    output_dir = base_dir + doxy_dir
+    print(output_dir)
+    configureDoxyfile(input_dir, output_dir)
+    subprocess.call('doxygen', shell=True)
+    print(output_dir + "/xml")
+    breathe_projects['fides'] = output_dir + '/xml'
 
 # -- Project information -----------------------------------------------------
 
