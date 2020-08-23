@@ -29,18 +29,25 @@ namespace io
 namespace datamodel
 {
 
+/// \brief Stores all FieldData.
+///
+/// Use this to access fields that are marked as fides::Association::FIELD_DATA.
 class FIDES_EXPORT FieldDataManager
 {
 public:
   /// Add the given FieldData to the Manager. Throws error if
   /// field already exists.
+  /// \param name name of field to add
+  /// \param array FieldData object to add
   void AddField(const std::string& name, FieldData array);
 
   /// Check to see if the Manager already contains FieldData with the given name.
+  /// \param name name of field
   bool HasField(const std::string& name);
 
   /// Returns the FieldData stored with the given name.
   /// Throws an error if the field isn't found.
+  /// \param name name of field
   FieldData& GetField(const std::string& name);
 
   /// Returns a ref to the unordered_map containing all fields.

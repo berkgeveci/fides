@@ -22,6 +22,9 @@ namespace fides
 namespace datamodel
 {
 
+/// \brief Class to store data that does not have an Association of points or cells.
+///
+/// Data is stored in VariantArrayHandles, with one VariantArrayHandle per data block.
 class FIDES_EXPORT FieldData
 {
 public:

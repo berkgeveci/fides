@@ -50,7 +50,10 @@ public:
 /// \brief Meta-data item to store size of things such as number of blocks.
 struct FIDES_EXPORT Size : public MetaDataItem
 {
+  /// constructor
   Size(size_t nItems) : NumberOfItems(nItems) {}
+
+  /// Number of items (e.g., blocks)
   size_t NumberOfItems;
 
 protected:
@@ -85,9 +88,9 @@ struct FIDES_EXPORT FieldInformation
   FieldInformation(std::string name, fides::Association assoc) :
     Name(name), Association(assoc) {}
 
-  // Name of the field.
+  /// Name of the field.
   std::string Name;
-  // Association. See FidesTypes.h for details.
+  /// Association of the field. \sa fides::Association
   fides::Association Association;
 };
 
