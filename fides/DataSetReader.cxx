@@ -546,7 +546,7 @@ public:
     CoordinateSystem = nullptr;
   std::shared_ptr<fides::datamodel::CellSet> CellSet = nullptr;
   using FieldsKeyType =
-    std::pair<std::string, Association>;
+    std::pair<std::string, fides::Association>;
   std::map<FieldsKeyType, std::shared_ptr<fides::datamodel::Field> > Fields;
   std::string StepSource;
   std::shared_ptr<fides::datamodel::FieldDataManager> FDManager = nullptr;
@@ -657,7 +657,7 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
         std::make_pair(field.Name, field.Association));
       if (itr != this->Impl->Fields.end())
       {
-        if (field.Association == Association::FIELD_DATA)
+        if (field.Association == fides::Association::FIELD_DATA)
         {
           // this var shouldn't be saved in the vtkm dataset
           datamodel::FieldData fieldData =
@@ -681,7 +681,7 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
   {
     for(auto& field : this->Impl->Fields)
     {
-      if (field.second->Association == Association::FIELD_DATA)
+      if (field.second->Association == fides::Association::FIELD_DATA)
       {
         // this var shouldn't be saved in the vtkm dataset
         datamodel::FieldData fieldData =
