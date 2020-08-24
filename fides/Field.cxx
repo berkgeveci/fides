@@ -42,15 +42,15 @@ void Field::ProcessJSON(const rapidjson::Value& json,
     const std::string& assoc = json["association"].GetString();
     if (assoc == "points")
     {
-      this->Association = Association::POINTS;
+      this->Association = fides::Association::POINTS;
     }
     else if (assoc == "cell_set")
     {
-      this->Association = Association::CELL_SET;
+      this->Association = fides::Association::CELL_SET;
     }
     else if (assoc == "field_data")
     {
-      this->Association = Association::FIELD_DATA;
+      this->Association = fides::Association::FIELD_DATA;
     }
     else
     {
@@ -105,15 +105,15 @@ void Field::ProcessExpandedField(const std::string& name, const std::string& ass
   this->WildcardField = false; // no longer a wildcard field now
   if (assoc == "points")
   {
-    this->Association = Association::POINTS;
+    this->Association = fides::Association::POINTS;
   }
   else if (assoc == "cell_set")
   {
-    this->Association = Association::CELL_SET;
+    this->Association = fides::Association::CELL_SET;
   }
   else if (assoc == "field_data")
   {
-    this->Association = Association::FIELD_DATA;
+    this->Association = fides::Association::FIELD_DATA;
   }
   else
   {

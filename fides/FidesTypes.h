@@ -70,11 +70,11 @@ enum class Association
 
 /// Converts an fides::Association to a vtkm::cont::Field::Association.
 /// Throws a runtime error if trying to convert fides::Association::FIELD_DATA
-vtkm::cont::Field::Association FIDES_EXPORT ConvertToVTKmAssociation(Association assoc);
+vtkm::cont::Field::Association FIDES_EXPORT ConvertToVTKmAssociation(fides::Association assoc);
 
 /// Converts vtkm::cont::Field::Association to fides::Association.
 /// Throws an error if assoc is not either POINTS or CELL_SET
-Association FIDES_EXPORT ConvertVTKmAssociationToFides(vtkm::cont::Field::Association assoc);
+fides::Association FIDES_EXPORT ConvertVTKmAssociationToFides(vtkm::cont::Field::Association assoc);
 
 // used with the type macros above
 template <class T>

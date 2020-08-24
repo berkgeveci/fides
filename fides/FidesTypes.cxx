@@ -14,31 +14,31 @@
 namespace fides
 {
 
-vtkm::cont::Field::Association ConvertToVTKmAssociation(Association assoc)
+vtkm::cont::Field::Association ConvertToVTKmAssociation(fides::Association assoc)
 {
   switch (assoc)
   {
-    case Association::POINTS:
+    case fides::Association::POINTS:
       return vtkm::cont::Field::Association::POINTS;
-    case Association::CELL_SET:
+    case fides::Association::CELL_SET:
       return vtkm::cont::Field::Association::CELL_SET;
-    case Association::FIELD_DATA:
+    case fides::Association::FIELD_DATA:
       throw std::runtime_error("FIELD_DATA association is not valid in VTK-m");
     default:
       throw std::runtime_error("unknown association provided");
   }
 }
 
-Association ConvertVTKmAssociationToFides(vtkm::cont::Field::Association assoc)
+fides::Association ConvertVTKmAssociationToFides(vtkm::cont::Field::Association assoc)
 {
   switch (assoc)
   {
     case vtkm::cont::Field::Association::POINTS:
-      return Association::POINTS;
+      return fides::Association::POINTS;
     case vtkm::cont::Field::Association::CELL_SET:
-      return Association::CELL_SET;
+      return fides::Association::CELL_SET;
     default:
-      throw std::runtime_error("Can only convert POINTS and CELL_SET to an Fides::Association");
+      throw std::runtime_error("Can only convert POINTS and CELL_SET to an fides::Association");
   }
 }
 
