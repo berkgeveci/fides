@@ -73,3 +73,8 @@ configure_file(
 if (FIDES_ENABLE_EXAMPLES)
   add_subdirectory(examples)
 endif()
+
+option(FIDES_BUILD_DOCS "Build Fides User Guide locally" OFF)
+if (FIDES_BUILD_DOCS)
+  add_subdirectory(docs)
+endif()
