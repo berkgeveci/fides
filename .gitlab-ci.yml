@@ -107,9 +107,11 @@
             - build/*/*.gcno
             - build/*/*/*.gcno
             - build/*/*/*/*.gcno
+            - build/*/*/*/*/*.gcno
             - build/*/*.gcda
             - build/*/*/*.gcda
             - build/*/*/*/*.gcda
+            - build/*/*/*/*/*.gcda
 
             # CDash files.
             - build/DartConfiguration.tcl
@@ -272,9 +274,11 @@ test:ubuntu18-coverage:
             - build/*/*.gcno
             - build/*/*/*.gcno
             - build/*/*/*/*.gcno
+            - build/*/*/*/*/*.gcno
             - build/*/*.gcda
             - build/*/*/*.gcda
             - build/*/*/*/*.gcda
+            - build/*/*/*/*/*.gcda
 
             # CDash files.
             - build/DartConfiguration.tcl
