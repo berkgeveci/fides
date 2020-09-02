@@ -1,10 +1,9 @@
 #include <mpi.h>
 #include <adios2.h>
 #include <thread>
-#include <adis/DataSetReader.h>
+#include <fides/DataSetReader.h>
 
 #include <vtkm/cont/Algorithm.h>
-#include <vtkm/cont/CoordinateSystem.hxx>
 #include <vtkm/worklet/DispatcherMapTopology.h>
 #include <vtkm/worklet/WorkletMapTopology.h>
 #include <vtkm/worklet/ScatterPermutation.h>
@@ -17,7 +16,7 @@
 #include <vtkm/cont/ColorTable.h>
 
 
-using FieldInfoType = adis::metadata::Vector<adis::metadata::FieldInformation>;
+using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
 
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
@@ -25,29 +24,29 @@ int main(int argc, char** argv) {
     adios2::ADIOS adios(MPI_COMM_WORLD, adios2::DebugON);
     const std::string source_name = "the-source";
 
-    adis::io::DataSetReader adis_reader("adis-gray-scott.json");
+    fides::io::DataSetReader fides_reader("fides-gray-scott.json");
     std::unordered_map<std::string, std::string> paths;
     paths[source_name] = std::string("gs.bp");
-    adis::DataSourceParams params;
+    fides::DataSourceParams params;
     params["engine_type"] = "SST";
-    adis_reader.SetDataSourceParameters(source_name, std::move(params));
+    fides_reader.SetDataSourceParameters(source_name, std::move(params));
 
     size_t step = 0;
     while(true) {
-        adis_reader.PrepareNextStep(paths);
-        adis::metadata::MetaData metaData = adis_reader.ReadMetaData(paths);
+        fides_reader.PrepareNextStep(paths);
+        fides::metadata::MetaData metaData = fides_reader.ReadMetaData(paths);
 
-        adis::metadata::MetaData selections;
-        adis::metadata::Vector<size_t> blockSelection;
+        fides::metadata::MetaData selections;
+        fides::metadata::Vector<size_t> blockSelection;
         blockSelection.Data.push_back(0);
-        selections.Set(adis::keys::BLOCK_SELECTION(), blockSelection);
+        selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
 
         FieldInfoType fieldSelection;
-        fieldSelection.Data.push_back(adis::metadata::FieldInformation("U", vtkm::cont::Field::Association::POINTS));
-        selections.Set(adis::keys::FIELDS(), fieldSelection);
+        fieldSelection.Data.push_back(fides::metadata::FieldInformation("U", vtkm::cont::Field::Association::POINTS));
+        selections.Set(fides::keys::FIELDS(), fieldSelection);
 
 
-        vtkm::cont::PartitionedDataSet output = adis_reader.ReadStep(paths, selections);
+        vtkm::cont::PartitionedDataSet output = fides_reader.ReadStep(paths, selections);
         auto inputData = output.GetPartition(0);
 
         auto pointFieldU = inputData.GetPointField("U");
@@ -93,7 +92,7 @@ int main(int argc, char** argv) {
                                               outputData.GetField("U"),
                                               colorTable));
         vtkm::rendering::View3D view(scene, mapper, canvas, camera, bg);
-        view.Initialize();
+        //view.Initialize();
         view.Paint();
         std::string filename = "gray_scott_step_" + std::to_string(step++) + ".pnm";
         view.SaveAs(filename);
