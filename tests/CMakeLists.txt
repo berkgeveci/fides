@@ -155,3 +155,7 @@ add_test(NAME validate-inline
   COMMAND validate-schema
   ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
   ${CMAKE_CURRENT_SOURCE_DIR}/test-inline.json)
+add_test(NAME validate-xgc
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json)

@@ -112,6 +112,7 @@ rapidjson::Document& PredefinedDataModel::GetDOM(bool print/* = false*/)
   this->CreateCoordinateSystem(root);
   this->CreateCellSet(root);
   this->CreateFields(root);
+  this->AddStepInformation(root);
   this->AddRootToDocument(root);
 
   if (print)
@@ -147,6 +148,13 @@ void PredefinedDataModel::CreateDataSource(rapidjson::Value& parent,
     source.AddMember("filename", fn, this->Doc.GetAllocator());
   }
   parent.PushBack(source, this->Doc.GetAllocator());
+}
+
+void PredefinedDataModel::AddStepInformation(rapidjson::Value& parent)
+{
+  rapidjson::Value stepInfo(rapidjson::kObjectType);
+  stepInfo.AddMember("data_source", "source", this->Doc.GetAllocator());
+  parent.AddMember("step_information", stepInfo, this->Doc.GetAllocator());
 }
 
 void PredefinedDataModel::CreateFields(rapidjson::Value& parent)
@@ -355,6 +363,13 @@ void XGCDataModel::CreateDataSources(rapidjson::Value& parent)
   auto diagFilename = GetOptionalVariableName(this->MetadataSource, "Fides_XGC_Diag_Filename", "xgc.oneddiag.bp");
   this->CreateDataSource(allSources, "diag", "relative", diagFilename);
   parent.AddMember("data_sources", allSources, this->Doc.GetAllocator());
+}
+
+void XGCDataModel::AddStepInformation(rapidjson::Value& parent)
+{
+  rapidjson::Value stepInfo(rapidjson::kObjectType);
+  stepInfo.AddMember("data_source", "3d", this->Doc.GetAllocator());
+  parent.AddMember("step_information", stepInfo, this->Doc.GetAllocator());
 }
 
 void XGCDataModel::CreateCoordinateSystem(rapidjson::Value& parent)

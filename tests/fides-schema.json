@@ -88,7 +88,8 @@
           "type": "string",
           "enum": [
             "points",
-            "cell_set"
+            "cell_set",
+            "field_data"
           ]
         },
         "variable_list_attribute_name": {
