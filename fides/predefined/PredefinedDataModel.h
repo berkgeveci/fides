@@ -53,6 +53,9 @@ protected:
                                 const std::string& mode,
                                 const std::string& filename = "");
 
+  /// Adds step information to the DOM
+  virtual void AddStepInformation(rapidjson::Value& parent);
+
   /// creates a wildcard field with info on grabbing Fides_Variable_List
   /// and Fides_Variable_Association
   virtual void CreateFields(rapidjson::Value& parent);
@@ -145,6 +148,7 @@ public:
 
 protected:
   void CreateDataSources(rapidjson::Value& parent) override;
+  void AddStepInformation(rapidjson::Value& parent) override;
   void CreateCoordinateSystem(rapidjson::Value& parent) override;
   void CreateCellSet(rapidjson::Value& parent) override;
   void CreateFields(rapidjson::Value& parent) override;
