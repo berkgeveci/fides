@@ -6,6 +6,15 @@
 #include <random>
 #include <vector>
 
+// Silencing build warnings from original code
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wsign-conversion"
+#pragma GCC diagnostic ignored "-Wshorten-64-to-32"
+#pragma GCC diagnostic ignored "-Wshadow"
+#endif
+
 #include "gray-scott.h"
 
 GrayScott::GrayScott(const Settings &settings, MPI_Comm comm)
@@ -252,3 +261,7 @@ void GrayScott::data_no_ghost_common(const std::vector<double> &data,
         }
     }
 }
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
