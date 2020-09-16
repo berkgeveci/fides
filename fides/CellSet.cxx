@@ -287,26 +287,45 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetStructured::Read(
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
 {
-  std::vector<vtkm::cont::VariantArrayHandle> dims =
-    this->Dimensions->Read(paths, sources, selections);
+  this->DimensionArrays = this->Dimensions->Read(paths, sources, selections);
+
+  std::size_t nArrays = this->DimensionArrays.size();
   std::vector<vtkm::cont::DynamicCellSet> ret;
-  ret.reserve(dims.size());
-  for(const auto& array : dims)
+  ret.reserve(nArrays);
+
+  for (std::size_t i = 0; i < nArrays; i++)
   {
-    auto dimsB = array.Cast<vtkm::cont::ArrayHandle<size_t> >();
-    auto dimsPortal = dimsB.ReadPortal();
-    vtkm::Id3 dimValues(static_cast<vtkm::Id>(dimsPortal.Get(0)),
-                        static_cast<vtkm::Id>(dimsPortal.Get(1)),
-                        static_cast<vtkm::Id>(dimsPortal.Get(2)));
     vtkm::cont::CellSetStructured<3> cellSet;
-    cellSet.SetPointDimensions(dimValues);
-    vtkm::Id3 start(static_cast<vtkm::Id>(dimsPortal.Get(3)),
-                    static_cast<vtkm::Id>(dimsPortal.Get(4)),
-                    static_cast<vtkm::Id>(dimsPortal.Get(5)));
-    cellSet.SetGlobalPointIndexStart(start);
     ret.push_back(cellSet);
   }
   return ret;
+}
+
+void CellSetStructured::PostRead(vtkm::cont::PartitionedDataSet& partitions,
+  const fides::metadata::MetaData& fidesNotUsed(selections))
+{
+  std::size_t nParts = static_cast<std::size_t>(partitions.GetNumberOfPartitions());
+
+  for (std::size_t i = 0; i < nParts; i++)
+  {
+    const auto& ds = partitions.GetPartition(static_cast<vtkm::Id>(i));
+    auto& cellSet = ds.GetCellSet().Cast<vtkm::cont::CellSetStructured<3>>();
+    const auto& dimArray = this->DimensionArrays[i].Cast<vtkm::cont::ArrayHandle<std::size_t>>();
+    auto dimPortal = dimArray.ReadPortal();
+
+    vtkm::Id3 dims(static_cast<vtkm::Id>(dimPortal.Get(0)),
+                   static_cast<vtkm::Id>(dimPortal.Get(1)),
+                   static_cast<vtkm::Id>(dimPortal.Get(2)));
+    cellSet.SetPointDimensions(dims);
+
+    if (dimArray.GetNumberOfValues() > 3)
+    {
+      vtkm::Id3 start(static_cast<vtkm::Id>(dimPortal.Get(3)),
+                      static_cast<vtkm::Id>(dimPortal.Get(4)),
+                      static_cast<vtkm::Id>(dimPortal.Get(5)));
+      cellSet.SetGlobalPointIndexStart(start);
+    }
+  }
 }
 
 

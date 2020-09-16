@@ -28,6 +28,10 @@ void Value::ProcessJSON(const rapidjson::Value& json,
   {
     this->ValueImpl.reset(new ValueVariableDimensions());
   }
+  else if (source == "array_variable")
+  {
+    this->ValueImpl.reset(new ValueArrayVariable());
+  }
   else if (source == "array")
   {
     this->ValueImpl.reset(new ValueArray());
@@ -133,6 +137,43 @@ std::vector<vtkm::cont::VariantArrayHandle> ValueScalar::Read(
   std::string path = itr->second + ds->FileName;
   ds->OpenSource(path);
   return ds->GetScalarVariable(this->VariableName, selections);
+}
+
+std::vector<vtkm::cont::VariantArrayHandle>
+ValueArrayVariable::Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const fides::metadata::MetaData& selections)
+{
+  auto itr = paths.find(this->DataSourceName);
+  if (itr == paths.end())
+  {
+    throw std::runtime_error("Could not find data_source with name "
+      + this->DataSourceName + " among the input paths.");
+  }
+  const auto& ds = sources[this->DataSourceName];
+  std::string path = itr->second + ds->FileName;
+  ds->OpenSource(path);
+
+  auto arrays = ds->ReadVariable(this->VariableName, selections);
+  ds->DoAllReads(); //we need the values for this NOW.
+  return arrays;
+}
+
+size_t ValueArrayVariable::GetNumberOfBlocks(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources)
+{
+  auto itr = paths.find(this->DataSourceName);
+  if (itr == paths.end())
+  {
+    throw std::runtime_error("Could not find data_source with name "
+      + this->DataSourceName + " among the input paths.");
+  }
+  const auto& ds = sources[this->DataSourceName];
+  std::string path = itr->second + ds->FileName;
+  ds->OpenSource(path);
+  return ds->GetNumberOfBlocks(this->VariableName);
 }
 
 }

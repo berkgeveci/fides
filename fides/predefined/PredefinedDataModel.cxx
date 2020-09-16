@@ -36,6 +36,11 @@ std::shared_ptr<PredefinedDataModel> CreateUniform(std::shared_ptr<InternalMetad
   return std::shared_ptr<PredefinedDataModel>(new UniformDataModel(source));
 }
 
+std::shared_ptr<PredefinedDataModel> CreateUniformFromDataSet(const vtkm::cont::DataSet& dataSet)
+{
+  return std::shared_ptr<PredefinedDataModel>(new UniformDataModel(dataSet));
+}
+
 std::shared_ptr<PredefinedDataModel> CreateRectilinear(std::shared_ptr<InternalMetadataSource> source)
 {
   return std::shared_ptr<PredefinedDataModel>(new RectilinearDataModel(source));
@@ -67,6 +72,9 @@ const bool unstructuredSingleRegistered = DataModelFactory::GetInstance().Regist
   DataModelTypes::UNSTRUCTURED_SINGLE, CreateUnstructuredSingleType);
 const bool xgcRegistered = DataModelFactory::GetInstance().RegisterDataModel(
   DataModelTypes::XGC, CreateXGC);
+
+const bool uniformDSRegistered = DataModelFactory::GetInstance().RegisterDataModelFromDS(
+  DataModelTypes::UNIFORM_FROM_DATASET, CreateUniformFromDataSet);
 
 // some helper functions that are used by different data model classes
 
@@ -101,6 +109,13 @@ std::string GetRequiredVariableName(
 //-----------------------------------------------------------------------------
 PredefinedDataModel::PredefinedDataModel(std::shared_ptr<InternalMetadataSource> source)
   : MetadataSource(source)
+{
+}
+
+PredefinedDataModel::PredefinedDataModel(const vtkm::cont::DataSet& dataSet)
+  : MetadataSource(nullptr)
+  , DataSetSource(dataSet)
+
 {
 }
 
@@ -159,6 +174,50 @@ void PredefinedDataModel::AddStepInformation(rapidjson::Value& parent)
 
 void PredefinedDataModel::CreateFields(rapidjson::Value& parent)
 {
+  if (this->MetadataSource == nullptr)
+  {
+    vtkm::Id numFields = this->DataSetSource.GetNumberOfFields();
+    rapidjson::Value fieldArr(rapidjson::kArrayType);
+    for (vtkm::Id i = 0; i < numFields; i++)
+    {
+      auto field = this->DataSetSource.GetField(i);
+
+      rapidjson::Value fieldObj(rapidjson::kObjectType);
+      auto fieldName = SetString(this->Doc.GetAllocator(), field.GetName());
+      fieldObj.AddMember("name", fieldName, this->Doc.GetAllocator());
+      std::string assoc = "unknown";
+      if (field.IsFieldCell())
+        assoc = "cell_set";
+      else if (field.IsFieldPoint())
+        assoc = "points";
+      else
+        throw std::runtime_error("Unsupported field association");
+
+      bool isVector = false;
+      if (field.GetData().GetNumberOfComponents() > 1)
+        isVector = true;
+
+      auto assocStr = SetString( this->Doc.GetAllocator(), assoc);
+      fieldObj.AddMember("association", assocStr, this->Doc.GetAllocator());
+
+      rapidjson::Value arrObj(rapidjson::kObjectType);
+      arrObj.AddMember("array_type", "basic", this->Doc.GetAllocator());
+      arrObj.AddMember("data_source", "source", this->Doc.GetAllocator());
+      if (isVector)
+        arrObj.AddMember("is_vector", "true", this->Doc.GetAllocator());
+      else
+        arrObj.AddMember("is_vector", "false", this->Doc.GetAllocator());
+
+      arrObj.AddMember("variable", SetString(this->Doc.GetAllocator(), field.GetName()), this->Doc.GetAllocator());
+      fieldObj.AddMember("array", arrObj, this->Doc.GetAllocator());
+
+      fieldArr.PushBack(fieldObj, this->Doc.GetAllocator());
+    }
+
+    parent.AddMember("fields", fieldArr, this->Doc.GetAllocator());
+    return;
+  }
+
   auto varList = this->MetadataSource->GetAttribute<std::string>("Fides_Variable_List");
   if (varList.empty())
   {
@@ -191,8 +250,23 @@ UniformDataModel::UniformDataModel(std::shared_ptr<InternalMetadataSource> sourc
 {
 }
 
+UniformDataModel::UniformDataModel(const vtkm::cont::DataSet& dataSet)
+  : PredefinedDataModel(dataSet)
+{
+}
+
 void UniformDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
 {
+  if (this->MetadataSource == nullptr)
+  {
+    auto dcellSet = this->DataSetSource.GetCellSet();
+    if (! dcellSet.IsType<UniformCell3DType>())
+      throw "Cellset not uniform 3D.";
+
+    CreateArrayUniformPointCoordinates(this->Doc.GetAllocator(), parent, "fides/dims", "fides/origin", "fides/spacing");
+    return;
+  }
+
   rapidjson::Value coordSys(rapidjson::kObjectType);
   rapidjson::Value arrObj(rapidjson::kObjectType);
   arrObj.AddMember("array_type", "uniform_point_coordinates", this->Doc.GetAllocator());
@@ -210,6 +284,11 @@ void UniformDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
 
 void UniformDataModel::CreateCellSet(rapidjson::Value& parent)
 {
+  if (this->MetadataSource == nullptr)
+  {
+    CreateUniformCellset(this->Doc.GetAllocator(), parent, "fides/dims");
+    return;
+  }
   rapidjson::Value cellSet(rapidjson::kObjectType);
   cellSet.AddMember("cell_set_type", "structured", this->Doc.GetAllocator());
   auto dimVarName = GetRequiredVariableName(this->MetadataSource, "Fides_Dimension_Variable");

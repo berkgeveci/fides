@@ -14,6 +14,8 @@
 #include <fides_rapidjson.h>
 #include FIDES_RAPIDJSON(rapidjson/document.h)
 
+#include <vtkm/cont/DataSet.h>
+
 #include <memory>
 #include <string>
 
@@ -32,6 +34,7 @@ class PredefinedDataModel
 {
 public:
   PredefinedDataModel(std::shared_ptr<InternalMetadataSource> source);
+  PredefinedDataModel(const vtkm::cont::DataSet& dataSet);
   virtual ~PredefinedDataModel() = default;
 
   /// Generate and return the DOM. The optional print argument
@@ -73,6 +76,7 @@ protected:
   rapidjson::Document Doc;
   std::string DataSourceName = "source";
   std::shared_ptr<InternalMetadataSource> MetadataSource;
+  vtkm::cont::DataSet DataSetSource;
 };
 
 /// Creates a uniform data model with uniform point coordinates for the
@@ -83,13 +87,21 @@ protected:
 /// Fides_Spacing.
 class UniformDataModel : public PredefinedDataModel
 {
+  using UniformCoordType = vtkm::cont::ArrayHandleUniformPointCoordinates;
+  using UniformCell3DType = vtkm::cont::CellSetStructured<3>;
+  using UniformCell2DType = vtkm::cont::CellSetStructured<2>;
+  using UniformCell1DType = vtkm::cont::CellSetStructured<1>;
+
 public:
   UniformDataModel(std::shared_ptr<InternalMetadataSource> source);
+  UniformDataModel(const vtkm::cont::DataSet& dataSet);
 
 protected:
   void CreateCoordinateSystem(rapidjson::Value& parent);
   void CreateCellSet(rapidjson::Value& parent);
   void AddRootToDocument(rapidjson::Value& root);
+
+  bool GetDimensionFieldName(std::string& varName) const;
 };
 
 /// Creates a rectilinear data model using a cartesian product for the

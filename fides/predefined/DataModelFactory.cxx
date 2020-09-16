@@ -53,9 +53,37 @@ bool DataModelFactory::RegisterDataModel(DataModelTypes modelId, CreateDataModel
   return this->Callbacks.insert(CallbackMap::value_type(modelId, createFn)).second;
 }
 
+bool DataModelFactory::RegisterDataModelFromDS(DataModelTypes modelId, CreateDataModelCallbackFromDS createFn)
+{
+  return this->CallbacksFromDS.insert(CallbackMapFromDS::value_type(modelId, createFn)).second;
+}
+
 bool DataModelFactory::UnregisterDataModel(DataModelTypes modelId)
 {
   return this->Callbacks.erase(modelId) == 1;
+}
+
+std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(const vtkm::cont::DataSet &ds)
+{
+  using UniformCoordType = vtkm::cont::ArrayHandleUniformPointCoordinates;
+
+  DataModelTypes modelId;
+  if (ds.GetCoordinateSystem().GetData().IsType<UniformCoordType>())
+  {
+    modelId = DataModelTypes::UNIFORM_FROM_DATASET;
+  }
+  else
+  {
+    throw std::runtime_error("Unsupported data set type");
+  }
+
+  auto it = this->CallbacksFromDS.find(modelId);
+  if (it == this->CallbacksFromDS.end())
+  {
+    throw std::runtime_error("Unknown data model ID provided to Fides for selecting predefined data model");
+  }
+
+  return (it->second)(ds);
 }
 
 std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(
