@@ -95,7 +95,6 @@ The major changes to Fides can be found in:
   - [ ] Push the `release_@VERSION@` branch to gitlab and open a merge request.
     - Before completing the merge it is a good idea to review the rendered markdown of the release notes to ensure that they display properly.
     On the merge request page, click on the Changes tab and then for the `release.@VERSION@` file click the View file button in the upper right.
-  - [ ] Have Ben or Brad update robot configuration as necessary
 
 
 # Tag Release
@@ -138,4 +137,3 @@ Now that the Fides release is on gitlab we have to add the associated changelog 
 
 
 /cc @caitlin.ross
-/cc @ben.boeckel
