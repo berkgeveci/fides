@@ -1,9 +1,12 @@
 # CI strategy for Fides.
 #
-# Builders:
+# Docker Images:
 #
-# - Ubuntu 18 w/o MPI (for ASan build)(.gitlab/ci/docker/ubuntu18)
-# - Ubuntu 18 with Open MPI (.gitlab/ci/docker/ubuntu18-ompi)
+# * .gitlab/ci/docker/ubuntu18
+#   - gcc 7.5.0
+# - .gitlab/ci/docker/ubuntu18-ompi
+#   - gcc 7.5.0
+#   - clang 8.0.0
 
 .only_settings: &only_settings
     - merge_requests
@@ -21,16 +24,27 @@
         GIT_CLONE_PATH: $CI_BUILDS_DIR/gitlab-kitware-sciviz-ci
         SCCACHE_REDIS: redis://redis.kitware.com:6380
 
-.ubuntu18_tidy: &ubuntu18_tidy
+.ubuntu18_gcc: &ubuntu18_gcc
     extends: .ubuntu18
-    image: "kitware/vtk:ci-fides-vtkm4d010fee-adios3324c77f-ompi-latest"
+    variables:
+        CC: gcc
+        CXX: g++
+
+.ubuntu18_clang: &ubuntu18_clang
+    extends: .ubuntu18
+    variables:
+        CC: clang-8
+        CXX: clang++-8
+
+.ubuntu18_tidy: &ubuntu18_tidy
+    extends: .ubuntu18_clang
 
     variables:
         CMAKE_CONFIGURATION: ubuntu18_tidy
         CTEST_NO_WARNINGS_ALLOWED: 1
 
 .ubuntu18_memcheck: &ubuntu18_memcheck
-    extends: .ubuntu18
+    extends: .ubuntu18_gcc
     image: "kitware/vtk:ci-fides-vtkm4d010fee-adios3324c77f-latest"
 
     variables:
@@ -38,7 +52,6 @@
 
 .ubuntu18_asan: &ubuntu18_asan
     extends: .ubuntu18_memcheck
-    image: "kitware/vtk:ci-fides-vtkm4d010fee-adios3324c77f-latest"
 
     variables:
         CMAKE_CONFIGURATION: ubuntu18_asan
@@ -46,14 +59,13 @@
 
 .ubuntu18_ubsan: &ubuntu18_ubsan
     extends: .ubuntu18_memcheck
-    image: "kitware/vtk:ci-fides-vtkm4d010fee-adios3324c77f-latest"
 
     variables:
         CMAKE_CONFIGURATION: ubuntu18_ubsan
         CTEST_MEMORYCHECK_TYPE: UndefinedBehaviorSanitizer
 
 .ubuntu18_coverage: &ubuntu18_coverage
-    extends: .ubuntu18
+    extends: .ubuntu18_gcc
 
     variables:
         CMAKE_BUILD_TYPE: Debug
@@ -174,19 +186,33 @@ stages:
     - test
     - analyze
 
-build:ubuntu18:
+build:ubuntu18_gcc:
     <<:
-        - *ubuntu18
+        - *ubuntu18_gcc
         - *cmake_build_unix
 
-test:ubuntu18:
+test:ubuntu18_gcc:
     <<:
-        - *ubuntu18
+        - *ubuntu18_gcc
         - *cmake_test_unix
     dependencies:
-        - build:ubuntu18
+        - build:ubuntu18_gcc
     needs:
-        - build:ubuntu18
+        - build:ubuntu18_gcc
+
+build:ubuntu18_clang:
+    <<:
+        - *ubuntu18_clang
+        - *cmake_build_unix
+
+test:ubuntu18_clang:
+    <<:
+        - *ubuntu18_clang
+        - *cmake_test_unix
+    dependencies:
+        - build:ubuntu18_clang
+    needs:
+        - build:ubuntu18_clang
 
 build:ubuntu18-asan:
     <<:

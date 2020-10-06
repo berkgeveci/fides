@@ -8,5 +8,6 @@ apt-get install build-essential sudo curl \
                 ninja-build \
                 git git-lfs vim \
                 libssl-dev \
+                clang-8 \
                 -y
 git lfs install
