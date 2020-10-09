@@ -18,11 +18,13 @@
 #include "gray-scott.h"
 
 GrayScott::GrayScott(const Settings &settings, MPI_Comm comm)
+    // NOLINTNEXTLINE
     : settings(settings), comm(comm), rand_dev(), mt_gen(rand_dev()),
       uniform_dist(-1.0, 1.0)
 {
 }
 
+// NOLINTNEXTLINE
 GrayScott::~GrayScott() {}
 
 void GrayScott::init()
