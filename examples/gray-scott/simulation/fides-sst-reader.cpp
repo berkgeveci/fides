@@ -33,8 +33,12 @@ int main(int argc, char** argv) {
 
     size_t step = 0;
     while(true) {
-        fides_reader.PrepareNextStep(paths);
+        auto status = fides_reader.PrepareNextStep(paths);
         fides::metadata::MetaData metaData = fides_reader.ReadMetaData(paths);
+        if (status == fides::StepStatus::EndOfStream)
+        {
+          break;
+        }
 
         fides::metadata::MetaData selections;
         fides::metadata::Vector<size_t> blockSelection;
@@ -94,7 +98,7 @@ int main(int argc, char** argv) {
         vtkm::rendering::View3D view(scene, mapper, canvas, camera, bg);
         //view.Initialize();
         view.Paint();
-        std::string filename = "gray_scott_step_" + std::to_string(step++) + ".pnm";
+        std::string filename = "gray_scott_step_" + std::to_string(step++) + ".png";
         view.SaveAs(filename);
         std::cout << __FILE__ << ":" << __LINE__ << ": File " << filename << " written, going to next iteration of infinite loop." << std::endl;
     }
