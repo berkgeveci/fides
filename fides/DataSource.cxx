@@ -628,7 +628,7 @@ std::vector<vtkm::cont::VariantArrayHandle> GetScalarVariableInternal(
       } \
       else if (type == "uint64_t") \
       { \
-        using fides_TT = uint64_t; \
+        using fides_TT = unsigned long; \
         return call; \
       } \
       break; \
