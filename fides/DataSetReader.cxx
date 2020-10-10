@@ -578,6 +578,27 @@ DataSetReader::DataSetReader(const std::string dataModel,
 {
 }
 
+DataSetReader::DataSetReader(const std::string bpFileName,
+                             const std::string attrName,
+                             const Params& params)
+ : Impl(nullptr)
+{
+  auto source = std::make_shared<DataSourceType>();
+  source->Mode = fides::io::FileNameMode::Relative;
+  source->FileName = bpFileName;
+  source->OpenSource(bpFileName);
+  if (source->GetAttributeType(attrName) != "string")
+  {
+    throw std::runtime_error("Attribute " + attrName + " should have type string");
+  }
+  std::vector<std::string> schema = source->ReadAttribute<std::string>(attrName);
+  if (schema.empty())
+  {
+    throw std::runtime_error("Attribute " + attrName + " not found");
+  }
+  this->Impl.reset(new DataSetReaderImpl(schema[0], DataModelInput::JSONString, params));
+}
+
 DataSetReader::~DataSetReader() = default;
 
 fides::metadata::MetaData DataSetReader::ReadMetaData(

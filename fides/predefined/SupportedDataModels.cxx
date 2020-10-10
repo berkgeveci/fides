@@ -22,7 +22,8 @@ DataModelTypes ConvertDataModelToEnum(std::string str)
     {"rectilinear", DataModelTypes::RECTILINEAR},
     {"unstructured", DataModelTypes::UNSTRUCTURED},
     {"unstructured_single", DataModelTypes::UNSTRUCTURED_SINGLE},
-    {"xgc", DataModelTypes::XGC}
+    {"xgc", DataModelTypes::XGC},
+    {"uniform_from_dataset", DataModelTypes::UNIFORM_FROM_DATASET}
   };
   auto it = enumStrings.find(str);
   return it == enumStrings.end() ? DataModelTypes::UNSUPPORTED : it->second;

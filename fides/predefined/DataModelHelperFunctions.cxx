@@ -28,25 +28,6 @@ namespace predefined
 namespace detail
 {
 template <typename ValueType>
-void CreateValueArrayDOM(
-  rapidjson::Document::AllocatorType& allocator,
-  rapidjson::Value& parent,
-  const std::string& memberName,
-  std::vector<ValueType> values)
-{
-  rapidjson::Value obj(rapidjson::kObjectType);
-  obj.AddMember("source", "array", allocator);
-  rapidjson::Value vals(rapidjson::kArrayType);
-  for (size_t i = 0; i < values.size(); ++i)
-  {
-    vals.PushBack(values[i], allocator);
-  }
-  obj.AddMember("values", vals, allocator);
-  auto name = SetString(allocator, memberName);
-  parent.AddMember(name, obj, allocator);
-}
-
-template <typename ValueType>
 void SetValueArray(
   std::shared_ptr<InternalMetadataSource> source,
   rapidjson::Document::AllocatorType& allocator,
@@ -60,7 +41,7 @@ void SetValueArray(
     throw std::runtime_error(memberName + " vector should not be empty. Check "
       + attrName + " attribute.");
   }
-  CreateValueArrayDOM(allocator, parent, memberName, vec);
+  CreateValueArray(allocator, parent, memberName, vec);
 }
 
 
@@ -222,6 +203,20 @@ void CreateValueArray(
   }
   FIDES_FOREACH_ATTRIBUTE_PRIMITIVE_STDTYPE_1ARG(declare_type)
 #undef declare_type
+}
+
+void CreateValueArrayVariable(
+  rapidjson::Document::AllocatorType& allocator,
+  rapidjson::Value& parent,
+  const std::string& variableName,
+  const std::string& dataSourceName,
+  const std::string& memberName)
+{
+  rapidjson::Value obj(rapidjson::kObjectType);
+  obj.AddMember("source", "array_variable", allocator);
+  obj.AddMember("data_source", SetString(allocator, dataSourceName), allocator);
+  obj.AddMember("variable", SetString(allocator, variableName), allocator);
+  parent.AddMember(SetString(allocator, memberName), obj, allocator);
 }
 
 rapidjson::Document CreateFieldArrayDoc(

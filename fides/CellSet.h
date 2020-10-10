@@ -168,8 +168,17 @@ struct CellSetStructured : public CellSetBase
     DataSourcesType& sources,
     const fides::metadata::MetaData& selections) override;
 
+  /// This is called after all data is read from disk/buffers,
+  /// enabling any work that needs to access array values and other
+  /// dataset data. In this case, the dimensions, origin, and spacing
+  /// can be read from file, which is not available at Read() time.
+  virtual void PostRead(
+    vtkm::cont::PartitionedDataSet&,
+    const fides::metadata::MetaData&) override;
+
 private:
   std::unique_ptr<Value> Dimensions = nullptr;
+  std::vector<vtkm::cont::VariantArrayHandle> DimensionArrays;
 };
 
 

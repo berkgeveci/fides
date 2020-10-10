@@ -62,6 +62,16 @@ public:
     DataModelInput inputType = DataModelInput::JSONFile,
     const Params& params = Params());
 
+  /// Constructor to set up the Fides reader using a named attribute in the file that
+  /// contains a JSON string specifying the data model.
+  /// \param bpFileName Name of the file
+  /// \param attrName Name of the attribute in the file that contains the JSON data model
+  /// \param params a map of ADIOS engine parameters to be
+  /// used for each data source. Optional
+  DataSetReader(const std::string bpFileName,
+                const std::string attrName,
+                const Params& params = Params());
+
   ~DataSetReader();
 
   /// Checks a bp file for an attribute containing information that Fides can

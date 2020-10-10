@@ -90,6 +90,23 @@ struct ValueVariableDimensions : public ValueBase
     DataSourcesType& sources) override;
 };
 
+/// \brief \c ValueBase subclass that provides values from an array
+///
+/// \c ValueArrayVariable reads its values from the provided array name.
+/// Currently, the values are assumed to be double, or std::size_t and are
+/// used for the metadata describing uniform grids.
+struct ValueArrayVariable : public ValueBase
+{
+  std::vector<vtkm::cont::VariantArrayHandle> Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const fides::metadata::MetaData& selections) override;
+
+  size_t GetNumberOfBlocks(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources) override;
+};
+
 /// \brief \c ValueBase subclass that provides array of values from json.
 ///
 /// \c ValueArray reads its values from a provided json array. Currently,

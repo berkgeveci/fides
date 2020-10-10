@@ -179,6 +179,7 @@ private:
   std::unique_ptr<Value> Dimensions = nullptr;
   std::unique_ptr<Value> Origin = nullptr;
   std::unique_ptr<Value> Spacing = nullptr;
+  bool DefinedFromVariableShape = true;
 };
 
 struct ArrayCartesianProduct : public ArrayBase

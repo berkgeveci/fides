@@ -191,6 +191,37 @@ void ArrayUniformPointCoordinates::ProcessJSON(const rapidjson::Value& json,
     const auto& spacing = json["spacing"];
     this->Spacing->ProcessJSON(spacing, sources);
   }
+
+  //See if we are using variable shape, or variables for dims/origin/spacing.
+  this->DefinedFromVariableShape = true;
+  if (dimensions.HasMember("source"))
+  {
+    std::string dimSrc, originSrc, spacingSrc;
+    dimSrc = dimensions["source"].GetString();
+
+    if (this->Spacing)
+    {
+      const auto& spacing = json["spacing"];
+      if (spacing.HasMember("source"))
+      {
+        spacingSrc = spacing["source"].GetString();
+      }
+    }
+
+    if (this->Origin)
+    {
+      const auto& origin = json["origin"];
+      if (origin.HasMember("source"))
+      {
+        originSrc = origin["source"].GetString();
+      }
+    }
+
+    if (dimSrc == "array_variable" && originSrc == "array_variable" && spacingSrc == "array_variable")
+    {
+      this->DefinedFromVariableShape = false;
+    }
+  }
 }
 
 std::vector<vtkm::cont::VariantArrayHandle>
@@ -199,62 +230,93 @@ std::vector<vtkm::cont::VariantArrayHandle>
     DataSourcesType& sources,
     const fides::metadata::MetaData& selections)
 {
-  std::vector<vtkm::cont::VariantArrayHandle> dims =
-    this->Dimensions->Read(paths, sources, selections);
-  std::vector<vtkm::cont::VariantArrayHandle> origins;
-  if (this->Origin)
-  {
-    origins = this->Origin->Read(paths, sources, selections);
-  }
-  std::vector<vtkm::cont::VariantArrayHandle> spacings;
-  if (this->Spacing)
-  {
-    spacings = this->Spacing->Read(paths, sources, selections);
-  }
   std::vector<vtkm::cont::VariantArrayHandle> ret;
-  size_t nDims = dims.size();
-  ret.reserve(nDims);
-  for(const auto& array : dims)
+
+  if (this->DefinedFromVariableShape)
   {
-    // const auto& array = dims[i];
-    auto dimsB = array.Cast<vtkm::cont::ArrayHandle<size_t> >();
-    auto dimsPortal = dimsB.ReadPortal();
-    vtkm::Id3 dimValues(static_cast<vtkm::Id>(dimsPortal.Get(0)),
-                        static_cast<vtkm::Id>(dimsPortal.Get(1)),
-                        static_cast<vtkm::Id>(dimsPortal.Get(2)));
-    vtkm::Vec<vtkm::FloatDefault, 3> originA;
-    originA = vtkm::Vec<vtkm::FloatDefault, 3>(0.0, 0.0, 0.0);
-    vtkm::Vec<vtkm::FloatDefault, 3> spacingA;
-    spacingA = vtkm::Vec<vtkm::FloatDefault, 3>(1.0, 1.0, 1.0);
+    std::vector<vtkm::cont::VariantArrayHandle> dims =
+      this->Dimensions->Read(paths, sources, selections);
+    std::vector<vtkm::cont::VariantArrayHandle> origins;
     if (this->Origin)
     {
-      const auto& origin = origins[0];
-      auto originB = origin.Cast<vtkm::cont::ArrayHandle<double> >();
-      auto originPortal = originB.ReadPortal();
-      originA = vtkm::Vec<vtkm::FloatDefault, 3>(originPortal.Get(0),
-                                                 originPortal.Get(1),
-                                                 originPortal.Get(2));
+      origins = this->Origin->Read(paths, sources, selections);
     }
+    std::vector<vtkm::cont::VariantArrayHandle> spacings;
     if (this->Spacing)
     {
-      const auto& spacing = spacings[0];
-      auto spacingB = spacing.Cast<vtkm::cont::ArrayHandle<double> >();
-      auto spacingPortal = spacingB.ReadPortal();
-      spacingA = vtkm::Vec<vtkm::FloatDefault, 3>(spacingPortal.Get(0),
-                                                  spacingPortal.Get(1),
-                                                  spacingPortal.Get(2));
+      spacings = this->Spacing->Read(paths, sources, selections);
     }
-    // Shift origin to a local value. We have to do this because
-    // VTK-m works with dimensions rather than extents and therefore
-    // needs local origin.
-    for(vtkm::IdComponent i=0; i<3; i++)
+
+    size_t nDims = dims.size();
+    ret.reserve(nDims);
+
+    for(const auto& array : dims)
     {
-      originA[i] = originA[i] + spacingA[i] * dimsPortal.Get(i+3);
+      auto dimsB = array.Cast<vtkm::cont::ArrayHandle<size_t> >();
+      auto dimsPortal = dimsB.ReadPortal();
+      vtkm::Id3 dimValues(static_cast<vtkm::Id>(dimsPortal.Get(0)),
+                          static_cast<vtkm::Id>(dimsPortal.Get(1)),
+                          static_cast<vtkm::Id>(dimsPortal.Get(2)));
+      vtkm::Vec3f originA(0.0, 0.0, 0.0);
+      vtkm::Vec3f spacingA(1.0, 1.0, 1.0);
+      if (this->Origin)
+      {
+        const auto& origin = origins[0];
+        auto originB = origin.Cast<vtkm::cont::ArrayHandle<double> >();
+        auto originPortal = originB.ReadPortal();
+        originA = vtkm::Vec3f(originPortal.Get(0),
+                              originPortal.Get(1),
+                              originPortal.Get(2));
+      }
+      if (this->Spacing)
+      {
+        const auto& spacing = spacings[0];
+        auto spacingB = spacing.Cast<vtkm::cont::ArrayHandle<double> >();
+        auto spacingPortal = spacingB.ReadPortal();
+        spacingA = vtkm::Vec3f(spacingPortal.Get(0),
+                               spacingPortal.Get(1),
+                               spacingPortal.Get(2));
+      }
+      // Shift origin to a local value. We have to do this because
+      // VTK-m works with dimensions rather than extents and therefore
+      // needs local origin.
+      for(vtkm::IdComponent i=0; i<3; i++)
+      {
+        originA[i] = originA[i] + spacingA[i] * dimsPortal.Get(i+3);
+      }
+      vtkm::cont::ArrayHandleUniformPointCoordinates ah(dimValues, originA, spacingA);
+      ret.push_back(ah);
     }
-    vtkm::cont::ArrayHandleUniformPointCoordinates ah(
-      dimValues, originA, spacingA);
-    ret.push_back(ah);
   }
+  else
+  {
+    auto dims = this->Dimensions->Read(paths, sources, selections);
+    auto origins = this->Origin->Read(paths, sources, selections);
+    auto spacings = this->Spacing->Read(paths, sources, selections);
+
+    size_t nDims = dims.size();
+    ret.reserve(nDims);
+    for (std::size_t i = 0; i < nDims; i++)
+    {
+      auto d = dims[i].Cast<vtkm::cont::ArrayHandle<std::size_t>>();
+      auto o = origins[i].Cast<vtkm::cont::ArrayHandle<double>>();
+      auto s = spacings[i].Cast<vtkm::cont::ArrayHandle<double>>();
+      auto dPortal = d.ReadPortal();
+      auto oPortal = o.ReadPortal();
+      auto sPortal = s.ReadPortal();
+
+      vtkm::Id3 dValues(static_cast<vtkm::Id>(dPortal.Get(0)),
+                        static_cast<vtkm::Id>(dPortal.Get(1)),
+                        static_cast<vtkm::Id>(dPortal.Get(2)));
+      vtkm::Vec3f oValues(oPortal.Get(0),oPortal.Get(1),oPortal.Get(2));
+      vtkm::Vec3f sValues(sPortal.Get(0),sPortal.Get(1),sPortal.Get(2));
+
+      vtkm::cont::ArrayHandleUniformPointCoordinates ah(dValues, oValues, sValues);
+
+      ret.push_back(ah);
+    }
+  }
+
   return ret;
 }
 
