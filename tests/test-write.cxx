@@ -17,6 +17,8 @@
 #include <vtkm/cont/ArrayHandleUniformPointCoordinates.h>
 #include <vtkm/cont/ArrayPortalToIterators.h>
 #include <vtkm/cont/DataSetBuilderUniform.h>
+#include <vtkm/cont/DataSetBuilderRectilinear.h>
+#include <vtkm/cont/DataSetBuilderExplicit.h>
 
 #include <string>
 #include <vector>
@@ -26,76 +28,105 @@
 #include <mpi.h>
 #endif
 
-vtkm::cont::ArrayHandle<vtkm::FloatDefault>
-MakeField(const vtkm::cont::DataSet& dataSet, bool pointCentered, std::default_random_engine& gen,
-          std::uniform_real_distribution<vtkm::FloatDefault>& dist)
+class RandomNumbers
 {
-  std::size_t numValues;
-
-  if (pointCentered)
+public:
+  RandomNumbers()
+   : Gen(0)
+   , Dist(0, 1)
   {
-    numValues = static_cast<size_t>(dataSet.GetNumberOfPoints());
-  }
-  else
-  {
-    numValues = static_cast<size_t>(dataSet.GetCellSet().GetNumberOfCells());
   }
 
+  vtkm::FloatDefault RandomFloat(vtkm::FloatDefault v0, vtkm::FloatDefault v1)
+  {
+    auto r = this->Dist(this->Gen);
+    return v0 + (v1-v0) * r;
+  }
+
+  template <typename T>
+  T RandomVal(T v0, T v1)
+  {
+    vtkm::FloatDefault t = this->Dist(this->Gen);
+    vtkm::FloatDefault dV = static_cast<vtkm::FloatDefault>(v1-v0);
+
+    return v0 + static_cast<T>(t * dV);
+  }
+
+private:
+  std::default_random_engine Gen;
+  std::uniform_real_distribution<vtkm::FloatDefault> Dist;
+};
+
+vtkm::cont::ArrayHandle<vtkm::FloatDefault>
+MakeArray(std::size_t numValues, RandomNumbers& randomNumbers)
+{
   std::vector<vtkm::FloatDefault> arr;
 
   arr.resize(numValues);
   for (auto & v : arr)
   {
-    v = dist(gen);
+    v = randomNumbers.RandomFloat(-100, 100);
   }
 
   return vtkm::cont::make_ArrayHandle(arr, vtkm::CopyFlag::On);
 }
 
 vtkm::cont::ArrayHandle<vtkm::Vec3f>
-MakeVecField(const vtkm::cont::DataSet& dataSet, bool pointCentered, std::default_random_engine& gen,
-          std::uniform_real_distribution<vtkm::FloatDefault>& dist)
+MakeVecArray(std::size_t numValues, RandomNumbers& randomNumbers)
 {
-  std::size_t numValues;
-
-  if (pointCentered)
-  {
-    numValues = static_cast<size_t>(dataSet.GetNumberOfPoints());
-  }
-  else
-  {
-    numValues = static_cast<size_t>(dataSet.GetCellSet().GetNumberOfCells());
-  }
-
   std::vector<vtkm::Vec3f> arr;
 
   arr.resize(numValues);
   for (auto & v : arr)
   {
-    v[0] = dist(gen);
-    v[1] = dist(gen);
-    v[2] = dist(gen);
+    v[0] = randomNumbers.RandomFloat(-100, 100);
+    v[1] = randomNumbers.RandomFloat(-100, 100);
+    v[2] = randomNumbers.RandomFloat(-100, 100);
   }
 
   return vtkm::cont::make_ArrayHandle(arr, vtkm::CopyFlag::On);
 }
 
 vtkm::cont::PartitionedDataSet
-MakeUniformData(int totalNumBlocks, int rank, int numRanks)
+DataSetsByRank(const std::vector<vtkm::cont::DataSet> &dataSets, int rank, int numRanks)
 {
-  vtkm::cont::DataSetBuilderUniform dsb;
+  int numDataSets = static_cast<int>(dataSets.size());
+  int nPer = numDataSets / numRanks;
+
+  int i0 = rank * nPer, i1 = (rank+1)*nPer;
+  if (rank == numRanks-1)
+  {
+    i1 = dataSets.size();
+  }
+
   vtkm::cont::PartitionedDataSet pds;
+  for (int i = i0; i < i1; i++)
+  {
+    pds.AppendPartition(dataSets[i]);
+  }
 
+  return pds;
+}
+
+void
+AddFields(vtkm::cont::DataSet& ds, RandomNumbers& randomNumbers)
+{
+  std::size_t numPoints = static_cast<std::size_t>(ds.GetNumberOfPoints());
+  std::size_t numCells = static_cast<std::size_t>(ds.GetNumberOfCells());
+
+  //Add scalar fields.
+  ds.AddPointField("varPoint", MakeArray(numPoints, randomNumbers));
+  ds.AddCellField("varCell", MakeArray(numCells, randomNumbers));
+
+  //Add vector fields.
+  ds.AddPointField("vecPoint", MakeVecArray(numPoints, randomNumbers));
+  ds.AddCellField("vecCell", MakeVecArray(numCells, randomNumbers));
+}
+
+std::vector<vtkm::cont::PartitionedDataSet>
+MakeUniformData(int totalNumBlocks, int rank, int numRanks, RandomNumbers& randomNumbers)
+{
   std::vector<vtkm::cont::DataSet> dataSets;
-  std::default_random_engine gen(0);
-
-  vtkm::FloatDefault v0(-100), v1(100);
-  std::uniform_real_distribution<vtkm::FloatDefault> floatDist(v0, v1);
-
-  vtkm::FloatDefault v2(0.1), v3(10);
-  std::uniform_real_distribution<vtkm::FloatDefault> posFloatDist(v2, v3);
-  std::uniform_int_distribution<int> dimDist(2, 10);
-
   for (int i = 0; i < totalNumBlocks; i++)
   {
     vtkm::Vec3f spacing, origin;
@@ -103,39 +134,127 @@ MakeUniformData(int totalNumBlocks, int rank, int numRanks)
 
     for (int j = 0; j < 3; j++)
     {
-      spacing[j] = posFloatDist(gen);
-      origin[j] = posFloatDist(gen);
-      dim[j] = dimDist(gen);
+      spacing[j] = randomNumbers.RandomFloat(0.1, 10.);
+      origin[j] = randomNumbers.RandomFloat(-100, 100);
+      dim[j] = randomNumbers.RandomVal<int>(2, 10);
     }
 
     auto ds = vtkm::cont::DataSetBuilderUniform::Create(dim, origin, spacing);
-
-    //Add scalar fields.
-    ds.AddPointField("varPoint", MakeField(ds, true, gen, floatDist));
-    ds.AddCellField("varCell", MakeField(ds, false, gen, floatDist));
-
-    //Add vector fields.
-    ds.AddPointField("vecPoint", MakeVecField(ds, true, gen, floatDist));
-    ds.AddCellField("vecCell", MakeVecField(ds, false, gen, floatDist));
-
+    AddFields(ds, randomNumbers);
     dataSets.push_back(ds);
   }
 
-  int numDataSets = static_cast<int>(dataSets.size());
-  int nPer = numDataSets / numRanks;
+  std::vector<vtkm::cont::PartitionedDataSet> ret;
+  ret.push_back(DataSetsByRank(dataSets, rank, numRanks));
+  return ret;
 
-  int i0 = rank * nPer, i1 = (rank+1)*nPer;
-  if (rank == numRanks-1)
+}
+
+std::vector<vtkm::cont::PartitionedDataSet>
+MakeRectilinearData(int totalNumBlocks, int rank, int numRanks, RandomNumbers& randomNumbers)
+{
+  std::vector<vtkm::cont::DataSet> dataSets;
+  for (int i = 0; i < totalNumBlocks; i++)
   {
-    i1 = static_cast<int>(dataSets.size());
+    std::vector<vtkm::FloatDefault> coords[3];
+
+    for (int j = 0; j < 3; j++)
+    {
+      coords[j].resize(randomNumbers.RandomVal<int>(2,20));
+      auto v0 = randomNumbers.RandomFloat(-100, 100);
+      for (auto & v : coords[j])
+        v = v0 + randomNumbers.RandomFloat(.1, 10);
+    }
+
+    auto ds = vtkm::cont::DataSetBuilderRectilinear::Create(coords[0], coords[1], coords[2]);
+    AddFields(ds, randomNumbers);
+    dataSets.push_back(ds);
   }
 
-  for (int i = i0; i < i1; i++)
+  std::vector<vtkm::cont::PartitionedDataSet> ret;
+  ret.push_back(DataSetsByRank(dataSets, rank, numRanks));
+  return ret;
+}
+
+vtkm::cont::ArrayHandle<vtkm::Id>
+MakeConnectivity(size_t numCoords, size_t numPtsPerCell, RandomNumbers& randomNumbers)
+{
+  size_t numCells = randomNumbers.RandomVal<size_t>(numCoords, 3*numCoords);
+  size_t totalNum = numCells * numPtsPerCell;
+  std::vector<vtkm::Id> connectivity(totalNum, 0);
+
+  for (auto & c : connectivity)
   {
-    pds.AppendPartition(dataSets[static_cast<size_t>(i)]);
+    c = randomNumbers.RandomVal<vtkm::Id>(0, numCoords-1);
   }
 
-  return pds;
+  auto connArray = vtkm::cont::make_ArrayHandle(connectivity, vtkm::CopyFlag::On);
+  return connArray;
+}
+
+std::vector<vtkm::cont::PartitionedDataSet>
+MakeUnstructuredSingleData(int totalNumBlocks, int rank, int numRanks, RandomNumbers& randomNumbers)
+{
+  std::vector<vtkm::cont::PartitionedDataSet> ret;
+
+  constexpr int numShapes = 8;
+
+  for (int shapeIdx = 0; shapeIdx < numShapes; shapeIdx++)
+  {
+    std::vector<vtkm::cont::DataSet> dataSets;
+    for (int i = 0; i < totalNumBlocks; i++)
+    {
+      size_t numCoords = randomNumbers.RandomVal<size_t>(10, 100);
+      auto coords = MakeVecArray(numCoords, randomNumbers);
+
+      vtkm::cont::DataSet ds;
+      if (shapeIdx == 0)
+      {
+        auto connArray = MakeConnectivity(numCoords, 1, randomNumbers);
+        ds = vtkm::cont::DataSetBuilderExplicit::Create(coords, vtkm::CellShapeTagVertex(), 1, connArray);
+      }
+      else if (shapeIdx == 1)
+      {
+          auto connArray = MakeConnectivity(numCoords, 2, randomNumbers);
+          ds = vtkm::cont::DataSetBuilderExplicit::Create(coords, vtkm::CellShapeTagLine(), 2, connArray);
+      }
+      else if (shapeIdx == 2)
+      {
+          auto connArray = MakeConnectivity(numCoords, 3, randomNumbers);
+          ds = vtkm::cont::DataSetBuilderExplicit::Create(coords, vtkm::CellShapeTagTriangle(), 3, connArray);
+      }
+      else if (shapeIdx == 3)
+      {
+          auto connArray = MakeConnectivity(numCoords, 4, randomNumbers);
+          ds = vtkm::cont::DataSetBuilderExplicit::Create(coords, vtkm::CellShapeTagQuad(), 4, connArray);
+      }
+      else if (shapeIdx == 4)
+      {
+          auto connArray = MakeConnectivity(numCoords, 4, randomNumbers);
+          ds = vtkm::cont::DataSetBuilderExplicit::Create(coords, vtkm::CellShapeTagTetra(), 4, connArray);
+      }
+      else if (shapeIdx == 5)
+      {
+          auto connArray = MakeConnectivity(numCoords, 8, randomNumbers);
+          ds = vtkm::cont::DataSetBuilderExplicit::Create(coords, vtkm::CellShapeTagHexahedron(), 8, connArray);
+      }
+      else if (shapeIdx == 6)
+      {
+          auto connArray = MakeConnectivity(numCoords, 6, randomNumbers);
+          ds = vtkm::cont::DataSetBuilderExplicit::Create(coords, vtkm::CellShapeTagWedge(), 6, connArray);
+      }
+      else if (shapeIdx == 7)
+      {
+          auto connArray = MakeConnectivity(numCoords, 5, randomNumbers);
+          ds = vtkm::cont::DataSetBuilderExplicit::Create(coords, vtkm::CellShapeTagPyramid(), 5, connArray);
+      }
+
+      AddFields(ds, randomNumbers);
+      dataSets.push_back(ds);
+    }
+    ret.push_back(DataSetsByRank(dataSets, rank, numRanks));
+  }
+  return ret;
 }
 
 vtkm::cont::PartitionedDataSet
@@ -163,6 +282,66 @@ ReadData(int numBlocks, int rank, int numRanks, const std::string& fname)
   auto output = reader.ReadDataSet(paths, metaData);
 
   return output;
+}
+
+int
+ValidateScalarArray(const vtkm::cont::ArrayHandle<vtkm::FloatDefault>& arr1,
+                    const vtkm::cont::ArrayHandle<vtkm::FloatDefault>& arr2)
+{
+  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> basicArr1(arr1);
+  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> basicArr2(arr2);
+
+  vtkm::Id numVals = arr1.GetNumberOfValues();
+  if (numVals != arr2.GetNumberOfValues())
+  {
+    std::cerr<<"Wrong number of values in array"<<std::endl;
+    return 1;
+  }
+
+  const vtkm::FloatDefault *buff1 = basicArr1.GetReadPointer();
+  const vtkm::FloatDefault *buff2 = basicArr2.GetReadPointer();
+  const auto eps = std::numeric_limits<vtkm::FloatDefault>::epsilon();
+
+  for (vtkm::Id i = 0; i < numVals; i++)
+  {
+    if (vtkm::Abs(buff1[i]-buff2[i]) > eps)
+    {
+      std::cerr<<"Wrong array value at index "<<i<<": "<<buff1[i]<<" "<<buff2[i]<<std::endl;
+      return 1;
+    }
+  }
+
+  return 0;
+}
+
+int
+ValidateVectorArray(const vtkm::cont::ArrayHandle<vtkm::Vec3f>& arr1,
+                    const vtkm::cont::ArrayHandle<vtkm::Vec3f>& arr2)
+{
+  vtkm::cont::ArrayHandleBasic<vtkm::Vec3f> basicArr1(arr1);
+  vtkm::cont::ArrayHandleBasic<vtkm::Vec3f> basicArr2(arr2);
+
+  vtkm::Id numVals = arr1.GetNumberOfValues();
+  if (numVals != arr2.GetNumberOfValues())
+  {
+    std::cerr<<"Wrong number of values in array"<<std::endl;
+    return 1;
+  }
+
+  const vtkm::Vec3f *buff1 = basicArr1.GetReadPointer();
+  const vtkm::Vec3f *buff2 = basicArr2.GetReadPointer();
+  const auto eps = std::numeric_limits<vtkm::FloatDefault>::epsilon();
+
+  for (vtkm::Id i = 0; i < numVals; i++)
+  {
+    if (vtkm::Magnitude(buff1[i]-buff2[i]) > eps)
+    {
+      std::cerr<<"Wrong array value at index "<<i<<": "<<buff1[i]<<" "<<buff2[i]<<std::endl;
+      return 1;
+    }
+  }
+
+  return 0;
 }
 
 int
@@ -264,8 +443,6 @@ ValidateFields(const vtkm::cont::DataSet& ds1, const vtkm::cont::DataSet& ds2)
     }
     else
     {
-      field1.PrintSummary(std::cout);
-      field2.PrintSummary(std::cout);
       std::cerr<<"Field data type do not match: "<<field1.GetName()<<" "<<field2.GetName()<<std::endl;
       return 1;
     }
@@ -319,9 +496,126 @@ ValidateUniformDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::DataSet
 }
 
 int
+ValidateRectilinearDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::DataSet& ds2)
+{
+  using RectilinearCoordType = vtkm::cont::ArrayHandleCartesianProduct<vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
+  using StructuredCellType = vtkm::cont::CellSetStructured<3>;
+
+  if (! ds2.GetCoordinateSystem().GetData().IsType<RectilinearCoordType>())
+  {
+    std::cerr<<"Wrong dataset type."<<std::endl;
+    return 1;
+  }
+
+  const auto& coords1 = ds1.GetCoordinateSystem().GetData().Cast<RectilinearCoordType>();
+  const auto& storage1 = coords1.GetStorage();
+  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1x(storage1.GetFirstArray());
+  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1y(storage1.GetSecondArray());
+  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1z(storage1.GetThirdArray());
+  auto cellSet1 = ds1.GetCellSet().Cast<StructuredCellType>();
+  auto dim1 = cellSet1.GetPointDimensions();
+
+  const auto& coords2 = ds2.GetCoordinateSystem().GetData().Cast<RectilinearCoordType>();
+  const auto& storage2 = coords2.GetStorage();
+  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2x(storage2.GetFirstArray());
+  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2y(storage2.GetSecondArray());
+  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2z(storage2.GetThirdArray());
+  auto cellSet2 = ds2.GetCellSet().Cast<StructuredCellType>();
+  auto dim2 = cellSet2.GetPointDimensions();
+
+  if (dim1 != dim2)
+  {
+    std::cerr<<"Rectilinear cellset dimensions do not match: "<<dim1<<" "<<dim2<<std::endl;
+    return 1;
+  }
+
+  if (ValidateScalarArray(coords1x, coords2x) != 0 ||
+      ValidateScalarArray(coords1y, coords2y) != 0 ||
+      ValidateScalarArray(coords1z, coords2z) != 0)
+  {
+      std::cerr<<"Rectilinear coordinates are wrong"<<std::endl;
+      return 1;
+  }
+
+  return 0;
+}
+
+int
+ValidateUnstructuredSingleTypeDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::DataSet& ds2)
+{
+  using UnstructuredSingleType = vtkm::cont::CellSetSingleType<>;
+  using UnstructuredCoordsType = vtkm::cont::ArrayHandle<vtkm::Vec3f>;
+
+  if (! ds1.GetCoordinateSystem().GetData().IsType<UnstructuredCoordsType>() ||
+      ! ds2.GetCoordinateSystem().GetData().IsType<UnstructuredCoordsType>() ||
+      ! ds1.GetCellSet().IsType<UnstructuredSingleType>() ||
+      ! ds2.GetCellSet().IsType<UnstructuredSingleType>())
+  {
+    std::cerr<<"Wrong dataset type."<<std::endl;
+    return 1;
+  }
+
+  const auto& coords1 = ds1.GetCoordinateSystem().GetData().Cast<UnstructuredCoordsType>();
+  const auto& coords2 = ds2.GetCoordinateSystem().GetData().Cast<UnstructuredCoordsType>();
+
+  if (ValidateVectorArray(coords1, coords2) != 0)
+  {
+    std::cerr<<"Unstructured coordinates do not match"<<std::endl;
+    return 1;
+  }
+
+  const auto& cellSet1 = ds1.GetCellSet().Cast<UnstructuredSingleType>();
+  const auto& cellSet2 = ds2.GetCellSet().Cast<UnstructuredSingleType>();
+  vtkm::Id numCells1 = cellSet1.GetNumberOfCells();
+  vtkm::Id numCells2 = cellSet2.GetNumberOfCells();
+  if (numCells1 != cellSet2.GetNumberOfCells())
+  {
+    std::cerr<<"UnstructuredSingleType has wrong number of cells"<<std::endl;
+    return 1;
+  }
+
+  if (cellSet1.GetCellShapeAsId() != cellSet2.GetCellShapeAsId())
+  {
+    std::cerr<<"UnstructuredSingleType cell types do not match"<<std::endl;
+    return 1;
+  }
+
+  for (vtkm::Id i = 0; i < numCells1; i++)
+  {
+    vtkm::cont::ArrayHandle<vtkm::Id> ids1, ids2;
+
+    vtkm::Id nids1 = cellSet1.GetNumberOfPointsInCell(i);
+    if (nids1 != cellSet2.GetNumberOfPointsInCell(i))
+    {
+      std::cerr<<"Wrong number of points in cell at cell index "<<i<<std::endl;
+      return 1;
+    }
+
+    cellSet1.GetIndices(i, ids1);
+    cellSet2.GetIndices(i, ids2);
+    for (vtkm::Id j = 0; j < nids1; j++)
+    {
+      if (ids1.ReadPortal().Get(j) != ids2.ReadPortal().Get(j))
+      {
+        std::cerr<<"Wrong connectivity index at cell index "<<i<<", pointIndex "<<j<<std::endl;
+        return 1;
+      }
+    }
+  }
+
+  return 0;
+}
+
+int
 ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1, const vtkm::cont::PartitionedDataSet& pds2)
 {
   using UniformCoordType = vtkm::cont::ArrayHandleUniformPointCoordinates;
+  using RectilinearCoordType = vtkm::cont::ArrayHandleCartesianProduct<vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
+  using UnstructruedSingleType = vtkm::cont::CellSetSingleType<>;
 
   if (pds1.GetNumberOfPartitions() != pds2.GetNumberOfPartitions())
   {
@@ -348,31 +642,62 @@ ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1, const vtkm::cont::P
         return 1;
       }
     }
+    else if (ds1.GetCoordinateSystem().GetData().IsType<RectilinearCoordType>())
+    {
+      if (ValidateRectilinearDataSet(ds1, ds2) != 0)
+      {
+        return 1;
+      }
+    }
+    else if (ds1.GetCellSet().IsType<UnstructruedSingleType>())
+    {
+      if (ValidateUnstructuredSingleTypeDataSet(ds1, ds2) != 0)
+      {
+        return 1;
+      }
+    }
   }
 
   return 0;
 }
 
-int RunTests(const std::vector<int> &blocksPerRank, const std::string& dataSetType, int rank, int numRanks)
+int RunTests(const std::vector<int> &blocksPerRank,
+             const std::string& dataSetType,
+             int rank, int numRanks,
+             RandomNumbers& randomNumbers)
 {
   int retVal = 0;
   for (auto &num : blocksPerRank)
   {
+//    std::cout<<"********************************************************"<<std::endl;
+//    std::cout<<"BlocksPerRank= "<<num<<std::endl;
+//    std::cout<<"********************************************************"<<std::endl;
+
     int totalNumBlocks = num * numRanks;
-    vtkm::cont::PartitionedDataSet pds1;
+    std::vector<vtkm::cont::PartitionedDataSet> vecPDS1;
     if (dataSetType == "uniform")
     {
-      pds1 = MakeUniformData(totalNumBlocks, rank, numRanks);
+      vecPDS1 = MakeUniformData(totalNumBlocks, rank, numRanks, randomNumbers);
+    }
+    else if (dataSetType == "rectilinear")
+    {
+      vecPDS1 = MakeRectilinearData(totalNumBlocks, rank, numRanks, randomNumbers);
+    }
+    else if (dataSetType == "unstructured_single")
+    {
+      vecPDS1 = MakeUnstructuredSingleData(totalNumBlocks, rank, numRanks, randomNumbers);
     }
 
-    fides::io::DataSetWriter writer("test.bp");
-    writer.Write(pds1, "BPFile");
-    auto pds2 = ReadData(totalNumBlocks, rank, numRanks, "test.bp");
-    retVal = ValidateDataSets(pds1, pds2);
-
-    if (retVal != 0)
+    for (const auto& pds1 : vecPDS1)
     {
-      return retVal;
+      fides::io::DataSetWriter writer("test.bp");
+      writer.Write(pds1, "BPFile");
+      auto pds2 = ReadData(totalNumBlocks, rank, numRanks, "test.bp");
+      retVal = ValidateDataSets(pds1, pds2);
+      if (retVal != 0)
+      {
+        return retVal;
+      }
     }
   }
 
@@ -388,28 +713,26 @@ int main(int argc, char** argv)
   MPI_Comm_size(MPI_COMM_WORLD, &numRanks);
 #endif
 
-  int retVal = 0;
-  std::vector<std::string> dataSetTypes = {"uniform"};
+  RandomNumbers randomNumbers;
+  std::vector<std::string> dataSetTypes = {"uniform", "rectilinear", "unstructured_single"};
 
+  int retVal = 0;
   for (auto &dsType : dataSetTypes)
   {
     //Constant number of blocks per rank.
     std::vector<int> blocksPerRank = {1,2,3,4,5};
-    retVal = RunTests(blocksPerRank, dsType, rank, numRanks);
+    retVal = RunTests(blocksPerRank, dsType, rank, numRanks, randomNumbers);
     if (retVal != 0)
     {
       return retVal;
     }
-
     //Varying number of blocks per rank.
-    std::default_random_engine gen(0);
-    std::uniform_int_distribution<int> numDist(1, 10);
     for (auto& n : blocksPerRank)
     {
-      n = numDist(gen);
+      n = randomNumbers.RandomVal<int>(1, 10);
     }
 
-    retVal = RunTests(blocksPerRank, dsType, rank, numRanks);
+    retVal = RunTests(blocksPerRank, dsType, rank, numRanks, randomNumbers);
     if (retVal != 0)
     {
       return retVal;

@@ -76,6 +76,7 @@ protected:
   rapidjson::Document Doc;
   std::string DataSourceName = "source";
   std::shared_ptr<InternalMetadataSource> MetadataSource;
+
   vtkm::cont::DataSet DataSetSource;
 };
 
@@ -88,9 +89,9 @@ protected:
 class UniformDataModel : public PredefinedDataModel
 {
   using UniformCoordType = vtkm::cont::ArrayHandleUniformPointCoordinates;
-  using UniformCell3DType = vtkm::cont::CellSetStructured<3>;
-  using UniformCell2DType = vtkm::cont::CellSetStructured<2>;
-  using UniformCell1DType = vtkm::cont::CellSetStructured<1>;
+  using StructuredCell3DType = vtkm::cont::CellSetStructured<3>;
+  using StructuredCell2DType = vtkm::cont::CellSetStructured<2>;
+  using StructuredCell1DType = vtkm::cont::CellSetStructured<1>;
 
 public:
   UniformDataModel(std::shared_ptr<InternalMetadataSource> source);
@@ -100,7 +101,6 @@ protected:
   void CreateCoordinateSystem(rapidjson::Value& parent);
   void CreateCellSet(rapidjson::Value& parent);
   void AddRootToDocument(rapidjson::Value& root);
-
   bool GetDimensionFieldName(std::string& varName) const;
 };
 
@@ -110,8 +110,16 @@ protected:
 /// Fides_Data_Model should be set to 'rectilinear'.
 class RectilinearDataModel : public PredefinedDataModel
 {
+  using RectilinearCoordType = vtkm::cont::ArrayHandleCartesianProduct<vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
+  using StructuredCell3DType = vtkm::cont::CellSetStructured<3>;
+  using StructuredCell2DType = vtkm::cont::CellSetStructured<2>;
+  using StructuredCell1DType = vtkm::cont::CellSetStructured<1>;
+
 public:
   RectilinearDataModel(std::shared_ptr<InternalMetadataSource> source);
+  RectilinearDataModel(const vtkm::cont::DataSet& dataSet);
 
 protected:
   void CreateCoordinateSystem(rapidjson::Value& parent);
@@ -125,8 +133,13 @@ protected:
 /// Fides_Data_Model should be set to 'unstructured'.
 class UnstructuredDataModel : public PredefinedDataModel
 {
+  using UnstructuredCoordType = vtkm::cont::ArrayHandle<vtkm::Vec3f>;
+  using UnstructuredSingleType = vtkm::cont::CellSetSingleType<>;
+  using UnstructuredType = vtkm::cont::CellSetExplicit<>;
+
 public:
   UnstructuredDataModel(std::shared_ptr<InternalMetadataSource> source);
+  UnstructuredDataModel(const vtkm::cont::DataSet& dataSet);
 
 protected:
   void CreateCoordinateSystem(rapidjson::Value& parent);
@@ -142,8 +155,13 @@ protected:
 /// attribute with the name Fides_Cell_Type to specify the  cell type.
 class UnstructuredSingleTypeDataModel : public UnstructuredDataModel
 {
+  using UnstructuredCoordType = vtkm::cont::ArrayHandle<vtkm::Vec3f>;
+  using UnstructuredSingleType = vtkm::cont::CellSetSingleType<>;
+  using UnstructuredType = vtkm::cont::CellSetExplicit<>;
+
 public:
   UnstructuredSingleTypeDataModel(std::shared_ptr<InternalMetadataSource> source);
+  UnstructuredSingleTypeDataModel(const vtkm::cont::DataSet& dataSet);
 
 protected:
   void CreateCellSet(rapidjson::Value& parent) override;
