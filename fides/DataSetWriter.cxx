@@ -26,9 +26,12 @@
 #include FIDES_RAPIDJSON(rapidjson/stringbuffer.h)
 #include FIDES_RAPIDJSON(rapidjson/prettywriter.h)
 
-#include <vtkm/cont/CoordinateSystem.h>
 #include <vtkm/cont/DataSet.h>
+#include <vtkm/cont/ArrayHandleCartesianProduct.h>
+#include <vtkm/cont/CoordinateSystem.h>
 #include <vtkm/cont/DynamicCellSet.h>
+#include <vtkm/cont/CellSetSingleType.h>
+#include <vtkm/cont/CellSetExplicit.h>
 
 #include <fides/DataSource.h>
 #include <fides/CellSet.h>
@@ -61,14 +64,14 @@ public:
     MPI_Comm_size(MPI_COMM_WORLD, &this->NumRanks);
 #endif
 
-    this->ComputeGlobalBlockInfo();
-
     this->IO = this->Adios.DeclareIO(outputMode);
     this->Engine = this->IO.Open(this->OutputFileName, adios2::Mode::Write);
   }
 
   void Write()
   {
+    this->ComputeGlobalBlockInfo();
+
     this->DefineDataModelVariables();
     this->DefineFieldVariables();
 
@@ -307,7 +310,11 @@ protected:
       this->DataSetPointsOffset += static_cast<size_t>(numPoints[i]);
       this->DataSetCellsOffset += static_cast<size_t>(numCells[i]);
     }
+
+    this->ComputeDataModelSpecificGlobalBlockInfo();
   }
+
+  virtual void ComputeDataModelSpecificGlobalBlockInfo() = 0;
 
   vtkm::cont::PartitionedDataSet DataSets;
   std::string OutputFileName;
@@ -386,8 +393,12 @@ public:
     }
   }
 
-  //Nothing to do for uniform coordinates
+  //Nothing to do for structured cells
   void WriteCells() override {}
+
+protected:
+  //Nothing to do for uniform grids.
+  void ComputeDataModelSpecificGlobalBlockInfo() override {}
 
 private:
   adios2::Variable<std::size_t> DimsVar;
@@ -395,6 +406,329 @@ private:
   std::vector<std::size_t> DimsValues;
   std::vector<double> OriginsValues, SpacingsValues;
 };
+
+class DataSetWriter::RectilinearDataSetWriter : public DataSetWriter::GenericWriter
+{
+  using RectCoordType = vtkm::cont::ArrayHandleCartesianProduct<vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                                                vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                                                vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
+  using RectCellType = vtkm::cont::CellSetStructured<3>;
+
+public:
+  RectilinearDataSetWriter(const vtkm::cont::PartitionedDataSet& dataSets,
+                           const std::string& fname,
+                           const std::string& outputMode)
+    : GenericWriter(dataSets, fname, outputMode)
+  {
+  }
+
+  void DefineDataModelVariables() override
+  {
+    std::vector<std::size_t> shape, offset, size;
+
+    std::size_t numDS = static_cast<std::size_t>(this->DataSets.GetNumberOfPartitions());
+    shape = {3 * this->TotalNumberOfDataSets};
+    offset = {3 * this->DataSetOffset};
+    size = {3 * numDS};
+
+    this->DimsVar = this->IO.DefineVariable<std::size_t>("fides/dims", shape, offset, size);
+
+    shape = {this->TotalNumberOfXCoords};
+    offset = {this->XCoordsOffset};
+    size = {this->NumXCoords};
+    this->XCoordsVar = this->IO.DefineVariable<vtkm::FloatDefault>("fides/XCoordinates", shape, offset, size);
+
+    shape = {this->TotalNumberOfYCoords};
+    offset = {this->YCoordsOffset};
+    size = {this->NumYCoords};
+    this->YCoordsVar = this->IO.DefineVariable<vtkm::FloatDefault>("fides/YCoordinates", shape, offset, size);
+
+    shape = {this->TotalNumberOfZCoords};
+    offset = {this->ZCoordsOffset};
+    size = {this->NumZCoords};
+    this->ZCoordsVar = this->IO.DefineVariable<vtkm::FloatDefault>("fides/ZCoordinates", shape, offset, size);
+  }
+
+  void WriteCoordinates() override
+  {
+    std::size_t xcOffset = this->XCoordsOffset;
+    std::size_t ycOffset = this->YCoordsOffset;
+    std::size_t zcOffset = this->ZCoordsOffset;
+
+    this->DimsValues.resize(this->DataSets.GetNumberOfPartitions() * 3);
+
+    for (std::size_t i = 0; i < this->DataSets.GetNumberOfPartitions(); i++)
+    {
+      const auto &ds = this->DataSets.GetPartition(i);
+      const auto& coords = ds.GetCoordinateSystem().GetData().Cast<RectCoordType>();
+      const auto& storage = coords.GetStorage();
+
+      vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> xc(storage.GetFirstArray());
+      vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> yc(storage.GetSecondArray());
+      vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> zc(storage.GetThirdArray());
+      std::size_t numXc = static_cast<std::size_t>(xc.GetNumberOfValues());
+      std::size_t numYc = static_cast<std::size_t>(yc.GetNumberOfValues());
+      std::size_t numZc = static_cast<std::size_t>(zc.GetNumberOfValues());
+
+      const vtkm::FloatDefault *xBuff = xc.GetReadPointer();
+      const vtkm::FloatDefault *yBuff = yc.GetReadPointer();
+      const vtkm::FloatDefault *zBuff = zc.GetReadPointer();
+
+      adios2::Box<adios2::Dims> xSel({xcOffset}, {numXc});
+      adios2::Box<adios2::Dims> ySel({ycOffset}, {numYc});
+      adios2::Box<adios2::Dims> zSel({zcOffset}, {numZc});
+
+      this->XCoordsVar.SetSelection(xSel);
+      this->YCoordsVar.SetSelection(ySel);
+      this->ZCoordsVar.SetSelection(zSel);
+      this->Engine.Put<vtkm::FloatDefault>(this->XCoordsVar, xBuff);
+      this->Engine.Put<vtkm::FloatDefault>(this->YCoordsVar, yBuff);
+      this->Engine.Put<vtkm::FloatDefault>(this->ZCoordsVar, zBuff);
+
+      adios2::Box<adios2::Dims> sel({i*3 + (3 * this->DataSetOffset)}, {3});
+      this->DimsVar.SetSelection(sel);
+      this->DimsValues[i*3 + 0] = numXc;
+      this->DimsValues[i*3 + 1] = numYc;
+      this->DimsValues[i*3 + 2] = numZc;
+      this->Engine.Put<std::size_t>(this->DimsVar, &this->DimsValues[i*3]);
+
+      xcOffset += numXc;
+      ycOffset += numYc;
+      zcOffset += numZc;
+    }
+  }
+
+  void WriteCells() override
+  {
+  }
+
+protected:
+  void ComputeDataModelSpecificGlobalBlockInfo() override
+  {
+    std::size_t numDS = static_cast<std::size_t>(this->DataSets.GetNumberOfPartitions());
+
+    std::vector<int> numCoordinates(this->NumRanks*3, 0);
+
+    this->NumXCoords = 0;
+    this->NumYCoords = 0;
+    this->NumZCoords = 0;
+    for (std::size_t i = 0; i < numDS; i++)
+    {
+      const auto& ds = this->DataSets.GetPartition(i);
+      const auto& coords = ds.GetCoordinateSystem().GetData().Cast<RectCoordType>();
+
+      auto coordsPortal = coords.ReadPortal();
+      this->NumXCoords += coordsPortal.GetFirstPortal().GetNumberOfValues();
+      this->NumYCoords += coordsPortal.GetSecondPortal().GetNumberOfValues();
+      this->NumZCoords += coordsPortal.GetThirdPortal().GetNumberOfValues();
+    }
+    numCoordinates[this->Rank * 3 + 0] = this->NumXCoords;
+    numCoordinates[this->Rank * 3 + 1] = this->NumYCoords;
+    numCoordinates[this->Rank * 3 + 2] = this->NumZCoords;
+
+#ifdef FIDES_USE_MPI
+    MPI_Allreduce(MPI_IN_PLACE, numCoordinates.data(), this->NumRanks*3, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+#endif
+    this->TotalNumberOfXCoords = 0;
+    this->TotalNumberOfYCoords = 0;
+    this->TotalNumberOfZCoords = 0;
+    for (int i = 0; i < this->NumRanks; i++)
+    {
+      this->TotalNumberOfXCoords += numCoordinates[i*3 + 0];
+      this->TotalNumberOfYCoords += numCoordinates[i*3 + 1];
+      this->TotalNumberOfZCoords += numCoordinates[i*3 + 2];
+    }
+    this->XCoordsOffset = 0;
+    this->YCoordsOffset = 0;
+    this->ZCoordsOffset = 0;
+    for (int i = 0; i < this->Rank; i++)
+    {
+      this->XCoordsOffset += numCoordinates[i*3 + 0];
+      this->YCoordsOffset += numCoordinates[i*3 + 1];
+      this->ZCoordsOffset += numCoordinates[i*3 + 2];
+    }
+  }
+
+private:
+  std::vector<std::size_t> DimsValues;
+  adios2::Variable<vtkm::FloatDefault> XCoordsVar, YCoordsVar, ZCoordsVar;
+  adios2::Variable<std::size_t> DimsVar;
+  std::size_t TotalNumberOfXCoords = 0;
+  std::size_t TotalNumberOfYCoords = 0;
+  std::size_t TotalNumberOfZCoords = 0;
+  std::size_t NumXCoords = 0;
+  std::size_t NumYCoords = 0;
+  std::size_t NumZCoords = 0;
+  std::size_t XCoordsOffset = 0;
+  std::size_t YCoordsOffset = 0;
+  std::size_t ZCoordsOffset = 0;
+};
+
+class DataSetWriter::UnstructuredSingleTypeDataSetWriter : public DataSetWriter::GenericWriter
+{
+  using UnstructuredCoordType = vtkm::cont::ArrayHandle<vtkm::Vec3f>;
+  using UnstructruedSingleType = vtkm::cont::CellSetSingleType<>;
+
+public:
+  UnstructuredSingleTypeDataSetWriter(const vtkm::cont::PartitionedDataSet& dataSets,
+                                      const std::string& fname,
+                                      const std::string& outputMode)
+    : GenericWriter(dataSets, fname, outputMode)
+  {
+  }
+
+  void DefineDataModelVariables() override
+  {
+    std::vector<std::size_t> shape, offset, size;
+
+    shape = {this->TotalNumberOfCoords, 3};
+    offset = {this->CoordOffset, 0};
+    size = {this->NumCoords, 3};
+    this->CoordsVar = this->IO.DefineVariable<vtkm::FloatDefault>("fides/Coordinates", shape, offset, size);
+
+    shape = {this->TotalNumberOfConnIds};
+    offset = {this->CellConnOffset};
+    size = {this->NumCells * this->NumPointsInCell};
+    this->ConnVar = this->IO.DefineVariable<vtkm::Id>("fides/Connectivity", shape, offset, size);
+  }
+
+  void WriteCoordinates() override
+  {
+    std::size_t cOffset = this->CoordOffset;
+
+    for (vtkm::Id i = 0; i < this->DataSets.GetNumberOfPartitions(); i++)
+    {
+      const auto &ds = this->DataSets.GetPartition(i);
+      const auto& coords = ds.GetCoordinateSystem().GetData();
+      const auto& arr = coords.Cast<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>();
+
+      const vtkm::Vec3f *buffVec = arr.GetReadPointer();
+      const vtkm::FloatDefault *buff = &buffVec[0][0];
+
+      std::size_t numCoords = static_cast<std::size_t>(coords.GetNumberOfValues());
+      adios2::Box<adios2::Dims> sel({cOffset, 0}, {numCoords, 3});
+
+      this->CoordsVar.SetSelection(sel);
+      this->Engine.Put<vtkm::FloatDefault>(this->CoordsVar, buff);
+
+      cOffset += numCoords;
+    }
+  }
+
+  void WriteCells() override
+  {
+    std::size_t offset = this->CellConnOffset;
+    for (vtkm::Id i = 0; i < this->DataSets.GetNumberOfPartitions(); i++)
+    {
+      const auto &ds = this->DataSets.GetPartition(i);
+      const auto& cellSet = ds.GetCellSet().Cast<UnstructruedSingleType>();
+      const auto& conn = cellSet.GetConnectivityArray(vtkm::TopologyElementTagCell{}, vtkm::TopologyElementTagPoint{});
+
+      std::size_t numConn = static_cast<std::size_t>(conn.GetNumberOfValues());
+
+      adios2::Box<adios2::Dims> sel({offset}, {numConn});
+      this->ConnVar.SetSelection(sel);
+
+      vtkm::cont::ArrayHandleBasic<vtkm::Id> arr(conn);
+      const vtkm::Id *buff = arr.GetReadPointer();
+      this->Engine.Put<vtkm::Id>(this->ConnVar, buff);
+
+      offset += numConn;
+    }
+  }
+
+protected:
+  void ComputeDataModelSpecificGlobalBlockInfo() override
+  {
+    std::size_t numDS = static_cast<std::size_t>(this->DataSets.GetNumberOfPartitions());
+    std::vector<int> numCoordinates(this->NumRanks, 0);
+    std::vector<int> numCells(this->NumRanks, 0);
+    std::vector<int> numPtsInCell(this->NumRanks, 0);
+    std::vector<int> cellShape(this->NumRanks, 0);
+
+    this->NumCoords = 0;
+    this->NumPointsInCell = 0;
+    this->CellShape = -1;
+    this->TotalNumberOfCoords = 0;
+    this->TotalNumberOfCells = 0;
+
+    for (std::size_t i = 0; i < numDS; i++)
+    {
+      const auto& ds = this->DataSets.GetPartition(i);
+      const auto& coords = ds.GetCoordinateSystem().GetData().Cast<UnstructuredCoordType>();
+      this->NumCoords += coords.GetNumberOfValues();
+
+      const auto& cellSet = ds.GetCellSet().Cast<UnstructruedSingleType>();
+      this->NumCells += cellSet.GetNumberOfCells();
+      if (i == 0)
+      {
+        this->NumPointsInCell = cellSet.GetNumberOfPointsInCell(0);
+        this->CellShape = cellSet.GetCellShapeAsId();
+      }
+      else
+      {
+        if (cellSet.GetNumberOfPointsInCell(0) != this->NumPointsInCell)
+        {
+          throw std::runtime_error("Number of points in cell for CellSetSingleType is not consistent.");
+        }
+        if (cellSet.GetCellShapeAsId() != this->CellShape)
+        {
+          throw std::runtime_error("Cell shape for CellSetSingleType is not consistent. 00");
+        }
+      }
+    }
+
+    numCoordinates[this->Rank] = this->NumCoords;
+    numCells[this->Rank] = this->NumCells;
+    numPtsInCell[this->Rank] = this->NumPointsInCell;
+    cellShape[this->Rank] = static_cast<int>(this->CellShape);
+
+#ifdef FIDES_USE_MPI
+    MPI_Allreduce(MPI_IN_PLACE, numCoordinates.data(), this->NumRanks, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, numCells.data(), this->NumRanks, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, numPtsInCell.data(), this->NumRanks, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, cellShape.data(), this->NumRanks, MPI_INT, MPI_SUM, MPI_COMM_WORLD);
+#endif
+
+    for (int i = 0; i < this->NumRanks; i++)
+    {
+      this->TotalNumberOfCoords += numCoordinates[i];
+      this->TotalNumberOfCells += numCells[i];
+      if (numPtsInCell[i] != this->NumPointsInCell)
+      {
+        throw std::runtime_error("Number of points in cell for CellSetSingleType is not consistent.");
+      }
+      if (cellShape[i] != this->CellShape)
+      {
+        throw std::runtime_error("Cell shape for CellSetSingleType is not consistent.");
+      }
+    }
+    this->TotalNumberOfConnIds = this->TotalNumberOfCells * this->NumPointsInCell;
+
+    this->CoordOffset = 0;
+    this->CellConnOffset = 0;
+    for (int i = 0; i < this->Rank; i++)
+    {
+      this->CoordOffset += numCoordinates[i];
+      this->CellConnOffset += (numCells[i]*this->NumPointsInCell);
+    }
+  }
+
+private:
+  size_t NumCoords = 0;
+  size_t TotalNumberOfCoords = 0;
+  size_t NumCells = 0;
+  size_t TotalNumberOfCells = 0;
+  size_t TotalNumberOfConnIds = 0;
+  size_t NumPointsInCell = 0;
+  vtkm::Id CellShape = 0;
+  size_t CoordOffset = 0;
+  size_t CellConnOffset = 0;
+
+  adios2::Variable<vtkm::FloatDefault> CoordsVar;
+  adios2::Variable<vtkm::Id> ConnVar;
+};
+
 
 DataSetWriter::DataSetWriter(const std::string& outputFile)
   : OutputFile(outputFile)
@@ -405,6 +739,10 @@ void
 DataSetWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets, const std::string& outputMode)
 {
   using UniformCoordType = vtkm::cont::ArrayHandleUniformPointCoordinates;
+  using RectilinearCoordType = vtkm::cont::ArrayHandleCartesianProduct<vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
+  using UnstructruedSingleType = vtkm::cont::CellSetSingleType<>;
 
   const auto &ds = dataSets.GetPartition(0);
 
@@ -412,6 +750,20 @@ DataSetWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets, const std::
   {
     UniformDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
     writeImpl.Write();
+  }
+  else if (ds.GetCoordinateSystem().GetData().IsType<RectilinearCoordType>())
+  {
+    RectilinearDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
+    writeImpl.Write();
+  }
+  else if (ds.GetCellSet().IsType<UnstructruedSingleType>())
+  {
+    UnstructuredSingleTypeDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
+    writeImpl.Write();
+  }
+  else
+  {
+    throw std::runtime_error("Unsupported dataset type");
   }
 }
 

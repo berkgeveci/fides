@@ -44,8 +44,10 @@ public:
 
 private:
 
-  class UniformDataSetWriter;
   class GenericWriter;
+  class UniformDataSetWriter;
+  class RectilinearDataSetWriter;
+  class UnstructuredSingleTypeDataSetWriter;
   std::string OutputFile;
 };
 

@@ -66,16 +66,26 @@ bool DataModelFactory::UnregisterDataModel(DataModelTypes modelId)
 std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(const vtkm::cont::DataSet &ds)
 {
   using UniformCoordType = vtkm::cont::ArrayHandleUniformPointCoordinates;
+  using RectilinearCoordType = vtkm::cont::ArrayHandleCartesianProduct<vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
+  using UnstructuredSingleType = vtkm::cont::CellSetSingleType<>;
 
   DataModelTypes modelId;
   if (ds.GetCoordinateSystem().GetData().IsType<UniformCoordType>())
   {
     modelId = DataModelTypes::UNIFORM_FROM_DATASET;
   }
-  else
+  else if (ds.GetCoordinateSystem().GetData().IsType<RectilinearCoordType>())
   {
-    throw std::runtime_error("Unsupported data set type");
+    modelId = DataModelTypes::RECTILINEAR_FROM_DATASET;
   }
+  else if (ds.GetCellSet().IsType<UnstructuredSingleType>())
+  {
+    modelId = DataModelTypes::UNSTRUCTURED_SINGLE_FROM_DATASET;
+  }
+  else
+    throw std::runtime_error("Unsupported data set type");
 
   auto it = this->CallbacksFromDS.find(modelId);
   if (it == this->CallbacksFromDS.end())
@@ -85,6 +95,7 @@ std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(const vtk
 
   return (it->second)(ds);
 }
+
 
 std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(
   std::shared_ptr<InternalMetadataSource> source)

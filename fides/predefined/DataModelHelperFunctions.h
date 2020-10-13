@@ -83,6 +83,7 @@ namespace predefined
     const std::string& attrName,
     const std::string& memberName);
 
+
   void CreateValueArrayVariable(
     rapidjson::Document::AllocatorType& allocator,
     rapidjson::Value& parent,
@@ -143,7 +144,6 @@ namespace predefined
     rapidjson::Value arrObj(rapidjson::kObjectType);
 
     arrObj.AddMember("array_type", "uniform_point_coordinates", allocator);
-
     CreateValueArrayVariable(allocator, arrObj, dimFieldName, "source", "dimensions");
     CreateValueArrayVariable(allocator, arrObj, originFieldName, "source", "origin");
     CreateValueArrayVariable(allocator, arrObj, spacingFieldName, "source", "spacing");
@@ -152,7 +152,53 @@ namespace predefined
     parent.AddMember("coordinate_system", coordObj, allocator);
   }
 
-  inline void CreateUniformCellset(
+  inline void CreateArrayRectilinearPointCoordinates(
+    rapidjson::Document::AllocatorType& allocator,
+    rapidjson::Value& parent,
+    const std::string& xCoordsName,
+    const std::string& yCoordsName,
+    const std::string& zCoordsName)
+  {
+    rapidjson::Value coordObj(rapidjson::kObjectType);
+    rapidjson::Value arrObj(rapidjson::kObjectType);
+
+    arrObj.AddMember("array_type", "cartesian_product", allocator);
+
+    rapidjson::Value xcObj(rapidjson::kObjectType);
+    CreateArrayBasic(allocator, xcObj, "source", xCoordsName, true);
+    arrObj.AddMember("x_array", xcObj, allocator);
+
+
+    rapidjson::Value ycObj(rapidjson::kObjectType);
+    CreateArrayBasic(allocator, ycObj, "source", yCoordsName, true);
+    arrObj.AddMember("y_array", ycObj, allocator);
+
+    rapidjson::Value zcObj(rapidjson::kObjectType);
+    CreateArrayBasic(allocator, zcObj, "source", zCoordsName, true);
+    arrObj.AddMember("z_array", zcObj, allocator);
+
+    coordObj.AddMember("array", arrObj, allocator);
+    parent.AddMember("coordinate_system", coordObj, allocator);
+  }
+
+  inline void CreateArrayUnstructuredPointCoordinates(
+    rapidjson::Document::AllocatorType& allocator,
+    rapidjson::Value& parent,
+    const std::string& CoordsName)
+  {
+    rapidjson::Value coordObj(rapidjson::kObjectType);
+    rapidjson::Value arrObj(rapidjson::kObjectType);
+
+    arrObj.AddMember("array_type", "basic", allocator);
+    arrObj.AddMember("data_source", "source", allocator);
+    arrObj.AddMember("variable", SetString(allocator, CoordsName), allocator);
+    arrObj.AddMember("static", true, allocator);
+
+    coordObj.AddMember("array", arrObj, allocator);
+    parent.AddMember("coordinate_system", coordObj, allocator);
+  }
+
+  inline void CreateStructuredCellset(
     rapidjson::Document::AllocatorType& allocator,
     rapidjson::Value& parent,
     const std::string& dimFieldName)
@@ -165,13 +211,28 @@ namespace predefined
     parent.AddMember("cell_set", csObj, allocator);
   }
 
+  inline void CreateUnstructuredSingleTypeCellset(
+    rapidjson::Document::AllocatorType& allocator,
+    rapidjson::Value& parent,
+    const std::string& connectivityName,
+    const std::string& cellType)
+  {
+    rapidjson::Value cellSetObj(rapidjson::kObjectType);
+
+    cellSetObj.AddMember("cell_set_type", "single_type", allocator);
+    cellSetObj.AddMember("cell_type", SetString(allocator, cellType), allocator);
+    cellSetObj.AddMember("data_source", "source", allocator);
+    cellSetObj.AddMember("variable", SetString(allocator, connectivityName), allocator);
+
+    parent.AddMember("cell_set", cellSetObj, allocator);
+  }
+
   /// Creates DOM for the underlying array for a wildcard field
   /// that is being expanded
   rapidjson::Document CreateFieldArrayDoc(
     const std::string& variable,
     const std::string& source = "source",
     const std::string& arrayType = "basic");
-
 }
 }
 

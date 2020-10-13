@@ -76,6 +76,14 @@ vtkm::cont::Field::Association FIDES_EXPORT ConvertToVTKmAssociation(fides::Asso
 /// Throws an error if assoc is not either POINTS or CELL_SET
 fides::Association FIDES_EXPORT ConvertVTKmAssociationToFides(vtkm::cont::Field::Association assoc);
 
+/// Converts a VTKm cell shape type to the fides string.
+/// Throws a runtime error for unsupported cell types.
+std::string FIDES_EXPORT ConvertVTKmCellTypeToFides(vtkm::UInt8 cellShapeType);
+
+/// Converts a fides cell name to VTKm cell shape type.
+/// Throws a runtime error for unsupported cell types.
+vtkm::UInt8 FIDES_EXPORT ConvertFidesCellTypeToVTKm(const std::string& cellShapeName);
+
 // used with the type macros above
 template <class T>
 std::string GetType();
