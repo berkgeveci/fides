@@ -23,3 +23,8 @@ Using this data model, Fides maps `ADIOS2 <https://github.com/ornladios/ADIOS2>`
 
    components/components
    api/api
+
+.. toctree::
+   :caption: Fides reader in ParaView
+
+   paraview/paraview

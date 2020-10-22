@@ -1,3 +1,5 @@
+.. _data-model-generation:
+
 *********************
 Data Model Generation
 *********************
