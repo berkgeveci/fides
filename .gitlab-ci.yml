@@ -20,19 +20,20 @@
         GIT_SUBMODULE_STRATEGY: recursive
         CMAKE: cmake
         CTEST: ctest
-        CMAKE_CONFIGURATION: ubuntu18
         GIT_CLONE_PATH: $CI_BUILDS_DIR/gitlab-kitware-sciviz-ci
         SCCACHE_REDIS: redis://redis.kitware.com:6380
 
 .ubuntu18_gcc: &ubuntu18_gcc
     extends: .ubuntu18
     variables:
+        CMAKE_CONFIGURATION: ubuntu18_gcc
         CC: gcc
         CXX: g++
 
 .ubuntu18_clang: &ubuntu18_clang
     extends: .ubuntu18
     variables:
+        CMAKE_CONFIGURATION: ubuntu18_clang
         CC: clang-8
         CXX: clang++-8
 
