@@ -60,6 +60,13 @@ std::vector<vtkm::cont::VariantArrayHandle> Array::Read(
   return this->ArrayImpl->Read(paths, sources, selections);
 }
 
+void Array::PostRead(
+  std::vector<vtkm::cont::DataSet>& partitions,
+  const fides::metadata::MetaData& selections)
+{
+  this->ArrayImpl->PostRead(partitions, selections);
+}
+
 size_t Array::GetNumberOfBlocks(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources)
@@ -234,6 +241,8 @@ std::vector<vtkm::cont::VariantArrayHandle>
 
   if (this->DefinedFromVariableShape)
   {
+    // In this situation we can do everything now instead of waiting for
+    // the PostRead
     std::vector<vtkm::cont::VariantArrayHandle> dims =
       this->Dimensions->Read(paths, sources, selections);
     std::vector<vtkm::cont::VariantArrayHandle> origins;
@@ -290,34 +299,50 @@ std::vector<vtkm::cont::VariantArrayHandle>
   }
   else
   {
-    auto dims = this->Dimensions->Read(paths, sources, selections);
-    auto origins = this->Origin->Read(paths, sources, selections);
-    auto spacings = this->Spacing->Read(paths, sources, selections);
+    // in this situation, we need to save the VariantArrayHandles we read
+    // and once we actually have the data in PostRead, then we can add the coordinates
+    // to the dataset
+    this->DimensionArrays = this->Dimensions->Read(paths, sources, selections);
+    this->OriginArrays = this->Origin->Read(paths, sources, selections);
+    this->SpacingArrays = this->Spacing->Read(paths, sources, selections);
 
-    size_t nDims = dims.size();
-    ret.reserve(nDims);
+    // In the case of CellSets that use data read from the ADIOS files,
+    // we create empty DynamicCellSets for each partition and return a
+    // vector of those. For CoordinateSystem, we'll actually create those
+    // objects at PostRead and just return an empty vector here.
+  }
+
+  return ret;
+}
+
+void ArrayUniformPointCoordinates::PostRead(
+  std::vector<vtkm::cont::DataSet>& partitions,
+  const fides::metadata::MetaData& fidesNotUsed(selections))
+{
+  if (!this->DefinedFromVariableShape)
+  {
+    size_t nDims = this->DimensionArrays.size();
     for (std::size_t i = 0; i < nDims; i++)
     {
-      auto d = dims[i].Cast<vtkm::cont::ArrayHandle<std::size_t>>();
-      auto o = origins[i].Cast<vtkm::cont::ArrayHandle<double>>();
-      auto s = spacings[i].Cast<vtkm::cont::ArrayHandle<double>>();
+      auto d = this->DimensionArrays[i].Cast<vtkm::cont::ArrayHandle<std::size_t>>();
+      auto o = this->OriginArrays[i].Cast<vtkm::cont::ArrayHandle<double>>();
+      auto s = this->SpacingArrays[i].Cast<vtkm::cont::ArrayHandle<double>>();
       auto dPortal = d.ReadPortal();
       auto oPortal = o.ReadPortal();
       auto sPortal = s.ReadPortal();
 
       vtkm::Id3 dValues(static_cast<vtkm::Id>(dPortal.Get(0)),
-                        static_cast<vtkm::Id>(dPortal.Get(1)),
-                        static_cast<vtkm::Id>(dPortal.Get(2)));
+          static_cast<vtkm::Id>(dPortal.Get(1)),
+          static_cast<vtkm::Id>(dPortal.Get(2)));
       vtkm::Vec3f oValues(oPortal.Get(0),oPortal.Get(1),oPortal.Get(2));
       vtkm::Vec3f sValues(sPortal.Get(0),sPortal.Get(1),sPortal.Get(2));
-
       vtkm::cont::ArrayHandleUniformPointCoordinates ah(dValues, oValues, sValues);
+      vtkm::cont::CoordinateSystem coords("coordinates", ah);
 
-      ret.push_back(ah);
+      auto& ds = partitions[i];
+      ds.AddCoordinateSystem(coords);
     }
   }
-
-  return ret;
 }
 
 size_t ArrayUniformPointCoordinates::GetNumberOfBlocks(

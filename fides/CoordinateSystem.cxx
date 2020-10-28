@@ -68,5 +68,12 @@ std::vector<vtkm::cont::CoordinateSystem> CoordinateSystem::Read(
   return coordSystems;
 }
 
+void CoordinateSystem::PostRead(
+  std::vector<vtkm::cont::DataSet>& partitions,
+  const fides::metadata::MetaData& selections)
+{
+  this->Array->PostRead(partitions, selections);
+}
+
 }
 }

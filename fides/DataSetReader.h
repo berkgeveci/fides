@@ -152,7 +152,7 @@ private:
   class DataSetReaderImpl;
   std::unique_ptr<DataSetReaderImpl> Impl;
 
-  vtkm::cont::PartitionedDataSet ReadDataSetInternal(
+  std::vector<vtkm::cont::DataSet> ReadDataSetInternal(
     const std::unordered_map<std::string,
       std::string>& paths,
     const fides::metadata::MetaData& selections);

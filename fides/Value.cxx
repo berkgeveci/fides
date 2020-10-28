@@ -156,9 +156,6 @@ ValueArrayVariable::Read(
   ds->OpenSource(path);
 
   auto arrays = ds->ReadVariable(this->VariableName, selections);
-  // TODO add in PostRead support for other classes (currently only
-  // available in CellSets), and remove this call
-  ds->DoAllReads(); //we need the values for this NOW.
   return arrays;
 }
 

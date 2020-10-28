@@ -43,7 +43,7 @@ struct CellSetBase : public DataModelBase
   /// enabling any work that needs to access array values and other
   /// dataset data.
   virtual void PostRead(
-    vtkm::cont::PartitionedDataSet&,
+    std::vector<vtkm::cont::DataSet>&,
     const fides::metadata::MetaData&)
   {}
 
@@ -75,7 +75,7 @@ struct CellSet : public DataModelBase
   /// enabling any work that needs to access array values and other
   /// dataset data.
   void PostRead(
-    vtkm::cont::PartitionedDataSet& partitions,
+    std::vector<vtkm::cont::DataSet>& partitions,
     const fides::metadata::MetaData& selections);
 
 private:
@@ -105,7 +105,7 @@ struct CellSetSingleType : public CellSetBase
   /// dataset data. In this case, it is necessary to know the number
   /// of points to create the VTK-m cellset.
   virtual void PostRead(
-    vtkm::cont::PartitionedDataSet& partitions,
+    std::vector<vtkm::cont::DataSet>& partitions,
     const fides::metadata::MetaData& selections) override;
 
 protected:
@@ -137,7 +137,7 @@ struct CellSetExplicit : public CellSetBase
   /// dataset data. In this case, it is necessary to know the number
   /// of points to create the VTK-m cellset.
   virtual void PostRead(
-    vtkm::cont::PartitionedDataSet& partitions,
+    std::vector<vtkm::cont::DataSet>& partitions,
     const fides::metadata::MetaData& selections) override;
 
 protected:
@@ -173,7 +173,7 @@ struct CellSetStructured : public CellSetBase
   /// dataset data. In this case, the dimensions, origin, and spacing
   /// can be read from file, which is not available at Read() time.
   virtual void PostRead(
-    vtkm::cont::PartitionedDataSet&,
+    std::vector<vtkm::cont::DataSet>&,
     const fides::metadata::MetaData&) override;
 
 private:
