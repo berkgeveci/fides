@@ -16,6 +16,7 @@
 #include <fides/MetaData.h>
 
 #include <vtkm/cont/CoordinateSystem.h>
+#include <vtkm/cont/PartitionedDataSet.h>
 
 namespace fides
 {
@@ -41,6 +42,13 @@ struct CoordinateSystem : public DataModelBase
   std::vector<vtkm::cont::CoordinateSystem> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
+    const fides::metadata::MetaData& selections);
+
+  /// This is called after all data is read from disk/buffers,
+  /// enabling any work that needs to access array values and other
+  /// dataset data.
+  void PostRead(
+    std::vector<vtkm::cont::DataSet>& partitions,
     const fides::metadata::MetaData& selections);
 
   /// Returns the number of blocks in the underlying Array variable.

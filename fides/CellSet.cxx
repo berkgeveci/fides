@@ -60,7 +60,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSet::Read(
 }
 
 void CellSet::PostRead(
-  vtkm::cont::PartitionedDataSet& partitions,
+  std::vector<vtkm::cont::DataSet>& partitions,
   const fides::metadata::MetaData& selections)
 {
   this->CellSetImpl->PostRead(partitions, selections);
@@ -157,13 +157,13 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetSingleType::Read(
 }
 
 void CellSetSingleType::PostRead(
-  vtkm::cont::PartitionedDataSet& partitions,
+  std::vector<vtkm::cont::DataSet>& partitions,
   const fides::metadata::MetaData& fidesNotUsed(selections))
 {
-  size_t nParts = static_cast<size_t>(partitions.GetNumberOfPartitions());
+  size_t nParts = partitions.size();
   for(size_t i=0; i<nParts; i++)
   {
-    auto& pds = partitions.GetPartition(static_cast<vtkm::Id>(i));
+    auto& pds = partitions[i];
     vtkm::cont::ArrayHandle<vtkm::Id> connCasted =
       this->ConnectivityArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
     auto& cellSet = pds.GetCellSet().Cast<vtkm::cont::CellSetSingleType<>>();
@@ -242,13 +242,13 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetExplicit::Read(
 }
 
 void CellSetExplicit::PostRead(
-  vtkm::cont::PartitionedDataSet& partitions,
+  std::vector<vtkm::cont::DataSet>& partitions,
   const fides::metadata::MetaData& fidesNotUsed(selections))
 {
-  size_t nParts = static_cast<size_t>(partitions.GetNumberOfPartitions());
+  size_t nParts = partitions.size();
   for(size_t i=0; i<nParts; i++)
   {
-    const auto& pds = partitions.GetPartition(static_cast<vtkm::Id>(i));
+    const auto& pds = partitions[i];
     vtkm::cont::ArrayHandle<vtkm::IdComponent> nVertsCasted =
       this->NumberOfVerticesArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::IdComponent> >();
     vtkm::cont::ArrayHandle<vtkm::Id> offsets;
@@ -301,14 +301,14 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetStructured::Read(
   return ret;
 }
 
-void CellSetStructured::PostRead(vtkm::cont::PartitionedDataSet& partitions,
+void CellSetStructured::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
   const fides::metadata::MetaData& fidesNotUsed(selections))
 {
-  std::size_t nParts = static_cast<std::size_t>(partitions.GetNumberOfPartitions());
+  std::size_t nParts = partitions.size();
 
   for (std::size_t i = 0; i < nParts; i++)
   {
-    const auto& ds = partitions.GetPartition(static_cast<vtkm::Id>(i));
+    const auto& ds = partitions[i];
     auto& cellSet = ds.GetCellSet().Cast<vtkm::cont::CellSetStructured<3>>();
     const auto& dimArray = this->DimensionArrays[i].Cast<vtkm::cont::ArrayHandle<std::size_t>>();
     auto dimPortal = dimArray.ReadPortal();

@@ -11,6 +11,7 @@
 #ifndef fides_datamodel_Array_H_
 #define fides_datamodel_Array_H_
 
+#include <vtkm/cont/PartitionedDataSet.h>
 #include <vtkm/cont/VariantArrayHandle.h>
 
 #include <fides/DataModel.h>
@@ -38,6 +39,14 @@ struct ArrayBase : public DataModelBase
   virtual size_t GetNumberOfBlocks(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources) = 0;
+
+  /// This is called after all data is read from disk/buffers,
+  /// enabling any work that needs to access array values and other
+  /// dataset data.
+  virtual void PostRead(
+    std::vector<vtkm::cont::DataSet>&,
+    const fides::metadata::MetaData&)
+  {}
 
   virtual ~ArrayBase() {};
 };
@@ -106,6 +115,13 @@ struct Array : public DataModelBase
     DataSourcesType& sources,
     const fides::metadata::MetaData& selections);
 
+  /// This is called after all data is read from disk/buffers,
+  /// enabling any work that needs to access array values and other
+  /// dataset data.
+  void PostRead(
+    std::vector<vtkm::cont::DataSet>& partitions,
+    const fides::metadata::MetaData& selections);
+
   /// Returns the number of blocks in the underlying variable.
   /// Used by the reader to provide meta-data on blocks.
   /// Handled by the internal ArrayBase subclass.
@@ -169,6 +185,13 @@ struct ArrayUniformPointCoordinates : public ArrayBase
     DataSourcesType& sources,
     const fides::metadata::MetaData& selections) override;
 
+  /// This is called after all data is read from disk/buffers,
+  /// enabling any work that needs to access array values and other
+  /// dataset data.
+  void PostRead(
+    std::vector<vtkm::cont::DataSet>& partitions,
+    const fides::metadata::MetaData& selections) override;
+
   /// Returns the number of blocks in the underlying variable.
   /// Used by the reader to provide meta-data on blocks.
   size_t GetNumberOfBlocks(
@@ -179,6 +202,9 @@ private:
   std::unique_ptr<Value> Dimensions = nullptr;
   std::unique_ptr<Value> Origin = nullptr;
   std::unique_ptr<Value> Spacing = nullptr;
+  std::vector<vtkm::cont::VariantArrayHandle> DimensionArrays;
+  std::vector<vtkm::cont::VariantArrayHandle> OriginArrays;
+  std::vector<vtkm::cont::VariantArrayHandle> SpacingArrays;
   bool DefinedFromVariableShape = true;
 };
 

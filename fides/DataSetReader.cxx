@@ -476,10 +476,11 @@ public:
     return metaData;
   }
 
-  void PostRead(vtkm::cont::PartitionedDataSet& pds,
+  void PostRead(std::vector<vtkm::cont::DataSet>& pds,
                 const fides::metadata::MetaData& selections)
   {
     this->CellSet->PostRead(pds, selections);
+    this->CoordinateSystem->PostRead(pds, selections);
   }
 
   void DoAllReads()
@@ -611,7 +612,7 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSet(
   const std::unordered_map<std::string, std::string>& paths,
   const fides::metadata::MetaData& selections)
 {
-  vtkm::cont::PartitionedDataSet ds = this->ReadDataSetInternal(
+  auto ds = this->ReadDataSetInternal(
     paths, selections);
   this->Impl->DoAllReads();
   this->Impl->PostRead(ds, selections);
@@ -623,7 +624,7 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSet(
   //   writer.WriteDataSet(ds.GetPartition(i));
   // }
 
-  return ds;
+  return vtkm::cont::PartitionedDataSet(ds);
 }
 
 StepStatus DataSetReader::PrepareNextStep(
@@ -636,24 +637,27 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadStep(
   const std::unordered_map<std::string, std::string>& paths,
   const fides::metadata::MetaData& selections)
 {
-  vtkm::cont::PartitionedDataSet ds = this->ReadDataSetInternal(
+  auto ds = this->ReadDataSetInternal(
     paths, selections);
   this->Impl->EndStep();
   this->Impl->PostRead(ds, selections);
 
-  return ds;
+  return vtkm::cont::PartitionedDataSet(ds);
 }
 
-vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
+// Returning vector of DataSets instead of PartitionedDataSet because
+// PartitionedDataSet::GetPartition always returns a const DataSet, but
+// we may need to update the DataSet in the PostRead call
+std::vector<vtkm::cont::DataSet> DataSetReader::ReadDataSetInternal(
   const std::unordered_map<std::string, std::string>& paths,
   const fides::metadata::MetaData& selections)
 {
   std::vector<vtkm::cont::CoordinateSystem> coordSystems =
     this->Impl->ReadCoordinateSystem(paths, selections);
-  size_t nPartitions = coordSystems.size();
-  std::vector<vtkm::cont::DataSet> dataSets(nPartitions);
   std::vector<vtkm::cont::DynamicCellSet> cellSets =
     this->Impl->ReadCellSet(paths, selections);
+  size_t nPartitions = cellSets.size();
+  std::vector<vtkm::cont::DataSet> dataSets(nPartitions);
   for(size_t i=0; i<nPartitions; i++)
   {
     if (i < coordSystems.size())
@@ -722,7 +726,7 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSetInternal(
     }
   }
 
-  return vtkm::cont::PartitionedDataSet(dataSets);
+  return dataSets;
 }
 
 void DataSetReader::SetDataSourceParameters(const std::string source,
