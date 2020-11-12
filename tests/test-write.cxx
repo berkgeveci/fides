@@ -257,6 +257,81 @@ MakeUnstructuredSingleData(int totalNumBlocks, int rank, int numRanks, RandomNum
   return ret;
 }
 
+std::vector<vtkm::cont::PartitionedDataSet>
+MakeExplicitData(int totalNumBlocks, int rank, int numRanks, RandomNumbers& randomNumbers)
+{
+  std::vector<vtkm::cont::PartitionedDataSet> ret;
+
+  std::vector<vtkm::cont::DataSet> dataSets;
+  for (int i = 0; i < totalNumBlocks; i++)
+  {
+    // This is directly from the VTK-m user guide, example 7.4, but randomizes the point coordinates.
+    // Array of point coordinates.
+    std::vector<vtkm::Vec3f_32> pointCoordinates(8);
+    for (size_t i = 0; i < 8; ++i) {
+      pointCoordinates[i] = vtkm::Vec3f_32(randomNumbers.RandomFloat(0,1), randomNumbers.RandomFloat(0,1), randomNumbers.RandomFloat(0,1));
+    }
+
+    // Array of shapes.
+    std::vector<vtkm::UInt8> shapes;
+    shapes.push_back(vtkm::CELL_SHAPE_TRIANGLE);
+    shapes.push_back(vtkm::CELL_SHAPE_QUAD);
+    shapes.push_back(vtkm::CELL_SHAPE_TRIANGLE);
+    shapes.push_back(vtkm::CELL_SHAPE_POLYGON);
+    shapes.push_back(vtkm::CELL_SHAPE_TRIANGLE);
+
+    // Shuffling shapes leads to nonsense geometry, but it doesn't matter for this application:
+    std::mt19937 g1(rank);
+    std::shuffle(shapes.begin(), shapes.end(), g1);
+
+    // Array of number of indices per cell.
+    std::vector<vtkm::IdComponent> numIndices;
+    numIndices.push_back(3);
+    numIndices.push_back(4);
+    numIndices.push_back(3);
+    numIndices.push_back(5);
+    numIndices.push_back(3);
+
+    // Do the same shuffle for the indices so it's less absurd:
+    std::mt19937 g2(rank);
+    std::shuffle(numIndices.begin(), numIndices.end(), g2);
+
+    // Connectivity array.
+    std::vector<vtkm::Id> connectivity;
+    connectivity.push_back(0); // Cell 0
+    connectivity.push_back(2);
+    connectivity.push_back(1);
+    connectivity.push_back(0); // Cell 1
+    connectivity.push_back(4);
+    connectivity.push_back(3);
+    connectivity.push_back(2);
+    connectivity.push_back(1); // Cell 2
+    connectivity.push_back(2);
+    connectivity.push_back(5);
+    connectivity.push_back(2); // Cell 3
+    connectivity.push_back(3);
+    connectivity.push_back(7);
+    connectivity.push_back(6);
+    connectivity.push_back(5);
+    connectivity.push_back(3); // Cell 4
+    connectivity.push_back(4);
+    connectivity.push_back(7);
+
+    std::shuffle(connectivity.begin(), connectivity.end(), g2);
+
+    // Copy these arrays into a DataSet.
+    vtkm::cont::DataSetBuilderExplicit dataSetBuilder;
+
+    vtkm::cont::DataSet ds = dataSetBuilder.Create(pointCoordinates, shapes, numIndices, connectivity);
+
+    AddFields(ds, randomNumbers);
+    dataSets.push_back(ds);
+  }
+  ret.push_back(DataSetsByRank(dataSets, rank, numRanks));
+  return ret;
+}
+
+
 vtkm::cont::PartitionedDataSet
 ReadData(int numBlocks, int rank, int numRanks, const std::string& fname)
 {
@@ -274,7 +349,6 @@ ReadData(int numBlocks, int rank, int numRanks, const std::string& fname)
   }
 
   fides::io::DataSetReader reader(fname, "fides/schema");
-
   std::unordered_map<std::string, std::string> paths;
   paths["source"] = fname;
   auto metaData = reader.ReadMetaData(paths);
@@ -324,7 +398,7 @@ ValidateVectorArray(const vtkm::cont::ArrayHandle<vtkm::Vec3f>& arr1,
   vtkm::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
   {
-    std::cerr<<"Wrong number of values in array"<<std::endl;
+    std::cerr << __FILE__ << ":" << __LINE__ <<" Wrong number of values in array"<<std::endl;
     return 1;
   }
 
@@ -336,7 +410,7 @@ ValidateVectorArray(const vtkm::cont::ArrayHandle<vtkm::Vec3f>& arr1,
   {
     if (vtkm::Magnitude(buff1[i]-buff2[i]) > eps)
     {
-      std::cerr<<"Wrong array value at index "<<i<<": "<<buff1[i]<<" "<<buff2[i]<<std::endl;
+      std::cerr << __FILE__ << ":" << __LINE__ <<" Wrong array value at index "<<i<<": "<<buff1[i]<<" "<<buff2[i]<<std::endl;
       return 1;
     }
   }
@@ -353,7 +427,7 @@ ValidateScalar(const vtkm::cont::Field& field1,
   vtkm::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
   {
-    std::cerr<<"Wrong number of values in field "<<field1.GetName()<<std::endl;
+    std::cerr << __FILE__ << ":" << __LINE__ << "Wrong number of values in field "<<field1.GetName()<<std::endl;
     return 1;
   }
   const vtkm::FloatDefault *buff1 = arr1.GetReadPointer();
@@ -364,7 +438,7 @@ ValidateScalar(const vtkm::cont::Field& field1,
   {
     if (vtkm::Abs(buff1[k]-buff2[k]) > eps)
     {
-      std::cerr<<"Wrong field value: "<<field1.GetName()<<" at "<<k<<": "<<buff1[k]<<" "<<buff2[k]<<std::endl;
+      std::cerr << __FILE__ << ":" << __LINE__ << " Wrong field value: "<<field1.GetName()<<" at "<<k<<": "<<buff1[k]<<" "<<buff2[k]<<std::endl;
       return 1;
     }
   }
@@ -381,7 +455,7 @@ ValidateVector(const vtkm::cont::Field& field1,
   vtkm::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
   {
-    std::cerr<<"Wrong number of values in field "<<field1.GetName()<<std::endl;
+    std::cerr << __FILE__ << ":" << __LINE__ << "Wrong number of values in field "<<field1.GetName()<<std::endl;
     return 1;
   }
   const vtkm::Vec3f *buff1 = arr1.GetReadPointer();
@@ -392,7 +466,7 @@ ValidateVector(const vtkm::cont::Field& field1,
   {
     if (vtkm::Magnitude(buff1[k]-buff2[k]) > eps)
     {
-      std::cerr<<"Wrong field value: "<<field1.GetName()<<" at "<<k<<": "<<buff1[k]<<" "<<buff2[k]<<std::endl;
+      std::cerr << __FILE__ << ":" << __LINE__ <<" Wrong field value: "<<field1.GetName()<<" at "<<k<<": "<<buff1[k]<<" "<<buff2[k]<<std::endl;
       return 1;
     }
   }
@@ -535,7 +609,7 @@ ValidateRectilinearDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Dat
       ValidateScalarArray(coords1y, coords2y) != 0 ||
       ValidateScalarArray(coords1z, coords2z) != 0)
   {
-      std::cerr<<"Rectilinear coordinates are wrong"<<std::endl;
+      std::cerr<< __FILE__ << ":" << __LINE__ << " Rectilinear coordinates are wrong" <<std::endl;
       return 1;
   }
 
@@ -595,9 +669,12 @@ ValidateUnstructuredSingleTypeDataSet(const vtkm::cont::DataSet& ds1, const vtkm
 
     cellSet1.GetIndices(i, ids1);
     cellSet2.GetIndices(i, ids2);
+
+    auto ids1ReadPortal = ids1.ReadPortal();
+    auto ids2ReadPortal = ids2.ReadPortal();
     for (vtkm::Id j = 0; j < nids1; j++)
     {
-      if (ids1.ReadPortal().Get(j) != ids2.ReadPortal().Get(j))
+      if (ids1ReadPortal.Get(j) != ids2ReadPortal.Get(j))
       {
         std::cerr<<"Wrong connectivity index at cell index "<<i<<", pointIndex "<<j<<std::endl;
         return 1;
@@ -609,17 +686,80 @@ ValidateUnstructuredSingleTypeDataSet(const vtkm::cont::DataSet& ds1, const vtkm
 }
 
 int
+ValidateExplicitDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::DataSet& ds2)
+{
+  using Explicit = vtkm::cont::CellSetExplicit<>;
+  using UnstructuredCoordsType = vtkm::cont::ArrayHandle<vtkm::Vec3f>;
+
+  const auto& coords1 = ds1.GetCoordinateSystem().GetData().Cast<UnstructuredCoordsType>();
+  const auto& coords2 = ds2.GetCoordinateSystem().GetData().Cast<UnstructuredCoordsType>();
+
+  int retVal = 0;
+  if (ValidateVectorArray(coords1, coords2) != 0)
+  {
+    std::cerr << __FILE__ << ":" << __LINE__ << " Unstructured coordinates do not match\n";
+    retVal = 1;
+  }
+
+  const vtkm::cont::CellSetExplicit<>& cellSet1 = ds1.GetCellSet().Cast<Explicit>();
+  const auto& cellSet2 = ds2.GetCellSet().Cast<Explicit>();
+  vtkm::Id numCells1 = cellSet1.GetNumberOfCells();
+  vtkm::Id numCells2 = cellSet2.GetNumberOfCells();
+
+  if (numCells1 != numCells2)
+  {
+    std::cerr << __FILE__ << ":" << __LINE__ << " The recovered number of cells is " << numCells2 << " but the expected number of cells is " << numCells1 << "\n";
+    retVal = 1;
+  }
+
+  for (vtkm::Id i = 0; i < numCells1; ++i) {
+    vtkm::Id nids1 = cellSet1.GetNumberOfPointsInCell(i);
+    if (nids1 != cellSet2.GetNumberOfPointsInCell(i))
+    {
+      std::cerr << __FILE__ << ":" << __LINE__ << " Wrong number of points in cell at cell index " << i << "\n";
+      retVal = 1;
+    }
+
+    auto shape1 = cellSet1.GetCellShape(i);
+    auto shape2 = cellSet2.GetCellShape(i);
+    if (shape1 != shape2) {
+      std::cerr << __FILE__ << ":" << __LINE__ << " Wrong shape at index " << i << "\n";
+      retVal = 1;
+    }
+  }
+
+  auto conn1 = cellSet1.GetConnectivityArray(vtkm::TopologyElementTagCell(), vtkm::TopologyElementTagPoint());;
+  auto conn2 = cellSet2.GetConnectivityArray(vtkm::TopologyElementTagCell(), vtkm::TopologyElementTagPoint());;
+  auto rp1 = conn1.ReadPortal();
+  auto rp2 = conn2.ReadPortal();
+  if (rp1.GetNumberOfValues() != rp2.GetNumberOfValues()) {
+    std::cerr << __FILE__ << ":" << __LINE__ << " Wrong number of values in the recovered connectivity array.\n";
+    retVal = 1;
+  }
+  for (vtkm::Id i = 0; i < rp1.GetNumberOfValues(); ++i) {
+    if (rp1.Get(i) != rp2.Get(i)) {
+      std::cerr << __FILE__ << ":" << __LINE__ << " Connectivity wrong at index " << i << "\n";
+      retVal = 1;
+    }
+  }
+  return retVal;
+}
+
+int
 ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1, const vtkm::cont::PartitionedDataSet& pds2)
 {
   using UniformCoordType = vtkm::cont::ArrayHandleUniformPointCoordinates;
   using RectilinearCoordType = vtkm::cont::ArrayHandleCartesianProduct<vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
                                                                        vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
                                                                        vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
-  using UnstructruedSingleType = vtkm::cont::CellSetSingleType<>;
+  using UnstructuredSingleType = vtkm::cont::CellSetSingleType<>;
+  using Explicit = vtkm::cont::CellSetExplicit<>;
 
   if (pds1.GetNumberOfPartitions() != pds2.GetNumberOfPartitions())
   {
-    std::cerr<<"Number of datasets does not match: "<<pds2.GetNumberOfPartitions()<<" should be "<<pds1.GetNumberOfPartitions()<<std::endl;
+    std::cerr << __FILE__ << ":" << __LINE__
+              << " Number of datasets does not match: "<<pds2.GetNumberOfPartitions()
+              <<" should be " <<pds1.GetNumberOfPartitions()<<std::endl;
     return 1;
   }
 
@@ -632,6 +772,7 @@ ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1, const vtkm::cont::P
 
     if (ValidateFields(ds1, ds2) != 0)
     {
+      std::cerr << __FILE__ << ":" << __LINE__ << " Fields are invalid.\n";
       return 1;
     }
 
@@ -639,6 +780,7 @@ ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1, const vtkm::cont::P
     {
       if (ValidateUniformDataSet(ds1, ds2) != 0)
       {
+        std::cerr << __FILE__ << ":" << __LINE__ << " Uniform dataset is invalid.\n";
         return 1;
       }
     }
@@ -646,15 +788,30 @@ ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1, const vtkm::cont::P
     {
       if (ValidateRectilinearDataSet(ds1, ds2) != 0)
       {
+        std::cerr << __FILE__ << ":" << __LINE__ << " Rectilinear dataset is invalid.\n";
         return 1;
       }
     }
-    else if (ds1.GetCellSet().IsType<UnstructruedSingleType>())
+    else if (ds1.GetCellSet().IsType<UnstructuredSingleType>())
     {
-      if (ValidateUnstructuredSingleTypeDataSet(ds1, ds2) != 0)
+      if (ValidateUnstructuredSingleTypeDataSet(ds1, ds2))
       {
+        std::cerr << __FILE__ << ":" << __LINE__ << " Unstructured dataset is invalid.\n";
         return 1;
       }
+    }
+    else if (ds1.GetCellSet().IsType<Explicit>())
+    {
+      if (ValidateExplicitDataSet(ds1, ds2))
+      {
+        std::cerr << __FILE__ << ":" << __LINE__ << " Explicit dataset is invalid.\n";
+        return 1;
+      }
+    }
+    else
+    {
+      std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + " Unrecognized CellSet type.\n";
+      throw std::domain_error(err);
     }
   }
 
@@ -687,6 +844,14 @@ int RunTests(const std::vector<int> &blocksPerRank,
     {
       vecPDS1 = MakeUnstructuredSingleData(totalNumBlocks, rank, numRanks, randomNumbers);
     }
+    else if (dataSetType == "explicit")
+    {
+      vecPDS1 = MakeExplicitData(totalNumBlocks, rank, numRanks, randomNumbers);
+    }
+    else
+    {
+      throw std::domain_error("Unrecognized dataset type " + dataSetType);
+    }
 
     for (const auto& pds1 : vecPDS1)
     {
@@ -714,17 +879,23 @@ int main(int argc, char** argv)
 #endif
 
   RandomNumbers randomNumbers;
-  std::vector<std::string> dataSetTypes = {"uniform", "rectilinear", "unstructured_single"};
+  std::vector<std::string> dataSetTypes = {"uniform", "rectilinear", "unstructured_single", "explicit"};
 
   int retVal = 0;
   for (auto &dsType : dataSetTypes)
   {
-    //Constant number of blocks per rank.
+    //Currently: Constant number of blocks per rank.
+    //TODO: Test that one rank has two datasets, and another has none.
+    //TODO: Make sure it works with multiple blocks/rank:
     std::vector<int> blocksPerRank = {1,2,3,4,5};
-    retVal = RunTests(blocksPerRank, dsType, rank, numRanks, randomNumbers);
-    if (retVal != 0)
+    int status = RunTests(blocksPerRank, dsType, rank, numRanks, randomNumbers);
+    if (status)
     {
-      return retVal;
+      retVal = 1;
+      // If the test fails here, you can't continue in MPI mode for some reason:
+#ifdef FIDES_USE_MPI
+      return MPI_Abort(MPI_COMM_WORLD, 1);
+#endif
     }
     //Varying number of blocks per rank.
     for (auto& n : blocksPerRank)
@@ -732,10 +903,10 @@ int main(int argc, char** argv)
       n = randomNumbers.RandomVal<int>(1, 10);
     }
 
-    retVal = RunTests(blocksPerRank, dsType, rank, numRanks, randomNumbers);
-    if (retVal != 0)
+    status = RunTests(blocksPerRank, dsType, rank, numRanks, randomNumbers);
+    if (status)
     {
-      return retVal;
+      retVal = status;
     }
   }
 

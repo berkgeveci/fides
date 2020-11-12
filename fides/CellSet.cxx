@@ -183,8 +183,8 @@ void CellSetExplicit::ProcessJSON(const rapidjson::Value& json,
 {
   if (!json.HasMember("cell_types") || !json["cell_types"].IsObject())
   {
-    throw std::runtime_error(
-      this->ObjectName  + " must provide a cell_types object.");
+    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Must provide a cell_types object for object " + this->ObjectName;
+    throw std::runtime_error(err);
   }
   this->CellTypes.reset(new Array());
   const auto& cellTypes = json["cell_types"];
@@ -192,8 +192,8 @@ void CellSetExplicit::ProcessJSON(const rapidjson::Value& json,
 
   if (!json.HasMember("number_of_vertices") || !json["number_of_vertices"].IsObject())
   {
-    throw std::runtime_error(
-      this->ObjectName  + " must provide a number_of_vertices object.");
+    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Must provide a number_of_vertices object for object " + this->ObjectName;
+    throw std::runtime_error(err);
   }
   this->NumberOfVertices.reset(new Array());
   const auto& numVertices = json["number_of_vertices"];
@@ -201,8 +201,8 @@ void CellSetExplicit::ProcessJSON(const rapidjson::Value& json,
 
   if (!json.HasMember("connectivity") || !json["connectivity"].IsObject())
   {
-    throw std::runtime_error(
-      this->ObjectName  + " must provide a connectivity object.");
+    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Must provide a connectivity object for object " + this->ObjectName;
+    throw std::runtime_error(err);
   }
   this->Connectivity.reset(new Array());
   const auto& conn = json["connectivity"];
