@@ -293,10 +293,8 @@ MakeExplicitData(int totalNumBlocks, int rank, int numRanks,
     std::shuffle(connectivity.begin(), connectivity.end(), g2);
 
     // Copy these arrays into a DataSet.
-    vtkm::cont::DataSetBuilderExplicit dataSetBuilder;
-
-    vtkm::cont::DataSet ds = dataSetBuilder.Create(pointCoordinates, shapes,
-                                                   numIndices, connectivity);
+    vtkm::cont::DataSet ds = vtkm::cont::DataSetBuilderExplicit::Create(
+        pointCoordinates, shapes, numIndices, connectivity);
 
     AddFields(ds, randomNumbers);
     dataSets.push_back(ds);
