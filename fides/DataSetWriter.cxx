@@ -765,6 +765,8 @@ public:
         "num_verts", {static_cast<size_t>(this->TotalNumberOfCells)});
     this->ConnVar = this->IO.DefineVariable<vtkm::Id>(
         "connectivity", {static_cast<size_t>(this->TotalNumberOfConns)});
+
+    num_verts.resize(static_cast<size_t>(this->TotalNumberOfCells), -1);
   }
 
   void WriteCoordinates() override {
@@ -814,15 +816,14 @@ public:
       auto const &offsets = cellSet.GetOffsetsArray(
           vtkm::TopologyElementTagCell{}, vtkm::TopologyElementTagPoint{});
       auto rp = offsets.ReadPortal();
-      std::vector<vtkm::IdComponent> num_verts(numCells);
+
       for (vtkm::Id i = 0; i < numCells; ++i) {
-        num_verts[i] = rp.Get(i + 1) - rp.Get(i);
+        num_verts[shapesOffset + i] = rp.Get(i + 1) - rp.Get(i);
       }
 
       adios2::Box<adios2::Dims> selection2({shapesOffset}, {numCells});
       this->VertsVar.SetSelection(selection2);
-      // Now we write a temporary:
-      this->Engine.Put(this->VertsVar, num_verts.data());
+      this->Engine.Put(this->VertsVar, num_verts.data() + shapesOffset);
       shapesOffset += numCells;
 
       const auto &conn = cellSet.GetConnectivityArray(
@@ -836,13 +837,6 @@ public:
       const vtkm::Id *buff4 = conn_arr.GetReadPointer();
       this->Engine.Put<vtkm::Id>(this->ConnVar, buff4);
       connOffset += numConn;
-
-      // This is required since num_verts is a temporary.
-      // We could also make num_verts a member variable to give it the same
-      // lifetime as the BeginStep()/EndStep(), but we'd also have to make it
-      // quite large. Discussion with wfgodoy: PerformPuts() is compatible with
-      // all engines.
-      this->Engine.PerformPuts();
     }
   }
 
@@ -920,6 +914,7 @@ private:
   vtkm::Id NumConns = 0;
   vtkm::Id ConnOffset = 0;
   vtkm::Id TotalNumberOfConns = 0;
+  std::vector<vtkm::IdComponent> num_verts;
 };
 
 DataSetWriter::DataSetWriter(const std::string &outputFile)
