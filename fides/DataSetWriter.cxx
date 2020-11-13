@@ -763,7 +763,7 @@ public:
     // VTK-m stores offsets, but Fides stores the number of vertices/cell.
     this->VertsVar = this->IO.DefineVariable<vtkm::IdComponent>(
         "num_verts", {static_cast<size_t>(this->TotalNumberOfCells)});
-    this->ConnVar = this->IO.DefineVariable<int64_t>(
+    this->ConnVar = this->IO.DefineVariable<vtkm::Id>(
         "connectivity", {static_cast<size_t>(this->TotalNumberOfConns)});
   }
 
@@ -832,9 +832,9 @@ public:
       this->ConnVar.SetSelection(connSelection);
 
       // Now get the buffer:
-      vtkm::cont::ArrayHandleBasic<int64_t> conn_arr(conn);
-      const int64_t *buff4 = conn_arr.GetReadPointer();
-      this->Engine.Put<int64_t>(this->ConnVar, buff4);
+      vtkm::cont::ArrayHandleBasic<vtkm::Id> conn_arr(conn);
+      const vtkm::Id *buff4 = conn_arr.GetReadPointer();
+      this->Engine.Put<vtkm::Id>(this->ConnVar, buff4);
       connOffset += numConn;
 
       // This is required since num_verts is a temporary.
@@ -912,14 +912,14 @@ private:
   adios2::Variable<uint8_t> ShapesVar;
   adios2::Variable<vtkm::Id> ConnVar;
   adios2::Variable<vtkm::IdComponent> VertsVar;
-  int64_t NumCoords = 0;
-  int64_t NumCells = 0;
-  int64_t CoordOffset = 0;
-  int64_t TotalNumberOfCoords = 0;
-  int64_t CellOffset = 0;
-  int64_t NumConns = 0;
-  int64_t ConnOffset = 0;
-  int64_t TotalNumberOfConns = 0;
+  vtkm::Id NumCoords = 0;
+  vtkm::Id NumCells = 0;
+  vtkm::Id CoordOffset = 0;
+  vtkm::Id TotalNumberOfCoords = 0;
+  vtkm::Id CellOffset = 0;
+  vtkm::Id NumConns = 0;
+  vtkm::Id ConnOffset = 0;
+  vtkm::Id TotalNumberOfConns = 0;
 };
 
 DataSetWriter::DataSetWriter(const std::string &outputFile)
