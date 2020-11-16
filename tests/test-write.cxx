@@ -237,11 +237,11 @@ MakeExplicitData(int totalNumBlocks, int rank, int numRanks,
   for (int i = 0; i < totalNumBlocks; i++) {
     // This is directly from the VTK-m user guide, example 7.4, but randomizes
     // the point coordinates. Array of point coordinates.
-    std::vector<vtkm::Vec3f_32> pointCoordinates(8);
+    std::vector<vtkm::Vec3f> pointCoordinates(8);
     for (size_t i = 0; i < 8; ++i) {
-      pointCoordinates[i] = vtkm::Vec3f_32(randomNumbers.RandomFloat(0, 1),
-                                           randomNumbers.RandomFloat(0, 1),
-                                           randomNumbers.RandomFloat(0, 1));
+      pointCoordinates[i] = vtkm::Vec3f(randomNumbers.RandomFloat(0, 1),
+                                        randomNumbers.RandomFloat(0, 1),
+                                        randomNumbers.RandomFloat(0, 1));
     }
 
     // Array of shapes.
