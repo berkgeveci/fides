@@ -163,8 +163,9 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(
   if(blockId >= blocksInfo.size())
   {
     std::stringstream ss;
-    ss << "Cannot read block " << blockId << " for variable "
-       << varADIOS2.Name() << ".";
+    ss << __FILE__ << ":" << __LINE__;
+    ss << " Cannot read block " << blockId << " for variable "
+       << varADIOS2.Name() << "; there are only " << blocksInfo.size() << " blocks.";
     throw std::invalid_argument(ss.str());
   }
   const auto& shape = blocksInfo[blockId].Count;
@@ -179,15 +180,8 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(
     // depending on build) for allocating storage for the arrayhandle (num values,
     // not bytes). I think it's unlikely that we'd actually get overflow, but just
     // in case...
-    if (sizeof(vtkm::Id) == 4)
-    {
-      throw std::runtime_error("Overflow in number of values being read detected."
-          "Building VTK-m with VTKm_USE_64BIT_IDS should fix this.");
-    }
-    else
-    {
-      throw std::runtime_error("Overflow in number of values being read detected.");
-    }
+    static_assert(sizeof(vtkm::Id) == 8, "You must build VTK-m with VTKm_USE_64BIT_IDS for Fides to work correctly.");
+    throw std::runtime_error("Overflow in number of values being read detected.");
   }
 
   vtkm::cont::VariantArrayHandle retVal;
@@ -385,11 +379,12 @@ std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
       fides::keys::STEP_SELECTION()).Data;
     varADIOS2.SetStepSelection({stepSel, 1});
   }
+
   for(auto blockId : blocksToReallyRead)
   {
     varADIOS2.SetBlockSelection(blockId);
-    arrays.push_back(
-      ReadVariableInternal<VariableType>(reader, varADIOS2, blockId, engineType, isit));
+    auto arrayHandle = ReadVariableInternal<VariableType>(reader, varADIOS2, blockId, engineType, isit);
+    arrays.push_back(arrayHandle);
   }
 
   return arrays;
@@ -645,7 +640,8 @@ std::vector<vtkm::cont::VariantArrayHandle> DataSource::GetVariableDimensions(
   auto itr = this->AvailVars.find(varName);
   if (itr == this->AvailVars.end())
   {
-    throw std::runtime_error("Variable " + varName + " was not found.");
+    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Variable " + varName + " was not found.";
+    throw std::runtime_error(err);
   }
 
   const std::string& type = itr->second["Type"];
@@ -671,7 +667,8 @@ std::vector<vtkm::cont::VariantArrayHandle> DataSource::GetScalarVariable(
   auto itr = this->AvailVars.find(varName);
   if (itr == this->AvailVars.end())
   {
-    throw std::runtime_error("Variable " + varName + " was not found.");
+    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Variable " + varName + " was not found.";
+    throw std::runtime_error(err);
   }
 
   const std::string& type = itr->second["Type"];
@@ -698,7 +695,8 @@ std::vector<vtkm::cont::VariantArrayHandle>
   auto itr = this->AvailVars.find(varName);
   if (itr == this->AvailVars.end())
   {
-    throw std::runtime_error("Variable " + varName + " was not found.");
+    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Variable " + varName + " was not found.";
+    throw std::runtime_error(err);
   }
   const std::string& type = itr->second["Type"];
   if(type.empty())
@@ -723,7 +721,8 @@ std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> DataSource::ReadXGC3D
   auto itr = this->AvailVars.find(varName);
   if (itr == this->AvailVars.end())
   {
-    throw std::runtime_error("Variable " + varName + " was not found.");
+    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Variable " + varName + " was not found.";
+    throw std::runtime_error(err);
   }
   const std::string& type = itr->second["Type"];
   if(type.empty())
@@ -746,7 +745,8 @@ size_t DataSource::GetNumberOfBlocks(const std::string& varName)
   auto itr = this->AvailVars.find(varName);
   if (itr == this->AvailVars.end())
   {
-    throw std::runtime_error("Variable " + varName + " was not found.");
+    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Variable " + varName + " was not found.";
+    throw std::runtime_error(err);
   }
   const std::string& type = itr->second["Type"];
 

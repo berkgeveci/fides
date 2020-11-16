@@ -51,6 +51,12 @@ std::shared_ptr<PredefinedDataModel> CreateUnstructuredSingleTypeFromDataSet(con
   return std::shared_ptr<PredefinedDataModel>(new UnstructuredSingleTypeDataModel(dataSet));
 }
 
+std::shared_ptr<PredefinedDataModel> CreateUnstructuredFromDataSet(const vtkm::cont::DataSet& dataSet)
+{
+  return std::shared_ptr<PredefinedDataModel>(new UnstructuredDataModel(dataSet));
+}
+
+
 std::shared_ptr<PredefinedDataModel> CreateRectilinear(std::shared_ptr<InternalMetadataSource> source)
 {
   return std::shared_ptr<PredefinedDataModel>(new RectilinearDataModel(source));
@@ -89,6 +95,8 @@ const bool rectilinearDSRegistered = DataModelFactory::GetInstance().RegisterDat
   DataModelTypes::RECTILINEAR_FROM_DATASET, CreateRectilinearFromDataSet);
 const bool unstructuredSingleDSRegistered = DataModelFactory::GetInstance().RegisterDataModelFromDS(
   DataModelTypes::UNSTRUCTURED_SINGLE_FROM_DATASET, CreateUnstructuredSingleTypeFromDataSet);
+const bool unstructuredDSRegistered = DataModelFactory::GetInstance().RegisterDataModelFromDS(
+  DataModelTypes::UNSTRUCTURED_FROM_DATASET, CreateUnstructuredFromDataSet);
 
 // some helper functions that are used by different data model classes
 
@@ -97,6 +105,11 @@ std::string GetOptionalVariableName(
   const std::string& attrName,
   const std::string& defaultValue)
 {
+  if (!source)
+  {
+    return defaultValue;
+  }
+
   auto vec = source->GetAttribute<std::string>(attrName);
   if (vec.empty())
   {
@@ -278,7 +291,7 @@ void UniformDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
       throw "Cellset not uniform 3D.";
     }
 
-    CreateArrayUniformPointCoordinates(this->Doc.GetAllocator(), parent, "fides/dims", "fides/origin", "fides/spacing");
+    CreateArrayUniformPointCoordinates(this->Doc.GetAllocator(), parent, "dims", "origin", "spacing");
     return;
   }
 
@@ -301,7 +314,7 @@ void UniformDataModel::CreateCellSet(rapidjson::Value& parent)
 {
   if (this->MetadataSource == nullptr)
   {
-    CreateStructuredCellset(this->Doc.GetAllocator(), parent, "fides/dims");
+    CreateStructuredCellset(this->Doc.GetAllocator(), parent, "dims");
     return;
   }
   rapidjson::Value cellSet(rapidjson::kObjectType);
@@ -339,7 +352,7 @@ void RectilinearDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
     }
 
     CreateArrayRectilinearPointCoordinates(this->Doc.GetAllocator(), parent,
-                                           "fides/XCoordinates", "fides/YCoordinates", "fides/ZCoordinates");
+                                           "x_array", "y_array", "z_array");
     return;
   }
 
@@ -354,7 +367,7 @@ void RectilinearDataModel::CreateCellSet(rapidjson::Value& parent)
 {
   if (this->MetadataSource == nullptr)
   {
-    CreateStructuredCellset(this->Doc.GetAllocator(), parent, "fides/dims");
+    CreateStructuredCellset(this->Doc.GetAllocator(), parent, "dims");
     return;
   }
 
@@ -395,7 +408,7 @@ void UnstructuredDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
     }
 
     CreateArrayUnstructuredPointCoordinates(this->Doc.GetAllocator(), parent,
-                                            "fides/Coordinates");
+                                            "coordinates");
     return;
   }
 
@@ -409,27 +422,21 @@ void UnstructuredDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
 
 void UnstructuredDataModel::CreateCellSet(rapidjson::Value& parent)
 {
-  if (this->MetadataSource == nullptr)
-  {
-    throw std::runtime_error("Unstructured data model not supported.");
-    return;
-  }
-
   rapidjson::Value cellSet(rapidjson::kObjectType);
   cellSet.AddMember("cell_set_type", "explicit", this->Doc.GetAllocator());
 
   rapidjson::Value connectivity(rapidjson::kObjectType);
-  auto connName = GetOptionalVariableName(this->MetadataSource, "Fides_Connectivity_Variable", "connectivity");
+  std::string connName = GetOptionalVariableName(this->MetadataSource, "Fides_Connectivity_Variable", "connectivity");
   CreateArrayBasic(this->Doc.GetAllocator(), connectivity, "source", connName);
   cellSet.AddMember("connectivity", connectivity, this->Doc.GetAllocator());
 
   rapidjson::Value cellTypes(rapidjson::kObjectType);
-  auto ctName = GetOptionalVariableName(this->MetadataSource, "Fides_Cell_Types_Variable", "cell_types");
+  std::string ctName = GetOptionalVariableName(this->MetadataSource, "Fides_Cell_Types_Variable", "cell_types");
   CreateArrayBasic(this->Doc.GetAllocator(), cellTypes, "source", ctName);
   cellSet.AddMember("cell_types", cellTypes, this->Doc.GetAllocator());
 
   rapidjson::Value numVertices(rapidjson::kObjectType);
-  auto vertName = GetOptionalVariableName(this->MetadataSource, "Fides_Num_Vertices_Variable", "num_verts");
+  std::string vertName = GetOptionalVariableName(this->MetadataSource, "Fides_Num_Vertices_Variable", "num_verts");
   CreateArrayBasic(this->Doc.GetAllocator(), numVertices, "source", vertName);
   cellSet.AddMember("number_of_vertices", numVertices, this->Doc.GetAllocator());
 
@@ -465,7 +472,7 @@ void UnstructuredSingleTypeDataModel::CreateCellSet(rapidjson::Value& parent)
     vtkm::UInt8 shapeId = cellSet.GetCellShape(0);
     std::string cellType = fides::ConvertVTKmCellTypeToFides(shapeId);
 
-    CreateUnstructuredSingleTypeCellset(this->Doc.GetAllocator(), parent, "fides/Connectivity", cellType);
+    CreateUnstructuredSingleTypeCellset(this->Doc.GetAllocator(), parent, "connectivity", cellType);
     return;
   }
 

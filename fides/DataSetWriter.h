@@ -48,6 +48,7 @@ private:
   class UniformDataSetWriter;
   class RectilinearDataSetWriter;
   class UnstructuredSingleTypeDataSetWriter;
+  class UnstructuredExplicitDataSetWriter;
   std::string OutputFile;
 };
 

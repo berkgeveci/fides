@@ -588,9 +588,16 @@ DataSetReader::DataSetReader(const std::string bpFileName,
   source->Mode = fides::io::FileNameMode::Relative;
   source->FileName = bpFileName;
   source->OpenSource(bpFileName);
-  if (source->GetAttributeType(attrName) != "string")
+
+  std::string attType = source->GetAttributeType(attrName);
+  if (attType.empty())
   {
-    throw std::runtime_error("Attribute " + attrName + " should have type string");
+    throw std::runtime_error("Attribute " + attrName + " is not present in file " + bpFileName);
+  }
+
+  if (attType != "string")
+  {
+    throw std::runtime_error("Attribute " + attrName + " should have type string; however, its type is " + attType);
   }
   std::vector<std::string> schema = source->ReadAttribute<std::string>(attrName);
   if (schema.empty())

@@ -70,6 +70,7 @@ std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(const vtk
                                                                        vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
                                                                        vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
   using UnstructuredSingleType = vtkm::cont::CellSetSingleType<>;
+  using UnstructuredExplicitType = vtkm::cont::CellSetExplicit<>;
 
   DataModelTypes modelId;
   if (ds.GetCoordinateSystem().GetData().IsType<UniformCoordType>())
@@ -84,8 +85,14 @@ std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(const vtk
   {
     modelId = DataModelTypes::UNSTRUCTURED_SINGLE_FROM_DATASET;
   }
+  else if (ds.GetCellSet().IsType<UnstructuredExplicitType>())
+  {
+    modelId = DataModelTypes::UNSTRUCTURED_FROM_DATASET;
+  }
   else
+  {
     throw std::runtime_error("Unsupported data set type");
+  }
 
   auto it = this->CallbacksFromDS.find(modelId);
   if (it == this->CallbacksFromDS.end())
