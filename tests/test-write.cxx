@@ -167,9 +167,7 @@ MakeConnectivity(size_t numCoords, size_t numPtsPerCell,
     c = randomNumbers.RandomVal<vtkm::Id>(0, numCoords - 1);
   }
 
-  auto connArray =
-      vtkm::cont::make_ArrayHandle(connectivity, vtkm::CopyFlag::On);
-  return connArray;
+  return vtkm::cont::make_ArrayHandle(connectivity, vtkm::CopyFlag::On);
 }
 
 std::vector<vtkm::cont::PartitionedDataSet>
@@ -238,8 +236,8 @@ MakeExplicitData(int totalNumBlocks, int rank, int numRanks,
     // This is directly from the VTK-m user guide, example 7.4, but randomizes
     // the point coordinates. Array of point coordinates.
     std::vector<vtkm::Vec3f> pointCoordinates(8);
-    for (size_t i = 0; i < 8; ++i) {
-      pointCoordinates[i] = vtkm::Vec3f(randomNumbers.RandomFloat(0, 1),
+    for (size_t j = 0; j < 8; ++j) {
+      pointCoordinates[j] = vtkm::Vec3f(randomNumbers.RandomFloat(0, 1),
                                         randomNumbers.RandomFloat(0, 1),
                                         randomNumbers.RandomFloat(0, 1));
     }
@@ -604,7 +602,6 @@ int ValidateUnstructuredSingleTypeDataSet(const vtkm::cont::DataSet &ds1,
   const auto &cellSet1 = ds1.GetCellSet().Cast<UnstructuredSingleType>();
   const auto &cellSet2 = ds2.GetCellSet().Cast<UnstructuredSingleType>();
   vtkm::Id numCells1 = cellSet1.GetNumberOfCells();
-  vtkm::Id numCells2 = cellSet2.GetNumberOfCells();
   if (numCells1 != cellSet2.GetNumberOfCells()) {
     std::cerr << "UnstructuredSingleType has wrong number of cells"
               << std::endl;
