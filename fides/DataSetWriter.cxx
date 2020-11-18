@@ -455,14 +455,13 @@ public:
       const auto &ds = this->DataSets.GetPartition(i);
       const auto &coords =
           ds.GetCoordinateSystem().GetData().Cast<RectCoordType>();
-      const auto &storage = coords.GetStorage();
 
       vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> xc(
-          storage.GetFirstArray());
+          coords.GetFirstArray());
       vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> yc(
-          storage.GetSecondArray());
+          coords.GetSecondArray());
       vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> zc(
-          storage.GetThirdArray());
+          coords.GetThirdArray());
       std::size_t numXc = static_cast<std::size_t>(xc.GetNumberOfValues());
       std::size_t numYc = static_cast<std::size_t>(yc.GetNumberOfValues());
       std::size_t numZc = static_cast<std::size_t>(zc.GetNumberOfValues());

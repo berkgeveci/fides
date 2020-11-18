@@ -541,25 +541,23 @@ int ValidateRectilinearDataSet(const vtkm::cont::DataSet &ds1,
 
   const auto &coords1 =
       ds1.GetCoordinateSystem().GetData().Cast<RectilinearCoordType>();
-  const auto &storage1 = coords1.GetStorage();
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1x(
-      storage1.GetFirstArray());
+      coords1.GetFirstArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1y(
-      storage1.GetSecondArray());
+      coords1.GetSecondArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1z(
-      storage1.GetThirdArray());
+      coords1.GetThirdArray());
   auto cellSet1 = ds1.GetCellSet().Cast<StructuredCellType>();
   auto dim1 = cellSet1.GetPointDimensions();
 
   const auto &coords2 =
       ds2.GetCoordinateSystem().GetData().Cast<RectilinearCoordType>();
-  const auto &storage2 = coords2.GetStorage();
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2x(
-      storage2.GetFirstArray());
+      coords2.GetFirstArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2y(
-      storage2.GetSecondArray());
+      coords2.GetSecondArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2z(
-      storage2.GetThirdArray());
+      coords2.GetThirdArray());
   auto cellSet2 = ds2.GetCellSet().Cast<StructuredCellType>();
   auto dim2 = cellSet2.GetPointDimensions();
 
