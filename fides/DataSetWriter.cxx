@@ -451,18 +451,17 @@ public:
 
     this->DimsValues.resize(this->DataSets.GetNumberOfPartitions() * 3);
 
-    for (std::size_t i = 0; i < this->DataSets.GetNumberOfPartitions(); i++) {
+    for (vtkm::Id i = 0; i < this->DataSets.GetNumberOfPartitions(); i++){
       const auto &ds = this->DataSets.GetPartition(i);
       const auto &coords =
           ds.GetCoordinateSystem().GetData().Cast<RectCoordType>();
-      const auto &storage = coords.GetStorage();
 
       vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> xc(
-          storage.GetFirstArray());
+          coords.GetFirstArray());
       vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> yc(
-          storage.GetSecondArray());
+          coords.GetSecondArray());
       vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> zc(
-          storage.GetThirdArray());
+          coords.GetThirdArray());
       std::size_t numXc = static_cast<std::size_t>(xc.GetNumberOfValues());
       std::size_t numYc = static_cast<std::size_t>(yc.GetNumberOfValues());
       std::size_t numZc = static_cast<std::size_t>(zc.GetNumberOfValues());
@@ -661,7 +660,7 @@ protected:
         this->NumPointsInCell = cellSet.GetNumberOfPointsInCell(0);
         this->CellShape = cellSet.GetCellShapeAsId();
       } else {
-        if (cellSet.GetNumberOfPointsInCell(0) != this->NumPointsInCell) {
+        if (static_cast<size_t>(cellSet.GetNumberOfPointsInCell(0)) != this->NumPointsInCell) {
           throw std::runtime_error("Number of points in cell for "
                                    "CellSetSingleType is not consistent.");
         }
@@ -691,7 +690,7 @@ protected:
     for (int i = 0; i < this->NumRanks; i++) {
       this->TotalNumberOfCoords += numCoordinates[i];
       this->TotalNumberOfCells += numCells[i];
-      if (numPtsInCell[i] != this->NumPointsInCell) {
+      if (static_cast<size_t>(numPtsInCell[i]) != this->NumPointsInCell) {
         throw std::runtime_error("Number of points in cell for "
                                  "CellSetSingleType is not consistent.");
       }
@@ -817,7 +816,7 @@ public:
           vtkm::TopologyElementTagCell{}, vtkm::TopologyElementTagPoint{});
       auto rp = offsets.ReadPortal();
 
-      for (vtkm::Id i = 0; i < numCells; ++i) {
+      for (vtkm::Id i = 0; static_cast<size_t>(i) < numCells; ++i) {
         num_verts[shapesOffset + i] = rp.Get(i + 1) - rp.Get(i);
       }
 
@@ -842,8 +841,6 @@ public:
 
 protected:
   void ComputeDataModelSpecificGlobalBlockInfo() override {
-    std::size_t numDS =
-        static_cast<std::size_t>(this->DataSets.GetNumberOfPartitions());
     std::vector<int> numCoordinates(this->NumRanks, 0);
     std::vector<int> numCells(this->NumRanks, 0);
     std::vector<int> cellShape(this->NumRanks, 0);

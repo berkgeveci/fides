@@ -12,6 +12,7 @@
 #include <fides/xgc/StorageXGC.h>
 
 #include <vtkm/cont/CellSetExtrude.h>
+#include <vtkm/cont/ArrayRangeComputeTemplate.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
@@ -127,7 +128,7 @@ int main(int argc, char **argv)
   const auto& dpotAH
     = ds.GetField("dpot").GetData().Cast<vtkm::cont::ArrayHandle<
     double, vtkm::cont::internal::StorageTagXGCPlane> >();
-  rangeArray = vtkm::cont::ArrayRangeCompute(dpotAH);
+  rangeArray = vtkm::cont::ArrayRangeCompute(dpotAH, vtkm::cont::DeviceAdapterTagAny());
   rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min < -15.1787 || rangePortal.Get(0).Min > -15.1785)
   {

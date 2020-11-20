@@ -14,7 +14,7 @@
     - tags@vtk/fides
 
 .ubuntu18: &ubuntu18
-    image: "kitware/vtk:ci-fides-vtkm4d010fee-adios3324c77f-ompi-latest"
+    image: "kitware/vtk:ci-fides-vtkm9f16de4b-adios3324c77f-ompi-latest"
 
     variables:
         GIT_SUBMODULE_STRATEGY: recursive
@@ -46,7 +46,7 @@
 
 .ubuntu18_memcheck: &ubuntu18_memcheck
     extends: .ubuntu18_gcc
-    image: "kitware/vtk:ci-fides-vtkm4d010fee-adios3324c77f-latest"
+    image: "kitware/vtk:ci-fides-vtkm9f16de4b-adios3324c77f-latest"
 
     variables:
         CMAKE_BUILD_TYPE: RelWithDebInfo

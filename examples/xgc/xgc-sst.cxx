@@ -124,7 +124,7 @@ int main(int argc, char** argv)
       vtkm::rendering::MapperPoint mapper;
       vtkm::rendering::CanvasRayTracer canvas(1024, 1024);
       vtkm::rendering::Color bg(0.2f, 0.2f, 0.2f, 1.0f);
-      vtkm::cont::ColorTable colorTable(vtkm::cont::ColorTable::Preset::COOL_TO_WARM);
+      vtkm::cont::ColorTable colorTable(vtkm::cont::ColorTable::Preset::CoolToWarm);
 
       // Render an image of the output
       std::cout << "Rendering image\n";

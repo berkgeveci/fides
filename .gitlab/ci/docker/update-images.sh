@@ -1,7 +1,7 @@
 #!/bin/sh
 
-# VTK-m master - Aug 6, 2020
-VTKM_HASH=4d010feecd46a8d7cb97bf95cf2af39000bf15ce
+# VTK-m master - Nov 17, 2020
+VTKM_HASH=9f16de4b9b899455a38e437dc56c6bc8f34b713e
 VTKM_SHORT_HASH=${VTKM_HASH:0:8}
 
 # ADIOS2 master - Apr 13, 2020
