@@ -130,7 +130,7 @@ vtkm::cont::PartitionedDataSet DataSetsByRank(const std::vector<vtkm::cont::Data
                                               const std::vector<int>& blocksPerRank)
 {
   int offset = 0;
-  for (std::size_t i = 0; i < rank; i++)
+  for (std::size_t i = 0; i < static_cast<size_t>(rank); i++)
   {
     offset += blocksPerRank[i];
   }
@@ -140,7 +140,6 @@ vtkm::cont::PartitionedDataSet DataSetsByRank(const std::vector<vtkm::cont::Data
   {
     pds.AppendPartition(dataSets[offset + i]);
   }
-  std::cout << rank << " " << pds.GetNumberOfPartitions() << std::endl;
   return pds;
 }
 
@@ -252,10 +251,10 @@ std::vector<vtkm::cont::PartitionedDataSet> MakeUnstructuredSingleData(
       vtkm::cont::DataSet ds;
       auto shape = CellInfo[shapeIdx].first;
       auto numVerts = CellInfo[shapeIdx].second;
-
+      //Variable vert cells MUST have the same number of verts for all datasets.
       if (shape == vtkm::CELL_SHAPE_POLY_LINE || shape == vtkm::CELL_SHAPE_POLYGON)
       {
-        numVerts = randomNumbers.RandomVal<vtkm::IdComponent>(numVerts, 3 * numVerts);
+        numVerts = numVerts * 3;
       }
 
       auto connArray = MakeConnectivity(numCoords, numVerts, randomNumbers);
@@ -832,8 +831,6 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
     if (static_cast<int>(numBlocks.size()) != numRanks)
       throw std::domain_error("Wrong number of blocks in numBlocksArray");
 
-    int totalNumBlocks = std::accumulate(numBlocks.begin(), numBlocks.end(), 0);
-
     std::vector<vtkm::cont::PartitionedDataSet> vecPDS1;
     if (dataSetType == "uniform")
     {
@@ -886,6 +883,15 @@ int main(int argc, char** argv)
     "uniform", "rectilinear", "unstructured_single", "explicit"
   };
 
+#if 0
+  {
+    std::vector<std::vector<int>> numBlocks = {{0,1}};
+    RunTests(numBlocks, "uniform", rank, numRanks, randomNumbers);
+  }
+  return 0;
+#endif
+
+
   std::vector<std::vector<int>> numBlocks;
   //First, add some a constant number of blocks per rank, ranging from 1 to 6.
   for (int i = 0; i < 5; i++)
@@ -897,26 +903,13 @@ int main(int argc, char** argv)
   //Add a random number of blocks per rank.
   for (int i = 0; i < 5; i++)
   {
-    //DRP: Changet his to 0,5
-    auto v = randomNumbers.RandomVec(1, 5, numRanks);
-    if (rank == 0)
-    {
-      std::cout << "VEC: ";
-      for (const auto& x : v)
-        std::cout << x << " ";
-      std::cout << std::endl;
-    }
-    numBlocks.push_back(v);
+    auto vec = randomNumbers.RandomVec(0, 5, numRanks);
+    numBlocks.push_back(vec);
   }
 
   int retVal = 0;
   for (auto& dsType : dataSetTypes)
   {
-    // Currently: Constant number of blocks per rank.
-    // TODO: Test that one rank has two datasets, and another has none.
-    // TODO: Make sure it works with multiple blocks/rank:
-    std::vector<int> blocksPerRank = { 1, 2, 3, 4, 5 };
-    // std::vector<std::vector<int>> numBlocks = {{1,1}, {1,2}};
     int status = RunTests(numBlocks, dsType, rank, numRanks, randomNumbers);
     if (status)
     {
@@ -925,18 +918,6 @@ int main(int argc, char** argv)
 #ifdef FIDES_USE_MPI
       return MPI_Abort(MPI_COMM_WORLD, 1);
 #endif
-    }
-    // Varying number of blocks per rank.
-    for (auto& n : blocksPerRank)
-    {
-      n = randomNumbers.RandomVal<int>(1, 10);
-    }
-
-    //    status = RunTests(blocksPerRank, dsType, rank, numRanks,
-    //    randomNumbers);
-    if (status)
-    {
-      retVal = status;
     }
   }
 
