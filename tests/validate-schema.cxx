@@ -8,15 +8,15 @@
 //
 //============================================================================
 
-#include <string>
+#include <fstream>
 #include <ios>
 #include <iostream>
-#include <fstream>
+#include <string>
 #include <vector>
 
 #include "SchemaValidator.h"
 
-int main(int argc, char *argv[])
+int main(int argc, char* argv[])
 {
   if (argc != 3)
   {

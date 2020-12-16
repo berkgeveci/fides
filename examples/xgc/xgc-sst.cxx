@@ -15,9 +15,9 @@
 
 #ifdef USE_VTKM_RENDERING
 #include <vtkm/rendering/Camera.h>
-#include <vtkm/rendering/Scene.h>
-#include <vtkm/rendering/MapperPoint.h>
 #include <vtkm/rendering/CanvasRayTracer.h>
+#include <vtkm/rendering/MapperPoint.h>
+#include <vtkm/rendering/Scene.h>
 #include <vtkm/rendering/View3D.h>
 #endif
 #include <vtkm/io/writer/VTKDataSetWriter.h>
@@ -37,11 +37,11 @@ int main(int argc, char** argv)
   if (argc < 3)
   {
     std::cerr << "Usage ./xgc-sst <name of the json file> <path of data source folder> "
-      "<optional output method>\n";
+                 "<optional output method>\n";
     std::cerr << "Example 1: ./xgc-sst ~/fides/examples/xgc/xgc-reader.json ~/fides/tests/data 0\n"
-      "\tThis outputs the data in .png format using VTK-m rendering.\n";
+                 "\tThis outputs the data in .png format using VTK-m rendering.\n";
     std::cerr << "Example 2: ./xgc-sst ~/fides/examples/xgc/xgc-reader.json ~/fides/tests/data 1\n"
-      "\tThis outputs the data in .vtk format.\n";
+                 "\tThis outputs the data in .vtk format.\n";
     return 1;
   }
 
@@ -60,7 +60,8 @@ int main(int argc, char** argv)
   std::cout << "XGC Reader started\n";
 
   std::string data_dir = std::string(argv[2]);
-  if (data_dir.back() != '/') {
+  if (data_dir.back() != '/')
+  {
     data_dir += '/';
   }
   // Data we want to read from file
@@ -132,14 +133,14 @@ int main(int argc, char** argv)
       {
         auto& outputData = outputDataPDS.GetPartition(i);
         scene.AddActor(vtkm::rendering::Actor(outputData.GetCellSet(),
-              outputData.GetCoordinateSystem(),
-              outputData.GetField("dpot"),
-              colorTable));
+                                              outputData.GetCoordinateSystem(),
+                                              outputData.GetField("dpot"),
+                                              colorTable));
       }
       vtkm::rendering::View3D view(scene, mapper, canvas);
       auto& camera = view.GetCamera();
-      camera.SetViewUp(vtkm::Vec3f_64{0.5, -0.2, 0.8});
-      camera.SetPosition(vtkm::Vec3f_32{-9, 5, 7});
+      camera.SetViewUp(vtkm::Vec3f_64{ 0.5, -0.2, 0.8 });
+      camera.SetPosition(vtkm::Vec3f_32{ -9, 5, 7 });
       vtkm::Float32 zoom = 0.5;
       camera.Zoom(zoom);
       view.Paint();
@@ -149,7 +150,6 @@ int main(int argc, char** argv)
     }
     step++;
 #endif
-
   }
 
 #ifdef FIDES_USE_MPI

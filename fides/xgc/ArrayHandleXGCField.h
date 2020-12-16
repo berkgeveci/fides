@@ -10,8 +10,8 @@
 #ifndef fides_xgc_ArrayHandleXGCField_h
 #define fides_xgc_ArrayHandleXGCField_h
 
-#include <vtkm/cont/ArrayHandle.h>
 #include <fides/xgc/StorageXGC.h>
+#include <vtkm/cont/ArrayHandle.h>
 
 namespace vtkm
 {
@@ -36,7 +36,8 @@ public:
 
   ArrayHandleXGCField(StorageType& storage)
     : Superclass(storage)
-  {}
+  {
+  }
 
   vtkm::Id GetNumberOfValuesPerPlane() const
   {
@@ -49,10 +50,9 @@ public:
 };
 
 template <typename T>
-vtkm::cont::ArrayHandleXGCField<T> make_ArrayHandleXGCField(
-  const vtkm::cont::ArrayHandle<T>& array,
-  vtkm::Id numberOfPlanes,
-  bool is2dField)
+vtkm::cont::ArrayHandleXGCField<T> make_ArrayHandleXGCField(const vtkm::cont::ArrayHandle<T>& array,
+                                                            vtkm::Id numberOfPlanes,
+                                                            bool is2dField)
 {
   using StorageType = vtkm::cont::internal::Storage<T, internal::StorageTagXGCPlane>;
   auto storage = StorageType(array, numberOfPlanes, is2dField);
@@ -74,11 +74,10 @@ vtkm::cont::ArrayHandleXGCField<T> make_ArrayHandleXGCField(
 }
 
 template <typename T>
-vtkm::cont::ArrayHandleXGCField<T> make_ArrayHandleXGCField(
-  const std::vector<T>& array,
-  vtkm::Id numberOfPlanes,
-  bool is2dField,
-  vtkm::CopyFlag copy)
+vtkm::cont::ArrayHandleXGCField<T> make_ArrayHandleXGCField(const std::vector<T>& array,
+                                                            vtkm::Id numberOfPlanes,
+                                                            bool is2dField,
+                                                            vtkm::CopyFlag copy)
 {
   if (!array.empty())
   {
@@ -94,7 +93,7 @@ vtkm::cont::ArrayHandleXGCField<T> make_ArrayHandleXGCField(
 
 template <typename T>
 vtkm::cont::ArrayHandleXGCField<T> make_ArrayHandleXGCField(
-  const std::vector<vtkm::cont::ArrayHandle<T> >& arrays,
+  const std::vector<vtkm::cont::ArrayHandle<T>>& arrays,
   vtkm::Id numberOfPlanes,
   bool is2dField)
 {
@@ -104,10 +103,9 @@ vtkm::cont::ArrayHandleXGCField<T> make_ArrayHandleXGCField(
 }
 
 template <typename T>
-vtkm::cont::ArrayHandleXGCField<T> make_ArrayHandleXGCField(
-  vtkm::Id numberOfPlanes,
-  vtkm::Id numberOfValuesPerPlane,
-  bool is2dField)
+vtkm::cont::ArrayHandleXGCField<T> make_ArrayHandleXGCField(vtkm::Id numberOfPlanes,
+                                                            vtkm::Id numberOfValuesPerPlane,
+                                                            bool is2dField)
 {
   using StorageType = vtkm::cont::internal::Storage<T, internal::StorageTagXGCPlane>;
   auto storage = StorageType(numberOfPlanes, numberOfValuesPerPlane, is2dField);

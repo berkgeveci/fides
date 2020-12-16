@@ -17,9 +17,9 @@
 #include <vtkm/filter/CleanGrid.h>
 #ifdef USE_VTKM_RENDERING
 #include <vtkm/rendering/Camera.h>
-#include <vtkm/rendering/Scene.h>
-#include <vtkm/rendering/MapperPoint.h>
 #include <vtkm/rendering/CanvasRayTracer.h>
+#include <vtkm/rendering/MapperPoint.h>
+#include <vtkm/rendering/Scene.h>
 #include <vtkm/rendering/View3D.h>
 #endif
 #include <vtkm/io/writer/VTKDataSetWriter.h>
@@ -32,17 +32,17 @@
 #include <unordered_map>
 #include <vector>
 
-int main(int argc, char **argv)
+int main(int argc, char** argv)
 {
   if (argc < 3)
   {
     // output method is 1 for writing VTK files (default), 0 to use VTK-m rendering
     std::cerr << "Usage ./xgc <name of the json file> <path of data source folder> "
-      "<optional output method>\n";
+                 "<optional output method>\n";
     std::cerr << "Example 1: ./xgc ~/fides/examples/xgc/xgc-reader.json ~/fides/tests/data 0\n"
-      "\tThis outputs the data in .png format using VTK-m rendering.\n";
+                 "\tThis outputs the data in .png format using VTK-m rendering.\n";
     std::cerr << "Example 2: ./xgc ~/fides/examples/xgc/xgc-reader.json ~/fides/tests/data 1\n"
-      "\tThis outputs the data in .vtk format.\n";
+                 "\tThis outputs the data in .vtk format.\n";
     return 1;
   }
 
@@ -66,7 +66,8 @@ int main(int argc, char **argv)
 
   // This would be so much easier with C++17 filesystem!
   std::string data_dir = std::string(argv[2]);
-  if (data_dir.back() != '/') {
+  if (data_dir.back() != '/')
+  {
     data_dir += '/';
   }
   paths["mesh"] = data_dir;
@@ -74,16 +75,14 @@ int main(int argc, char **argv)
   paths["diag"] = data_dir;
 
   auto metaData = reader.ReadMetaData(paths);
-  auto& nBlocks =
-    metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
+  auto& nBlocks = metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
   std::cout << "num blocks " << nBlocks.NumberOfItems << std::endl;
 
   fides::metadata::MetaData selections;
   fides::metadata::Index idx(2);
   selections.Set(fides::keys::STEP_SELECTION(), idx);
 
-  vtkm::cont::PartitionedDataSet output =
-    reader.ReadDataSet(paths, selections);
+  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
 
   if (output.GetNumberOfPartitions() == 0)
   {
@@ -120,14 +119,14 @@ int main(int argc, char **argv)
       auto& outputData = outputDataPDS.GetPartition(i);
       std::cout << "Adding partition " << i << std::endl;
       scene.AddActor(vtkm::rendering::Actor(outputData.GetCellSet(),
-            outputData.GetCoordinateSystem(),
-            outputData.GetField("dpot"),
-            colorTable));
+                                            outputData.GetCoordinateSystem(),
+                                            outputData.GetField("dpot"),
+                                            colorTable));
     }
     vtkm::rendering::View3D view(scene, mapper, canvas);
     auto& camera = view.GetCamera();
-    camera.SetViewUp(vtkm::Vec3f_64{0.5, -0.2, 0.8});
-    camera.SetPosition(vtkm::Vec3f_32{-9, 5, 7});
+    camera.SetViewUp(vtkm::Vec3f_64{ 0.5, -0.2, 0.8 });
+    camera.SetPosition(vtkm::Vec3f_32{ -9, 5, 7 });
     vtkm::Float32 zoom = 0.5;
     camera.Zoom(zoom);
     view.Paint();

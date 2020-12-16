@@ -10,8 +10,8 @@
 
 #include <fides/CellSet.h>
 
-#include <vtkm/cont/Algorithm.h>
 #include <vtkm/CellShape.h>
+#include <vtkm/cont/Algorithm.h>
 #include <vtkm/cont/CellSetExtrude.h>
 
 namespace fides
@@ -19,13 +19,11 @@ namespace fides
 namespace datamodel
 {
 
-void CellSet::ProcessJSON(const rapidjson::Value& json,
-                          DataSourcesType& sources)
+void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
   if (!json.HasMember("cell_set_type") || !json["cell_set_type"].IsString())
   {
-    throw std::runtime_error(
-      this->ObjectName  + " must provide a valid cell_set_type.");
+    throw std::runtime_error(this->ObjectName + " must provide a valid cell_set_type.");
   }
   const std::string& cellSetType = json["cell_set_type"].GetString();
   if (cellSetType == "structured")
@@ -59,69 +57,57 @@ std::vector<vtkm::cont::DynamicCellSet> CellSet::Read(
   return this->CellSetImpl->Read(paths, sources, selections);
 }
 
-void CellSet::PostRead(
-  std::vector<vtkm::cont::DataSet>& partitions,
-  const fides::metadata::MetaData& selections)
+void CellSet::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
+                       const fides::metadata::MetaData& selections)
 {
   this->CellSetImpl->PostRead(partitions, selections);
 }
 
-void CellSetSingleType::ProcessJSON(const rapidjson::Value& json,
-                                    DataSourcesType& sources)
+void CellSetSingleType::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
   this->CellSetBase::ProcessJSON(json, sources);
 
   if (!json.HasMember("cell_type"))
   {
-    throw std::runtime_error(
-      this->ObjectName  + " must provide a cell_type.");
+    throw std::runtime_error(this->ObjectName + " must provide a cell_type.");
   }
   std::string cellType = json["cell_type"].GetString();
 
   if (cellType == "vertex")
   {
-    this->CellInformation = std::pair<unsigned char, int>(
-      vtkm::CELL_SHAPE_VERTEX, 1);
+    this->CellInformation = std::pair<unsigned char, int>(vtkm::CELL_SHAPE_VERTEX, 1);
   }
   else if (cellType == "line")
   {
-    this->CellInformation = std::pair<unsigned char, int>(
-      vtkm::CELL_SHAPE_LINE, 2);
+    this->CellInformation = std::pair<unsigned char, int>(vtkm::CELL_SHAPE_LINE, 2);
   }
   else if (cellType == "triangle")
   {
-    this->CellInformation = std::pair<unsigned char, int>(
-      vtkm::CELL_SHAPE_TRIANGLE, 3);
+    this->CellInformation = std::pair<unsigned char, int>(vtkm::CELL_SHAPE_TRIANGLE, 3);
   }
   else if (cellType == "quad")
   {
-    this->CellInformation = std::pair<unsigned char, int>(
-      vtkm::CELL_SHAPE_QUAD, 4);
+    this->CellInformation = std::pair<unsigned char, int>(vtkm::CELL_SHAPE_QUAD, 4);
   }
   else if (cellType == "tetrahedron")
   {
-    this->CellInformation = std::pair<unsigned char, int>(
-      vtkm::CELL_SHAPE_TETRA, 4);
+    this->CellInformation = std::pair<unsigned char, int>(vtkm::CELL_SHAPE_TETRA, 4);
   }
   else if (cellType == "hexahedron")
   {
-    this->CellInformation = std::pair<unsigned char, int>(
-      vtkm::CELL_SHAPE_HEXAHEDRON, 8);
+    this->CellInformation = std::pair<unsigned char, int>(vtkm::CELL_SHAPE_HEXAHEDRON, 8);
   }
   else if (cellType == "wedge")
   {
-    this->CellInformation = std::pair<unsigned char, int>(
-      vtkm::CELL_SHAPE_WEDGE, 6);
+    this->CellInformation = std::pair<unsigned char, int>(vtkm::CELL_SHAPE_WEDGE, 6);
   }
   else if (cellType == "pyramid")
   {
-    this->CellInformation = std::pair<unsigned char, int>(
-      vtkm::CELL_SHAPE_PYRAMID, 5);
+    this->CellInformation = std::pair<unsigned char, int>(vtkm::CELL_SHAPE_PYRAMID, 5);
   }
   else
   {
-    throw std::runtime_error(
-      "Unrecognized cell type " + cellType);
+    throw std::runtime_error("Unrecognized cell type " + cellType);
   }
 }
 
@@ -130,7 +116,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetSingleType::Read(
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
 {
-  if(this->IsStatic && !this->CellSetCache.empty())
+  if (this->IsStatic && !this->CellSetCache.empty())
   {
     return this->CellSetCache;
   }
@@ -144,7 +130,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetSingleType::Read(
   std::vector<vtkm::cont::DynamicCellSet> cellSets;
   size_t nArrays = this->ConnectivityArrays.size();
   cellSets.reserve(nArrays);
-  for(size_t i=0; i<nArrays; i++)
+  for (size_t i = 0; i < nArrays; i++)
   {
     vtkm::cont::CellSetSingleType<> cellSet;
     cellSets.push_back(cellSet);
@@ -156,16 +142,15 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetSingleType::Read(
   return cellSets;
 }
 
-void CellSetSingleType::PostRead(
-  std::vector<vtkm::cont::DataSet>& partitions,
-  const fides::metadata::MetaData& fidesNotUsed(selections))
+void CellSetSingleType::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
+                                 const fides::metadata::MetaData& fidesNotUsed(selections))
 {
   size_t nParts = partitions.size();
-  for(size_t i=0; i<nParts; i++)
+  for (size_t i = 0; i < nParts; i++)
   {
     auto& pds = partitions[i];
     vtkm::cont::ArrayHandle<vtkm::Id> connCasted =
-      this->ConnectivityArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
+      this->ConnectivityArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::Id>>();
     auto& cellSet = pds.GetCellSet().Cast<vtkm::cont::CellSetSingleType<>>();
     cellSet.Fill(pds.GetNumberOfPoints(),
                  this->CellInformation.first,
@@ -178,12 +163,12 @@ void CellSetSingleType::PostRead(
   }
 }
 
-void CellSetExplicit::ProcessJSON(const rapidjson::Value& json,
-                                    DataSourcesType& sources)
+void CellSetExplicit::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
   if (!json.HasMember("cell_types") || !json["cell_types"].IsObject())
   {
-    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Must provide a cell_types object for object " + this->ObjectName;
+    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) +
+      ": Must provide a cell_types object for object " + this->ObjectName;
     throw std::runtime_error(err);
   }
   this->CellTypes.reset(new Array());
@@ -192,7 +177,8 @@ void CellSetExplicit::ProcessJSON(const rapidjson::Value& json,
 
   if (!json.HasMember("number_of_vertices") || !json["number_of_vertices"].IsObject())
   {
-    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Must provide a number_of_vertices object for object " + this->ObjectName;
+    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) +
+      ": Must provide a number_of_vertices object for object " + this->ObjectName;
     throw std::runtime_error(err);
   }
   this->NumberOfVertices.reset(new Array());
@@ -201,7 +187,8 @@ void CellSetExplicit::ProcessJSON(const rapidjson::Value& json,
 
   if (!json.HasMember("connectivity") || !json["connectivity"].IsObject())
   {
-    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Must provide a connectivity object for object " + this->ObjectName;
+    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) +
+      ": Must provide a connectivity object for object " + this->ObjectName;
     throw std::runtime_error(err);
   }
   this->Connectivity.reset(new Array());
@@ -214,22 +201,19 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetExplicit::Read(
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
 {
-  if(this->IsStatic && !this->CellSetCache.empty())
+  if (this->IsStatic && !this->CellSetCache.empty())
   {
     return this->CellSetCache;
   }
 
-  this->ConnectivityArrays =
-    this->Connectivity->Read(paths, sources, selections);
-  this->NumberOfVerticesArrays =
-    this->NumberOfVertices->Read(paths, sources, selections);
-  this->CellTypesArrays =
-    this->CellTypes->Read(paths, sources, selections);
+  this->ConnectivityArrays = this->Connectivity->Read(paths, sources, selections);
+  this->NumberOfVerticesArrays = this->NumberOfVertices->Read(paths, sources, selections);
+  this->CellTypesArrays = this->CellTypes->Read(paths, sources, selections);
 
   std::vector<vtkm::cont::DynamicCellSet> cellSets;
   size_t nArrays = this->ConnectivityArrays.size();
   cellSets.reserve(nArrays);
-  for(size_t i=0; i<nArrays; i++)
+  for (size_t i = 0; i < nArrays; i++)
   {
     vtkm::cont::CellSetExplicit<> cellSet;
     cellSets.push_back(cellSet);
@@ -241,23 +225,24 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetExplicit::Read(
   return cellSets;
 }
 
-void CellSetExplicit::PostRead(
-  std::vector<vtkm::cont::DataSet>& partitions,
-  const fides::metadata::MetaData& fidesNotUsed(selections))
+void CellSetExplicit::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
+                               const fides::metadata::MetaData& fidesNotUsed(selections))
 {
   size_t nParts = partitions.size();
-  for(size_t i=0; i<nParts; i++)
+  for (size_t i = 0; i < nParts; i++)
   {
     const auto& pds = partitions[i];
     vtkm::cont::ArrayHandle<vtkm::IdComponent> nVertsCasted =
-      this->NumberOfVerticesArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::IdComponent> >();
+      this->NumberOfVerticesArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::IdComponent>>();
     vtkm::cont::ArrayHandle<vtkm::Id> offsets;
     vtkm::cont::Algorithm::ScanExtended(
-      vtkm::cont::make_ArrayHandleCast<vtkm::Id, vtkm::cont::ArrayHandle<vtkm::IdComponent>>(nVertsCasted), offsets);
+      vtkm::cont::make_ArrayHandleCast<vtkm::Id, vtkm::cont::ArrayHandle<vtkm::IdComponent>>(
+        nVertsCasted),
+      offsets);
     vtkm::cont::ArrayHandle<vtkm::Id> connCasted =
-      this->ConnectivityArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::Id> >();
+      this->ConnectivityArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::Id>>();
     vtkm::cont::ArrayHandle<vtkm::UInt8> typesCasted =
-      this->CellTypesArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::UInt8> >();
+      this->CellTypesArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::UInt8>>();
     auto& cellSet = pds.GetCellSet().Cast<vtkm::cont::CellSetExplicit<>>();
     cellSet.Fill(pds.GetNumberOfPoints(), typesCasted, connCasted, offsets);
   }
@@ -269,13 +254,11 @@ void CellSetExplicit::PostRead(
   }
 }
 
-void CellSetStructured::ProcessJSON(const rapidjson::Value& json,
-                                    DataSourcesType& sources)
+void CellSetStructured::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
   if (!json.HasMember("dimensions") || !json["dimensions"].IsObject())
   {
-    throw std::runtime_error(
-      this->ObjectName  + " must provide a dimensions object.");
+    throw std::runtime_error(this->ObjectName + " must provide a dimensions object.");
   }
   this->Dimensions.reset(new Value());
   const auto& dimensions = json["dimensions"];
@@ -302,7 +285,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetStructured::Read(
 }
 
 void CellSetStructured::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
-  const fides::metadata::MetaData& fidesNotUsed(selections))
+                                 const fides::metadata::MetaData& fidesNotUsed(selections))
 {
   std::size_t nParts = partitions.size();
 
@@ -329,27 +312,26 @@ void CellSetStructured::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
 }
 
 
-void CellSetXGC::ProcessJSON(const rapidjson::Value& json,
-                                    DataSourcesType& sources)
+void CellSetXGC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
-    if (!json.HasMember("cells") || !json["cells"].IsObject())
-    {
-      throw std::runtime_error("must provide a cells object for XGC CellSet.");
-    }
-    this->CellConnectivity.reset(new Array());
-    this->CellConnectivity->ProcessJSON(json["cells"], sources);
+  if (!json.HasMember("cells") || !json["cells"].IsObject())
+  {
+    throw std::runtime_error("must provide a cells object for XGC CellSet.");
+  }
+  this->CellConnectivity.reset(new Array());
+  this->CellConnectivity->ProcessJSON(json["cells"], sources);
 
-    if (!json.HasMember("plane_connectivity") || !json["plane_connectivity"].IsObject())
-    {
-      throw std::runtime_error("must provide a plane_connectivity object for XGC CellSet.");
-    }
-    this->PlaneConnectivity.reset(new Array());
-    this->PlaneConnectivity->ProcessJSON(json["plane_connectivity"], sources);
+  if (!json.HasMember("plane_connectivity") || !json["plane_connectivity"].IsObject())
+  {
+    throw std::runtime_error("must provide a plane_connectivity object for XGC CellSet.");
+  }
+  this->PlaneConnectivity.reset(new Array());
+  this->PlaneConnectivity->ProcessJSON(json["plane_connectivity"], sources);
 
-    if (json.HasMember("periodic") && json["periodic"].IsBool())
-    {
-      this->IsPeriodic = json["periodic"].GetBool();
-    }
+  if (json.HasMember("periodic") && json["periodic"].IsBool())
+  {
+    this->IsPeriodic = json["periodic"].GetBool();
+  }
 }
 
 std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
@@ -357,7 +339,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
 {
-  if(this->IsStatic && !this->CellSetCache.empty())
+  if (this->IsStatic && !this->CellSetCache.empty())
   {
     return this->CellSetCache;
   }
@@ -388,12 +370,11 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
   }
   else
   {
-    throw std::runtime_error(
-      "Only int arrays are supported for XGC cell connectivity.");
+    throw std::runtime_error("Only int arrays are supported for XGC cell connectivity.");
   }
 
   std::vector<vtkm::cont::VariantArrayHandle> planeConnectivityVec =
-      this->PlaneConnectivity->Read(paths, sources, newSelections);
+    this->PlaneConnectivity->Read(paths, sources, newSelections);
 
   if (planeConnectivityVec.size() > 1)
   {
@@ -406,8 +387,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
   }
   else
   {
-    throw std::runtime_error(
-      "Only int arrays are supported for XGC plane connectivity.");
+    throw std::runtime_error("Only int arrays are supported for XGC plane connectivity.");
   }
 
   auto numPointsPerPlane = planeConnectivityVec[0].GetNumberOfValues();
@@ -417,7 +397,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
   if (selections.Has(fides::keys::BLOCK_SELECTION()))
   {
     blocksInfo = this->CommonImpl->GetXGCBlockInfo(
-        selections.Get<fides::metadata::Vector<size_t> >(fides::keys::BLOCK_SELECTION()).Data);
+      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data);
   }
   else
   {
@@ -425,16 +405,18 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
   }
   if (blocksInfo.empty())
   {
-    throw std::runtime_error("No XGC block info returned. May want to double check block selection.");
+    throw std::runtime_error(
+      "No XGC block info returned. May want to double check block selection.");
   }
 
   for (size_t i = 0; i < blocksInfo.size(); ++i)
   {
     const auto& block = blocksInfo[i];
     auto xgcCell = vtkm::cont::CellSetExtrude(connectivityAH,
-      static_cast<vtkm::Int32>(numPointsPerPlane),
-      static_cast<vtkm::Int32>(block.NumberOfPlanesOwned),
-      planeConnectivityAH, this->IsPeriodic);
+                                              static_cast<vtkm::Int32>(numPointsPerPlane),
+                                              static_cast<vtkm::Int32>(block.NumberOfPlanesOwned),
+                                              planeConnectivityAH,
+                                              this->IsPeriodic);
 
     cellSets.push_back(xgcCell);
   }

@@ -11,8 +11,8 @@
 #include <fides/DataSetReader.h>
 #include <fides/xgc/StorageXGC.h>
 
-#include <vtkm/cont/CellSetExtrude.h>
 #include <vtkm/cont/ArrayRangeComputeTemplate.h>
+#include <vtkm/cont/CellSetExtrude.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
@@ -21,7 +21,7 @@
 #include <string>
 #include <unordered_map>
 
-int main(int argc, char **argv)
+int main(int argc, char** argv)
 {
   if (argc != 3)
   {
@@ -49,19 +49,15 @@ int main(int argc, char **argv)
   fides::metadata::Index idx(2);
   selections.Set(fides::keys::STEP_SELECTION(), idx);
 
-  using FieldInfoType =
-    fides::metadata::Vector<fides::metadata::FieldInformation>;
+  using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation(
-      "pot0", fides::Association::FIELD_DATA));
+    fides::metadata::FieldInformation("pot0", fides::Association::FIELD_DATA));
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation(
-      "dpot", fides::Association::POINTS));
+    fides::metadata::FieldInformation("dpot", fides::Association::POINTS));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
-  vtkm::cont::PartitionedDataSet output =
-    reader.ReadDataSet(paths, selections);
+  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
 
   if (output.GetNumberOfPartitions() == 0)
   {
@@ -125,9 +121,10 @@ int main(int argc, char **argv)
     throw std::runtime_error("pot0 max is incorrect");
   }
 
-  const auto& dpotAH
-    = ds.GetField("dpot").GetData().Cast<vtkm::cont::ArrayHandle<
-    double, vtkm::cont::internal::StorageTagXGCPlane> >();
+  const auto& dpotAH =
+    ds.GetField("dpot")
+      .GetData()
+      .Cast<vtkm::cont::ArrayHandle<double, vtkm::cont::internal::StorageTagXGCPlane>>();
   rangeArray = vtkm::cont::ArrayRangeCompute(dpotAH, vtkm::cont::DeviceAdapterTagAny());
   rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min < -15.1787 || rangePortal.Get(0).Min > -15.1785)

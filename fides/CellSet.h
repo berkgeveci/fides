@@ -11,9 +11,9 @@
 #ifndef fides_datamodel_CellSet_H_
 #define fides_datamodel_CellSet_H_
 
+#include <fides/Array.h>
 #include <fides/DataModel.h>
 #include <fides/Value.h>
-#include <fides/Array.h>
 #include <fides/xgc/XGCCommon.h>
 
 #include <vtkm/cont/DynamicCellSet.h>
@@ -42,12 +42,9 @@ struct CellSetBase : public DataModelBase
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
-  virtual void PostRead(
-    std::vector<vtkm::cont::DataSet>&,
-    const fides::metadata::MetaData&)
-  {}
+  virtual void PostRead(std::vector<vtkm::cont::DataSet>&, const fides::metadata::MetaData&) {}
 
-  virtual ~CellSetBase() {};
+  virtual ~CellSetBase(){};
 };
 
 /// \brief Data model object for VTK-m cell sets.
@@ -60,8 +57,7 @@ struct CellSetBase : public DataModelBase
 struct CellSet : public DataModelBase
 {
   /// Overridden to handle CellSet specific items.
-  void ProcessJSON(const rapidjson::Value& json,
-                   DataSourcesType& sources) override;
+  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
   /// Reads and returns the cell sets.
   /// The paths are passed to the \c DataSources to create
@@ -74,9 +70,8 @@ struct CellSet : public DataModelBase
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
-  void PostRead(
-    std::vector<vtkm::cont::DataSet>& partitions,
-    const fides::metadata::MetaData& selections);
+  void PostRead(std::vector<vtkm::cont::DataSet>& partitions,
+                const fides::metadata::MetaData& selections);
 
 private:
   std::unique_ptr<CellSetBase> CellSetImpl = nullptr;
@@ -89,8 +84,7 @@ private:
 struct CellSetSingleType : public CellSetBase
 {
   /// Overridden to handle CellSetSingleType specific items.
-  void ProcessJSON(const rapidjson::Value& json,
-                   DataSourcesType& sources) override;
+  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
   /// Reads and returns the cell sets.
   /// The paths are passed to the \c DataSources to create
@@ -104,9 +98,8 @@ struct CellSetSingleType : public CellSetBase
   /// enabling any work that needs to access array values and other
   /// dataset data. In this case, it is necessary to know the number
   /// of points to create the VTK-m cellset.
-  virtual void PostRead(
-    std::vector<vtkm::cont::DataSet>& partitions,
-    const fides::metadata::MetaData& selections) override;
+  virtual void PostRead(std::vector<vtkm::cont::DataSet>& partitions,
+                        const fides::metadata::MetaData& selections) override;
 
 protected:
   std::pair<unsigned char, int> CellInformation;
@@ -121,8 +114,7 @@ protected:
 struct CellSetExplicit : public CellSetBase
 {
   /// Overridden to handle CellSetExplicit specific items.
-  void ProcessJSON(const rapidjson::Value& json,
-                   DataSourcesType& sources) override;
+  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
   /// Reads and returns the cell sets.
   /// The paths are passed to the \c DataSources to create
@@ -136,9 +128,8 @@ struct CellSetExplicit : public CellSetBase
   /// enabling any work that needs to access array values and other
   /// dataset data. In this case, it is necessary to know the number
   /// of points to create the VTK-m cellset.
-  virtual void PostRead(
-    std::vector<vtkm::cont::DataSet>& partitions,
-    const fides::metadata::MetaData& selections) override;
+  virtual void PostRead(std::vector<vtkm::cont::DataSet>& partitions,
+                        const fides::metadata::MetaData& selections) override;
 
 protected:
   std::vector<vtkm::cont::DynamicCellSet> CellSetCache;
@@ -157,8 +148,7 @@ protected:
 struct CellSetStructured : public CellSetBase
 {
   /// Overridden to handle CellSetSingleType specific items.
-  void ProcessJSON(const rapidjson::Value& json,
-                   DataSourcesType& sources) override;
+  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
   /// Reads and returns the cell sets.
   /// The paths are passed to the \c DataSources to create
@@ -172,9 +162,8 @@ struct CellSetStructured : public CellSetBase
   /// enabling any work that needs to access array values and other
   /// dataset data. In this case, the dimensions, origin, and spacing
   /// can be read from file, which is not available at Read() time.
-  virtual void PostRead(
-    std::vector<vtkm::cont::DataSet>&,
-    const fides::metadata::MetaData&) override;
+  virtual void PostRead(std::vector<vtkm::cont::DataSet>&,
+                        const fides::metadata::MetaData&) override;
 
 private:
   std::unique_ptr<Value> Dimensions = nullptr;
@@ -188,11 +177,13 @@ private:
 /// \c CellSetXGC objects.
 struct CellSetXGC : public CellSetBase
 {
-  CellSetXGC() : CommonImpl(new XGCCommon()) {}
+  CellSetXGC()
+    : CommonImpl(new XGCCommon())
+  {
+  }
 
   /// Overridden to handle CellSetXGC specific items.
-  void ProcessJSON(const rapidjson::Value& json,
-                   DataSourcesType& sources) override;
+  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
   /// Reads and returns the cell sets.
   /// The paths are passed to the \c DataSources to create
@@ -209,7 +200,6 @@ private:
   vtkm::Id NumberOfPlanes = -1;
   bool IsPeriodic = true;
   std::unique_ptr<XGCCommon> CommonImpl;
-
 };
 
 }

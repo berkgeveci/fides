@@ -12,8 +12,8 @@
 #define fides_io_DataSetWriter_h
 
 #include <fides/FidesTypes.h>
-#include <fides/MetaData.h>
 #include <fides/FieldDataManager.h>
+#include <fides/MetaData.h>
 
 #include <vtkm/cont/DataSet.h>
 #include <vtkm/cont/PartitionedDataSet.h>
@@ -43,7 +43,6 @@ public:
   void Write(const vtkm::cont::PartitionedDataSet& dataSets, const std::string& outputMode);
 
 private:
-
   class GenericWriter;
   class UniformDataSetWriter;
   class RectilinearDataSetWriter;

@@ -53,7 +53,8 @@ bool DataModelFactory::RegisterDataModel(DataModelTypes modelId, CreateDataModel
   return this->Callbacks.insert(CallbackMap::value_type(modelId, createFn)).second;
 }
 
-bool DataModelFactory::RegisterDataModelFromDS(DataModelTypes modelId, CreateDataModelCallbackFromDS createFn)
+bool DataModelFactory::RegisterDataModelFromDS(DataModelTypes modelId,
+                                               CreateDataModelCallbackFromDS createFn)
 {
   return this->CallbacksFromDS.insert(CallbackMapFromDS::value_type(modelId, createFn)).second;
 }
@@ -63,12 +64,14 @@ bool DataModelFactory::UnregisterDataModel(DataModelTypes modelId)
   return this->Callbacks.erase(modelId) == 1;
 }
 
-std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(const vtkm::cont::DataSet &ds)
+std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(
+  const vtkm::cont::DataSet& ds)
 {
   using UniformCoordType = vtkm::cont::ArrayHandleUniformPointCoordinates;
-  using RectilinearCoordType = vtkm::cont::ArrayHandleCartesianProduct<vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
-                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
-                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
+  using RectilinearCoordType =
+    vtkm::cont::ArrayHandleCartesianProduct<vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                            vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                            vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
   using UnstructuredSingleType = vtkm::cont::CellSetSingleType<>;
   using UnstructuredExplicitType = vtkm::cont::CellSetExplicit<>;
 
@@ -97,7 +100,8 @@ std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(const vtk
   auto it = this->CallbacksFromDS.find(modelId);
   if (it == this->CallbacksFromDS.end())
   {
-    throw std::runtime_error("Unknown data model ID provided to Fides for selecting predefined data model");
+    throw std::runtime_error(
+      "Unknown data model ID provided to Fides for selecting predefined data model");
   }
 
   return (it->second)(ds);
@@ -111,7 +115,8 @@ std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(
   auto it = this->Callbacks.find(modelId);
   if (it == this->Callbacks.end())
   {
-    throw std::runtime_error("Unknown data model ID provided to Fides for selecting predefined data model");
+    throw std::runtime_error(
+      "Unknown data model ID provided to Fides for selecting predefined data model");
   }
   return (it->second)(source);
 }

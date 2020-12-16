@@ -49,35 +49,35 @@ std::string ConvertVTKmCellTypeToFides(vtkm::UInt8 cellShapeType)
 
   if (cellShapeType == vtkm::CELL_SHAPE_VERTEX)
   {
-      cellName = "vertex";
+    cellName = "vertex";
   }
   else if (cellShapeType == vtkm::CELL_SHAPE_LINE)
   {
-      cellName = "line";
+    cellName = "line";
   }
   else if (cellShapeType == vtkm::CELL_SHAPE_TRIANGLE)
   {
-      cellName = "triangle";
+    cellName = "triangle";
   }
   else if (cellShapeType == vtkm::CELL_SHAPE_QUAD)
   {
-      cellName = "quad";
+    cellName = "quad";
   }
   else if (cellShapeType == vtkm::CELL_SHAPE_TETRA)
   {
-      cellName = "tetrahedron";
+    cellName = "tetrahedron";
   }
   else if (cellShapeType == vtkm::CELL_SHAPE_HEXAHEDRON)
   {
-      cellName = "hexahedron";
+    cellName = "hexahedron";
   }
   else if (cellShapeType == vtkm::CELL_SHAPE_WEDGE)
   {
-      cellName = "wedge";
+    cellName = "wedge";
   }
   else if (cellShapeType == vtkm::CELL_SHAPE_PYRAMID)
   {
-      cellName = "pyramid";
+    cellName = "pyramid";
   }
 
   return cellName;
