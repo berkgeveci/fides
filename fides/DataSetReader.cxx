@@ -22,8 +22,8 @@
 #include <fides_rapidjson.h>
 // clang-format off
 #include FIDES_RAPIDJSON(rapidjson/document.h)
-#include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
 #include FIDES_RAPIDJSON(rapidjson/error/en.h)
+#include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
 // clang-format on
 
 #include <vtkm/cont/CoordinateSystem.h>

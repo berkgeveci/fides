@@ -18,9 +18,9 @@
 // clang-format off
 #include FIDES_RAPIDJSON(rapidjson/error/en.h)
 #include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
+#include FIDES_RAPIDJSON(rapidjson/prettywriter.h)
 #include FIDES_RAPIDJSON(rapidjson/schema.h)
 #include FIDES_RAPIDJSON(rapidjson/stringbuffer.h)
-#include FIDES_RAPIDJSON(rapidjson/prettywriter.h)
 // clang-format on
 
 class SchemaValidator

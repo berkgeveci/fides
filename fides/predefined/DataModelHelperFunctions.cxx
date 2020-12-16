@@ -14,10 +14,10 @@
 #include <fides_rapidjson.h>
 // clang-format off
 #include FIDES_RAPIDJSON(rapidjson/document.h)
-#include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
 #include FIDES_RAPIDJSON(rapidjson/error/en.h)
-#include FIDES_RAPIDJSON(rapidjson/stringbuffer.h)
+#include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
 #include FIDES_RAPIDJSON(rapidjson/prettywriter.h)
+#include FIDES_RAPIDJSON(rapidjson/stringbuffer.h)
 // clang-format on
 
 #include <iostream>
