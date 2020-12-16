@@ -16,7 +16,9 @@
 #include <vtkm/cont/VariantArrayHandle.h>
 
 #include <fides_rapidjson.h>
+// clang-format off
 #include FIDES_RAPIDJSON(rapidjson/document.h)
+// clang-format on
 
 #include <string>
 #include <unordered_map>

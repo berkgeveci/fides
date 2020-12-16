@@ -14,7 +14,9 @@
 #include <fides/predefined/InternalMetadataSource.h>
 
 #include <fides_rapidjson.h>
+// clang-format off
 #include FIDES_RAPIDJSON(rapidjson/document.h)
+// clang-format on
 
 #include <string>
 

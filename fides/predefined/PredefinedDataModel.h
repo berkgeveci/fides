@@ -12,7 +12,9 @@
 #define fides_datamodel_PredefinedDataModel_H
 
 #include <fides_rapidjson.h>
+// clang-format off
 #include FIDES_RAPIDJSON(rapidjson/document.h)
+// clang-format on
 
 #include <vtkm/cont/DataSet.h>
 
