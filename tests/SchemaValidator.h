@@ -15,11 +15,13 @@
 #include <string>
 
 #include <fides_rapidjson.h>
+// clang-format off
 #include FIDES_RAPIDJSON(rapidjson/error/en.h)
 #include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
+#include FIDES_RAPIDJSON(rapidjson/prettywriter.h)
 #include FIDES_RAPIDJSON(rapidjson/schema.h)
 #include FIDES_RAPIDJSON(rapidjson/stringbuffer.h)
-#include FIDES_RAPIDJSON(rapidjson/prettywriter.h)
+// clang-format on
 
 class SchemaValidator
 {
@@ -27,11 +29,10 @@ public:
   // Sets up the schema document
   SchemaValidator(const std::string& schemaFilename)
   {
-    FILE *schemafp = std::fopen(schemaFilename.c_str(), "rb");
+    FILE* schemafp = std::fopen(schemaFilename.c_str(), "rb");
     if (!schemafp)
     {
-      throw std::ios_base::failure("Unable to open schema file; Does " +
-        schemaFilename + "exist?");
+      throw std::ios_base::failure("Unable to open schema file; Does " + schemaFilename + "exist?");
     }
 
     std::vector<char> schemaBuf(65536);
@@ -51,11 +52,10 @@ public:
   // opens the JSON file to be validated and checks for parsing errors
   bool SetJSONFile(const std::string& jsonFilename)
   {
-    FILE *jsonfp = std::fopen(jsonFilename.c_str(), "rb");
+    FILE* jsonfp = std::fopen(jsonFilename.c_str(), "rb");
     if (!jsonfp)
     {
-      throw std::ios_base::failure("Unable to open JSON file; Does " +
-        jsonFilename + "exist?");
+      throw std::ios_base::failure("Unable to open JSON file; Does " + jsonFilename + "exist?");
     }
 
     std::vector<char> jsonBuf(65536);
@@ -63,7 +63,7 @@ public:
     this->JSONDoc.ParseStream(jsonStream);
     if (this->JSONDoc.HasParseError())
     {
-      std::cerr << "JSON file "<< jsonFilename << "is not a valid JSON"  << std::endl;
+      std::cerr << "JSON file " << jsonFilename << "is not a valid JSON" << std::endl;
       std::cerr << rapidjson::GetParseError_En(this->JSONDoc.GetParseError()) << std::endl;
       return false;
     }
@@ -77,7 +77,7 @@ public:
     this->JSONDoc.ParseStream(s);
     if (this->JSONDoc.HasParseError())
     {
-      std::cerr << "The JSON string passed is not a valid JSON"  << std::endl;
+      std::cerr << "The JSON string passed is not a valid JSON" << std::endl;
       std::cerr << rapidjson::GetParseError_En(this->JSONDoc.GetParseError()) << std::endl;
       return false;
     }

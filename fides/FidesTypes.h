@@ -11,8 +11,8 @@
 #ifndef fides_FidesTypes_H_
 #define fides_FidesTypes_H_
 
-#include <unordered_map>
 #include <string>
+#include <unordered_map>
 
 #include <vtkm/cont/Field.h>
 
@@ -24,21 +24,21 @@
 // Kind of annoying, but it is really helpful for dealing
 // with the fact that ADIOS stores types in strings and keeps us from having
 // to duplicate code by hand for each type
-#define FIDES_FOREACH_ATTRIBUTE_PRIMITIVE_STDTYPE_1ARG(MACRO)                   \
-    MACRO(int8_t)                                                              \
-    MACRO(int16_t)                                                             \
-    MACRO(int32_t)                                                             \
-    MACRO(int64_t)                                                             \
-    MACRO(uint8_t)                                                             \
-    MACRO(uint16_t)                                                            \
-    MACRO(uint32_t)                                                            \
-    MACRO(uint64_t)                                                            \
-    MACRO(float)                                                               \
-    MACRO(double)
+#define FIDES_FOREACH_ATTRIBUTE_PRIMITIVE_STDTYPE_1ARG(MACRO) \
+  MACRO(int8_t)                                               \
+  MACRO(int16_t)                                              \
+  MACRO(int32_t)                                              \
+  MACRO(int64_t)                                              \
+  MACRO(uint8_t)                                              \
+  MACRO(uint16_t)                                             \
+  MACRO(uint32_t)                                             \
+  MACRO(uint64_t)                                             \
+  MACRO(float)                                                \
+  MACRO(double)
 
-#define FIDES_FOREACH_STDTYPE_1ARG(MACRO)                                       \
-    MACRO(std::string)                                                         \
-    FIDES_FOREACH_PRIMITIVE_STDTYPE_1ARG(MACRO)
+#define FIDES_FOREACH_STDTYPE_1ARG(MACRO) \
+  MACRO(std::string)                      \
+  FIDES_FOREACH_PRIMITIVE_STDTYPE_1ARG(MACRO)
 
 namespace fides
 {
@@ -91,58 +91,58 @@ std::string GetType();
 template <>
 inline std::string GetType<std::string>()
 {
-    return "string";
+  return "string";
 }
 
 template <>
 inline std::string GetType<int8_t>()
 {
-    return "int8_t";
+  return "int8_t";
 }
 template <>
 inline std::string GetType<uint8_t>()
 {
-    return "uint8_t";
+  return "uint8_t";
 }
 template <>
 inline std::string GetType<int16_t>()
 {
-    return "int16_t";
+  return "int16_t";
 }
 template <>
 inline std::string GetType<uint16_t>()
 {
-    return "uint16_t";
+  return "uint16_t";
 }
 template <>
 inline std::string GetType<int32_t>()
 {
-    return "int32_t";
+  return "int32_t";
 }
 template <>
 inline std::string GetType<uint32_t>()
 {
-    return "uint32_t";
+  return "uint32_t";
 }
 template <>
 inline std::string GetType<int64_t>()
 {
-    return "int64_t";
+  return "int64_t";
 }
 template <>
 inline std::string GetType<uint64_t>()
 {
-    return "uint64_t";
+  return "uint64_t";
 }
 template <>
 inline std::string GetType<float>()
 {
-    return "float";
+  return "float";
 }
 template <>
 inline std::string GetType<double>()
 {
-    return "double";
+  return "double";
 }
 
 }

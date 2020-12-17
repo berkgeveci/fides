@@ -14,10 +14,10 @@
 
 #include <vtkm/VecTraits.h>
 
+#include <vtkm/cont/ArrayPortal.h>
 #include <vtkm/cont/ErrorBadType.h>
 #include <vtkm/cont/serial/DeviceAdapterSerial.h>
 #include <vtkm/cont/tbb/DeviceAdapterTBB.h>
-#include <vtkm/cont/ArrayPortal.h>
 
 namespace vtkm
 {
@@ -42,9 +42,7 @@ public:
 
   VTKM_SUPPRESS_EXEC_WARNINGS
   VTKM_EXEC_CONT
-  ArrayPortalXGCPlane(const std::vector<PortalType>& p,
-                      vtkm::Id numOfPlanes,
-                      bool is2dField)
+  ArrayPortalXGCPlane(const std::vector<PortalType>& p, vtkm::Id numOfPlanes, bool is2dField)
     : Portals(p)
     , NumberOfPlanesOwned(numOfPlanes)
     , Is2DField(is2dField)
@@ -107,8 +105,7 @@ public:
   VTKM_SUPPRESS_EXEC_WARNINGS
   template <typename Writable_ = Writable,
             typename = typename std::enable_if<Writable_::value>::type>
-  VTKM_EXEC_CONT
-  void Set(vtkm::Id index, const ValueType& value) const
+  VTKM_EXEC_CONT void Set(vtkm::Id index, const ValueType& value) const
   {
     vtkm::Id realIdx = index % this->NumberOfValuesPerPlane;
     vtkm::Id planeIdx = 0;
@@ -123,8 +120,7 @@ public:
   VTKM_SUPPRESS_EXEC_WARNINGS
   template <typename Writable_ = Writable,
             typename = typename std::enable_if<Writable_::value>::type>
-  VTKM_EXEC_CONT
-  void Set(vtkm::Id2 index, const ValueType& value) const
+  VTKM_EXEC_CONT void Set(vtkm::Id2 index, const ValueType& value) const
   {
     vtkm::Id realIdx = index[0];
     vtkm::Id planeIdx = 0;
@@ -164,11 +160,9 @@ class VTKM_ALWAYS_EXPORT Storage<T, internal::StorageTagXGCPlane>
 public:
   using ValueType = T;
 
-  using PortalType =
-    vtkm::exec::ArrayPortalXGCPlane<typename HandleType::PortalControl>;
+  using PortalType = vtkm::exec::ArrayPortalXGCPlane<typename HandleType::PortalControl>;
 
-  using PortalConstType =
-    vtkm::exec::ArrayPortalXGCPlane<typename HandleType::PortalConstControl>;
+  using PortalConstType = vtkm::exec::ArrayPortalXGCPlane<typename HandleType::PortalConstControl>;
 
   VTKM_CONT
   Storage()
@@ -193,8 +187,7 @@ public:
   }
 
   VTKM_CONT
-  Storage(const HandleType& array, vtkm::Id numberOfPlanes,
-      bool is2dField)
+  Storage(const HandleType& array, vtkm::Id numberOfPlanes, bool is2dField)
     : NumberOfPlanesOwned(numberOfPlanes)
     , Is2DField(is2dField)
     , Valid(true)
@@ -207,8 +200,7 @@ public:
   }
 
   VTKM_CONT
-  Storage(const std::vector<HandleType>& arrays, vtkm::Id numberOfPlanes,
-      bool is2dField)
+  Storage(const std::vector<HandleType>& arrays, vtkm::Id numberOfPlanes, bool is2dField)
     : Arrays(arrays)
     , NumberOfPlanesOwned(numberOfPlanes)
     , Is2DField(is2dField)
@@ -232,8 +224,7 @@ public:
     {
       portals.push_back(array.WritePortal());
     }
-    return PortalType(portals,
-      this->NumberOfPlanesOwned, this->Is2DField);
+    return PortalType(portals, this->NumberOfPlanesOwned, this->Is2DField);
   }
 
   VTKM_CONT
@@ -248,8 +239,7 @@ public:
     {
       portals.push_back(array.ReadPortal());
     }
-    return PortalConstType(portals,
-      this->NumberOfPlanesOwned, this->Is2DField);
+    return PortalConstType(portals, this->NumberOfPlanesOwned, this->Is2DField);
   }
 
   VTKM_CONT
@@ -318,6 +308,7 @@ template <typename T, typename Device>
 class VTKM_ALWAYS_EXPORT ArrayTransfer<T, internal::StorageTagXGCPlane, Device>
 {
   using HandleType = vtkm::cont::ArrayHandle<T>;
+
 public:
   using ValueType = T;
 
@@ -326,7 +317,8 @@ private:
   using StorageType = vtkm::cont::internal::Storage<T, StorageTag>;
 
   using BasePortalExecution = typename HandleType::template ExecutionTypes<Device>::Portal;
-  using BasePortalConstExecution = typename HandleType::template ExecutionTypes<Device>::PortalConst;
+  using BasePortalConstExecution =
+    typename HandleType::template ExecutionTypes<Device>::PortalConst;
 
 public:
   using PortalControl = typename StorageType::PortalType;
@@ -353,9 +345,8 @@ public:
       portals.push_back(array.PrepareForInput(Device(), token));
     }
 
-    return PortalConstExecution(portals,
-      this->ControlData->GetNumberOfPlanes(),
-      this->ControlData->IsField2D());
+    return PortalConstExecution(
+      portals, this->ControlData->GetNumberOfPlanes(), this->ControlData->IsField2D());
   }
 
   VTKM_CONT
@@ -367,9 +358,8 @@ public:
       portals.push_back(array.PrepareForInPlace(Device(), token));
     }
 
-    return PortalExecution(portals,
-      this->ControlData->GetNumberOfPlanes(),
-      this->ControlData->IsField2D());
+    return PortalExecution(
+      portals, this->ControlData->GetNumberOfPlanes(), this->ControlData->IsField2D());
   }
 
   VTKM_CONT
@@ -378,18 +368,16 @@ public:
     std::vector<BasePortalExecution> portals;
     for (auto& array : this->ControlData->Arrays)
     {
-      portals.push_back(array.PrepareForOutput(this->ControlData->GetNumberOfValuesPerPlane(), Device(), token));
+      portals.push_back(
+        array.PrepareForOutput(this->ControlData->GetNumberOfValuesPerPlane(), Device(), token));
     }
 
-    return PortalExecution(portals,
-      this->ControlData->GetNumberOfPlanes(),
-      this->ControlData->IsField2D());
+    return PortalExecution(
+      portals, this->ControlData->GetNumberOfPlanes(), this->ControlData->IsField2D());
   }
 
   VTKM_CONT
-  void RetrieveOutputData(StorageType* vtkmNotUsed(storage)) const
-  {
-  }
+  void RetrieveOutputData(StorageType* vtkmNotUsed(storage)) const {}
 
   VTKM_CONT
   void Shrink(vtkm::Id vtkmNotUsed(numberOfValues))
@@ -398,10 +386,7 @@ public:
   }
 
   VTKM_CONT
-  void ReleaseResources()
-  {
-    this->ControlData->ReleaseResources();
-  }
+  void ReleaseResources() { this->ControlData->ReleaseResources(); }
 
 private:
   StorageType* ControlData;
@@ -433,11 +418,11 @@ struct VTKM_ALWAYS_EXPORT ArrayPortalXGC
   VTKM_SUPPRESS_EXEC_WARNINGS
   VTKM_EXEC_CONT
   ArrayPortalXGC(const PortalType& p,
-                     vtkm::Id numOfValues,
-                     vtkm::Id numOfPlanes,
-                     vtkm::Id numOfPlanesOwned,
-                     vtkm::Id planeStartId,
-                     bool cylindrical = false)
+                 vtkm::Id numOfValues,
+                 vtkm::Id numOfPlanes,
+                 vtkm::Id numOfPlanesOwned,
+                 vtkm::Id planeStartId,
+                 bool cylindrical = false)
     : Portal(p)
     , NumberOfValues(numOfValues)
     , NumberOfPlanes(numOfPlanes)
@@ -475,8 +460,8 @@ struct VTKM_ALWAYS_EXPORT ArrayPortalXGC
 };
 
 template <typename PortalType>
-typename ArrayPortalXGC<PortalType>::ValueType
-ArrayPortalXGC<PortalType>::ArrayPortalXGC::Get(vtkm::Id index) const
+typename ArrayPortalXGC<PortalType>::ValueType ArrayPortalXGC<PortalType>::ArrayPortalXGC::Get(
+  vtkm::Id index) const
 {
   using CompType = typename ValueType::ComponentType;
 
@@ -492,14 +477,14 @@ ArrayPortalXGC<PortalType>::ArrayPortalXGC::Get(vtkm::Id index) const
   }
   else
   {
-    return ValueType(static_cast<CompType>(r * vtkm::Cos(phi)),
-      static_cast<CompType>(r * vtkm::Sin(phi)), z);
+    return ValueType(
+      static_cast<CompType>(r * vtkm::Cos(phi)), static_cast<CompType>(r * vtkm::Sin(phi)), z);
   }
 }
 
 template <typename PortalType>
-typename ArrayPortalXGC<PortalType>::ValueType
-ArrayPortalXGC<PortalType>::ArrayPortalXGC::Get(vtkm::Id2 index) const
+typename ArrayPortalXGC<PortalType>::ValueType ArrayPortalXGC<PortalType>::ArrayPortalXGC::Get(
+  vtkm::Id2 index) const
 {
   using CompType = typename ValueType::ComponentType;
 
@@ -582,8 +567,12 @@ public:
   }
 
   // Create with externally managed memory
-  Storage(const BaseT* array, vtkm::Id arrayLength, vtkm::Id numberOfPlanes,
-      vtkm::Id numberOfPlanesOwned, vtkm::Id planeStartId, bool cylindrical)
+  Storage(const BaseT* array,
+          vtkm::Id arrayLength,
+          vtkm::Id numberOfPlanes,
+          vtkm::Id numberOfPlanesOwned,
+          vtkm::Id planeStartId,
+          bool cylindrical)
     : Array(vtkm::cont::make_ArrayHandle(array, arrayLength))
     , NumberOfPlanes(numberOfPlanes)
     , NumberOfPlanesOwned(numberOfPlanesOwned)
@@ -593,8 +582,11 @@ public:
     VTKM_ASSERT(this->Array.GetNumberOfValues() >= 0);
   }
 
-  Storage(const HandleType& array, vtkm::Id numberOfPlanes,
-      vtkm::Id numberOfPlanesOwned, vtkm::Id planeStartId, bool cylindrical)
+  Storage(const HandleType& array,
+          vtkm::Id numberOfPlanes,
+          vtkm::Id numberOfPlanesOwned,
+          vtkm::Id planeStartId,
+          bool cylindrical)
     : Array(array)
     , NumberOfPlanes(numberOfPlanes)
     , NumberOfPlanesOwned(numberOfPlanesOwned)
@@ -606,8 +598,7 @@ public:
 
   PortalType GetPortal()
   {
-    throw vtkm::cont::ErrorBadType(
-      "XGC ArrayHandles are read only. Cannot get writable portal.");
+    throw vtkm::cont::ErrorBadType("XGC ArrayHandles are read only. Cannot get writable portal.");
   }
 
   PortalConstType GetPortalConst() const
@@ -666,7 +657,8 @@ template <typename T, typename Device>
 class VTKM_ALWAYS_EXPORT ArrayTransfer<T, internal::StorageTagXGC, Device>
 {
   using BaseT = typename VecTraits<T>::BaseComponentType;
-  using TPortalType = decltype(vtkm::cont::ArrayHandle<BaseT>{}.PrepareForInput(Device{}, std::declval<vtkm::cont::Token&>()));
+  using TPortalType = decltype(
+    vtkm::cont::ArrayHandle<BaseT>{}.PrepareForInput(Device{}, std::declval<vtkm::cont::Token&>()));
 
 public:
   using ValueType = T;
@@ -690,24 +682,25 @@ public:
   VTKM_CONT
   PortalConstExecution PrepareForInput(bool vtkmNotUsed(updateData), vtkm::cont::Token& token)
   {
-    return PortalConstExecution(
-      this->ControlData->Array.PrepareForInput(Device(), token),
-      this->ControlData->Array.GetNumberOfValues(),
-      this->ControlData->GetNumberOfPlanes(),
-      this->ControlData->GetNumberOfPlanesOwned(),
-      this->ControlData->GetPlaneStartId(),
-      this->ControlData->GetUseCylindrical());
+    return PortalConstExecution(this->ControlData->Array.PrepareForInput(Device(), token),
+                                this->ControlData->Array.GetNumberOfValues(),
+                                this->ControlData->GetNumberOfPlanes(),
+                                this->ControlData->GetNumberOfPlanesOwned(),
+                                this->ControlData->GetPlaneStartId(),
+                                this->ControlData->GetUseCylindrical());
   }
 
   VTKM_CONT
-  PortalExecution PrepareForInPlace(bool& vtkmNotUsed(updateData), vtkm::cont::Token& vtkmNotUsed(token))
+  PortalExecution PrepareForInPlace(bool& vtkmNotUsed(updateData),
+                                    vtkm::cont::Token& vtkmNotUsed(token))
   {
     throw vtkm::cont::ErrorBadType("StorageXGC read only. "
                                    "Cannot be used for in-place operations.");
   }
 
   VTKM_CONT
-  PortalExecution PrepareForOutput(vtkm::Id vtkmNotUsed(numberOfValues), vtkm::cont::Token& vtkmNotUsed(token))
+  PortalExecution PrepareForOutput(vtkm::Id vtkmNotUsed(numberOfValues),
+                                   vtkm::cont::Token& vtkmNotUsed(token))
   {
     throw vtkm::cont::ErrorBadType("StorageXGC read only. Cannot be used as output.");
   }

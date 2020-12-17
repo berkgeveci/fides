@@ -29,18 +29,12 @@
 #endif
 
 //vector of cell shape info. Pair is: <cellType, numVertices>
-static const std::vector<std::pair<vtkm::UInt8, vtkm::IdComponent>> CellInfo =
-{
-  std::make_pair(vtkm::CELL_SHAPE_VERTEX, 1),
-  std::make_pair(vtkm::CELL_SHAPE_LINE, 2),
-  std::make_pair(vtkm::CELL_SHAPE_TRIANGLE, 3),
-  std::make_pair(vtkm::CELL_SHAPE_QUAD, 4),
-  std::make_pair(vtkm::CELL_SHAPE_TETRA, 4),
-  std::make_pair(vtkm::CELL_SHAPE_HEXAHEDRON, 8),
-  std::make_pair(vtkm::CELL_SHAPE_WEDGE, 6),
-  std::make_pair(vtkm::CELL_SHAPE_PYRAMID, 5),
-  std::make_pair(vtkm::CELL_SHAPE_POLY_LINE, 2),
-  std::make_pair(vtkm::CELL_SHAPE_POLYGON, 3)
+static const std::vector<std::pair<vtkm::UInt8, vtkm::IdComponent>> CellInfo = {
+  std::make_pair(vtkm::CELL_SHAPE_VERTEX, 1),    std::make_pair(vtkm::CELL_SHAPE_LINE, 2),
+  std::make_pair(vtkm::CELL_SHAPE_TRIANGLE, 3),  std::make_pair(vtkm::CELL_SHAPE_QUAD, 4),
+  std::make_pair(vtkm::CELL_SHAPE_TETRA, 4),     std::make_pair(vtkm::CELL_SHAPE_HEXAHEDRON, 8),
+  std::make_pair(vtkm::CELL_SHAPE_WEDGE, 6),     std::make_pair(vtkm::CELL_SHAPE_PYRAMID, 5),
+  std::make_pair(vtkm::CELL_SHAPE_POLY_LINE, 2), std::make_pair(vtkm::CELL_SHAPE_POLYGON, 3)
 };
 
 class RandomNumbers

@@ -15,15 +15,15 @@
 #endif
 #include <adios2.h>
 
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
-#include <sstream>
 
 #include <vtkm/cont/Algorithm.h>
 #include <vtkm/worklet/DispatcherMapTopology.h>
-#include <vtkm/worklet/WorkletMapTopology.h>
 #include <vtkm/worklet/ScatterPermutation.h>
+#include <vtkm/worklet/WorkletMapTopology.h>
 
 static const int num_steps = 10;
 static const int size = 5;
@@ -35,8 +35,7 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
 
   reader.PrepareNextStep(paths);
   auto metaData = reader.ReadMetaData(paths);
-  using FieldInfoType =
-    fides::metadata::Vector<fides::metadata::FieldInformation>;
+  using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
   auto& fields = metaData.Get<FieldInfoType>(fides::keys::FIELDS());
   if (fields.Data.size() != 1)
   {
@@ -52,8 +51,7 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
 
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation(
-      "testvar", vtkm::cont::Field::Association::POINTS));
+    fides::metadata::FieldInformation("testvar", vtkm::cont::Field::Association::POINTS));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
   vtkm::cont::PartitionedDataSet output = reader.ReadStep(paths, selections);
@@ -78,10 +76,8 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
     throw std::runtime_error("Error: expected testvar array, but not found");
   }
 
-  const auto& arrHandle
-    = ds.GetField("testvar").GetData().Cast<vtkm::cont::ArrayHandle<int> >();
-  vtkm::cont::ArrayHandle <vtkm::Range> rangeArray =
-    vtkm::cont::ArrayRangeCompute(arrHandle);
+  const auto& arrHandle = ds.GetField("testvar").GetData().Cast<vtkm::cont::ArrayHandle<int>>();
+  vtkm::cont::ArrayHandle<vtkm::Range> rangeArray = vtkm::cont::ArrayRangeCompute(arrHandle);
   auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min != min)
   {
@@ -120,8 +116,8 @@ int main(int argc, char** argv)
   reader.SetDataSourceParameters(source_name, std::move(params));
   reader.SetDataSourceIO(source_name, &io);
 
-  adios2::Variable<int> testVar = io.DefineVariable<int>("testvar",
-      {size, size, size}, {0, 0, 0}, {size, size, size});
+  adios2::Variable<int> testVar =
+    io.DefineVariable<int>("testvar", { size, size, size }, { 0, 0, 0 }, { size, size, size });
 
   // in the application if you call io.Open before setting up Fides,
   // you'll have to call io.SetEngine("Inline") as well.

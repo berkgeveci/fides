@@ -18,8 +18,8 @@
 
 #include <vtkm/cont/Algorithm.h>
 #include <vtkm/worklet/DispatcherMapTopology.h>
-#include <vtkm/worklet/WorkletMapTopology.h>
 #include <vtkm/worklet/ScatterPermutation.h>
+#include <vtkm/worklet/WorkletMapTopology.h>
 
 int main(int argc, char** argv)
 {
@@ -33,17 +33,16 @@ int main(int argc, char** argv)
 
   auto metaData = reader.ReadMetaData(paths);
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(
-    paths, fides::metadata::MetaData());
+  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, fides::metadata::MetaData());
   if (output.GetNumberOfPartitions() != 2)
   {
-    std::cerr << "Error: expected 2 output blocks, got " << output.GetNumberOfPartitions() << std::endl;
+    std::cerr << "Error: expected 2 output blocks, got " << output.GetNumberOfPartitions()
+              << std::endl;
     retVal = 1;
   }
   vtkm::cont::DataSet ds = output.GetPartition(0);
   vtkm::cont::DynamicCellSet cellSet = ds.GetCellSet();
-  vtkm::cont::CellSetStructured<3> css = cellSet.Cast<
-    vtkm::cont::CellSetStructured<3> >();
+  vtkm::cont::CellSetStructured<3> css = cellSet.Cast<vtkm::cont::CellSetStructured<3>>();
   auto dims = css.GetPointDimensions();
   std::cout << dims[0] << " " << dims[1] << " " << dims[2] << std::endl;
   if (dims[0] != 24 || dims[1] != 33 || dims[2] != 11)
@@ -53,21 +52,17 @@ int main(int argc, char** argv)
   }
 
   const auto& scalarField = ds.GetField("scalars");
-  const auto& scalarHandle =
-    scalarField.GetData().Cast<vtkm::cont::ArrayHandle<float> >();
-  vtkm::cont::ArrayHandle <vtkm::Range> rangeArray =
-    vtkm::cont::ArrayRangeCompute(scalarHandle);
+  const auto& scalarHandle = scalarField.GetData().Cast<vtkm::cont::ArrayHandle<float>>();
+  vtkm::cont::ArrayHandle<vtkm::Range> rangeArray = vtkm::cont::ArrayRangeCompute(scalarHandle);
   auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min != 0)
   {
-    std::cerr << "Unexpected density min. Got " <<
-      rangePortal.Get(0).Min << std::endl;
+    std::cerr << "Unexpected density min. Got " << rangePortal.Get(0).Min << std::endl;
     retVal = 1;
   }
   if (rangePortal.Get(0).Max > 10.39641 || rangePortal.Get(0).Max < 10.3964)
   {
-    std::cerr << "Unexpected density max range. Got " <<
-      rangePortal.Get(0).Max << std::endl;
+    std::cerr << "Unexpected density max range. Got " << rangePortal.Get(0).Max << std::endl;
     retVal = 1;
   }
 

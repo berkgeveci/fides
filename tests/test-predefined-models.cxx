@@ -9,16 +9,18 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
-#include <fides/predefined/SupportedDataModels.h>
-#include <fides/predefined/InternalMetadataSource.h>
 #include <fides/predefined/DataModelFactory.h>
+#include <fides/predefined/InternalMetadataSource.h>
+#include <fides/predefined/SupportedDataModels.h>
 
 #include <fides_rapidjson.h>
+// clang-format off
 #include FIDES_RAPIDJSON(rapidjson/error/en.h)
 #include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
+#include FIDES_RAPIDJSON(rapidjson/prettywriter.h)
 #include FIDES_RAPIDJSON(rapidjson/schema.h)
 #include FIDES_RAPIDJSON(rapidjson/stringbuffer.h)
-#include FIDES_RAPIDJSON(rapidjson/prettywriter.h)
+// clang-format on
 
 #include "SchemaValidator.h"
 
@@ -27,14 +29,11 @@
 #endif
 
 // matches order of DataModelTypes
-std::vector<std::string> bpFiles =
-{
-  "cartesian-attr.bp",
-  "rectilinear-attr.bp",
-  "tris-explicit-attr.bp",
-  "tris-blocks-attr.bp",
-  "xgc-attr.bp"
-};
+std::vector<std::string> bpFiles = { "cartesian-attr.bp",
+                                     "rectilinear-attr.bp",
+                                     "tris-explicit-attr.bp",
+                                     "tris-blocks-attr.bp",
+                                     "xgc-attr.bp" };
 
 void testReader(const std::string& dir, const std::string& dataModelStr)
 {
@@ -43,8 +42,9 @@ void testReader(const std::string& dir, const std::string& dataModelStr)
   auto rc = fides::io::DataSetReader::CheckForDataModelAttribute(filename);
   if (dataModel != fides::predefined::DataModelTypes::UNSUPPORTED && !rc)
   {
-    throw std::runtime_error("Data model " + dataModelStr + " does not appear to be a supported "
-        "predefined data model");
+    throw std::runtime_error("Data model " + dataModelStr +
+                             " does not appear to be a supported "
+                             "predefined data model");
   }
 
   std::unordered_map<std::string, std::string> paths;
@@ -58,8 +58,7 @@ void testReader(const std::string& dir, const std::string& dataModelStr)
   {
     paths["source"] = filename;
   }
-  fides::io::DataSetReader reader(filename,
-    fides::io::DataSetReader::DataModelInput::BPFile);
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
   auto metadata = reader.ReadMetaData(paths);
 
   reader.PrepareNextStep(paths);
@@ -67,14 +66,15 @@ void testReader(const std::string& dir, const std::string& dataModelStr)
   auto output = reader.ReadStep(paths, selections);
 }
 
-void validateSchema(const std::string& dir, const std::string& dataModelStr, const std::string& schemaFile)
+void validateSchema(const std::string& dir,
+                    const std::string& dataModelStr,
+                    const std::string& schemaFile)
 {
   auto dataModel = fides::predefined::ConvertDataModelToEnum(dataModelStr);
   std::string filename = dir + "/" + bpFiles[static_cast<size_t>(dataModel)];
   std::shared_ptr<fides::predefined::InternalMetadataSource> metadataSource(
-      new fides::predefined::InternalMetadataSource(filename));
-  auto dm =
-    fides::predefined::DataModelFactory::GetInstance().CreateDataModel(metadataSource);
+    new fides::predefined::InternalMetadataSource(filename));
+  auto dm = fides::predefined::DataModelFactory::GetInstance().CreateDataModel(metadataSource);
   auto& doc = dm->GetDOM(true);
   rapidjson::StringBuffer buffer;
   rapidjson::Writer<rapidjson::StringBuffer> writer(buffer);
@@ -99,9 +99,10 @@ int main(int argc, char** argv)
   MPI_Init(&argc, &argv);
 #endif
 
-  if(argc != 4)
+  if (argc != 4)
   {
-    std::cerr << "Usage: " << argv[0] << "predefined-model-name /path/to/dataroot fides-schema.json\n";
+    std::cerr << "Usage: " << argv[0]
+              << "predefined-model-name /path/to/dataroot fides-schema.json\n";
     return 1;
   }
 

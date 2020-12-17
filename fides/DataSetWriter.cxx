@@ -20,11 +20,13 @@
 #include <vector>
 
 #include <fides_rapidjson.h>
+// clang-format off
 #include FIDES_RAPIDJSON(rapidjson/error/en.h)
 #include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
 #include FIDES_RAPIDJSON(rapidjson/schema.h)
 #include FIDES_RAPIDJSON(rapidjson/stringbuffer.h)
 #include FIDES_RAPIDJSON(rapidjson/prettywriter.h)
+// clang-format on
 
 #include <vtkm/cont/ArrayHandleCartesianProduct.h>
 #include <vtkm/cont/CellSetExplicit.h>

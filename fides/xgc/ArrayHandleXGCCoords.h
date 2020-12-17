@@ -28,10 +28,9 @@ class VTKM_ALWAYS_EXPORT ArrayHandleXGCCoords
   using StorageType = vtkm::cont::internal::Storage<vtkm::Vec<T, 3>, internal::StorageTagXGC>;
 
 public:
-  VTKM_ARRAY_HANDLE_SUBCLASS(
-    ArrayHandleXGCCoords,
-    (ArrayHandleXGCCoords<T>),
-    (vtkm::cont::ArrayHandle<vtkm::Vec<T, 3>, internal::StorageTagXGC>));
+  VTKM_ARRAY_HANDLE_SUBCLASS(ArrayHandleXGCCoords,
+                             (ArrayHandleXGCCoords<T>),
+                             (vtkm::cont::ArrayHandle<vtkm::Vec<T, 3>, internal::StorageTagXGC>));
 
   ArrayHandleXGCCoords(const StorageType& storage)
     : Superclass(storage)
@@ -53,7 +52,8 @@ vtkm::cont::ArrayHandleXGCCoords<T> make_ArrayHandleXGCCoords(
   bool cylindrical)
 {
   using StorageType = vtkm::cont::internal::Storage<vtkm::Vec<T, 3>, internal::StorageTagXGC>;
-  auto storage = StorageType(arrHandle, numberOfPlanes, numberOfPlanesOwned, planeStartId, cylindrical);
+  auto storage =
+    StorageType(arrHandle, numberOfPlanes, numberOfPlanesOwned, planeStartId, cylindrical);
   return ArrayHandleXGCCoords<T>(storage);
 }
 
@@ -70,14 +70,16 @@ vtkm::cont::ArrayHandleXGCCoords<T> make_ArrayHandleXGCCoords(
   using StorageType = vtkm::cont::internal::Storage<vtkm::Vec<T, 3>, internal::StorageTagXGC>;
   if (copy == vtkm::CopyFlag::Off)
   {
-    return ArrayHandleXGCCoords<T>(StorageType(array, length, numberOfPlanes,
-      numberOfPlanesOwned, planeStartId, cylindrical));
+    return ArrayHandleXGCCoords<T>(
+      StorageType(array, length, numberOfPlanes, numberOfPlanesOwned, planeStartId, cylindrical));
   }
   else
   {
-    auto storage = StorageType(
-      vtkm::cont::make_ArrayHandle(array, length, vtkm::CopyFlag::On), numberOfPlanes,
-      numberOfPlanesOwned, planeStartId, cylindrical);
+    auto storage = StorageType(vtkm::cont::make_ArrayHandle(array, length, vtkm::CopyFlag::On),
+                               numberOfPlanes,
+                               numberOfPlanesOwned,
+                               planeStartId,
+                               cylindrical);
     return ArrayHandleXGCCoords<T>(storage);
   }
 }
@@ -93,9 +95,13 @@ vtkm::cont::ArrayHandleXGCCoords<T> make_ArrayHandleXGCCoords(
 {
   if (!array.empty())
   {
-    return make_ArrayHandleXGCCoords(
-      &array.front(), static_cast<vtkm::Id>(array.size()), numberOfPlanes,
-      numberOfPlanesOwned, planeStartId, cylindrical, copy);
+    return make_ArrayHandleXGCCoords(&array.front(),
+                                     static_cast<vtkm::Id>(array.size()),
+                                     numberOfPlanes,
+                                     numberOfPlanesOwned,
+                                     planeStartId,
+                                     cylindrical,
+                                     copy);
   }
   else
   {

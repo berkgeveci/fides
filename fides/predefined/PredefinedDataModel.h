@@ -12,7 +12,9 @@
 #define fides_datamodel_PredefinedDataModel_H
 
 #include <fides_rapidjson.h>
+// clang-format off
 #include FIDES_RAPIDJSON(rapidjson/document.h)
+// clang-format on
 
 #include <vtkm/cont/DataSet.h>
 
@@ -110,9 +112,10 @@ protected:
 /// Fides_Data_Model should be set to 'rectilinear'.
 class RectilinearDataModel : public PredefinedDataModel
 {
-  using RectilinearCoordType = vtkm::cont::ArrayHandleCartesianProduct<vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
-                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
-                                                                       vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
+  using RectilinearCoordType =
+    vtkm::cont::ArrayHandleCartesianProduct<vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                            vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
+                                            vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
   using StructuredCell3DType = vtkm::cont::CellSetStructured<3>;
   using StructuredCell2DType = vtkm::cont::CellSetStructured<2>;
   using StructuredCell1DType = vtkm::cont::CellSetStructured<1>;
