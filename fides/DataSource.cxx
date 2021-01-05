@@ -176,8 +176,11 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(adios2::Engine& reader,
     // depending on build) for allocating storage for the arrayhandle (num values,
     // not bytes). I think it's unlikely that we'd actually get overflow, but just
     // in case...
-    static_assert(sizeof(vtkm::Id) == 8,
-                  "You must build VTK-m with VTKm_USE_64BIT_IDS for Fides to work correctly.");
+    if (sizeof(vtkm::Id) == 4)
+    {
+      throw std::runtime_error("Overflow in number of values being read detected."
+                               "Building VTK-m with VTKm_USE_64BIT_IDS should fix this.");
+    }
     throw std::runtime_error("Overflow in number of values being read detected.");
   }
 
