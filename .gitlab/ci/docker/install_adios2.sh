@@ -18,7 +18,7 @@ if [ "$1" = "asan" ]; then
     -DCMAKE_CXX_FLAGS_DEBUG='-g -fsanitize=address -fsanitize=undefined' \
     -DADIOS2_BUILD_TESTING=OFF \
     -DADIOS2_BUILD_EXAMPLES=OFF \
-    -DADIOS2_USE_Endian_Reverse=ON \
+    -DADIOS2_USE_Fortran=OFF \
     ../ADIOS2
 else
   cmake -GNinja \
@@ -26,7 +26,7 @@ else
     -DCMAKE_BUILD_TYPE=Debug \
     -DADIOS2_BUILD_TESTING=OFF \
     -DADIOS2_BUILD_EXAMPLES=OFF \
-    -DADIOS2_USE_Endian_Reverse=ON \
+    -DADIOS2_USE_Fortran=OFF \
     ../ADIOS2
 fi
 ninja
