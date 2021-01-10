@@ -302,6 +302,8 @@ private:
   bool Is2DField;
   bool Valid;
   bool Owner;
+
+  VTKM_STORAGE_OLD_STYLE;
 };
 
 template <typename T, typename Device>
@@ -651,6 +653,8 @@ private:
   vtkm::Id NumberOfPlanesOwned;
   vtkm::Id PlaneStartId;
   bool UseCylindrical;
+
+  VTKM_STORAGE_OLD_STYLE;
 };
 
 template <typename T, typename Device>
