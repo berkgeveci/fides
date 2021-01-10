@@ -8,9 +8,9 @@ testing, and installing the library and utilities.
 ************
 Dependencies
 ************
-* `ADIOS2 <https://github.com/ornladios/ADIOS2>`_: Commit 3324c77f95 from Apr 13, 2020 or later.
+* `ADIOS2 <https://github.com/ornladios/ADIOS2>`_: Commit bf3a13d9 from Jan 7, 2021.
 
-* `VTK-m <https://gitlab.kitware.com/vtk/vtk-m>`_: Commit 4d010fee from Aug 6, 2020.
+* `VTK-m <https://gitlab.kitware.com/vtk/vtk-m>`_: Commit 4fac6422 from Jan 8, 2021.
 
 *****************************************
 Building, Testing, and Installing Fides
