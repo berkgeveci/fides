@@ -119,6 +119,25 @@ vtkm::cont::ArrayHandle<vtkm::Vec3f> MakeVecArray(std::size_t numValues,
   return vtkm::cont::make_ArrayHandle(arr, vtkm::CopyFlag::On);
 }
 
+fides::metadata::Vector<std::size_t> CreateBlockSelection(int rank,
+                                                          const std::vector<int>& numBlocks)
+{
+  int b0 = 0;
+  for (int i = 0; i < rank; i++)
+  {
+    b0 += numBlocks[i];
+  }
+  int b1 = b0 + numBlocks[rank];
+
+  fides::metadata::Vector<std::size_t> blockSelection;
+  for (int bid = b0; bid < b1; bid++)
+  {
+    blockSelection.Data.push_back(static_cast<std::size_t>(bid));
+  }
+
+  return blockSelection;
+}
+
 vtkm::cont::PartitionedDataSet DataSetsByRank(const std::vector<vtkm::cont::DataSet>& dataSets,
                                               int rank,
                                               const std::vector<int>& blocksPerRank)
@@ -195,7 +214,9 @@ std::vector<vtkm::cont::PartitionedDataSet> MakeRectilinearData(const std::vecto
       coords[j].resize(randomNumbers.RandomVal<int>(2, 20));
       auto v0 = randomNumbers.RandomFloat(-100, 100);
       for (auto& v : coords[j])
+      {
         v = v0 + randomNumbers.RandomFloat(.1, 10);
+      }
     }
 
     auto ds = vtkm::cont::DataSetBuilderRectilinear::Create(coords[0], coords[1], coords[2]);
@@ -276,6 +297,7 @@ std::vector<vtkm::cont::PartitionedDataSet> MakeExplicitData(const std::vector<i
   for (int i = 0; i < totalNumBlocks; i++)
   {
     size_t numCoords = randomNumbers.RandomVal<size_t>(10, 100);
+    numCoords = 10;
     auto coords = MakeVecVector(numCoords, -10, 10, randomNumbers);
 
     int numCells = randomNumbers.RandomVal<int>(1, 100);
@@ -317,19 +339,7 @@ vtkm::cont::PartitionedDataSet ReadData(const std::vector<int>& numBlocks,
                                         int rank,
                                         const std::string& fname)
 {
-  int b0 = 0;
-  for (int i = 0; i < rank; i++)
-  {
-    b0 += numBlocks[i];
-  }
-  int b1 = b0 + numBlocks[rank];
-
-  fides::metadata::Vector<std::size_t> blockSelection;
-  for (int bid = b0; bid < b1; bid++)
-  {
-    blockSelection.Data.push_back(static_cast<std::size_t>(bid));
-  }
-
+  auto blockSelection = CreateBlockSelection(rank, numBlocks);
   fides::io::DataSetReader reader(fname, "fides/schema");
   std::unordered_map<std::string, std::string> paths;
   paths["source"] = fname;
@@ -379,7 +389,8 @@ int ValidateVectorArray(const vtkm::cont::ArrayHandle<vtkm::Vec3f>& arr1,
   vtkm::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
   {
-    std::cerr << __FILE__ << ":" << __LINE__ << " Wrong number of values in array" << std::endl;
+    std::cerr << __FILE__ << ":" << __LINE__ << " Wrong number of values in vector array"
+              << std::endl;
     return 1;
   }
 
@@ -407,7 +418,7 @@ int ValidateScalar(const vtkm::cont::Field& field1, const vtkm::cont::Field& fie
   vtkm::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
   {
-    std::cerr << __FILE__ << ":" << __LINE__ << "Wrong number of values in field "
+    std::cerr << __FILE__ << ":" << __LINE__ << " Wrong number of values in field "
               << field1.GetName() << std::endl;
     return 1;
   }
@@ -435,7 +446,7 @@ int ValidateVector(const vtkm::cont::Field& field1, const vtkm::cont::Field& fie
   vtkm::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
   {
-    std::cerr << __FILE__ << ":" << __LINE__ << "Wrong number of values in field "
+    std::cerr << __FILE__ << ":" << __LINE__ << " Wrong number of values in field "
               << field1.GetName() << std::endl;
     return 1;
   }
@@ -813,6 +824,36 @@ int ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1,
   return 0;
 }
 
+std::vector<vtkm::cont::PartitionedDataSet> GenerateTestDataSets(const std::string& dataSetType,
+                                                                 const std::vector<int>& numBlocks,
+                                                                 int rank,
+                                                                 RandomNumbers& randomNumbers)
+{
+  std::vector<vtkm::cont::PartitionedDataSet> vecPDS;
+
+  if (dataSetType == "uniform")
+  {
+    vecPDS = MakeUniformData(numBlocks, rank, randomNumbers);
+  }
+  else if (dataSetType == "rectilinear")
+  {
+    vecPDS = MakeRectilinearData(numBlocks, rank, randomNumbers);
+  }
+  else if (dataSetType == "unstructured_single")
+  {
+    vecPDS = MakeUnstructuredSingleData(numBlocks, rank, randomNumbers);
+  }
+  else if (dataSetType == "explicit")
+  {
+    vecPDS = MakeExplicitData(numBlocks, rank, randomNumbers);
+  }
+  else
+  {
+    throw std::domain_error("Unrecognized dataset type " + dataSetType);
+  }
+  return vecPDS;
+}
+
 int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
              const std::string& dataSetType,
              int rank,
@@ -820,42 +861,106 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
              RandomNumbers& randomNumbers)
 {
   int retVal = 0;
+  const std::string fname = "test.bp";
+  std::stringstream ss;
+  ss << "rm -rf ./" << fname;
+
   for (auto& numBlocks : numBlocksArray)
   {
     if (static_cast<int>(numBlocks.size()) != numRanks)
       throw std::domain_error("Wrong number of blocks in numBlocksArray");
 
-    std::vector<vtkm::cont::PartitionedDataSet> vecPDS1;
-    if (dataSetType == "uniform")
-    {
-      vecPDS1 = MakeUniformData(numBlocks, rank, randomNumbers);
-    }
-    else if (dataSetType == "rectilinear")
-    {
-      vecPDS1 = MakeRectilinearData(numBlocks, rank, randomNumbers);
-    }
-    else if (dataSetType == "unstructured_single")
-    {
-      vecPDS1 = MakeUnstructuredSingleData(numBlocks, rank, randomNumbers);
-    }
-    else if (dataSetType == "explicit")
-    {
-      vecPDS1 = MakeExplicitData(numBlocks, rank, randomNumbers);
-    }
-    else
-    {
-      throw std::domain_error("Unrecognized dataset type " + dataSetType);
-    }
+    auto vecPDS1 = GenerateTestDataSets(dataSetType, numBlocks, rank, randomNumbers);
 
     for (const auto& pds1 : vecPDS1)
     {
-      fides::io::DataSetWriter writer("test.bp");
+      fides::io::DataSetWriter writer(fname);
       writer.Write(pds1, "BPFile");
-      auto pds2 = ReadData(numBlocks, rank, "test.bp");
+      auto pds2 = ReadData(numBlocks, rank, fname);
       retVal = ValidateDataSets(pds1, pds2);
+
+#ifdef FIDES_USE_MPI
+      MPI_Barrier(MPI_COMM_WORLD);
+#endif
+      if (rank == 0)
+        system(ss.str().c_str());
+
       if (retVal != 0)
       {
         return retVal;
+      }
+    }
+  }
+
+  return retVal;
+}
+
+int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
+                   const std::string& dataSetType,
+                   int rank,
+                   int numRanks,
+                   RandomNumbers& randomNumbers)
+{
+  int retVal = 0;
+  const std::string fname = "test.bp";
+  std::stringstream ss;
+  ss << "rm -rf ./" << fname;
+
+  for (auto& numBlocks : numBlocksArray)
+  {
+    if (static_cast<int>(numBlocks.size()) != numRanks)
+      throw std::domain_error("Wrong number of blocks in numBlocksArray");
+
+    std::vector<std::vector<vtkm::cont::PartitionedDataSet>> allPDS1;
+
+    static const std::size_t nTime = 5;
+    for (std::size_t i = 0; i < nTime; i++)
+    {
+      auto pds = GenerateTestDataSets(dataSetType, numBlocks, rank, randomNumbers);
+      allPDS1.push_back(pds);
+    }
+    std::size_t numPDS = allPDS1[0].size();
+
+    for (std::size_t i = 0; i < numPDS; i++)
+    {
+      //Need to remove file BEFORE create the writer. Otherwise the engine close when
+      //the reader destructs will fail.
+#ifdef FIDES_USE_MPI
+      MPI_Barrier(MPI_COMM_WORLD);
+#endif
+      if (rank == 0)
+        system(ss.str().c_str());
+
+      //Write each step.
+      fides::io::DataSetAppendWriter writer(fname);
+      for (std::size_t t = 0; t < nTime; t++)
+      {
+        auto pds = allPDS1[t][i];
+        writer.Write(pds, "BPFile");
+      }
+      writer.Close();
+
+      //Now, read them back in.
+      auto blockSelection = CreateBlockSelection(rank, numBlocks);
+
+      fides::io::DataSetReader reader(fname, "fides/schema");
+      std::unordered_map<std::string, std::string> paths;
+      paths["source"] = fname;
+      auto metaData = reader.ReadMetaData(paths);
+      metaData.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
+
+      for (std::size_t t = 0; t < nTime; t++)
+      {
+        fides::StepStatus status = reader.PrepareNextStep(paths);
+        if (status == fides::StepStatus::EndOfStream)
+        {
+          retVal = 1;
+          break;
+        }
+        auto pds2 = reader.ReadDataSet(paths, metaData);
+        retVal = ValidateDataSets(allPDS1[t][i], pds2);
+        if (retVal)
+          break;
       }
     }
   }
@@ -877,14 +982,25 @@ int main(int argc, char** argv)
     "uniform", "rectilinear", "unstructured_single", "explicit"
   };
 
+  //Some convenient code for debugging.
 #if 0
   {
-    std::vector<std::vector<int>> numBlocks = {{0,1}};
-    RunTests(numBlocks, "uniform", rank, numRanks, randomNumbers);
+    //std::vector<std::vector<int>> numBlocks = {{1,1}};
+    //std::vector<std::vector<int>> numBlocks = {{1}};
+    std::vector<std::vector<int>> numBlocks;
+    std::vector<int> x;
+    for (int i = 0; i < numRanks; i++)
+      x.push_back(1);
+    numBlocks.push_back(x);
+
+    RunAppendTests(numBlocks, "explicit", rank, numRanks, randomNumbers);
+    //RunTests(numBlocks, "uniform", rank, numRanks, randomNumbers);
   }
+#ifdef FIDES_USE_MPI
+  MPI_Finalize();
+#endif
   return 0;
 #endif
-
 
   std::vector<std::vector<int>> numBlocks;
   //First, add some a constant number of blocks per rank, ranging from 1 to 6.
@@ -905,6 +1021,20 @@ int main(int argc, char** argv)
   for (auto& dsType : dataSetTypes)
   {
     int status = RunTests(numBlocks, dsType, rank, numRanks, randomNumbers);
+    if (status)
+    {
+      retVal = 1;
+      // If the test fails here, you can't continue in MPI mode for some reason:
+#ifdef FIDES_USE_MPI
+      return MPI_Abort(MPI_COMM_WORLD, 1);
+#endif
+    }
+  }
+
+  //test the append writer
+  for (auto& dsType : dataSetTypes)
+  {
+    int status = RunAppendTests(numBlocks, dsType, rank, numRanks, randomNumbers);
     if (status)
     {
       retVal = 1;

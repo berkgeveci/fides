@@ -153,16 +153,16 @@ inline void CreateArrayRectilinearPointCoordinates(rapidjson::Document::Allocato
   arrObj.AddMember("array_type", "cartesian_product", allocator);
 
   rapidjson::Value xcObj(rapidjson::kObjectType);
-  CreateArrayBasic(allocator, xcObj, "source", xCoordsName, true);
+  CreateArrayBasic(allocator, xcObj, "source", xCoordsName);
   arrObj.AddMember("x_array", xcObj, allocator);
 
 
   rapidjson::Value ycObj(rapidjson::kObjectType);
-  CreateArrayBasic(allocator, ycObj, "source", yCoordsName, true);
+  CreateArrayBasic(allocator, ycObj, "source", yCoordsName);
   arrObj.AddMember("y_array", ycObj, allocator);
 
   rapidjson::Value zcObj(rapidjson::kObjectType);
-  CreateArrayBasic(allocator, zcObj, "source", zCoordsName, true);
+  CreateArrayBasic(allocator, zcObj, "source", zCoordsName);
   arrObj.AddMember("z_array", zcObj, allocator);
 
   coordObj.AddMember("array", arrObj, allocator);
@@ -179,7 +179,6 @@ inline void CreateArrayUnstructuredPointCoordinates(rapidjson::Document::Allocat
   arrObj.AddMember("array_type", "basic", allocator);
   arrObj.AddMember("data_source", "source", allocator);
   arrObj.AddMember("variable", SetString(allocator, CoordsName), allocator);
-  arrObj.AddMember("static", true, allocator);
 
   coordObj.AddMember("array", arrObj, allocator);
   parent.AddMember("coordinate_system", coordObj, allocator);

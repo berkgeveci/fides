@@ -44,6 +44,18 @@
 #include <mpi.h>
 #endif
 
+template <typename T>
+std::ostream& operator<<(std::ostream& out, const std::vector<T>& v)
+{
+  if (!v.empty())
+  {
+    out << "[";
+    std::copy(v.begin(), v.end(), std::ostream_iterator<T>(out, ", "));
+    out << "]";
+  }
+  return out;
+}
+
 namespace fides
 {
 namespace io
@@ -54,7 +66,8 @@ class DataSetWriter::GenericWriter
 public:
   GenericWriter(const vtkm::cont::PartitionedDataSet& dataSets,
                 const std::string& fname,
-                const std::string& outputMode)
+                const std::string& outputMode,
+                const bool& appendMode = false)
     : DataSets(dataSets)
     , OutputFileName(fname)
 #ifdef FIDES_USE_MPI
@@ -69,28 +82,39 @@ public:
 #endif
 
     this->IO = this->Adios.DeclareIO(outputMode);
-    this->Engine = this->IO.Open(this->OutputFileName, adios2::Mode::Write);
+    this->IO.SetParameter("verbose", "5");
+    this->Engine = this->IO.Open(this->OutputFileName,
+                                 (appendMode ? adios2::Mode::Append : adios2::Mode::Write));
   }
+
+  ~GenericWriter() { this->Engine.Close(); }
 
   void Write()
   {
     this->ComputeGlobalBlockInfo();
 
-    this->DefineDataModelVariables();
-    this->DefineFieldVariables();
+    bool firstTime = false;
+    if (!this->VariablesDefined)
+    {
+      this->DefineDataModelVariables();
+      this->DefineFieldVariables();
+      this->VariablesDefined = true;
+      firstTime = true;
+    }
 
-    this->Engine.BeginStep();
+    this->Engine.BeginStep(adios2::StepMode::Append);
 
-    this->WriteSchema();
+    if (firstTime)
+    {
+      this->WriteSchema();
+    }
+
     this->WriteCoordinates();
     this->WriteCells();
     this->WriteFields();
     this->Engine.PerformPuts();
 
     this->Engine.EndStep();
-    // See https://github.com/ornladios/ADIOS2/issues/2510 for why we need to
-    // explicitly close the Engine:
-    this->Engine.Close();
   }
 
   virtual void WriteCoordinates() = 0;
@@ -107,12 +131,21 @@ public:
         const auto& ds = this->DataSets.GetPartition(i);
         std::size_t numPoints = static_cast<std::size_t>(ds.GetNumberOfPoints());
 
+        if (!ds.HasPointField(var.Name()))
+        {
+          throw std::runtime_error("Variable " + var.Name() + " not in datasset.");
+        }
         auto field = ds.GetField(var.Name());
         std::size_t numComponents =
           static_cast<std::size_t>(field.GetData().GetNumberOfComponents());
 
         if (numComponents == 1)
         {
+          if (i == 0) //Only set the shape for first dataset.
+          {
+            var.SetShape({ this->TotalNumberOfPoints });
+          }
+
           adios2::Box<adios2::Dims> sel({ ptsOffset }, { numPoints });
           var.SetSelection(sel);
 
@@ -122,6 +155,11 @@ public:
         }
         else if (numComponents == 3)
         {
+          if (i == 0) //Only set the shape for first dataset.
+          {
+            var.SetShape({ this->TotalNumberOfPoints, numComponents });
+          }
+
           adios2::Box<adios2::Dims> sel({ ptsOffset, 0 }, { numPoints, 3 });
           var.SetSelection(sel);
 
@@ -129,6 +167,10 @@ public:
           const vtkm::Vec3f* buffVec = arr.GetReadPointer();
           const vtkm::FloatDefault* buff = &buffVec[0][0];
           this->Engine.Put<vtkm::FloatDefault>(var, buff);
+        }
+        else
+        {
+          throw std::runtime_error("Unsupported number of components in " + var.Name());
         }
 
         ptsOffset += numPoints;
@@ -144,6 +186,11 @@ public:
         const auto& ds = this->DataSets.GetPartition(i);
         std::size_t numCells = static_cast<std::size_t>(ds.GetCellSet().GetNumberOfCells());
 
+        if (!ds.HasCellField(var.Name()))
+        {
+          throw std::runtime_error("Variable " + var.Name() + " not in datasset.");
+        }
+
         auto field = ds.GetField(var.Name());
         std::size_t numComponents =
           static_cast<std::size_t>(field.GetData().GetNumberOfComponents());
@@ -153,12 +200,22 @@ public:
           auto arr = field.GetData().Cast<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>();
           const vtkm::FloatDefault* buff = arr.GetReadPointer();
 
+          if (i == 0) //Only set the shape for first dataset.
+          {
+            var.SetShape({ this->TotalNumberOfCells });
+          }
+
           adios2::Box<adios2::Dims> sel({ cellsOffset }, { numCells });
           var.SetSelection(sel);
           this->Engine.Put<vtkm::FloatDefault>(var, buff);
         }
         else if (numComponents == 3)
         {
+          if (i == 0) //Only set the shape for first dataset.
+          {
+            var.SetShape({ this->TotalNumberOfCells, 3 });
+          }
+
           adios2::Box<adios2::Dims> sel({ cellsOffset, 0 }, { numCells, 3 });
           var.SetSelection(sel);
 
@@ -166,6 +223,10 @@ public:
           const vtkm::Vec3f* buffVec = arr.GetReadPointer();
           const vtkm::FloatDefault* buff = &buffVec[0][0];
           this->Engine.Put<vtkm::FloatDefault>(var, buff);
+        }
+        else
+        {
+          throw std::runtime_error("Unsupported number of components in " + var.Name());
         }
 
         cellsOffset += numCells;
@@ -268,14 +329,17 @@ public:
     }
   }
 
+  void SetDataSets(const vtkm::cont::PartitionedDataSet& dataSets) { this->DataSets = dataSets; }
+
 protected:
   void ComputeGlobalBlockInfo()
   {
     std::vector<int> dataSetsPerRank;
-    vtkm::Id numDS = this->DataSets.GetNumberOfPartitions();
+    this->NumberOfDataSets = static_cast<std::size_t>(this->DataSets.GetNumberOfPartitions());
 
     this->DataSetsPerRank.resize(static_cast<size_t>(this->NumRanks), 0);
-    this->DataSetsPerRank[static_cast<size_t>(this->Rank)] = static_cast<int>(numDS);
+    this->DataSetsPerRank[static_cast<size_t>(this->Rank)] =
+      static_cast<int>(this->NumberOfDataSets);
 
 #ifdef FIDES_USE_MPI
     MPI_Allreduce(
@@ -295,9 +359,9 @@ protected:
     std::vector<int> numPoints(static_cast<size_t>(this->NumRanks), 0);
     std::vector<int> numCells(static_cast<size_t>(this->NumRanks), 0);
 
-    for (vtkm::Id i = 0; i < numDS; i++)
+    for (std::size_t i = 0; i < this->NumberOfDataSets; i++)
     {
-      const auto& ds = this->DataSets.GetPartition(i);
+      const auto& ds = this->DataSets.GetPartition(static_cast<vtkm::Id>(i));
       numPoints[static_cast<size_t>(this->Rank)] += ds.GetNumberOfPoints();
       numCells[static_cast<size_t>(this->Rank)] += ds.GetCellSet().GetNumberOfCells();
     }
@@ -325,7 +389,7 @@ protected:
 
   virtual void ComputeDataModelSpecificGlobalBlockInfo() = 0;
 
-  const vtkm::cont::PartitionedDataSet& DataSets;
+  vtkm::cont::PartitionedDataSet DataSets;
   std::string OutputFileName;
   adios2::ADIOS Adios;
   adios2::IO IO;
@@ -334,15 +398,18 @@ protected:
   std::vector<adios2::Variable<vtkm::FloatDefault>> PointCenteredFieldVars;
   std::vector<adios2::Variable<vtkm::FloatDefault>> CellCenteredFieldVars;
 
+public:
   int Rank = 0;
   int NumRanks = 1;
   std::vector<int> DataSetsPerRank;
   std::size_t TotalNumberOfDataSets = 0;
   std::size_t TotalNumberOfPoints = 0;
   std::size_t TotalNumberOfCells = 0;
+  std::size_t NumberOfDataSets = 0;
   std::size_t DataSetOffset = 0;
   std::size_t DataSetPointsOffset = 0;
   std::size_t DataSetCellsOffset = 0;
+  bool VariablesDefined = false;
 };
 
 class DataSetWriter::UniformDataSetWriter : public DataSetWriter::GenericWriter
@@ -353,17 +420,18 @@ class DataSetWriter::UniformDataSetWriter : public DataSetWriter::GenericWriter
 public:
   UniformDataSetWriter(const vtkm::cont::PartitionedDataSet& dataSets,
                        const std::string& fname,
-                       const std::string& outputMode)
-    : GenericWriter(dataSets, fname, outputMode)
+                       const std::string& outputMode,
+                       const bool& appendMode = false)
+    : GenericWriter(dataSets, fname, outputMode, appendMode)
   {
   }
 
   void DefineDataModelVariables() override
   {
-    std::size_t numDS = static_cast<std::size_t>(this->DataSets.GetNumberOfPartitions());
     std::vector<std::size_t> shape = { 3 * this->TotalNumberOfDataSets };
     std::vector<std::size_t> offset = { 3 * this->DataSetOffset };
-    std::vector<std::size_t> size = { 3 * numDS };
+    std::vector<std::size_t> size = { 3 * this->NumberOfDataSets };
+
 
     this->DimsVar = this->IO.DefineVariable<std::size_t>("dims", shape, offset, size);
     this->OriginsVar = this->IO.DefineVariable<double>("origin", shape, offset, size);
@@ -375,6 +443,11 @@ public:
     this->DimsValues.resize(static_cast<size_t>(this->DataSets.GetNumberOfPartitions() * 3));
     this->OriginsValues.resize(static_cast<size_t>(this->DataSets.GetNumberOfPartitions() * 3));
     this->SpacingsValues.resize(static_cast<size_t>(this->DataSets.GetNumberOfPartitions() * 3));
+
+    std::vector<std::size_t> shape = { 3 * this->TotalNumberOfDataSets };
+    this->DimsVar.SetShape(shape);
+    this->OriginsVar.SetShape(shape);
+    this->SpacingsVar.SetShape(shape);
 
     for (std::size_t i = 0; i < static_cast<size_t>(this->DataSets.GetNumberOfPartitions()); i++)
     {
@@ -427,8 +500,9 @@ class DataSetWriter::RectilinearDataSetWriter : public DataSetWriter::GenericWri
 public:
   RectilinearDataSetWriter(const vtkm::cont::PartitionedDataSet& dataSets,
                            const std::string& fname,
-                           const std::string& outputMode)
-    : GenericWriter(dataSets, fname, outputMode)
+                           const std::string& outputMode,
+                           const bool& appendMode = false)
+    : GenericWriter(dataSets, fname, outputMode, appendMode)
   {
   }
 
@@ -436,10 +510,9 @@ public:
   {
     std::vector<std::size_t> shape, offset, size;
 
-    std::size_t numDS = static_cast<std::size_t>(this->DataSets.GetNumberOfPartitions());
     shape = { 3 * this->TotalNumberOfDataSets };
     offset = { 3 * this->DataSetOffset };
-    size = { 3 * numDS };
+    size = { 3 * this->NumberOfDataSets };
 
     this->DimsVar = this->IO.DefineVariable<std::size_t>("dims", shape, offset, size);
 
@@ -467,6 +540,11 @@ public:
 
     this->DimsValues.resize(this->DataSets.GetNumberOfPartitions() * 3);
 
+    this->XCoordsVar.SetShape({ this->TotalNumberOfXCoords });
+    this->YCoordsVar.SetShape({ this->TotalNumberOfYCoords });
+    this->ZCoordsVar.SetShape({ this->TotalNumberOfZCoords });
+    this->DimsVar.SetShape({ 3 * this->TotalNumberOfDataSets });
+
     for (vtkm::Id i = 0; i < this->DataSets.GetNumberOfPartitions(); i++)
     {
       const auto& ds = this->DataSets.GetPartition(i);
@@ -490,11 +568,13 @@ public:
       this->XCoordsVar.SetSelection(xSel);
       this->YCoordsVar.SetSelection(ySel);
       this->ZCoordsVar.SetSelection(zSel);
+
       this->Engine.Put<vtkm::FloatDefault>(this->XCoordsVar, xBuff);
       this->Engine.Put<vtkm::FloatDefault>(this->YCoordsVar, yBuff);
       this->Engine.Put<vtkm::FloatDefault>(this->ZCoordsVar, zBuff);
 
       adios2::Box<adios2::Dims> sel({ i * 3 + (3 * this->DataSetOffset) }, { 3 });
+
       this->DimsVar.SetSelection(sel);
       this->DimsValues[i * 3 + 0] = numXc;
       this->DimsValues[i * 3 + 1] = numYc;
@@ -580,8 +660,9 @@ class DataSetWriter::UnstructuredSingleTypeDataSetWriter : public DataSetWriter:
 public:
   UnstructuredSingleTypeDataSetWriter(const vtkm::cont::PartitionedDataSet& dataSets,
                                       const std::string& fname,
-                                      const std::string& outputMode)
-    : GenericWriter(dataSets, fname, outputMode)
+                                      const std::string& outputMode,
+                                      const bool& appendMode = false)
+    : GenericWriter(dataSets, fname, outputMode, appendMode)
   {
   }
 
@@ -606,6 +687,8 @@ public:
   void WriteCoordinates() override
   {
     std::size_t cOffset = this->CoordOffset;
+
+    this->CoordsVar.SetShape({ this->TotalNumberOfCoords, 3 });
 
     for (vtkm::Id i = 0; i < this->DataSets.GetNumberOfPartitions(); i++)
     {
@@ -632,6 +715,8 @@ public:
   void WriteCells() override
   {
     std::size_t offset = this->CellConnOffset;
+    this->ConnVar.SetShape({ this->TotalNumberOfConnIds });
+
     for (vtkm::Id i = 0; i < this->DataSets.GetNumberOfPartitions(); i++)
     {
       const auto& ds = this->DataSets.GetPartition(i);
@@ -760,8 +845,9 @@ class DataSetWriter::UnstructuredExplicitDataSetWriter : public DataSetWriter::G
 public:
   UnstructuredExplicitDataSetWriter(const vtkm::cont::PartitionedDataSet& dataSets,
                                     const std::string& fname,
-                                    const std::string& outputMode)
-    : GenericWriter(dataSets, fname, outputMode)
+                                    const std::string& outputMode,
+                                    const bool& appendMode = false)
+    : GenericWriter(dataSets, fname, outputMode, appendMode)
   {
     // Validate that every partition has the same type:
     for (auto const& ds : dataSets)
@@ -792,13 +878,14 @@ public:
       "num_verts", { static_cast<size_t>(this->TotalNumberOfCells) });
     this->ConnVar = this->IO.DefineVariable<vtkm::Id>(
       "connectivity", { static_cast<size_t>(this->TotalNumberOfConns) });
-
-    num_verts.resize(static_cast<size_t>(this->TotalNumberOfCells), -1);
   }
 
   void WriteCoordinates() override
   {
     std::size_t cOffset = this->CoordOffset;
+
+    this->CoordsVar.SetShape({ static_cast<size_t>(this->TotalNumberOfCoords), 3 });
+
     for (auto const& ds : DataSets)
     {
       // VTK-m wants to think about this data as [[v0_x, v0_y, v0_z], [v1_x,
@@ -823,8 +910,16 @@ public:
 
   void WriteCells() override
   {
-    size_t shapesOffset = this->CellOffset;
+    this->NumVerts.resize(static_cast<size_t>(this->NumCells), -1);
+
+    //Update the shape size for this step.
+    this->ShapesVar.SetShape({ this->TotalNumberOfCells });
+    this->VertsVar.SetShape({ this->TotalNumberOfCells });
+    this->ConnVar.SetShape({ static_cast<size_t>(this->TotalNumberOfConns) });
+
+    size_t cellOffset = this->CellOffset;
     size_t connOffset = this->ConnOffset;
+    size_t numVertsOffset = 0;
     for (auto const& ds : this->DataSets)
     {
       const vtkm::cont::DynamicCellSet& dCellSet = ds.GetCellSet();
@@ -836,7 +931,7 @@ public:
 
       vtkm::cont::ArrayHandleBasic<uint8_t> shapes_arr(shapes);
       const uint8_t* buffer = shapes_arr.GetReadPointer();
-      adios2::Box<adios2::Dims> shapesSelection({ shapesOffset }, { numCells });
+      adios2::Box<adios2::Dims> shapesSelection({ cellOffset }, { numCells });
       this->ShapesVar.SetSelection(shapesSelection);
       this->Engine.Put<uint8_t>(this->ShapesVar, buffer);
 
@@ -846,15 +941,16 @@ public:
         cellSet.GetOffsetsArray(vtkm::TopologyElementTagCell{}, vtkm::TopologyElementTagPoint{});
       auto rp = offsets.ReadPortal();
 
-      for (vtkm::Id i = 0; static_cast<size_t>(i) < numCells; ++i)
+      for (vtkm::Id i = 0; static_cast<size_t>(i) < numCells; i++)
       {
-        num_verts[shapesOffset + i] = rp.Get(i + 1) - rp.Get(i);
+        this->NumVerts[numVertsOffset + i] = rp.Get(i + 1) - rp.Get(i);
       }
 
-      adios2::Box<adios2::Dims> selection2({ shapesOffset }, { numCells });
-      this->VertsVar.SetSelection(selection2);
-      this->Engine.Put(this->VertsVar, num_verts.data() + shapesOffset);
-      shapesOffset += numCells;
+      adios2::Box<adios2::Dims> vertsVarSel({ cellOffset }, { numCells });
+      this->VertsVar.SetSelection(vertsVarSel);
+      this->Engine.Put(this->VertsVar, &(this->NumVerts[numVertsOffset]));
+      cellOffset += numCells;
+      numVertsOffset += numCells;
 
       const auto& conn = cellSet.GetConnectivityArray(vtkm::TopologyElementTagCell{},
                                                       vtkm::TopologyElementTagPoint{});
@@ -944,7 +1040,7 @@ private:
   vtkm::Id NumConns = 0;
   vtkm::Id ConnOffset = 0;
   vtkm::Id TotalNumberOfConns = 0;
-  std::vector<vtkm::IdComponent> num_verts;
+  std::vector<vtkm::IdComponent> NumVerts;
 };
 
 DataSetWriter::DataSetWriter(const std::string& outputFile)
@@ -952,8 +1048,7 @@ DataSetWriter::DataSetWriter(const std::string& outputFile)
 {
 }
 
-void DataSetWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets,
-                          const std::string& outputMode)
+unsigned char DataSetWriter::GetDataSetType(const vtkm::cont::DataSet& ds)
 {
   using UniformCoordType = vtkm::cont::ArrayHandleUniformPointCoordinates;
   using RectilinearCoordType =
@@ -964,13 +1059,30 @@ void DataSetWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets,
 
   using UnstructuredExplicitType = vtkm::cont::CellSetExplicit<>;
 
-  const unsigned char DATASET_TYPE_NONE = 0x00;
-  const unsigned char DATASET_TYPE_UNIFORM = 0x01;
-  const unsigned char DATASET_TYPE_RECTILINEAR = 0x02;
-  const unsigned char DATASET_TYPE_UNSTRUCTURED_SINGLE = 0x08;
-  const unsigned char DATASET_TYPE_UNSTRUCTURED = 0x10;
-  const unsigned char DATASET_TYPE_ERROR = 0xFF;
+  if (ds.GetCoordinateSystem().GetData().IsType<UniformCoordType>())
+  {
+    return DATASET_TYPE_UNIFORM;
+  }
+  else if (ds.GetCoordinateSystem().GetData().IsType<RectilinearCoordType>())
+  {
+    return DATASET_TYPE_RECTILINEAR;
+  }
+  else if (ds.GetCellSet().IsType<UnstructuredSingleType>())
+  {
+    return DATASET_TYPE_UNSTRUCTURED_SINGLE;
+  }
+  else if (ds.GetCellSet().IsType<UnstructuredExplicitType>())
+  {
+    return DATASET_TYPE_UNSTRUCTURED;
+  }
+  else
+  {
+    return DATASET_TYPE_ERROR;
+  }
+}
 
+void DataSetWriter::SetDataSetType(const vtkm::cont::PartitionedDataSet& dataSets)
+{
   int rank = 0, numRanks = 1;
 #ifdef FIDES_USE_MPI
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
@@ -980,37 +1092,16 @@ void DataSetWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets,
   //Make sure all the datasets are the same.
   vtkm::Id numDS = dataSets.GetNumberOfPartitions();
   std::vector<unsigned char> myDataSetTypes;
-  for (vtkm::Id i = 0; i < numDS; i++)
+  for (const auto& ds : dataSets)
   {
-    const auto& ds = dataSets.GetPartition(i);
-    if (ds.GetCoordinateSystem().GetData().IsType<UniformCoordType>())
-    {
-      myDataSetTypes.push_back(DATASET_TYPE_UNIFORM);
-    }
-    else if (ds.GetCoordinateSystem().GetData().IsType<RectilinearCoordType>())
-    {
-      myDataSetTypes.push_back(DATASET_TYPE_RECTILINEAR);
-    }
-    else if (ds.GetCellSet().IsType<UnstructuredSingleType>())
-    {
-      myDataSetTypes.push_back(DATASET_TYPE_UNSTRUCTURED_SINGLE);
-    }
-    else if (ds.GetCellSet().IsType<UnstructuredExplicitType>())
-    {
-      myDataSetTypes.push_back(DATASET_TYPE_UNSTRUCTURED);
-    }
-    else
-    {
-      myDataSetTypes.push_back(DATASET_TYPE_ERROR);
-    }
+    myDataSetTypes.push_back(this->GetDataSetType(ds));
   }
 
-  unsigned char dataSetType = DATASET_TYPE_NONE;
+  unsigned char dataSetType = this->DATASET_TYPE_NONE;
   for (const auto& v : myDataSetTypes)
   {
     dataSetType |= v;
   }
-
   // if not equal to one of the valid dataset types, it's an error.
   if (!(dataSetType == DATASET_TYPE_NONE || dataSetType == DATASET_TYPE_UNIFORM ||
         dataSetType == DATASET_TYPE_RECTILINEAR ||
@@ -1035,27 +1126,44 @@ void DataSetWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets,
     globalDataSetType |= v;
   }
 
-  if (globalDataSetType == DATASET_TYPE_NONE)
+  if (!(globalDataSetType == DATASET_TYPE_NONE || globalDataSetType == DATASET_TYPE_UNIFORM ||
+        globalDataSetType == DATASET_TYPE_RECTILINEAR ||
+        globalDataSetType == DATASET_TYPE_UNSTRUCTURED_SINGLE ||
+        globalDataSetType == DATASET_TYPE_UNSTRUCTURED))
+  {
+    globalDataSetType = DATASET_TYPE_ERROR;
+  }
+
+  //Set the dataSet type.
+  this->DataSetType = globalDataSetType;
+}
+
+void DataSetWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets,
+                          const std::string& outputMode)
+{
+  this->SetDataSetType(dataSets);
+
+  if (this->DataSetType == DATASET_TYPE_NONE)
   {
     //Nobody has anything, so just return.
     return;
   }
-  else if (globalDataSetType == DATASET_TYPE_UNIFORM)
+  else if (this->DataSetType == DATASET_TYPE_UNIFORM)
   {
     UniformDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
     writeImpl.Write();
   }
-  else if (globalDataSetType == DATASET_TYPE_RECTILINEAR)
+  else if (this->DataSetType == DATASET_TYPE_RECTILINEAR)
   {
     RectilinearDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
     writeImpl.Write();
   }
-  else if (globalDataSetType == DATASET_TYPE_UNSTRUCTURED_SINGLE)
+  else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED_SINGLE)
   {
     UnstructuredSingleTypeDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
     writeImpl.Write();
   }
-  else if (globalDataSetType == DATASET_TYPE_UNSTRUCTURED)
+  else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED)
   {
     UnstructuredExplicitDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
     writeImpl.Write();
@@ -1065,6 +1173,72 @@ void DataSetWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets,
     throw std::runtime_error("Unsupported dataset type");
   }
 }
+
+DataSetAppendWriter::DataSetAppendWriter(const std::string& outputFile)
+  : DataSetWriter(outputFile)
+  , IsInitialized(false)
+  , Writer(nullptr)
+{
+}
+
+void DataSetAppendWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets,
+                                const std::string& outputMode)
+{
+  if (!this->IsInitialized)
+    this->Initialize(dataSets, outputMode);
+
+  //Make sure we're being consistent.
+  unsigned char dsType = DATASET_TYPE_NONE;
+  for (const auto& ds : dataSets)
+    dsType |= this->GetDataSetType(ds);
+
+  if (!(dsType == this->DATASET_TYPE_NONE || dsType == this->DataSetType))
+  {
+    throw std::runtime_error("Unsupported dataset type");
+  }
+
+  this->Writer->SetDataSets(dataSets);
+  this->Writer->Write();
+}
+
+void DataSetAppendWriter::Close()
+{
+  this->IsInitialized = false;
+  this->Writer.reset();
+}
+
+void DataSetAppendWriter::Initialize(const vtkm::cont::PartitionedDataSet& dataSets,
+                                     const std::string& outputMode)
+{
+  this->SetDataSetType(dataSets);
+  if (this->DataSetType == DATASET_TYPE_UNIFORM)
+  {
+    this->Writer.reset(
+      new DataSetWriter::UniformDataSetWriter(dataSets, this->OutputFile, outputMode, true));
+  }
+  else if (this->DataSetType == DATASET_TYPE_RECTILINEAR)
+  {
+    this->Writer.reset(
+      new DataSetWriter::RectilinearDataSetWriter(dataSets, this->OutputFile, outputMode, true));
+  }
+  else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED_SINGLE)
+  {
+    this->Writer.reset(
+      new UnstructuredSingleTypeDataSetWriter(dataSets, this->OutputFile, outputMode, true));
+  }
+  else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED)
+  {
+    this->Writer.reset(
+      new UnstructuredExplicitDataSetWriter(dataSets, this->OutputFile, outputMode, true));
+  }
+  else
+  {
+    throw std::runtime_error("Unsupported dataset type");
+  }
+
+  this->IsInitialized = true;
+}
+
 
 } // end namespace io
 } // end namespace fides

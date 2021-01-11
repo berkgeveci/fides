@@ -42,13 +42,41 @@ public:
 
   void Write(const vtkm::cont::PartitionedDataSet& dataSets, const std::string& outputMode);
 
-private:
+protected:
   class GenericWriter;
   class UniformDataSetWriter;
   class RectilinearDataSetWriter;
   class UnstructuredSingleTypeDataSetWriter;
   class UnstructuredExplicitDataSetWriter;
+
+  const unsigned char DATASET_TYPE_NONE = 0x00;
+  const unsigned char DATASET_TYPE_UNIFORM = 0x01;
+  const unsigned char DATASET_TYPE_RECTILINEAR = 0x02;
+  const unsigned char DATASET_TYPE_UNSTRUCTURED_SINGLE = 0x08;
+  const unsigned char DATASET_TYPE_UNSTRUCTURED = 0x10;
+  const unsigned char DATASET_TYPE_ERROR = 0xFF;
+
+  void SetDataSetType(const vtkm::cont::PartitionedDataSet& dataSets);
+  unsigned char GetDataSetType(const vtkm::cont::DataSet& ds);
+
   std::string OutputFile;
+  unsigned char DataSetType;
+};
+
+
+class FIDES_EXPORT DataSetAppendWriter : public DataSetWriter
+{
+public:
+  DataSetAppendWriter(const std::string& outputFile);
+  ~DataSetAppendWriter() = default;
+
+  void Write(const vtkm::cont::PartitionedDataSet& dataSets, const std::string& outputMode);
+  void Close();
+
+private:
+  void Initialize(const vtkm::cont::PartitionedDataSet& dataSets, const std::string& outputMode);
+  bool IsInitialized;
+  std::shared_ptr<DataSetWriter::GenericWriter> Writer;
 };
 
 } // end namespace io
