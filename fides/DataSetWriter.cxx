@@ -328,7 +328,7 @@ public:
     }
   }
 
-  void SetDataSets(const vtkm::cont::PartitionedDataSet& dataSets) { this->DataSets = dataSets; }
+  void SetDataSets(vtkm::cont::PartitionedDataSet dataSets) { this->DataSets = dataSets; }
 
 protected:
   void ComputeGlobalBlockInfo()
