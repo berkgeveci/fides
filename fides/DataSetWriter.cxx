@@ -82,7 +82,6 @@ public:
 #endif
 
     this->IO = this->Adios.DeclareIO(outputMode);
-    this->IO.SetParameter("verbose", "5");
     this->Engine = this->IO.Open(this->OutputFileName,
                                  (appendMode ? adios2::Mode::Append : adios2::Mode::Write));
   }
