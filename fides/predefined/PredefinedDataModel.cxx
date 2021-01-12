@@ -508,7 +508,6 @@ void UnstructuredSingleTypeDataModel::CreateCellSet(rapidjson::Value& parent)
     GetOptionalVariableName(this->MetadataSource, "Fides_Connectivity_Variable", "connectivity");
   auto conn = SetString(this->Doc.GetAllocator(), connName);
   cellSet.AddMember("variable", conn, this->Doc.GetAllocator());
-  cellSet.AddMember("static", true, this->Doc.GetAllocator());
 
   parent.AddMember("cell_set", cellSet, this->Doc.GetAllocator());
 }
