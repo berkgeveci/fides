@@ -1,0 +1,57 @@
+{
+  "gem_test": {
+    "data_sources": [
+      {
+        "name": "source",
+        "filename_mode": "relative",
+        "filename": "gem_xgc.3d.bp"
+      }
+    ],
+    "coordinate_system": {
+      "array" : {
+        "array_type" : "uniform_point_coordinates",
+        "dimensions" : {
+          "source" : "variable_dimensions",
+          "data_source": "source",
+          "variable" : "gem_den_3d"
+        },
+        "origin" : {
+          "source" : "array",
+          "values" : [0.0, 0.0, 0.0]
+        },
+        "spacing" : {
+          "source" : "array",
+          "values" : [0.0039, 0.0078, 0.1111]
+        }
+      }
+    },
+    "cell_set": {
+      "cell_set_type" : "structured",
+        "dimensions" : {
+          "source" : "variable_dimensions",
+          "data_source": "source",
+          "variable" : "gem_den_3d"
+        }
+    },
+    "fields": [
+      {
+        "name": "gem_density",
+        "association": "points",
+        "array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "gem_den_3d"
+        }
+      },
+      {
+        "name": "gem_field",
+        "association": "points",
+        "array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "gem_field_3d"
+        }
+      }
+    ]
+  }
+}
