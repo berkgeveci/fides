@@ -19,6 +19,7 @@
 #include <vtkm/cont/PartitionedDataSet.h>
 
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 
@@ -42,6 +43,14 @@ public:
 
   void Write(const vtkm::cont::PartitionedDataSet& dataSets, const std::string& outputMode);
 
+  void SetWriteVariables(const std::vector<std::string>& writeVars)
+  {
+    this->WriteVariables.clear();
+
+    for (const auto& v : writeVars)
+      this->WriteVariables.insert(v);
+  }
+
 protected:
   class GenericWriter;
   class UniformDataSetWriter;
@@ -61,6 +70,7 @@ protected:
 
   std::string OutputFile;
   unsigned char DataSetType;
+  std::set<std::string> WriteVariables;
 };
 
 

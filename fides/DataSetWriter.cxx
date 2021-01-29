@@ -67,6 +67,7 @@ public:
   GenericWriter(const vtkm::cont::PartitionedDataSet& dataSets,
                 const std::string& fname,
                 const std::string& outputMode,
+                const std::set<std::string>& writeVars,
                 const bool& appendMode = false)
     : DataSets(dataSets)
     , OutputFileName(fname)
@@ -75,6 +76,7 @@ public:
 #else
     , Adios(true)
 #endif
+    , WriteVariables(writeVars)
   {
 #ifdef FIDES_USE_MPI
     MPI_Comm_rank(MPI_COMM_WORLD, &this->Rank);
@@ -287,6 +289,9 @@ public:
     {
       const auto& field = ds0.GetField(i);
       const auto& name = field.GetName();
+      if (!this->ShouldWriteVariable(name))
+        continue;
+
       std::size_t numComponents = static_cast<std::size_t>(field.GetData().GetNumberOfComponents());
       std::vector<std::size_t> shape, offset, size;
 
@@ -331,6 +336,18 @@ public:
   void SetDataSets(vtkm::cont::PartitionedDataSet dataSets) { this->DataSets = dataSets; }
 
 protected:
+  bool ShouldWriteVariable(const std::string& var) const
+  {
+    if (this->WriteVariables.empty())
+    {
+      return true;
+    }
+    else
+    {
+      return this->WriteVariables.find(var) != this->WriteVariables.end();
+    }
+  }
+
   void ComputeGlobalBlockInfo()
   {
     std::vector<int> dataSetsPerRank;
@@ -396,8 +413,8 @@ protected:
 
   std::vector<adios2::Variable<vtkm::FloatDefault>> PointCenteredFieldVars;
   std::vector<adios2::Variable<vtkm::FloatDefault>> CellCenteredFieldVars;
+  std::set<std::string> WriteVariables;
 
-public:
   int Rank = 0;
   int NumRanks = 1;
   std::vector<int> DataSetsPerRank;
@@ -420,8 +437,9 @@ public:
   UniformDataSetWriter(const vtkm::cont::PartitionedDataSet& dataSets,
                        const std::string& fname,
                        const std::string& outputMode,
+                       const std::set<std::string>& writeVars,
                        const bool& appendMode = false)
-    : GenericWriter(dataSets, fname, outputMode, appendMode)
+    : GenericWriter(dataSets, fname, outputMode, writeVars, appendMode)
   {
   }
 
@@ -500,8 +518,9 @@ public:
   RectilinearDataSetWriter(const vtkm::cont::PartitionedDataSet& dataSets,
                            const std::string& fname,
                            const std::string& outputMode,
+                           const std::set<std::string>& writeVars,
                            const bool& appendMode = false)
-    : GenericWriter(dataSets, fname, outputMode, appendMode)
+    : GenericWriter(dataSets, fname, outputMode, writeVars, appendMode)
   {
   }
 
@@ -660,8 +679,9 @@ public:
   UnstructuredSingleTypeDataSetWriter(const vtkm::cont::PartitionedDataSet& dataSets,
                                       const std::string& fname,
                                       const std::string& outputMode,
+                                      const std::set<std::string>& writeVars,
                                       const bool& appendMode = false)
-    : GenericWriter(dataSets, fname, outputMode, appendMode)
+    : GenericWriter(dataSets, fname, outputMode, writeVars, appendMode)
   {
   }
 
@@ -845,8 +865,9 @@ public:
   UnstructuredExplicitDataSetWriter(const vtkm::cont::PartitionedDataSet& dataSets,
                                     const std::string& fname,
                                     const std::string& outputMode,
+                                    const std::set<std::string>& writeVars,
                                     const bool& appendMode = false)
-    : GenericWriter(dataSets, fname, outputMode, appendMode)
+    : GenericWriter(dataSets, fname, outputMode, writeVars, appendMode)
   {
     // Validate that every partition has the same type:
     for (auto const& ds : dataSets)
@@ -1149,22 +1170,25 @@ void DataSetWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets,
   }
   else if (this->DataSetType == DATASET_TYPE_UNIFORM)
   {
-    UniformDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
+    UniformDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode, this->WriteVariables);
     writeImpl.Write();
   }
   else if (this->DataSetType == DATASET_TYPE_RECTILINEAR)
   {
-    RectilinearDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
+    RectilinearDataSetWriter writeImpl(
+      dataSets, this->OutputFile, outputMode, this->WriteVariables);
     writeImpl.Write();
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED_SINGLE)
   {
-    UnstructuredSingleTypeDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
+    UnstructuredSingleTypeDataSetWriter writeImpl(
+      dataSets, this->OutputFile, outputMode, this->WriteVariables);
     writeImpl.Write();
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED)
   {
-    UnstructuredExplicitDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
+    UnstructuredExplicitDataSetWriter writeImpl(
+      dataSets, this->OutputFile, outputMode, this->WriteVariables);
     writeImpl.Write();
   }
   else
@@ -1212,23 +1236,23 @@ void DataSetAppendWriter::Initialize(const vtkm::cont::PartitionedDataSet& dataS
   this->SetDataSetType(dataSets);
   if (this->DataSetType == DATASET_TYPE_UNIFORM)
   {
-    this->Writer.reset(
-      new DataSetWriter::UniformDataSetWriter(dataSets, this->OutputFile, outputMode, true));
+    this->Writer.reset(new DataSetWriter::UniformDataSetWriter(
+      dataSets, this->OutputFile, outputMode, this->WriteVariables, true));
   }
   else if (this->DataSetType == DATASET_TYPE_RECTILINEAR)
   {
-    this->Writer.reset(
-      new DataSetWriter::RectilinearDataSetWriter(dataSets, this->OutputFile, outputMode, true));
+    this->Writer.reset(new DataSetWriter::RectilinearDataSetWriter(
+      dataSets, this->OutputFile, outputMode, this->WriteVariables, true));
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED_SINGLE)
   {
-    this->Writer.reset(
-      new UnstructuredSingleTypeDataSetWriter(dataSets, this->OutputFile, outputMode, true));
+    this->Writer.reset(new UnstructuredSingleTypeDataSetWriter(
+      dataSets, this->OutputFile, outputMode, this->WriteVariables, true));
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED)
   {
-    this->Writer.reset(
-      new UnstructuredExplicitDataSetWriter(dataSets, this->OutputFile, outputMode, true));
+    this->Writer.reset(new UnstructuredExplicitDataSetWriter(
+      dataSets, this->OutputFile, outputMode, this->WriteVariables, true));
   }
   else
   {
