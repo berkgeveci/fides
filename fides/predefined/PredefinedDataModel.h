@@ -45,6 +45,12 @@ public:
   /// (e.g., XGC adds a 'number_of_planes' object).
   virtual rapidjson::Document& GetDOM(bool print = false);
 
+  void SetFieldsToWrite(const std::set<std::string>& fieldsToWrite)
+  {
+    this->FieldsToWriteSet = true;
+    this->FieldsToWrite = fieldsToWrite;
+  }
+
   /// prints the JSON
   void PrintJSON();
 
@@ -80,6 +86,8 @@ protected:
   std::shared_ptr<InternalMetadataSource> MetadataSource;
 
   vtkm::cont::DataSet DataSetSource;
+  bool FieldsToWriteSet;
+  std::set<std::string> FieldsToWrite;
 };
 
 /// Creates a uniform data model with uniform point coordinates for the

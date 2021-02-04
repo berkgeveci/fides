@@ -43,12 +43,13 @@ public:
 
   void Write(const vtkm::cont::PartitionedDataSet& dataSets, const std::string& outputMode);
 
-  void SetWriteVariables(const std::vector<std::string>& writeVars)
+  void SetWriteFields(const std::vector<std::string>& writeFields)
   {
-    this->WriteVariables.clear();
+    this->FieldsToWrite.clear();
 
-    for (const auto& v : writeVars)
-      this->WriteVariables.insert(v);
+    for (const auto& v : writeFields)
+      this->FieldsToWrite.insert(v);
+    this->WriteFieldSet = true;
   }
 
 protected:
@@ -70,7 +71,8 @@ protected:
 
   std::string OutputFile;
   unsigned char DataSetType;
-  std::set<std::string> WriteVariables;
+  std::set<std::string> FieldsToWrite;
+  bool WriteFieldSet;
 };
 
 
