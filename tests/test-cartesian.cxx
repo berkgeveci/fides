@@ -53,7 +53,7 @@ int main(int argc, char** argv)
   }
 
   const auto& denField = ds.GetField("density");
-  const auto& denHandle = denField.GetData().Cast<vtkm::cont::ArrayHandle<float>>();
+  const auto& denHandle = denField.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<float>>();
   vtkm::cont::ArrayHandle<vtkm::Range> rangeArray = vtkm::cont::ArrayRangeCompute(denHandle);
   auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min > 0.20301 || rangePortal.Get(0).Min < 0.2029)

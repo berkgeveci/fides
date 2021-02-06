@@ -63,7 +63,7 @@ int main(int argc, char** argv)
   }
 
   const auto& den = ds.GetField("gem_density");
-  const auto& denHandle = den.GetData().Cast<vtkm::cont::ArrayHandle<double>>();
+  const auto& denHandle = den.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<double>>();
   auto rangeArray = vtkm::cont::ArrayRangeCompute(denHandle);
   auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min > -45243071.45613 || rangePortal.Get(0).Min < -45243071.45614)

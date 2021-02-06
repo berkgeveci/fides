@@ -127,7 +127,7 @@ int main(int argc, char** argv)
     retVal = 1;
   }
   const auto& dpot2Field = ds.GetField("dpot2");
-  const auto& dpot2Handle = dpot2Field.GetData().Cast<vtkm::cont::ArrayHandle<float>>();
+  const auto& dpot2Handle = dpot2Field.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<float>>();
   vtkm::cont::ArrayHandle<vtkm::Range> rangeArray = vtkm::cont::ArrayRangeCompute(dpot2Handle);
   auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min > 0.1979 || rangePortal.Get(0).Min < 0.1978)

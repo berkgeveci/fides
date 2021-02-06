@@ -108,7 +108,7 @@ int main(int argc, char** argv)
     throw std::runtime_error("pot0 was not found in the field data");
   }
   const auto& pot0 = fieldDataManager->GetField("pot0").GetData();
-  const auto& arrHandle = pot0[0].Cast<vtkm::cont::ArrayHandle<double>>();
+  const auto& arrHandle = pot0[0].AsArrayHandle<vtkm::cont::ArrayHandle<double>>();
   auto rangeArray = vtkm::cont::ArrayRangeCompute(arrHandle);
   auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min < 1.67863 || rangePortal.Get(0).Min > 1.67865)
@@ -120,7 +120,8 @@ int main(int argc, char** argv)
     throw std::runtime_error("pot0 max is incorrect");
   }
 
-  const auto& dpotAH = ds.GetField("dpot").GetData().Cast<vtkm::cont::ArrayHandleStride<double>>();
+  const auto& dpotAH =
+    ds.GetField("dpot").GetData().AsArrayHandle<vtkm::cont::ArrayHandleStride<double>>();
   rangeArray = vtkm::cont::ArrayRangeCompute(dpotAH, vtkm::cont::DeviceAdapterTagAny());
   rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min < -15.1787 || rangePortal.Get(0).Min > -15.1785)

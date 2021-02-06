@@ -52,7 +52,7 @@ int main(int argc, char** argv)
   }
 
   const auto& scalarField = ds.GetField("scalars");
-  const auto& scalarHandle = scalarField.GetData().Cast<vtkm::cont::ArrayHandle<float>>();
+  const auto& scalarHandle = scalarField.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<float>>();
   vtkm::cont::ArrayHandle<vtkm::Range> rangeArray = vtkm::cont::ArrayRangeCompute(scalarHandle);
   auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min != 0)
