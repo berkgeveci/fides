@@ -9,7 +9,6 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
-#include <fides/xgc/StorageXGC.h>
 
 #include <vtkm/cont/ArrayRangeComputeTemplate.h>
 #include <vtkm/cont/CellSetExtrude.h>
@@ -121,10 +120,7 @@ int main(int argc, char** argv)
     throw std::runtime_error("pot0 max is incorrect");
   }
 
-  const auto& dpotAH =
-    ds.GetField("dpot")
-      .GetData()
-      .Cast<vtkm::cont::ArrayHandle<double, vtkm::cont::internal::StorageTagXGCPlane>>();
+  const auto& dpotAH = ds.GetField("dpot").GetData().Cast<vtkm::cont::ArrayHandleStride<double>>();
   rangeArray = vtkm::cont::ArrayRangeCompute(dpotAH, vtkm::cont::DeviceAdapterTagAny());
   rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min < -15.1787 || rangePortal.Get(0).Min > -15.1785)

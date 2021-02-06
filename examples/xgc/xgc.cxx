@@ -9,7 +9,6 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
-#include <fides/xgc/StorageXGC.h>
 
 #include <vtkm/cont/CellSetExtrude.h>
 #include <vtkm/cont/ColorTable.h>

@@ -161,12 +161,10 @@ vtkm::cont::VariantArrayHandle AllocateArrayHandle(const VariableType* vecData, 
 }
 
 template <typename VariableType>
-vtkm::cont::VariantArrayHandle ReadVariableInternal(adios2::Engine& reader,
-                                                    adios2::Variable<VariableType>& varADIOS2,
-                                                    size_t blockId,
-                                                    EngineType engineType,
-                                                    size_t step,
-                                                    IsVector isit = IsVector::Auto)
+vtkm::Id GetBufferSize(adios2::Engine& reader,
+                       adios2::Variable<VariableType>& varADIOS2,
+                       size_t blockId,
+                       size_t step)
 {
   auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
   if (blockId >= blocksInfo.size())
@@ -196,6 +194,20 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(adios2::Engine& reader,
     }
     throw std::runtime_error("Overflow in number of values being read detected.");
   }
+  return bufSize;
+}
+
+template <typename VariableType>
+vtkm::cont::VariantArrayHandle ReadVariableInternal(adios2::Engine& reader,
+                                                    adios2::Variable<VariableType>& varADIOS2,
+                                                    size_t blockId,
+                                                    EngineType engineType,
+                                                    size_t step,
+                                                    IsVector isit = IsVector::Auto)
+{
+  auto bufSize = GetBufferSize(reader, varADIOS2, blockId, step);
+  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
+  const auto& shape = blocksInfo[blockId].Count;
 
   vtkm::cont::VariantArrayHandle retVal;
   VariableType* buffer = nullptr;
@@ -315,34 +327,7 @@ vtkm::cont::VariantArrayHandle ReadMultiBlockVariableInternal(
   vtkm::Id bufSize = 0;
   for (const auto& blockId : blocks)
   {
-    if (blockId >= blocksInfo.size())
-    {
-      std::stringstream ss;
-      ss << __FILE__ << ":" << __LINE__;
-      ss << " Cannot read block " << blockId << " for variable " << varADIOS2.Name()
-         << "; there are only " << blocksInfo.size() << " blocks.";
-      throw std::invalid_argument(ss.str());
-    }
-    const auto& shape = blocksInfo[blockId].Count;
-    vtkm::Id size = 1;
-    for (auto n : shape)
-    {
-      size *= n;
-    }
-    bufSize += size;
-  }
-  if (bufSize <= 0)
-  {
-    // ADIOS Dims are size_t, but vtk-m uses signed integers (32- or 64-bit
-    // depending on build) for allocating storage for the arrayhandle (num values,
-    // not bytes). I think it's unlikely that we'd actually get overflow, but just
-    // in case...
-    if (sizeof(vtkm::Id) == 4)
-    {
-      throw std::runtime_error("Overflow in number of values being read detected."
-                               "Building VTK-m with VTKm_USE_64BIT_IDS should fix this.");
-    }
-    throw std::runtime_error("Overflow in number of values being read detected.");
+    bufSize += GetBufferSize(reader, varADIOS2, blockId, step);
   }
 
   vtkm::cont::VariantArrayHandle retVal;
@@ -461,52 +446,6 @@ std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
       arrays.push_back(
         ReadVariableInternal<VariableType>(reader, varADIOS2, blockId, engineType, step, isit));
     }
-  }
-
-  return arrays;
-}
-
-// Special handling for 3D XGC fields. Each plane (if the Fides block it belongs to has
-// been selected to be read) is read only once even if it exists in two blocks
-// (e.g., plane 0 will be used by block 0 and block n-1).
-template <typename VariableType>
-std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> ReadXGC3DVariableInternal(
-  adios2::IO& adiosIO,
-  adios2::Engine& reader,
-  const std::string& varName,
-  const fides::metadata::MetaData& selections,
-  EngineType engineType)
-{
-  std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> arrays;
-  if (!selections.Has(fides::keys::PLANE_SELECTION()) ||
-      (selections.Has(fides::keys::PLANE_SELECTION()) &&
-       selections.Get<fides::metadata::Set<size_t>>(fides::keys::PLANE_SELECTION()).Data.empty()))
-  {
-    return arrays;
-  }
-
-  auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
-  if (!varADIOS2)
-  {
-    throw std::runtime_error("adiosIO.InquireVariable() failed on variable " + varName);
-  }
-
-  auto stepSel = reader.CurrentStep();
-  if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
-  {
-    stepSel = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
-    varADIOS2.SetStepSelection({ stepSel, 1 });
-  }
-
-  const auto& planesToRead =
-    selections.Get<fides::metadata::Set<size_t>>(fides::keys::PLANE_SELECTION()).Data;
-  arrays.reserve(planesToRead.size());
-  for (const auto& plane : planesToRead)
-  {
-    varADIOS2.SetBlockSelection(plane);
-    arrays.insert(std::make_pair(plane,
-                                 ReadVariableInternal<VariableType>(
-                                   reader, varADIOS2, plane, engineType, stepSel, IsVector::No)));
   }
 
   return arrays;
@@ -808,33 +747,6 @@ std::vector<vtkm::cont::VariantArrayHandle> DataSource::ReadMultiBlockVariable(
 
   fidesTemplateMacro(ReadVariableBlocksInternal<fides_TT>(
     this->AdiosIO, this->Reader, varName, selections, this->AdiosEngineType, IsVector::No, true));
-
-  throw std::runtime_error("Unsupported variable type " + type);
-}
-
-std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> DataSource::ReadXGC3DVariable(
-  const std::string& varName,
-  const fides::metadata::MetaData& selections)
-{
-  if (!this->Reader)
-  {
-    throw std::runtime_error("Cannot read variable without setting the adios engine.");
-  }
-  auto itr = this->AvailVars.find(varName);
-  if (itr == this->AvailVars.end())
-  {
-    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Variable " +
-      varName + " was not found.";
-    throw std::runtime_error(err);
-  }
-  const std::string& type = itr->second["Type"];
-  if (type.empty())
-  {
-    throw std::runtime_error("Variable type unavailable.");
-  }
-
-  fidesTemplateMacro(ReadXGC3DVariableInternal<fides_TT>(
-    this->AdiosIO, this->Reader, varName, selections, this->AdiosEngineType));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }
