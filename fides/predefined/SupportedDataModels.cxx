@@ -23,6 +23,7 @@ DataModelTypes ConvertDataModelToEnum(std::string str)
     { "unstructured", DataModelTypes::UNSTRUCTURED },
     { "unstructured_single", DataModelTypes::UNSTRUCTURED_SINGLE },
     { "xgc", DataModelTypes::XGC },
+    { "gtc", DataModelTypes::GTC },
     { "uniform_from_dataset", DataModelTypes::UNIFORM_FROM_DATASET },
     { "rectilinear_from_dataset", DataModelTypes::RECTILINEAR_FROM_DATASET },
     { "unstructured_from_dataset", DataModelTypes::UNSTRUCTURED_FROM_DATASET },

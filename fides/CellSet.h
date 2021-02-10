@@ -202,6 +202,40 @@ private:
   std::unique_ptr<XGCCommon> CommonImpl;
 };
 
+/// \brief Class to read GTC cell set.
+///
+/// This class implements the \c CellSetBase API for reading
+/// \c CellSetGTC objects.
+struct CellSetGTC : public CellSetBase
+{
+  CellSetGTC() {}
+
+  /// Overridden to handle CellSetGTC specific items.
+  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
+
+  /// Reads and returns the cell sets.
+  /// The paths are passed to the \c DataSources to create
+  /// file paths. \c selections restrict the data that is loaded.
+  std::vector<vtkm::cont::DynamicCellSet> Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const fides::metadata::MetaData& selections) override;
+
+  void PostRead(std::vector<vtkm::cont::DataSet>& partitions,
+                const fides::metadata::MetaData& selections) override;
+
+private:
+  void ComputeCellSet(vtkm::cont::DataSet& dataSet);
+
+  //  std::vector<vtkm::cont::DynamicCellSet> CellSetCache;
+  //  std::unique_ptr<Array> CellConnectivity = nullptr;
+  //  std::unique_ptr<Array> PlaneConnectivity = nullptr;
+  vtkm::Id NumberOfPlanes = -1;
+  vtkm::Id NumberOfPointsPerPlane = -1;
+  bool IsPeriodic = false;
+};
+
+
 }
 }
 

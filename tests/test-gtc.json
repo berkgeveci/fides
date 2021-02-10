@@ -1,0 +1,35 @@
+{
+  "GTC": {
+    "data_sources": [
+      {
+      "name": "source",
+      "filename_mode": "input"
+      }
+    ],
+    "coordinate_system" : {
+      "array" : {
+        "array_type" : "gtc_coordinates",
+        "x_array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "x"
+          },
+        "y_array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "y"
+          },
+        "z_array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "z"
+          }
+      }
+    },
+    "cell_set": {
+      "cell_set_type" : "gtc",
+      "periodic": false,
+      "static" : true
+    }
+  }
+}

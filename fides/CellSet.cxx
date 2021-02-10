@@ -11,8 +11,11 @@
 #include <fides/CellSet.h>
 
 #include <vtkm/CellShape.h>
+#include <vtkm/VectorAnalysis.h>
 #include <vtkm/cont/Algorithm.h>
+#include <vtkm/cont/ArrayHandleCast.h>
 #include <vtkm/cont/CellSetExtrude.h>
+#include <vtkm/cont/UnknownArrayHandle.h>
 
 namespace fides
 {
@@ -41,6 +44,10 @@ void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources
   else if (cellSetType == "xgc")
   {
     this->CellSetImpl.reset(new CellSetXGC());
+  }
+  else if (cellSetType == "gtc")
+  {
+    this->CellSetImpl.reset(new CellSetGTC());
   }
   else
   {
@@ -426,6 +433,139 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
     this->CellSetCache = cellSets;
   }
   return cellSets;
+}
+
+
+void CellSetGTC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
+{
+  std::cout << "TODO" << std::endl;
+}
+
+std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections)
+{
+  std::vector<vtkm::cont::DynamicCellSet> cellSets;
+
+  vtkm::cont::CellSetExplicit<> cellSet;
+  cellSets.push_back(cellSet);
+
+  return cellSets;
+}
+
+void CellSetGTC::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
+                          const fides::metadata::MetaData& selections)
+{
+  std::cout << "GTC Post Read!!!" << std::endl;
+
+  for (auto& ds : partitions)
+  {
+    this->ComputeCellSet(ds);
+  }
+}
+
+void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
+{
+  //auto coords = dataSet.GetCoordinateSystem();
+  vtkm::Id nNodes = this->NumberOfPointsPerPlane;
+  std::vector<vtkm::Id> igrid;
+  std::vector<vtkm::Id> vtxList;
+  int nElements = 0;
+
+  vtkm::cont::ArrayHandle<vtkm::Vec3f> coords;
+  vtkm::cont::ArrayCopy(dataSet.GetCoordinateSystem().GetData(), coords);
+  std::cout << "Coords: " << coords.GetNumberOfValues() << std::endl;
+  std::cout << "ComputeCellSet" << std::endl;
+  dataSet.PrintSummary(std::cout);
+
+#if 0
+
+  std::vector<int> nPoloidalNodes;   // Number of nodes in each poloidal contour
+  std::vector<int> poloidalIndex;    // Starting node index of each poloidal contour
+
+  for (int i = 0; i < igrid.size(); i++)
+  {
+    poloidalIndex.push_back(igrid[i]);
+    int nPts = igrid[i+1]-igrid[i];
+    nPoloidalNodes.push_back(nPts);
+  }
+
+  // For each point get the nearest neighbor on the flux surface.
+  // Work from the outside to the inside because there are more nodes
+  // on the outside. As such, neighbors will get used multiple times
+  // thus allowing for degenerate connections to be found.
+  std::vector<int> neighborIndex(nNodes);
+  for (int k=nPoloidalNodes.size()-1; k>0; --k)
+  {
+    for (int j=0; j<nPoloidalNodes[k]-1; ++j )
+    {
+      // Index of the working node.
+      int l = poloidalIndex[k] + j;
+      auto basePt = coords[l];
+
+      // Find the node on the adjacent contour that is the closest to
+      // the working node. Brute force search.
+      // Never search the last node because it is the same as the
+      // first node.
+      vtkm::FloatDefault minDist = vtkm::Infinity<vtkm::FloatDefault>();
+      for (int i=0; i<nPoloidalNodes[k-1]-1; i++ )
+      {
+        // Index of the test node.
+        int m = poloidalIndex[k-1] + i;
+        auto tmpPt = coords[m];
+
+        auto dist = vtkm::MagnitudeSquared(basePt-tmpPt);
+        if (dist < minDist)
+        {
+          neighborIndex[l] = m;
+          minDist = dist;
+        }
+      }
+    }
+  }
+
+  vtxList.clear();
+  nElements = 0;
+
+  // Work from the outside to the inside because there are more nodes
+  // on the outside. As such, neighbors will get used multiple times
+  // thus allowing for degenerate connections to be found.
+  int numElements = 0;
+  for (int k=nPoloidalNodes.size()-1; k>0; k--)
+  {
+    for (int j=0; j<nPoloidalNodes[k]-1; j++ )
+    {
+      int l  = poloidalIndex[k] + j;
+      int l1 = (l + 1);
+
+      // Never use the last node cause it is the same as the first node.
+      if (l1 == poloidalIndex[k] + nPoloidalNodes[k] - 1)
+        l1 = poloidalIndex[k];
+
+      // Check for a degenerate triangle
+      if( neighborIndex[l] == neighborIndex[l1] )
+      {
+        vtxList.push_back(l);
+        vtxList.push_back(l1);
+        vtxList.push_back(neighborIndex[l]);
+        nElements++;
+      }
+      else
+      {
+        vtxList.push_back(l);
+        vtxList.push_back(l1);
+        vtxList.push_back(neighborIndex[l]);
+        nElements++;
+
+        vtxList.push_back(l1);
+        vtxList.push_back(neighborIndex[l1]);
+        vtxList.push_back(neighborIndex[l]);
+        nElements++;
+      }
+    }
+  }
+#endif
 }
 
 }

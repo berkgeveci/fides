@@ -17,6 +17,45 @@ namespace fides
 namespace datamodel
 {
 
+std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelfGTCCoords(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections,
+  fides::io::IsVector isItVector)
+{
+  std::vector<vtkm::cont::VariantArrayHandle> ret;
+
+  auto itr = paths.find(this->DataSourceName);
+  const auto& ds = sources[this->DataSourceName];
+  std::string path = itr->second + ds->FileName;
+  ds->OpenSource(path);
+
+  //  ret = ds->ReadGTCCoords();
+  return ret;
+
+  /*
+
+  std::vector<vtkm::cont::VariantArrayHandle> var =
+    ds->ReadVariable(this->VariableName, selections, isItVector);
+  if (this->IsStatic)
+  {
+    this->Cache = var;
+  }
+  return var;
+//  return ret;
+*/
+}
+
+std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelfMultiBlockVariable(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections)
+{
+  std::vector<vtkm::cont::VariantArrayHandle> ret;
+
+  return ret;
+}
+
 std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelf(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
@@ -48,6 +87,8 @@ std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelf(
 std::string DataModelBase::FindDataSource(const rapidjson::Value& dataModel,
                                           DataSourcesType& sources) const
 {
+  dataModel.GetString();
+  std::cout << "JSON= " << dataModel.GetString() << std::endl;
   if (!dataModel.HasMember("data_source"))
   {
     throw std::runtime_error(this->ObjectName + " must provide a data_source.");
@@ -67,6 +108,7 @@ void DataModelBase::ProcessJSON(const rapidjson::Value& json, DataSourcesType& s
   {
     throw std::runtime_error(this->ObjectName + " must provide a variable.");
   }
+
   std::string varName = json["variable"].GetString();
   this->VariableName = varName;
   this->DataSourceName = this->FindDataSource(json, sources);

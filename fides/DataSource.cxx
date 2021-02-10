@@ -302,6 +302,72 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(adios2::Engine& reader,
   return retVal;
 }
 
+// Inline engine is not supported for multiblock read into a contiguous array
+template <typename VariableType>
+vtkm::cont::VariantArrayHandle ReadMultiBlockVariableInternal(
+  adios2::Engine& reader,
+  adios2::Variable<VariableType>& varADIOS2,
+  std::vector<size_t> blocks)
+{
+  auto blocksInfo = reader.BlocksInfo(varADIOS2, reader.CurrentStep());
+  vtkm::Id bufSize = 0;
+  for (const auto& blockId : blocks)
+  {
+    if (blockId >= blocksInfo.size())
+    {
+      std::stringstream ss;
+      ss << __FILE__ << ":" << __LINE__;
+      ss << " Cannot read block " << blockId << " for variable " << varADIOS2.Name()
+         << "; there are only " << blocksInfo.size() << " blocks.";
+      throw std::invalid_argument(ss.str());
+    }
+    const auto& shape = blocksInfo[blockId].Count;
+    vtkm::Id size = 1;
+    for (auto n : shape)
+    {
+      size *= n;
+    }
+    bufSize += size;
+  }
+  if (bufSize <= 0)
+  {
+    // ADIOS Dims are size_t, but vtk-m uses signed integers (32- or 64-bit
+    // depending on build) for allocating storage for the arrayhandle (num values,
+    // not bytes). I think it's unlikely that we'd actually get overflow, but just
+    // in case...
+    if (sizeof(vtkm::Id) == 4)
+    {
+      throw std::runtime_error("Overflow in number of values being read detected."
+                               "Building VTK-m with VTKm_USE_64BIT_IDS should fix this.");
+    }
+    throw std::runtime_error("Overflow in number of values being read detected.");
+  }
+
+  vtkm::cont::VariantArrayHandle retVal;
+  vtkm::cont::ArrayHandleBasic<VariableType> arrayHandle;
+  arrayHandle.Allocate(bufSize);
+  VariableType* buffer = arrayHandle.GetWritePointer();
+  retVal = arrayHandle;
+  for (size_t i = 0; i < blocks.size(); ++i)
+  {
+    auto blockId = blocks[i];
+    if (i > 0)
+    {
+      const auto& shape = blocksInfo[blockId].Count;
+      vtkm::Id size = 1;
+      for (auto n : shape)
+      {
+        size *= n;
+      }
+      buffer += size;
+    }
+    varADIOS2.SetBlockSelection(blockId);
+    reader.Get(varADIOS2, buffer);
+  }
+
+  return retVal;
+}
+
 template <typename VariableType>
 size_t GetNumberOfBlocksInternal(adios2::IO& adiosIO,
                                  adios2::Engine& reader,
@@ -328,7 +394,8 @@ std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
   const std::string& varName,
   const fides::metadata::MetaData& selections,
   EngineType engineType,
-  IsVector isit = IsVector::Auto)
+  IsVector isit = IsVector::Auto,
+  bool isMultiBlock = false)
 {
   std::vector<vtkm::cont::VariantArrayHandle> arrays;
   if (selections.Has(fides::keys::BLOCK_SELECTION()) &&
@@ -361,7 +428,6 @@ std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
       selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data;
     blocksToReallyRead = blocksToRead;
   }
-  arrays.reserve(blocksToReallyRead.size());
 
   if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
   {
@@ -369,12 +435,27 @@ std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
     varADIOS2.SetStepSelection({ stepSel, 1 });
   }
 
-  for (auto blockId : blocksToReallyRead)
+  if (isMultiBlock)
   {
-    varADIOS2.SetBlockSelection(blockId);
-    auto arrayHandle =
-      ReadVariableInternal<VariableType>(reader, varADIOS2, blockId, engineType, isit);
-    arrays.push_back(arrayHandle);
+    if (engineType == EngineType::Inline)
+    {
+      throw std::runtime_error(
+        "Inline engine is not supported when reading multiple blocks into a single "
+        "contiguous array");
+    }
+    arrays.reserve(1);
+    arrays.push_back(
+      ReadMultiBlockVariableInternal<VariableType>(reader, varADIOS2, blocksToReallyRead));
+  }
+  else
+  {
+    arrays.reserve(blocksToReallyRead.size());
+    for (auto blockId : blocksToReallyRead)
+    {
+      varADIOS2.SetBlockSelection(blockId);
+      arrays.push_back(
+        ReadVariableInternal<VariableType>(reader, varADIOS2, blockId, engineType, isit));
+    }
   }
 
   return arrays;
@@ -690,6 +771,33 @@ std::vector<vtkm::cont::VariantArrayHandle> DataSource::ReadVariable(
 
   fidesTemplateMacro(ReadVariableBlocksInternal<fides_TT>(
     this->AdiosIO, this->Reader, varName, selections, this->AdiosEngineType, isit));
+
+  throw std::runtime_error("Unsupported variable type " + type);
+}
+
+std::vector<vtkm::cont::VariantArrayHandle> DataSource::ReadMultiBlockVariable(
+  const std::string& varName,
+  const fides::metadata::MetaData& selections)
+{
+  if (!this->Reader)
+  {
+    throw std::runtime_error("Cannot read variable without setting the adios engine.");
+  }
+  auto itr = this->AvailVars.find(varName);
+  if (itr == this->AvailVars.end())
+  {
+    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Variable " +
+      varName + " was not found.";
+    throw std::runtime_error(err);
+  }
+  const std::string& type = itr->second["Type"];
+  if (type.empty())
+  {
+    throw std::runtime_error("Variable type unavailable.");
+  }
+
+  fidesTemplateMacro(ReadVariableBlocksInternal<fides_TT>(
+    this->AdiosIO, this->Reader, varName, selections, this->AdiosEngineType, IsVector::No, true));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }

@@ -107,6 +107,15 @@ add_test(NAME test-gem
     ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
+add_executable(test-gtc test-gtc.cxx)
+target_compile_definitions(test-gtc PRIVATE ${MPI_DEFS})
+target_link_libraries(test-gtc PRIVATE fides adios2::adios2 vtkm_io ${MPI_LIBS})
+add_test(NAME test-gtc
+  COMMAND test-gtc
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-gtc.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+
 add_executable(test-predefined-model test-predefined-models.cxx)
 target_compile_definitions(test-predefined-model PRIVATE ${MPI_DEFS})
 target_link_libraries(test-predefined-model PRIVATE fides adios2::adios2 fides_rapidjson ${MPI_LIBS})
@@ -137,6 +146,12 @@ add_test(NAME test-predefined-model-unstructured-single
 add_test(NAME test-predefined-model-xgc
   COMMAND test-predefined-model
     xgc
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+    ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+)
+add_test(NAME test-predefined-model-gtc
+  COMMAND test-predefined-model
+    gtc
     ${CMAKE_CURRENT_SOURCE_DIR}/data
     ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
 )
@@ -175,3 +190,7 @@ add_test(NAME validate-xgc
   COMMAND validate-schema
   ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
   ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json)
+add_test(NAME validate-gtc
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-gtc.json)
