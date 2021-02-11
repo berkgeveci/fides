@@ -471,7 +471,6 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
 void CellSetGTC::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
                           const fides::metadata::MetaData& selections)
 {
-  std::cout << "GTC Post Read!!!" << std::endl;
   std::cout << "FIX ME: " << __FILE__ << " " << __LINE__ << std::endl;
   this->NumberOfPointsPerPlane = 38315; //get this from mgrid / var dim
   this->NumberOfPlanes = 32;            //get this from toroidal_root_comm_size / var dim
@@ -652,112 +651,6 @@ void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
   cellSet.Fill(numCoords, vtkm::CELL_SHAPE_WEDGE, 6, connIdsAH);
 
   dataSet.PrintSummary(std::cout);
-
-
-  /*
-
-  vtkm::cont::ArrayHandle<vtkm::Vec3f> coords;
-  coords = dataSet.GetCoordinateSystem().GetData().Cast<vtkm::cont::ArrayHandle<vtkm::Vec3f>>();
-
-  auto connIds = this->ComputeConnectivity(coords, igrid);
-  auto connIdsAH = vtkm::cont::make_ArrayHandle(connIds, vtkm::CopyFlag::On);
-  auto& cellSet = dataSet.GetCellSet().Cast<vtkm::cont::CellSetSingleType<>>();
-  cellSet.Fill(coords.GetNumberOfValues(), vtkm::CELL_SHAPE_WEDGE, 6, connIdsAH);
-
-//  vtkm::cont::ArrayCopy(dataSet.GetCoordinateSystem().GetData(), coords);
-  std::cout<<"Coords: "<<coords.GetNumberOfValues()<<std::endl;
-  std::cout<<"ComputeCellSet"<<std::endl;
-  dataSet.PrintSummary(std::cout);
-  */
-
-
-#if 0
-
-  std::vector<int> nPoloidalNodes;   // Number of nodes in each poloidal contour
-  std::vector<int> poloidalIndex;    // Starting node index of each poloidal contour
-
-  for (int i = 0; i < igrid.size(); i++)
-  {
-    poloidalIndex.push_back(igrid[i]);
-    int nPts = igrid[i+1]-igrid[i];
-    nPoloidalNodes.push_back(nPts);
-  }
-
-  // For each point get the nearest neighbor on the flux surface.
-  // Work from the outside to the inside because there are more nodes
-  // on the outside. As such, neighbors will get used multiple times
-  // thus allowing for degenerate connections to be found.
-  std::vector<int> neighborIndex(nNodes);
-  for (int k=nPoloidalNodes.size()-1; k>0; --k)
-  {
-    for (int j=0; j<nPoloidalNodes[k]-1; ++j )
-    {
-      // Index of the working node.
-      int l = poloidalIndex[k] + j;
-      auto basePt = coords[l];
-
-      // Find the node on the adjacent contour that is the closest to
-      // the working node. Brute force search.
-      // Never search the last node because it is the same as the
-      // first node.
-      vtkm::FloatDefault minDist = vtkm::Infinity<vtkm::FloatDefault>();
-      for (int i=0; i<nPoloidalNodes[k-1]-1; i++ )
-      {
-        // Index of the test node.
-        int m = poloidalIndex[k-1] + i;
-        auto tmpPt = coords[m];
-
-        auto dist = vtkm::MagnitudeSquared(basePt-tmpPt);
-        if (dist < minDist)
-        {
-          neighborIndex[l] = m;
-          minDist = dist;
-        }
-      }
-    }
-  }
-
-  vtxList.clear();
-  nElements = 0;
-
-  // Work from the outside to the inside because there are more nodes
-  // on the outside. As such, neighbors will get used multiple times
-  // thus allowing for degenerate connections to be found.
-  int numElements = 0;
-  for (int k=nPoloidalNodes.size()-1; k>0; k--)
-  {
-    for (int j=0; j<nPoloidalNodes[k]-1; j++ )
-    {
-      int l  = poloidalIndex[k] + j;
-      int l1 = (l + 1);
-
-      // Never use the last node cause it is the same as the first node.
-      if (l1 == poloidalIndex[k] + nPoloidalNodes[k] - 1)
-        l1 = poloidalIndex[k];
-
-      // Check for a degenerate triangle
-      if( neighborIndex[l] == neighborIndex[l1] )
-      {
-        vtxList.push_back(l);
-        vtxList.push_back(l1);
-        vtxList.push_back(neighborIndex[l]);
-        nElements++;
-      }
-      else
-      {
-        vtxList.push_back(l);
-        vtxList.push_back(l1);
-        vtxList.push_back(neighborIndex[l]);
-        nElements++;
-
-        vtxList.push_back(l1);
-        vtxList.push_back(neighborIndex[l1]);
-        vtxList.push_back(neighborIndex[l]);
-        nElements++;
-      }
-    }
-  }
-#endif
 }
 
 }

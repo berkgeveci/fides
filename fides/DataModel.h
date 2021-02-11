@@ -77,13 +77,6 @@ protected:
     const fides::metadata::MetaData& selections,
     fides::io::IsVector isItVector = fides::io::IsVector::Auto);
 
-  std::vector<vtkm::cont::VariantArrayHandle> ReadSelfGTCCoords(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections,
-    fides::io::IsVector isItVector = fides::io::IsVector::Auto);
-
-
   std::vector<vtkm::cont::VariantArrayHandle> Cache;
 };
 

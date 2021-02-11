@@ -17,35 +17,6 @@ namespace fides
 namespace datamodel
 {
 
-std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelfGTCCoords(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections,
-  fides::io::IsVector isItVector)
-{
-  /*
-  std::vector<vtkm::cont::VariantArrayHandle> ret;
-
-  auto itr = paths.find(this->DataSourceName);
-  const auto& ds = sources[this->DataSourceName];
-  std::string path = itr->second + ds->FileName;
-  ds->OpenSource(path);
-  ret = ds->ReadGTCCoords();
-  return ret;
-  */
-
-  /*
-  std::vector<vtkm::cont::VariantArrayHandle> var =
-    ds->ReadVariable(this->VariableName, selections, isItVector);
-  if (this->IsStatic)
-  {
-    this->Cache = var;
-  }
-  return var;
-  return ret;
-*/
-}
-
 std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelf(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,

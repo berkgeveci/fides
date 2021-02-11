@@ -141,11 +141,6 @@ struct ArrayBasic : public ArrayBase
     DataSourcesType& sources,
     const fides::metadata::MetaData& selections) override;
 
-  std::vector<vtkm::cont::VariantArrayHandle> ReadGTCCoords(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections);
-
   /// Returns the number of blocks in the underlying variable.
   /// Used by the reader to provide meta-data on blocks.
   size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
@@ -309,20 +304,7 @@ class ArrayGTCCoordinates : public ArrayBase
   size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
                            DataSourcesType& sources) override;
 
-  std::vector<vtkm::cont::VariantArrayHandle> CoordsRead(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections);
-
 private:
-  template <typename T>
-  vtkm::cont::VariantArrayHandle CreateCoordinates(
-    const std::vector<vtkm::cont::VariantArrayHandle>& xarr,
-    const std::vector<vtkm::cont::VariantArrayHandle>& yarr,
-    const std::vector<vtkm::cont::VariantArrayHandle>& zarr);
-
-  //  void SetIsVector(const fides::io::IsVector& isVec ) {this->Array::SetIsVector(isVec);}
-
   std::unique_ptr<ArrayBasic> XArray = nullptr;
   std::unique_ptr<ArrayBasic> YArray = nullptr;
   std::unique_ptr<ArrayBasic> ZArray = nullptr;
@@ -331,9 +313,6 @@ private:
 /// \brief Class to read \c ArrayGTCField objects.
 class ArrayGTCField : public ArrayBase
 {
-  /// Overridden to handle ArrayGTCField specific items.
-  //void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
-
   /// Reads and returns array handles.
   std::vector<vtkm::cont::VariantArrayHandle> Read(
     const std::unordered_map<std::string, std::string>& paths,

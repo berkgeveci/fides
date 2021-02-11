@@ -155,19 +155,6 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayBasic::Read(
   return this->ReadSelf(paths, sources, selections, this->IsVector);
 }
 
-std::vector<vtkm::cont::VariantArrayHandle> ArrayBasic::ReadGTCCoords(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
-{
-  std::cout << "DataSourceName= " << this->DataSourceName << std::endl;
-  auto itr = paths.find(this->DataSourceName);
-  if (itr == paths.end())
-    std::cout << "No source..." << std::endl;
-
-  return this->ReadSelfGTCCoords(paths, sources, selections, this->IsVector);
-}
-
 size_t ArrayBasic::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
                                      DataSourcesType& sources)
 {
@@ -738,8 +725,6 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCField::Read(
 
 void ArrayGTCCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
-  //  this->ArrayBase::ProcessJSON(json, sources);
-
   if (!json.HasMember("x_array") || !json["x_array"].IsObject())
   {
     throw std::runtime_error(this->ObjectName + " must provide a x_array object.");
@@ -765,65 +750,6 @@ void ArrayGTCCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesT
   this->ZArray->ProcessJSON(zarray, sources);
 }
 
-template <typename T>
-vtkm::cont::VariantArrayHandle ArrayGTCCoordinates::CreateCoordinates(
-  const std::vector<vtkm::cont::VariantArrayHandle>& xarr,
-  const std::vector<vtkm::cont::VariantArrayHandle>& yarr,
-  const std::vector<vtkm::cont::VariantArrayHandle>& zarr)
-{
-  using ArrayType = vtkm::cont::ArrayHandle<T>;
-
-  //TODO
-  //Replace with the new ArrayCopy that I added...
-  vtkm::cont::VariantArrayHandle ret;
-  std::vector<vtkm::Vec<T, 3>> coords;
-  coords.reserve(xarr.size() * xarr[0].GetNumberOfValues());
-  for (size_t i = 0; i < xarr.size(); i++)
-  {
-    auto& x = xarr[i];
-    auto& y = yarr[i];
-    auto& z = zarr[i];
-
-    auto xarrayF = x.Cast<ArrayType>();
-    auto yarrayF = y.Cast<ArrayType>();
-    auto zarrayF = z.Cast<ArrayType>();
-    auto xp = xarrayF.ReadPortal();
-    auto yp = yarrayF.ReadPortal();
-    auto zp = zarrayF.ReadPortal();
-
-    for (vtkm::Id j = 0; j < xarrayF.GetNumberOfValues(); j++)
-      coords.push_back(vtkm::Vec3f_32(xp.Get(j), yp.Get(j), zp.Get(j)));
-  }
-
-  ret = vtkm::cont::make_ArrayHandle(coords, vtkm::CopyFlag::On);
-  return ret;
-}
-
-std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCCoordinates::CoordsRead(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
-{
-  std::vector<vtkm::cont::VariantArrayHandle> ret =
-    this->XArray->ReadGTCCoords(paths, sources, selections);
-
-  return ret;
-
-  /*
-  std::cout<<"CoordsRead: ("<<this->DataSourceName<<")"<<std::endl;
-  std::vector<vtkm::cont::VariantArrayHandle> ret;
-  const auto& ds = sources[this->DataSourceName];
-  auto itr = paths.find(this->DataSourceName);
-
-  std::string path = itr->second + ds->FileName;
-
-  ds->OpenSource(path);
-
-  ret = ds->ReadGTCCoords();
-  return ret;
-  */
-}
-
 std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCCoordinates::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
@@ -834,9 +760,17 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCCoordinates::Read(
   newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), flag);
 
   //Add some checks.
-  auto xarray = this->XArray->Read(paths, sources, newSelections)[0];
-  auto yarray = this->YArray->Read(paths, sources, newSelections)[0];
-  auto zarray = this->ZArray->Read(paths, sources, newSelections)[0];
+  auto xarrays = this->XArray->Read(paths, sources, newSelections);
+  auto yarrays = this->YArray->Read(paths, sources, newSelections);
+  auto zarrays = this->ZArray->Read(paths, sources, newSelections);
+  if (!(xarrays.size() == 1 && yarrays.size() == 1 && zarrays.size() == 1))
+  {
+    throw std::runtime_error("Wrong number arrays for GTC coords.");
+  }
+
+  auto& xarray = xarrays[0];
+  auto& yarray = yarrays[0];
+  auto& zarray = zarrays[0];
 
   std::vector<vtkm::cont::VariantArrayHandle> retVal;
 
@@ -862,188 +796,6 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCCoordinates::Read(
     throw std::runtime_error("Only float and double arrays are supported in cartesian products.");
   }
   return retVal;
-
-  /*
-  auto xArr = xarray.Cast<vtkm::cont::ArrayHandle<vtkm::FloatDefault>>(xarray);
-  auto yArr = xarray.Cast<vtkm::cont::ArrayHandle<vtkm::FloatDefault>>(yarray);
-  auto zArr = xarray.Cast<vtkm::cont::ArrayHandle<vtkm::FloatDefault>>(zarray);
-
-  auto coords = vtkm::cont::make_ArrayHandleCompositeVector(xArr, yArr, zArr);
-
-  std::vector<vtkm::cont::VariantArrayHandle> ret;
-  ret.push_back(coords);
-  return ret;
-*/
-
-
-  /*This works...
-  std::cout<<"DataSourceName= "<<this->DataSourceName<<std::endl;
-  auto itr = paths.find(this->DataSourceName);
-  if (itr == paths.end())
-    std::cout<<"No source..."<<std::endl;
-
-  return this->CoordsRead(paths, sources, selections);
-  */
-
-  /*
-  auto itr = paths.find(this->DataSourceName);
-  if (itr == paths.end())
-  {
-    throw std::runtime_error("Could not find data_source with name " + this->DataSourceName +
-                             " among the input paths.");
-  }
-  const auto& ds = sources[this->DataSourceName];
-  std::string path = itr->second + ds->FileName;
-  ds->OpenSource(path);
-
-  //return this->CoordsRead(paths, sources, selections);
-  auto xArrays = ds->ReadMultiBlockVariable("x", selections);
-  auto yArrays = ds->ReadMultiBlockVariable("y", selections);
-  auto zArrays = ds->ReadMultiBlockVariable("z", selections);
-  std::cout<<"GTC Coords: "<<xArrays.size()<<" "<<xArrays[0].GetNumberOfValues()<<std::endl;
-
-  std::vector<vtkm::cont::VariantArrayHandle> ret;
-  return ret;
-  */
-
-
-#if 0
-  fides::metadata::MetaData newSelections = selections;
-  // Removing because for GTC Fides blocks are not the same as ADIOS blocks
-  newSelections.Remove(fides::keys::BLOCK_SELECTION());
-
-  std::vector<vtkm::cont::VariantArrayHandle> xarrays =
-    this->XArray->Read(paths, sources, newSelections);
-  std::vector<vtkm::cont::VariantArrayHandle> yarrays =
-    this->YArray->Read(paths, sources, newSelections);
-  std::vector<vtkm::cont::VariantArrayHandle> zarrays =
-    this->ZArray->Read(paths, sources, newSelections);
-
-  //Do some error checking.
-  if (xarrays.empty() || yarrays.empty() || zarrays.empty())
-    throw std::runtime_error("Coordinate arrays for GTC are empty");
-  if (xarrays.size() != yarrays.size() || xarrays.size() != zarrays.size())
-    throw std::runtime_error("GTC Coordinate arrays must have the same number elements.");
-
-  using floatType = vtkm::cont::ArrayHandle<vtkm::Float32>;
-  using doubleType = vtkm::cont::ArrayHandle<vtkm::Float64>;
-
-  bool isFloat32 = false, isFloat64 = false;
-  isFloat32 = (xarrays[0].IsType<floatType>() && yarrays[0].IsType<floatType>() && zarrays[0].IsType<floatType>());
-  if (!isFloat32)
-    isFloat64 = (xarrays[0].IsType<doubleType>() && yarrays[0].IsType<doubleType>() && zarrays[0].IsType<doubleType>());
-
-  //It has to be one or the other
-  if (!(isFloat32 && !isFloat64) || (isFloat64 && !isFloat32))
-    throw std::runtime_error("GTC Coordinate arrays must have the same type.");
-
-  std::vector<vtkm::cont::VariantArrayHandle> retVal;
-
-  retVal.resize(1);
-  if (isFloat32)
-    retVal[0] = this->CreateCoordinates<vtkm::Float32>(xarrays, yarrays, zarrays);
-  else
-    retVal[0] = this->CreateCoordinates<vtkm::Float64>(xarrays, yarrays, zarrays);
-
-  return retVal;
-#endif
-
-
-
-
-#if 0
-  if (isFloat32)
-  {
-  }
-  else
-  {
-  }
-
-
-  /*
-  size_t nArrays = xarrays.size();
-  for (size_t i = 0; i < nArrays; i++)
-  {
-    auto& xarray = xarrays[i];
-    auto& yarray = yarrays[i];
-    auto& zarray = zarrays[i];
-    if (xarray.IsType<floatType>() && yarray.IsType<floatType>() && zarray.IsType<floatType>())
-    {
-      auto xarrayF = xarray.Cast<floatType>();
-      auto yarrayF = yarray.Cast<floatType>();
-      auto zarrayF = zarray.Cast<floatType>();
-      retVal.push_back(vtkm::cont::make_ArrayHandleCartesianProduct(xarrayF, yarrayF, zarrayF));
-    }
-    else if (xarray.IsType<doubleType>() && yarray.IsType<doubleType>() &&
-             zarray.IsType<doubleType>())
-    {
-      auto xarrayD = xarray.Cast<doubleType>();
-      auto yarrayD = yarray.Cast<doubleType>();
-      auto zarrayD = zarray.Cast<doubleType>();
-      retVal.push_back(vtkm::cont::make_ArrayHandleCartesianProduct(xarrayD, yarrayD, zarrayD));
-    }
-    else
-    {
-      throw std::runtime_error("Only float and double arrays are supported in cartesian products.");
-    }
-  }
-  */
-
-  std::vector<vtkm::cont::VariantArrayHandle> retVal;
-  retVal.resize(1);
-
-  //Check the type.
-
-  std::vector<vtkm::Vec3f_32> coordsf;
-  std::vector<vtkm::Vec3f_64> coordsd;
-
-  size_t nArrays = xarrays.size();
-  for (size_t i = 0; i < nArrays; i++)
-  {
-    auto& xarray = xarrays[i];
-    auto& yarray = yarrays[i];
-    auto& zarray = zarrays[i];
-    using floatType = vtkm::cont::ArrayHandle<float>;
-    using doubleType = vtkm::cont::ArrayHandle<double>;
-    if (xarray.IsType<floatType>() && yarray.IsType<floatType>() && zarray.IsType<floatType>())
-    {
-      auto xarrayF = xarray.Cast<floatType>();
-      auto yarrayF = yarray.Cast<floatType>();
-      auto zarrayF = zarray.Cast<floatType>();
-      auto xp = xarrayF.ReadPortal();
-      auto yp = yarrayF.ReadPortal();
-      auto zp = zarrayF.ReadPortal();
-      for (vtkm::Id j = 0; j < xarrayF.GetNumberOfValues(); j++)
-        coordsf.push_back(vtkm::Vec3f_32(xp.Get(j), yp.Get(j), zp.Get(j)));
-    }
-    else if (xarray.IsType<doubleType>() && yarray.IsType<doubleType>() &&
-             zarray.IsType<doubleType>())
-    {
-      auto xarrayF = xarray.Cast<doubleType>();
-      auto yarrayF = yarray.Cast<doubleType>();
-      auto zarrayF = zarray.Cast<doubleType>();
-      auto xp = xarrayF.ReadPortal();
-      auto yp = yarrayF.ReadPortal();
-      auto zp = zarrayF.ReadPortal();
-      for (vtkm::Id j = 0; j < xarrayF.GetNumberOfValues(); j++)
-        coordsd.push_back(vtkm::Vec3f_64(xp.Get(j), yp.Get(j), zp.Get(j)));
-    }
-    else
-    {
-      throw std::runtime_error("Only float and double arrays are supported in GTC coordinates.");
-    }
-  }
-
-  //It's only one or the other.
-  if (!coordsf.empty() && coordsd.empty())
-    retVal[0] = vtkm::cont::make_ArrayHandle(coordsf, vtkm::CopyFlag::On);
-  else if (!coordsd.empty() && coordsf.empty())
-    retVal[0] = vtkm::cont::make_ArrayHandle(coordsd, vtkm::CopyFlag::On);
-  else
-    throw std::runtime_error("Only float and double arrays are supported in GTC coordinates.");
-
-  return retVal;
-#endif
 }
 
 size_t ArrayGTCCoordinates::GetNumberOfBlocks(
@@ -1059,23 +811,11 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCField::Read(
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
 {
-  auto itr = paths.find(this->DataSourceName);
-  if (itr == paths.end())
-  {
-    throw std::runtime_error("Could not find data_source with name " + this->DataSourceName +
-                             " among the input paths.");
-  }
-  const auto& ds = sources[this->DataSourceName];
-  std::string path = itr->second + ds->FileName;
-  ds->OpenSource(path);
+  auto newSelections = selections;
+  fides::metadata::Bool flag(true);
+  newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), flag);
 
-
-  auto ret = ds->ReadMultiBlockVariable(this->VariableName, selections);
-  std::cout << "Read: " << this->VariableName << " " << ret.size();
-  if (!ret.empty())
-    std::cout << " " << ret[0].GetNumberOfValues();
-  std::cout << std::endl;
-  return ret;
+  return this->ReadSelf(paths, sources, newSelections);
 }
 
 }
