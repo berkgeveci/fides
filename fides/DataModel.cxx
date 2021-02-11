@@ -44,16 +44,6 @@ std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelfGTCCoords(
 */
 }
 
-std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelfMultiBlockVariable(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
-{
-  std::vector<vtkm::cont::VariantArrayHandle> ret;
-
-  return ret;
-}
-
 std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelf(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
@@ -70,11 +60,26 @@ std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelf(
     throw std::runtime_error("Could not find data_source with name " + this->DataSourceName +
                              " among the input paths.");
   }
+
   const auto& ds = sources[this->DataSourceName];
   std::string path = itr->second + ds->FileName;
   ds->OpenSource(path);
-  std::vector<vtkm::cont::VariantArrayHandle> var =
-    ds->ReadVariable(this->VariableName, selections, isItVector);
+  std::vector<vtkm::cont::VariantArrayHandle> var;
+  bool readAsMultiBlock = false;
+  if (selections.Has(fides::keys::READ_AS_MULTIBLOCK()))
+  {
+    readAsMultiBlock =
+      selections.Get<fides::metadata::Bool>(fides::keys::READ_AS_MULTIBLOCK()).Value;
+  }
+
+  if (readAsMultiBlock)
+  {
+    var = ds->ReadMultiBlockVariable(this->VariableName, selections);
+  }
+  else
+  {
+    var = ds->ReadVariable(this->VariableName, selections, isItVector);
+  }
   if (this->IsStatic)
   {
     this->Cache = var;

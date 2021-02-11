@@ -141,8 +141,6 @@ struct ArrayBasic : public ArrayBase
     DataSourcesType& sources,
     const fides::metadata::MetaData& selections) override;
 
-
-
   std::vector<vtkm::cont::VariantArrayHandle> ReadGTCCoords(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,

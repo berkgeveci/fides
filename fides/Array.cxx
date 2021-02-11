@@ -829,12 +829,61 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCCoordinates::Read(
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
 {
-  std::cout << "DataSourceName= " << this->DataSourceName << std::endl;
+  auto newSelections = selections;
+  fides::metadata::Bool flag(true);
+  newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), flag);
+
+  //Add some checks.
+  auto xarray = this->XArray->Read(paths, sources, newSelections)[0];
+  auto yarray = this->YArray->Read(paths, sources, newSelections)[0];
+  auto zarray = this->ZArray->Read(paths, sources, newSelections)[0];
+
+  std::vector<vtkm::cont::VariantArrayHandle> retVal;
+
+  using floatType = vtkm::cont::ArrayHandle<float>;
+  using doubleType = vtkm::cont::ArrayHandle<double>;
+  if (xarray.IsType<floatType>() && yarray.IsType<floatType>() && zarray.IsType<floatType>())
+  {
+    auto xarrayF = xarray.Cast<floatType>();
+    auto yarrayF = yarray.Cast<floatType>();
+    auto zarrayF = zarray.Cast<floatType>();
+    retVal.push_back(vtkm::cont::make_ArrayHandleCompositeVector(xarrayF, yarrayF, zarrayF));
+  }
+  else if (xarray.IsType<doubleType>() && yarray.IsType<doubleType>() &&
+           zarray.IsType<doubleType>())
+  {
+    auto xarrayD = xarray.Cast<doubleType>();
+    auto yarrayD = yarray.Cast<doubleType>();
+    auto zarrayD = zarray.Cast<doubleType>();
+    retVal.push_back(vtkm::cont::make_ArrayHandleCompositeVector(xarrayD, yarrayD, zarrayD));
+  }
+  else
+  {
+    throw std::runtime_error("Only float and double arrays are supported in cartesian products.");
+  }
+  return retVal;
+
+  /*
+  auto xArr = xarray.Cast<vtkm::cont::ArrayHandle<vtkm::FloatDefault>>(xarray);
+  auto yArr = xarray.Cast<vtkm::cont::ArrayHandle<vtkm::FloatDefault>>(yarray);
+  auto zArr = xarray.Cast<vtkm::cont::ArrayHandle<vtkm::FloatDefault>>(zarray);
+
+  auto coords = vtkm::cont::make_ArrayHandleCompositeVector(xArr, yArr, zArr);
+
+  std::vector<vtkm::cont::VariantArrayHandle> ret;
+  ret.push_back(coords);
+  return ret;
+*/
+
+
+  /*This works...
+  std::cout<<"DataSourceName= "<<this->DataSourceName<<std::endl;
   auto itr = paths.find(this->DataSourceName);
   if (itr == paths.end())
-    std::cout << "No source..." << std::endl;
+    std::cout<<"No source..."<<std::endl;
 
   return this->CoordsRead(paths, sources, selections);
+  */
 
   /*
   auto itr = paths.find(this->DataSourceName);

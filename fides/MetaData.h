@@ -60,6 +60,22 @@ protected:
   virtual Size* CloneImpl() const override { return new Size(*this); }
 };
 
+/// \brief Meta-data item to store a flag.
+struct FIDES_EXPORT Bool : public MetaDataItem
+{
+  /// constructor
+  Bool(bool val)
+    : Value(val)
+  {
+  }
+
+  /// Boolean value.
+  bool Value;
+
+protected:
+  virtual Bool* CloneImpl() const override { return new Bool(*this); }
+};
+
 /// \brief Meta-data item to store an index to a container.
 struct FIDES_EXPORT Index : public MetaDataItem
 {

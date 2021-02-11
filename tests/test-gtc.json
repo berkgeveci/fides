@@ -45,15 +45,6 @@
           "data_source": "source",
           "variable": "b"
         }
-      },
-      {
-        "name": "phi",
-        "association": "points",
-        "array": {
-          "array_type": "gtc_field",
-          "data_source": "source",
-          "variable": "phi"
-        }
       }
     ]
   }

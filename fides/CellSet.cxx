@@ -14,6 +14,7 @@
 #include <vtkm/VectorAnalysis.h>
 #include <vtkm/cont/Algorithm.h>
 #include <vtkm/cont/ArrayHandleCast.h>
+#include <vtkm/cont/ArrayHandleCompositeVector.h>
 #include <vtkm/cont/CellSetExtrude.h>
 #include <vtkm/cont/UnknownArrayHandle.h>
 
@@ -471,6 +472,7 @@ void CellSetGTC::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
                           const fides::metadata::MetaData& selections)
 {
   std::cout << "GTC Post Read!!!" << std::endl;
+  std::cout << "FIX ME: " << __FILE__ << " " << __LINE__ << std::endl;
   this->NumberOfPointsPerPlane = 38315; //get this from mgrid / var dim
   this->NumberOfPlanes = 32;            //get this from toroidal_root_comm_size / var dim
 
@@ -480,8 +482,9 @@ void CellSetGTC::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
   }
 }
 
+template <typename T, typename C>
 std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
-  const vtkm::cont::ArrayHandle<vtkm::Vec3f>& coords,
+  const vtkm::cont::ArrayHandle<vtkm::Vec<T, 3>, C>& coords,
   const vtkm::cont::ArrayHandle<vtkm::Id>& igrid)
 
 {
@@ -516,7 +519,7 @@ std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
       // the working node. Brute force search.
       // Never search the last node because it is the same as the
       // first node.
-      vtkm::FloatDefault minDist = vtkm::Infinity<vtkm::FloatDefault>();
+      T minDist = vtkm::Infinity<T>();
       for (size_t i = 0; i < nPoloidalNodes[k - 1] - 1; i++)
       {
         // Index of the test node.
@@ -595,6 +598,12 @@ std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
   return connIds;
 }
 
+template <typename T, typename C>
+void poopoo(const vtkm::cont::ArrayHandle<vtkm::Vec<T, 3>, C>& coords)
+{
+  auto portal = coords.ReadPortal();
+  auto v = portal.Get(0);
+}
 
 void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
 {
@@ -613,6 +622,40 @@ void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
   for (int i = 0; i < portal.GetNumberOfValues(); i++)
     portal.Set(i, portal.Get(i) - 1);
 
+  auto cs = dataSet.GetCoordinateSystem().GetData();
+  std::vector<vtkm::Id> connIds;
+  vtkm::Id numCoords = 0;
+  if (cs.IsType<GTCCoordsType32>())
+  {
+    auto coords = cs.Cast<GTCCoordsType32>();
+    connIds = this->ComputeConnectivity(coords, igrid);
+    numCoords = coords.GetNumberOfValues();
+  }
+  else if (cs.IsType<GTCCoordsType64>())
+  {
+    auto coords = cs.Cast<GTCCoordsType64>();
+    connIds = this->ComputeConnectivity(coords, igrid);
+    numCoords = coords.GetNumberOfValues();
+  }
+  else
+  {
+    throw std::runtime_error("Unsuported type for GTC coordinates system.");
+  }
+
+  if (!dataSet.GetCellSet().IsType<vtkm::cont::CellSetSingleType<>>())
+  {
+    throw std::runtime_error("Unsuported cellset type for GTC.");
+  }
+
+  auto& cellSet = dataSet.GetCellSet().Cast<vtkm::cont::CellSetSingleType<>>();
+  auto connIdsAH = vtkm::cont::make_ArrayHandle(connIds, vtkm::CopyFlag::On);
+  cellSet.Fill(numCoords, vtkm::CELL_SHAPE_WEDGE, 6, connIdsAH);
+
+  dataSet.PrintSummary(std::cout);
+
+
+  /*
+
   vtkm::cont::ArrayHandle<vtkm::Vec3f> coords;
   coords = dataSet.GetCoordinateSystem().GetData().Cast<vtkm::cont::ArrayHandle<vtkm::Vec3f>>();
 
@@ -621,10 +664,11 @@ void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
   auto& cellSet = dataSet.GetCellSet().Cast<vtkm::cont::CellSetSingleType<>>();
   cellSet.Fill(coords.GetNumberOfValues(), vtkm::CELL_SHAPE_WEDGE, 6, connIdsAH);
 
-  //  vtkm::cont::ArrayCopy(dataSet.GetCoordinateSystem().GetData(), coords);
-  std::cout << "Coords: " << coords.GetNumberOfValues() << std::endl;
-  std::cout << "ComputeCellSet" << std::endl;
+//  vtkm::cont::ArrayCopy(dataSet.GetCoordinateSystem().GetData(), coords);
+  std::cout<<"Coords: "<<coords.GetNumberOfValues()<<std::endl;
+  std::cout<<"ComputeCellSet"<<std::endl;
   dataSet.PrintSummary(std::cout);
+  */
 
 
 #if 0
