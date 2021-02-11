@@ -952,5 +952,33 @@ std::string DataSource::GetAttributeType(const std::string& attrName)
   return itr->second["Type"];
 }
 
+
+std::vector<vtkm::cont::VariantArrayHandle> DataSource::ReadGTCCoords()
+{
+  auto varX = this->AdiosIO.InquireVariable<float>("x");
+  auto varY = this->AdiosIO.InquireVariable<float>("y");
+  auto varZ = this->AdiosIO.InquireVariable<float>("z");
+
+  std::vector<float> xArr, yArr, zArr;
+
+  this->Reader.Get(varX, xArr);
+  this->Reader.Get(varY, yArr);
+  this->Reader.Get(varZ, zArr);
+  this->Reader.PerformGets();
+
+  std::cout << "ReadGTCCoords: " << xArr.size() << " " << yArr.size() << " " << zArr.size()
+            << std::endl;
+
+  std::vector<vtkm::Vec3f> coords;
+  for (int i = 0; i < xArr.size(); i++)
+    coords.push_back(vtkm::Vec3f(xArr[i], yArr[i], zArr[i]));
+
+  std::vector<vtkm::cont::VariantArrayHandle> ret(1);
+  ret[0] = vtkm::cont::make_ArrayHandle(coords, vtkm::CopyFlag::On);
+
+  return ret;
+}
+
+
 }
 }

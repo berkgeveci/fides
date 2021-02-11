@@ -100,6 +100,10 @@ void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     this->ArrayImpl.reset(new ArrayXGCField());
   }
+  else if (arrayType == "gtc_field")
+  {
+    this->ArrayImpl.reset(new ArrayGTCField());
+  }
   else
   {
     throw std::runtime_error(arrayType + " is not a valid array type.");
@@ -734,7 +738,7 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCField::Read(
 
 void ArrayGTCCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
-  this->ArrayBase::ProcessJSON(json, sources);
+  //  this->ArrayBase::ProcessJSON(json, sources);
 
   if (!json.HasMember("x_array") || !json["x_array"].IsObject())
   {
@@ -997,13 +1001,33 @@ size_t ArrayGTCCoordinates::GetNumberOfBlocks(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources)
 {
-  std::cout << __FILE__ << " " << __LINE__ << " fix me" << std::endl;
   return 1;
-
-  //  return this->XArray->GetNumberOfBlocks(paths, sources);
 }
 
+/// Reads and returns array handles.
+std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCField::Read(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections)
+{
+  auto itr = paths.find(this->DataSourceName);
+  if (itr == paths.end())
+  {
+    throw std::runtime_error("Could not find data_source with name " + this->DataSourceName +
+                             " among the input paths.");
+  }
+  const auto& ds = sources[this->DataSourceName];
+  std::string path = itr->second + ds->FileName;
+  ds->OpenSource(path);
 
+
+  auto ret = ds->ReadMultiBlockVariable(this->VariableName, selections);
+  std::cout << "Read: " << this->VariableName << " " << ret.size();
+  if (!ret.empty())
+    std::cout << " " << ret[0].GetNumberOfValues();
+  std::cout << std::endl;
+  return ret;
+}
 
 }
 }

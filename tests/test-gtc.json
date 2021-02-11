@@ -28,8 +28,33 @@
     },
     "cell_set": {
       "cell_set_type" : "gtc",
+        "igrid" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "igrid"
+        },
       "periodic": false,
       "static" : true
-    }
+    },
+    "fields": [
+      {
+        "name": "b",
+        "association": "points",
+        "array": {
+          "array_type": "gtc_field",
+          "data_source": "source",
+          "variable": "b"
+        }
+      },
+      {
+        "name": "phi",
+        "association": "points",
+        "array": {
+          "array_type": "gtc_field",
+          "data_source": "source",
+          "variable": "phi"
+        }
+      }
+    ]
   }
 }

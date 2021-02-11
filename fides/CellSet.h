@@ -226,10 +226,13 @@ struct CellSetGTC : public CellSetBase
 
 private:
   void ComputeCellSet(vtkm::cont::DataSet& dataSet);
+  std::vector<vtkm::Id> ComputeConnectivity(const vtkm::cont::ArrayHandle<vtkm::Vec3f>& coords,
+                                            const vtkm::cont::ArrayHandle<vtkm::Id>& igrid);
 
+  std::vector<vtkm::cont::VariantArrayHandle> IGridArrays;
   //  std::vector<vtkm::cont::DynamicCellSet> CellSetCache;
   //  std::unique_ptr<Array> CellConnectivity = nullptr;
-  //  std::unique_ptr<Array> PlaneConnectivity = nullptr;
+  std::unique_ptr<Array> IGrid = nullptr;
   vtkm::Id NumberOfPlanes = -1;
   vtkm::Id NumberOfPointsPerPlane = -1;
   bool IsPeriodic = false;

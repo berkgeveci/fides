@@ -179,6 +179,9 @@ struct DataSource
   template <typename AttributeType>
   std::vector<AttributeType> ReadAttribute(const std::string& attrName);
 
+  std::vector<vtkm::cont::VariantArrayHandle> ReadGTCCoords();
+
+
 private:
   std::unique_ptr<adios2::ADIOS> Adios = nullptr;
   adios2::IO AdiosIO;

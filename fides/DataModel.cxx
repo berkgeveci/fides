@@ -29,12 +29,10 @@ std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelfGTCCoords(
   const auto& ds = sources[this->DataSourceName];
   std::string path = itr->second + ds->FileName;
   ds->OpenSource(path);
-
-  //  ret = ds->ReadGTCCoords();
+  ret = ds->ReadGTCCoords();
   return ret;
 
   /*
-
   std::vector<vtkm::cont::VariantArrayHandle> var =
     ds->ReadVariable(this->VariableName, selections, isItVector);
   if (this->IsStatic)
@@ -42,7 +40,7 @@ std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelfGTCCoords(
     this->Cache = var;
   }
   return var;
-//  return ret;
+  return ret;
 */
 }
 
@@ -87,8 +85,6 @@ std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelf(
 std::string DataModelBase::FindDataSource(const rapidjson::Value& dataModel,
                                           DataSourcesType& sources) const
 {
-  dataModel.GetString();
-  std::cout << "JSON= " << dataModel.GetString() << std::endl;
   if (!dataModel.HasMember("data_source"))
   {
     throw std::runtime_error(this->ObjectName + " must provide a data_source.");

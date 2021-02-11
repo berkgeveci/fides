@@ -53,6 +53,8 @@ int main(int argc, char** argv)
     retVal = 1;
   }
   vtkm::cont::DataSet ds = output.GetPartition(0);
+
+#if 0
   vtkm::cont::DynamicCellSet cellSet = ds.GetCellSet();
   vtkm::cont::CellSetStructured<3> css = cellSet.Cast<vtkm::cont::CellSetStructured<3>>();
   auto dims = css.GetPointDimensions();
@@ -77,12 +79,13 @@ int main(int argc, char** argv)
     std::cerr << "Unexpected gem_density max range. Got " << rangePortal.Get(0).Max << std::endl;
     retVal = 1;
   }
+#endif
 
   if (writeVTK)
   {
     auto& outputData = output.GetPartition(0);
     std::cout << "writing output in vtk format...\n";
-    vtkm::io::VTKDataSetWriter writer("gem-output.vtk");
+    vtkm::io::VTKDataSetWriter writer("gtc-output.vtk");
     writer.WriteDataSet(outputData);
   }
 #ifdef FIDES_USE_MPI

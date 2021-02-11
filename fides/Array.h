@@ -330,6 +330,30 @@ private:
   std::unique_ptr<ArrayBasic> ZArray = nullptr;
 };
 
+/// \brief Class to read \c ArrayGTCField objects.
+class ArrayGTCField : public ArrayBase
+{
+  /// Overridden to handle ArrayGTCField specific items.
+  //void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
+
+  /// Reads and returns array handles.
+  std::vector<vtkm::cont::VariantArrayHandle> Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const fides::metadata::MetaData& selections) override;
+
+  /// Returns the number of blocks in the underlying variable.
+  /// Used by the reader to provide meta-data on blocks.
+  /// Uses the number of blocks in the first (x) array.
+  size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources) override
+  {
+    return 1;
+  }
+
+private:
+};
+
 
 }
 }
