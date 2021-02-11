@@ -10,7 +10,7 @@ Dependencies
 ************
 * `ADIOS2 <https://github.com/ornladios/ADIOS2>`_: Commit bf3a13d9 from Jan 7, 2021.
 
-* `VTK-m <https://gitlab.kitware.com/vtk/vtk-m>`_: Commit 4fac6422 from Jan 8, 2021.
+* `VTK-m <https://gitlab.kitware.com/vtk/vtk-m>`_: Commit d8dc8f98 from Feb 11, 2021.
 
 *****************************************
 Building, Testing, and Installing Fides
