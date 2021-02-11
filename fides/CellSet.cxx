@@ -439,9 +439,6 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
 
 void CellSetGTC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
-  //This call fails as well...
-  //this->CellSetBase::ProcessJSON(json, sources);
-
   if (!json.HasMember("igrid"))
   {
     throw std::runtime_error("must provide a igrid object for GTC CellSet.");
