@@ -44,6 +44,8 @@ int main(int argc, char** argv)
 
   std::cout << "Reading: " << paths["source"] << std::endl;
   auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::Index idx(1);
+  metaData.Set(fides::keys::STEP_SELECTION(), idx);
 
   vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, metaData);
   if (output.GetNumberOfPartitions() != 1)

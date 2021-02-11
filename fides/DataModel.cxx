@@ -23,6 +23,7 @@ std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelfGTCCoords(
   const fides::metadata::MetaData& selections,
   fides::io::IsVector isItVector)
 {
+  /*
   std::vector<vtkm::cont::VariantArrayHandle> ret;
 
   auto itr = paths.find(this->DataSourceName);
@@ -31,6 +32,7 @@ std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelfGTCCoords(
   ds->OpenSource(path);
   ret = ds->ReadGTCCoords();
   return ret;
+  */
 
   /*
   std::vector<vtkm::cont::VariantArrayHandle> var =
