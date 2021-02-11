@@ -148,12 +148,14 @@ std::string GetRequiredVariableName(std::shared_ptr<InternalMetadataSource> sour
 //-----------------------------------------------------------------------------
 PredefinedDataModel::PredefinedDataModel(std::shared_ptr<InternalMetadataSource> source)
   : MetadataSource(source)
+  , FieldsToWriteSet(false)
 {
 }
 
 PredefinedDataModel::PredefinedDataModel(const vtkm::cont::DataSet& dataSet)
   : MetadataSource(nullptr)
   , DataSetSource(dataSet)
+  , FieldsToWriteSet(false)
 {
 }
 
@@ -219,6 +221,12 @@ void PredefinedDataModel::CreateFields(rapidjson::Value& parent)
     for (vtkm::Id i = 0; i < numFields; i++)
     {
       auto field = this->DataSetSource.GetField(i);
+      //If field restriction is turned on, then skip those fields.
+      if (this->FieldsToWriteSet &&
+          this->FieldsToWrite.find(field.GetName()) == this->FieldsToWrite.end())
+      {
+        continue;
+      }
 
       rapidjson::Value fieldObj(rapidjson::kObjectType);
       auto fieldName = SetString(this->Doc.GetAllocator(), field.GetName());
