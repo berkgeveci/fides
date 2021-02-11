@@ -457,10 +457,21 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
   if (this->IGridArrays.size() != 1)
     throw std::runtime_error("igrid object not found for GTC CellSet.");
 
+  //Get the numPlanes and ptsPerPlane.
+
+
   //Create the cell sets. We will fill them in PostRead
   std::vector<vtkm::cont::DynamicCellSet> cellSets;
   vtkm::cont::CellSetSingleType<> cellSet;
   cellSets.push_back(cellSet);
+
+  //Read out the num planes / numPts per plane.
+  /*
+  auto& ds = sources[this->DataSourceName];
+  std::string nm = "x_array";
+  auto shape = ds->GetVariableShape(nm);
+  std::cout<<"shape: "<<shape.size()<<std::endl;
+  */
 
   return cellSets;
 }
@@ -594,20 +605,9 @@ std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
   return connIds;
 }
 
-template <typename T, typename C>
-void poopoo(const vtkm::cont::ArrayHandle<vtkm::Vec<T, 3>, C>& coords)
-{
-  auto portal = coords.ReadPortal();
-  auto v = portal.Get(0);
-}
-
 void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
 {
-  //auto coords = dataSet.GetCoordinateSystem();
   vtkm::Id nNodes = this->NumberOfPointsPerPlane;
-  //  std::vector<vtkm::Id> igrid;
-  //std::vector<vtkm::Id> vtxList;
-  int nElements = 0;
 
   vtkm::cont::ArrayHandle<vtkm::Id> igrid =
     this->IGridArrays[0].Cast<vtkm::cont::ArrayHandle<vtkm::Id>>();
