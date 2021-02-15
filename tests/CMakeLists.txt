@@ -149,12 +149,6 @@ add_test(NAME test-predefined-model-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/data
     ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
 )
-add_test(NAME test-predefined-model-gtc
-  COMMAND test-predefined-model
-    gtc
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
-    ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
-)
 
 add_executable(validate-schema validate-schema.cxx)
 target_link_libraries(validate-schema PRIVATE fides_rapidjson)
@@ -190,7 +184,3 @@ add_test(NAME validate-xgc
   COMMAND validate-schema
   ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
   ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json)
-add_test(NAME validate-gtc
-  COMMAND validate-schema
-  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
-  ${CMAKE_CURRENT_SOURCE_DIR}/test-gtc.json)
