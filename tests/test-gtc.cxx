@@ -56,33 +56,63 @@ int main(int argc, char** argv)
   }
   vtkm::cont::DataSet ds = output.GetPartition(0);
 
-#if 0
   vtkm::cont::DynamicCellSet cellSet = ds.GetCellSet();
-  vtkm::cont::CellSetStructured<3> css = cellSet.Cast<vtkm::cont::CellSetStructured<3>>();
-  auto dims = css.GetPointDimensions();
-  std::cout << dims[0] << " " << dims[1] << " " << dims[2] << std::endl;
-  if (dims[0] != 259 || dims[1] != 129 || dims[2] != 9)
+
+  if (!cellSet.IsType<vtkm::cont::CellSetSingleType<>>())
   {
-    std::cerr << "Dimensions do not match for partitions 0. Expected 259, 129, 9" << std::endl;
+    std::cerr << "Wrong cell type. Expected CellSetSingleType." << std::endl;
     retVal = 1;
   }
 
-  const auto& den = ds.GetField("gem_density");
-  const auto& denHandle = den.GetData().Cast<vtkm::cont::ArrayHandle<double>>();
-  auto rangeArray = vtkm::cont::ArrayRangeCompute(denHandle);
+  vtkm::cont::CellSetSingleType<> css = cellSet.Cast<vtkm::cont::CellSetSingleType<>>();
+
+  if (css.GetNumberOfCells() != 2301254)
+  {
+    std::cerr << "Wrong number of cells." << std::endl;
+    retVal = 1;
+  }
+  if (css.GetCellShapeAsId() != vtkm::CellShapeTagWedge::Id)
+  {
+    std::cerr << "Wrong cell type." << std::endl;
+    retVal = 1;
+  }
+
+  vtkm::Id nPts = ds.GetNumberOfPoints();
+
+  if (nPts != 1226080)
+  {
+    std::cerr << "Wrong number of points." << std::endl;
+    retVal = 1;
+  }
+
+  const auto& phi = ds.GetField("phi");
+  const auto& b = ds.GetField("b");
+
+  if (phi.GetNumberOfValues() != nPts || b.GetNumberOfValues() != nPts)
+  {
+    std::cerr << "Wrong number of points in variable." << std::endl;
+    retVal = 1;
+  }
+
+  const auto& phiHandle = phi.GetData().Cast<vtkm::cont::ArrayHandle<float>>();
+  auto rangeArray = vtkm::cont::ArrayRangeCompute(phiHandle);
   auto rangePortal = rangeArray.ReadPortal();
-  if (rangePortal.Get(0).Min > -45243071.45613 || rangePortal.Get(0).Min < -45243071.45614)
-  {
-    std::cerr << "Unexpected gem_density min range. Got " << rangePortal.Get(0).Min << std::endl;
-    retVal = 1;
-  }
-  if (rangePortal.Get(0).Max > 44002582.34138 || rangePortal.Get(0).Max < 44002582.34137)
-  {
-    std::cerr << "Unexpected gem_density max range. Got " << rangePortal.Get(0).Max << std::endl;
-    retVal = 1;
-  }
-#endif
 
+  if (!(rangePortal.Get(0).Min > -7.34e-12 || rangePortal.Get(0).Max < 8.78e-12))
+  {
+    std::cerr << "Wrong range for phi variable." << std::endl;
+    retVal = 1;
+  }
+
+  const auto& bHandle = b.GetData().Cast<vtkm::cont::ArrayHandle<float>>();
+  rangeArray = vtkm::cont::ArrayRangeCompute(bHandle);
+  rangePortal = rangeArray.ReadPortal();
+
+  if (!(rangePortal.Get(0).Min > 0.762 || rangePortal.Get(0).Max < 1.485))
+  {
+    std::cerr << "Wrong range for b variable." << std::endl;
+    retVal = 1;
+  }
   if (writeVTK)
   {
     auto& outputData = output.GetPartition(0);

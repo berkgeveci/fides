@@ -242,7 +242,11 @@ private:
     const vtkm::cont::ArrayHandle<vtkm::Id>& igrid);
 
   std::vector<vtkm::cont::VariantArrayHandle> IGridArrays;
+  std::vector<vtkm::cont::VariantArrayHandle> MGridArrays;
+  std::vector<vtkm::cont::VariantArrayHandle> CommSizeArrays;
   std::unique_ptr<Array> IGrid = nullptr;
+  std::unique_ptr<Array> MGrid = nullptr;
+  std::unique_ptr<Array> CommSize = nullptr;
   vtkm::Id NumberOfPlanes = -1;
   vtkm::Id NumberOfPointsPerPlane = -1;
   bool IsPeriodic = false;

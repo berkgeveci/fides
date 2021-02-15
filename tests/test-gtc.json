@@ -33,6 +33,16 @@
           "data_source": "source",
           "variable" : "igrid"
         },
+        "mgrid" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "mgrid"
+        },
+        "toroidal_root_comm_size" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "toroidal_root_comm_size"
+        },
       "periodic": false,
       "static" : true
     },

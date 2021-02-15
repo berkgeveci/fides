@@ -445,6 +445,20 @@ void CellSetGTC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
   }
   this->IGrid.reset(new Array());
   this->IGrid->ProcessJSON(json["igrid"], sources);
+
+  if (!json.HasMember("mgrid"))
+  {
+    throw std::runtime_error("must provide a mgrid object for GTC CellSet.");
+  }
+  this->MGrid.reset(new Array());
+  this->MGrid->ProcessJSON(json["mgrid"], sources);
+
+  if (!json.HasMember("toroidal_root_comm_size"))
+  {
+    throw std::runtime_error("must provide a toroidal_root_comm_size object for GTC CellSet.");
+  }
+  this->CommSize.reset(new Array());
+  this->CommSize->ProcessJSON(json["toroidal_root_comm_size"], sources);
 }
 
 std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
@@ -453,25 +467,25 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
   const fides::metadata::MetaData& selections)
 {
   this->IGridArrays = this->IGrid->Read(paths, sources, selections);
-
   if (this->IGridArrays.size() != 1)
     throw std::runtime_error("igrid object not found for GTC CellSet.");
 
-  //Get the numPlanes and ptsPerPlane.
+  this->MGridArrays = this->MGrid->Read(paths, sources, selections);
+  if (this->MGridArrays.size() != 1)
+    throw std::runtime_error("mgrid object not found for GTC CellSet.");
+  if (this->MGridArrays[0].GetNumberOfValues() != 1)
+    throw std::runtime_error("mgrid object not found for GTC CellSet.");
 
+  this->CommSizeArrays = this->CommSize->Read(paths, sources, selections);
+  if (this->CommSizeArrays.size() != 1)
+    throw std::runtime_error("mgrid object not found for GTC CellSet.");
+  if (this->CommSizeArrays[0].GetNumberOfValues() != 1)
+    throw std::runtime_error("mgrid object not found for GTC CellSet.");
 
   //Create the cell sets. We will fill them in PostRead
   std::vector<vtkm::cont::DynamicCellSet> cellSets;
   vtkm::cont::CellSetSingleType<> cellSet;
   cellSets.push_back(cellSet);
-
-  //Read out the num planes / numPts per plane.
-  /*
-  auto& ds = sources[this->DataSourceName];
-  std::string nm = "x_array";
-  auto shape = ds->GetVariableShape(nm);
-  std::cout<<"shape: "<<shape.size()<<std::endl;
-  */
 
   return cellSets;
 }
@@ -479,9 +493,20 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
 void CellSetGTC::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
                           const fides::metadata::MetaData& selections)
 {
-  std::cout << "FIX ME: " << __FILE__ << " " << __LINE__ << std::endl;
-  this->NumberOfPointsPerPlane = 38315; //get this from mgrid / var dim
-  this->NumberOfPlanes = 32;            //get this from toroidal_root_comm_size / var dim
+  auto mgrid = this->MGridArrays[0];
+  auto commSz = this->CommSizeArrays[0];
+
+  using intType = vtkm::cont::ArrayHandle<int>;
+  if (!(mgrid.IsType<intType>() && commSz.IsType<intType>()))
+  {
+    throw std::runtime_error("Wrong type for GTC cell dims.");
+  }
+
+  auto mgridI = mgrid.Cast<intType>();
+  auto commSzI = commSz.Cast<intType>();
+
+  this->NumberOfPointsPerPlane = static_cast<vtkm::Id>(mgridI.ReadPortal().Get(0));
+  this->NumberOfPlanes = static_cast<vtkm::Id>(commSzI.ReadPortal().Get(0));
 
   for (auto& ds : partitions)
   {
@@ -493,7 +518,6 @@ template <typename T, typename C>
 std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
   const vtkm::cont::ArrayHandle<vtkm::Vec<T, 3>, C>& coords,
   const vtkm::cont::ArrayHandle<vtkm::Id>& igrid)
-
 {
   std::vector<vtkm::Id> nPoloidalNodes; // Number of nodes in each poloidal contour
   std::vector<vtkm::Id> poloidalIndex;  // Starting node index of each poloidal contour
@@ -646,8 +670,6 @@ void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
   auto& cellSet = dataSet.GetCellSet().Cast<vtkm::cont::CellSetSingleType<>>();
   auto connIdsAH = vtkm::cont::make_ArrayHandle(connIds, vtkm::CopyFlag::On);
   cellSet.Fill(numCoords, vtkm::CELL_SHAPE_WEDGE, 6, connIdsAH);
-
-  dataSet.PrintSummary(std::cout);
 }
 
 }
