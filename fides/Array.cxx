@@ -798,9 +798,8 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCCoordinates::Read(
   return retVal;
 }
 
-size_t ArrayGTCCoordinates::GetNumberOfBlocks(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources)
+size_t ArrayGTCCoordinates::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>&,
+                                              DataSourcesType&)
 {
   return 1;
 }

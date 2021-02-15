@@ -85,11 +85,6 @@ std::shared_ptr<PredefinedDataModel> CreateXGC(std::shared_ptr<InternalMetadataS
   return std::shared_ptr<PredefinedDataModel>(new XGCDataModel(source));
 }
 
-std::shared_ptr<PredefinedDataModel> CreateGTC(std::shared_ptr<InternalMetadataSource> source)
-{
-  return std::shared_ptr<PredefinedDataModel>(new GTCDataModel(source));
-}
-
 // registering data models with the factory
 const bool uniformRegistered =
   DataModelFactory::GetInstance().RegisterDataModel(DataModelTypes::UNIFORM, CreateUniform);
@@ -103,9 +98,6 @@ const bool unstructuredSingleRegistered =
                                                     CreateUnstructuredSingleType);
 const bool xgcRegistered =
   DataModelFactory::GetInstance().RegisterDataModel(DataModelTypes::XGC, CreateXGC);
-
-const bool gtcRegistered =
-  DataModelFactory::GetInstance().RegisterDataModel(DataModelTypes::GTC, CreateGTC);
 
 const bool uniformDSRegistered =
   DataModelFactory::GetInstance().RegisterDataModelFromDS(DataModelTypes::UNIFORM_FROM_DATASET,
@@ -632,135 +624,6 @@ void XGCDataModel::AddRootToDocument(rapidjson::Value& root)
 {
   this->Doc.AddMember("xgc", root, this->Doc.GetAllocator());
 }
-
-
-//-----------------------------------------------------------------------------
-GTCDataModel::GTCDataModel(std::shared_ptr<InternalMetadataSource> source)
-  : PredefinedDataModel(source)
-{
-}
-
-rapidjson::Document& GTCDataModel::GetDOM(bool print /* = false*/)
-{
-  PredefinedDataModel::GetDOM();
-  if (!this->Doc.HasMember("gtc"))
-  {
-    throw std::runtime_error("doc doesn't have xgc member");
-  }
-  auto& root = this->Doc["gtc"];
-
-  //DRP
-  /*
-  auto nplanes =
-    GetOptionalVariableName(this->MetadataSource, "Fides_Number_Of_Planes_Variable", "nphi");
-  CreateValueScalar(this->Doc.GetAllocator(), root, "number_of_planes", "scalar", "3d", "nphi");
-  */
-
-  if (print)
-  {
-    this->PrintJSON();
-  }
-
-  return this->Doc;
-}
-
-#if 0
-void GTCDataModel::CreateDataSources(rapidjson::Value& parent)
-{
-  rapidjson::Value allSources(rapidjson::kArrayType);
-  auto filename =
-    GetOptionalVariableName(this->MetadataSource, "Fides_GTC_Mesh_Filename", "phi.bp");
-  //DRP
-  /*
-  this->CreateDataSource(allSources, "mesh", "relative", meshFilename);
-  auto dFilename =
-    GetOptionalVariableName(this->MetadataSource, "Fides_XGC_3d_Filename", "xgc.3d.bp");
-  this->CreateDataSource(allSources, "3d", "relative", dFilename);
-  auto diagFilename =
-    GetOptionalVariableName(this->MetadataSource, "Fides_XGC_Diag_Filename", "xgc.oneddiag.bp");
-  this->CreateDataSource(allSources, "diag", "relative", diagFilename);
-  parent.AddMember("data_sources", allSources, this->Doc.GetAllocator());
-  */
-}
-#endif
-
-void GTCDataModel::AddStepInformation(rapidjson::Value& parent)
-{
-  //DRP
-  rapidjson::Value stepInfo(rapidjson::kObjectType);
-  stepInfo.AddMember("data_source", "3d", this->Doc.GetAllocator());
-  parent.AddMember("step_information", stepInfo, this->Doc.GetAllocator());
-}
-
-void GTCDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
-{
-  //DRP
-  /*
-  rapidjson::Value coordSys(rapidjson::kObjectType);
-  rapidjson::Value arrObj(rapidjson::kObjectType);
-  auto coords = GetOptionalVariableName(this->MetadataSource, "Fides_Coordinates_Variable", "rz");
-  CreateArrayXGCCoordinates(this->Doc.GetAllocator(), arrObj, "mesh", coords);
-  coordSys.AddMember("array", arrObj, this->Doc.GetAllocator());
-  parent.AddMember("coordinate_system", coordSys, this->Doc.GetAllocator());
-  */
-}
-
-void GTCDataModel::CreateCellSet(rapidjson::Value& parent)
-{
-  rapidjson::Value cellSet(rapidjson::kObjectType);
-  cellSet.AddMember("cell_set_type", "gtc", this->Doc.GetAllocator());
-  cellSet.AddMember("periodic", true, this->Doc.GetAllocator());
-
-  //DRP
-  /*
-  auto triConn = GetOptionalVariableName(
-    this->MetadataSource, "Fides_Triangle_Connectivity_Variable", "nd_connect_list");
-  rapidjson::Value cells(rapidjson::kObjectType);
-  CreateArrayBasic(this->Doc.GetAllocator(), cells, "mesh", triConn);
-  cells.AddMember("static", true, this->Doc.GetAllocator());
-  cells.AddMember("is_vector", "false", this->Doc.GetAllocator());
-  cellSet.AddMember("cells", cells, this->Doc.GetAllocator());
-
-  auto planeConn =
-    GetOptionalVariableName(this->MetadataSource, "Fides_Plane_Connectivity_Variable", "nextnode");
-  rapidjson::Value conn(rapidjson::kObjectType);
-  CreateArrayBasic(this->Doc.GetAllocator(), conn, "mesh", planeConn);
-  conn.AddMember("static", true, this->Doc.GetAllocator());
-  conn.AddMember("is_vector", "false", this->Doc.GetAllocator());
-  cellSet.AddMember("plane_connectivity", conn, this->Doc.GetAllocator());
-
-  parent.AddMember("cell_set", cellSet, this->Doc.GetAllocator());
-  */
-}
-
-void GTCDataModel::CreateFields(rapidjson::Value& parent)
-{
-  rapidjson::Value fields(rapidjson::kArrayType);
-  rapidjson::Value field(rapidjson::kObjectType);
-  //DRP
-  /*
-  field.AddMember("variable_list_attribute_name", "Fides_Variable_List", this->Doc.GetAllocator());
-  field.AddMember(
-    "variable_association_attribute_name", "Fides_Variable_Associations", this->Doc.GetAllocator());
-  field.AddMember(
-    "variable_sources_attribute_name", "Fides_Variable_Sources", this->Doc.GetAllocator());
-  field.AddMember(
-    "variable_arrays_attribute_name", "Fides_Variable_Array_Types", this->Doc.GetAllocator());
-
-  rapidjson::Value arrObj(rapidjson::kObjectType);
-  CreateArrayBasic(this->Doc.GetAllocator(), arrObj, "", "", false, "");
-  field.AddMember("array", arrObj, this->Doc.GetAllocator());
-
-  fields.PushBack(field, this->Doc.GetAllocator());
-  parent.AddMember("fields", fields, this->Doc.GetAllocator());
-  */
-}
-
-void GTCDataModel::AddRootToDocument(rapidjson::Value& root)
-{
-  this->Doc.AddMember("gtc", root, this->Doc.GetAllocator());
-}
-
 
 }
 }

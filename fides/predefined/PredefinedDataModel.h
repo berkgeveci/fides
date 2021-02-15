@@ -188,23 +188,6 @@ protected:
   void AddRootToDocument(rapidjson::Value& root) override;
 };
 
-/// Creates an GTC data model with data source.
-/// Fides_Data_Model should be set to 'gtc'.
-class GTCDataModel : public PredefinedDataModel
-{
-public:
-  GTCDataModel(std::shared_ptr<InternalMetadataSource> source);
-  rapidjson::Document& GetDOM(bool print = false) override;
-
-protected:
-  //  void CreateDataSources(rapidjson::Value& parent) override;
-  void AddStepInformation(rapidjson::Value& parent) override;
-  void CreateCoordinateSystem(rapidjson::Value& parent) override;
-  void CreateCellSet(rapidjson::Value& parent) override;
-  void CreateFields(rapidjson::Value& parent) override;
-  void AddRootToDocument(rapidjson::Value& root) override;
-};
-
 }
 }
 
