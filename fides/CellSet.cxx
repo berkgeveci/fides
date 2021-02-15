@@ -491,7 +491,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
 }
 
 void CellSetGTC::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
-                          const fides::metadata::MetaData& selections)
+                          const fides::metadata::MetaData& /* selections */)
 {
   auto mgrid = this->MGridArrays[0];
   auto commSz = this->CommSizeArrays[0];
