@@ -10,10 +10,8 @@
 
 #include <fides/DataModel.h>
 #include <fides/Value.h>
-#include <fides/xgc/ArrayHandleXGCField.h>
 #include <fides/xgc/XGCCommon.h>
 
-#include <vtkm/cont/ArrayHandleExtrudeCoords.h>
 #include <vtkm/cont/VariantArrayHandle.h>
 
 namespace fides

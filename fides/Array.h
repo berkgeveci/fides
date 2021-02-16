@@ -273,7 +273,7 @@ struct ArrayXGCField : public ArrayXGC
 
   /// Special handling for reading 3D variables. Use instead of the superclass's
   /// ReadSelf()
-  std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> Read3DVariable(
+  vtkm::cont::VariantArrayHandle Read3DVariable(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const fides::metadata::MetaData& selections);

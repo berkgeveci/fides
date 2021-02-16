@@ -413,8 +413,8 @@ int ValidateVectorArray(const vtkm::cont::ArrayHandle<vtkm::Vec3f>& arr1,
 
 int ValidateScalar(const vtkm::cont::Field& field1, const vtkm::cont::Field& field2)
 {
-  auto arr1 = field1.GetData().Cast<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>();
-  auto arr2 = field2.GetData().Cast<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>();
+  auto arr1 = field1.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>();
+  auto arr2 = field2.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>();
   vtkm::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
   {
@@ -440,8 +440,8 @@ int ValidateScalar(const vtkm::cont::Field& field1, const vtkm::cont::Field& fie
 
 int ValidateVector(const vtkm::cont::Field& field1, const vtkm::cont::Field& field2)
 {
-  auto arr1 = field1.GetData().Cast<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>();
-  auto arr2 = field2.GetData().Cast<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>();
+  auto arr1 = field1.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>();
+  auto arr2 = field2.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>();
 
   vtkm::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
@@ -555,13 +555,13 @@ int ValidateUniformDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Dat
     return 1;
   }
 
-  auto ucoords1 = ds1.GetCoordinateSystem().GetData().Cast<UniformCoordType>();
+  auto ucoords1 = ds1.GetCoordinateSystem().GetData().AsArrayHandle<UniformCoordType>();
   auto origin1 = ucoords1.ReadPortal().GetOrigin();
   auto spacing1 = ucoords1.ReadPortal().GetSpacing();
   auto cellSet1 = ds1.GetCellSet().Cast<UniformCellType>();
   auto dim1 = cellSet1.GetPointDimensions();
 
-  auto ucoords2 = ds2.GetCoordinateSystem().GetData().Cast<UniformCoordType>();
+  auto ucoords2 = ds2.GetCoordinateSystem().GetData().AsArrayHandle<UniformCoordType>();
   auto origin2 = ucoords2.ReadPortal().GetOrigin();
   auto spacing2 = ucoords2.ReadPortal().GetSpacing();
   auto cellSet2 = ds2.GetCellSet().Cast<UniformCellType>();
@@ -602,14 +602,14 @@ int ValidateRectilinearDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont:
     return 1;
   }
 
-  const auto& coords1 = ds1.GetCoordinateSystem().GetData().Cast<RectilinearCoordType>();
+  const auto& coords1 = ds1.GetCoordinateSystem().GetData().AsArrayHandle<RectilinearCoordType>();
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1x(coords1.GetFirstArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1y(coords1.GetSecondArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1z(coords1.GetThirdArray());
   auto cellSet1 = ds1.GetCellSet().Cast<StructuredCellType>();
   auto dim1 = cellSet1.GetPointDimensions();
 
-  const auto& coords2 = ds2.GetCoordinateSystem().GetData().Cast<RectilinearCoordType>();
+  const auto& coords2 = ds2.GetCoordinateSystem().GetData().AsArrayHandle<RectilinearCoordType>();
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2x(coords2.GetFirstArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2y(coords2.GetSecondArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2z(coords2.GetThirdArray());
@@ -648,8 +648,8 @@ int ValidateUnstructuredSingleTypeDataSet(const vtkm::cont::DataSet& ds1,
     return 1;
   }
 
-  const auto& coords1 = ds1.GetCoordinateSystem().GetData().Cast<UnstructuredCoordsType>();
-  const auto& coords2 = ds2.GetCoordinateSystem().GetData().Cast<UnstructuredCoordsType>();
+  const auto& coords1 = ds1.GetCoordinateSystem().GetData().AsArrayHandle<UnstructuredCoordsType>();
+  const auto& coords2 = ds2.GetCoordinateSystem().GetData().AsArrayHandle<UnstructuredCoordsType>();
 
   if (ValidateVectorArray(coords1, coords2) != 0)
   {
@@ -707,8 +707,8 @@ int ValidateExplicitDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Da
   using Explicit = vtkm::cont::CellSetExplicit<>;
   using UnstructuredCoordsType = vtkm::cont::ArrayHandle<vtkm::Vec3f>;
 
-  const auto& coords1 = ds1.GetCoordinateSystem().GetData().Cast<UnstructuredCoordsType>();
-  const auto& coords2 = ds2.GetCoordinateSystem().GetData().Cast<UnstructuredCoordsType>();
+  const auto& coords1 = ds1.GetCoordinateSystem().GetData().AsArrayHandle<UnstructuredCoordsType>();
+  const auto& coords2 = ds2.GetCoordinateSystem().GetData().AsArrayHandle<UnstructuredCoordsType>();
 
   int retVal = 0;
   if (ValidateVectorArray(coords1, coords2) != 0)

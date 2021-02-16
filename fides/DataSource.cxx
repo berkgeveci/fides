@@ -161,13 +161,12 @@ vtkm::cont::VariantArrayHandle AllocateArrayHandle(const VariableType* vecData, 
 }
 
 template <typename VariableType>
-vtkm::cont::VariantArrayHandle ReadVariableInternal(adios2::Engine& reader,
-                                                    adios2::Variable<VariableType>& varADIOS2,
-                                                    size_t blockId,
-                                                    EngineType engineType,
-                                                    IsVector isit = IsVector::Auto)
+vtkm::Id GetBufferSize(adios2::Engine& reader,
+                       adios2::Variable<VariableType>& varADIOS2,
+                       size_t blockId,
+                       size_t step)
 {
-  auto blocksInfo = reader.BlocksInfo(varADIOS2, reader.CurrentStep());
+  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
   if (blockId >= blocksInfo.size())
   {
     std::stringstream ss;
@@ -195,6 +194,20 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(adios2::Engine& reader,
     }
     throw std::runtime_error("Overflow in number of values being read detected.");
   }
+  return bufSize;
+}
+
+template <typename VariableType>
+vtkm::cont::VariantArrayHandle ReadVariableInternal(adios2::Engine& reader,
+                                                    adios2::Variable<VariableType>& varADIOS2,
+                                                    size_t blockId,
+                                                    EngineType engineType,
+                                                    size_t step,
+                                                    IsVector isit = IsVector::Auto)
+{
+  auto bufSize = GetBufferSize(reader, varADIOS2, blockId, step);
+  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
+  const auto& shape = blocksInfo[blockId].Count;
 
   vtkm::cont::VariantArrayHandle retVal;
   VariableType* buffer = nullptr;
@@ -302,6 +315,46 @@ vtkm::cont::VariantArrayHandle ReadVariableInternal(adios2::Engine& reader,
   return retVal;
 }
 
+// Inline engine is not supported for multiblock read into a contiguous array
+template <typename VariableType>
+vtkm::cont::VariantArrayHandle ReadMultiBlockVariableInternal(
+  adios2::Engine& reader,
+  adios2::Variable<VariableType>& varADIOS2,
+  std::vector<size_t> blocks,
+  size_t step)
+{
+  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
+  vtkm::Id bufSize = 0;
+  for (const auto& blockId : blocks)
+  {
+    bufSize += GetBufferSize(reader, varADIOS2, blockId, step);
+  }
+
+  vtkm::cont::VariantArrayHandle retVal;
+  vtkm::cont::ArrayHandleBasic<VariableType> arrayHandle;
+  arrayHandle.Allocate(bufSize);
+  VariableType* buffer = arrayHandle.GetWritePointer();
+  retVal = arrayHandle;
+  for (size_t i = 0; i < blocks.size(); ++i)
+  {
+    auto blockId = blocks[i];
+    if (i > 0)
+    {
+      const auto& shape = blocksInfo[blockId].Count;
+      vtkm::Id size = 1;
+      for (auto n : shape)
+      {
+        size *= n;
+      }
+      buffer += size;
+    }
+    varADIOS2.SetBlockSelection(blockId);
+    reader.Get(varADIOS2, buffer);
+  }
+
+  return retVal;
+}
+
 template <typename VariableType>
 size_t GetNumberOfBlocksInternal(adios2::IO& adiosIO,
                                  adios2::Engine& reader,
@@ -328,7 +381,8 @@ std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
   const std::string& varName,
   const fides::metadata::MetaData& selections,
   EngineType engineType,
-  IsVector isit = IsVector::Auto)
+  IsVector isit = IsVector::Auto,
+  bool isMultiBlock = false)
 {
   std::vector<vtkm::cont::VariantArrayHandle> arrays;
   if (selections.Has(fides::keys::BLOCK_SELECTION()) &&
@@ -342,11 +396,20 @@ std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
   {
     throw std::runtime_error("adiosIO.InquireVariable() failed on variable " + varName);
   }
-  auto blocksInfo = reader.BlocksInfo(varADIOS2, reader.CurrentStep());
+
+  auto step = reader.CurrentStep();
+  if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
+  {
+    step = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
+    varADIOS2.SetStepSelection({ step, 1 });
+  }
+
+  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
   if (blocksInfo.empty())
   {
-    throw std::runtime_error("reader.BlocksInfo() did not return any block for variable " +
-                             varName + " for step " + std::to_string(reader.CurrentStep()));
+    return arrays;
+    //throw std::runtime_error("reader.BlocksInfo() did not return any block for variable " +
+    //                         varName + " for step " + std::to_string(step));
   }
   std::vector<size_t> blocksToReallyRead;
   if (!selections.Has(fides::keys::BLOCK_SELECTION()))
@@ -361,65 +424,28 @@ std::vector<vtkm::cont::VariantArrayHandle> ReadVariableBlocksInternal(
       selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data;
     blocksToReallyRead = blocksToRead;
   }
-  arrays.reserve(blocksToReallyRead.size());
 
-  if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
+  if (isMultiBlock)
   {
-    size_t stepSel = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
-    varADIOS2.SetStepSelection({ stepSel, 1 });
+    if (engineType == EngineType::Inline)
+    {
+      throw std::runtime_error(
+        "Inline engine is not supported when reading multiple blocks into a single "
+        "contiguous array");
+    }
+    arrays.reserve(1);
+    arrays.push_back(
+      ReadMultiBlockVariableInternal<VariableType>(reader, varADIOS2, blocksToReallyRead, step));
   }
-
-  for (auto blockId : blocksToReallyRead)
+  else
   {
-    varADIOS2.SetBlockSelection(blockId);
-    auto arrayHandle =
-      ReadVariableInternal<VariableType>(reader, varADIOS2, blockId, engineType, isit);
-    arrays.push_back(arrayHandle);
-  }
-
-  return arrays;
-}
-
-// Special handling for 3D XGC fields. Each plane (if the Fides block it belongs to has
-// been selected to be read) is read only once even if it exists in two blocks
-// (e.g., plane 0 will be used by block 0 and block n-1).
-template <typename VariableType>
-std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> ReadXGC3DVariableInternal(
-  adios2::IO& adiosIO,
-  adios2::Engine& reader,
-  const std::string& varName,
-  const fides::metadata::MetaData& selections,
-  EngineType engineType)
-{
-  std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> arrays;
-  if (!selections.Has(fides::keys::PLANE_SELECTION()) ||
-      (selections.Has(fides::keys::PLANE_SELECTION()) &&
-       selections.Get<fides::metadata::Set<size_t>>(fides::keys::PLANE_SELECTION()).Data.empty()))
-  {
-    return arrays;
-  }
-
-  auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
-  if (!varADIOS2)
-  {
-    throw std::runtime_error("adiosIO.InquireVariable() failed on variable " + varName);
-  }
-
-  if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
-  {
-    size_t stepSel = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
-    varADIOS2.SetStepSelection({ stepSel, 1 });
-  }
-
-  const auto& planesToRead =
-    selections.Get<fides::metadata::Set<size_t>>(fides::keys::PLANE_SELECTION()).Data;
-  arrays.reserve(planesToRead.size());
-  for (const auto& plane : planesToRead)
-  {
-    varADIOS2.SetBlockSelection(plane);
-    arrays.insert(std::make_pair(
-      plane,
-      ReadVariableInternal<VariableType>(reader, varADIOS2, plane, engineType, IsVector::No)));
+    arrays.reserve(blocksToReallyRead.size());
+    for (auto blockId : blocksToReallyRead)
+    {
+      varADIOS2.SetBlockSelection(blockId);
+      arrays.push_back(
+        ReadVariableInternal<VariableType>(reader, varADIOS2, blockId, engineType, step, isit));
+    }
   }
 
   return arrays;
@@ -433,8 +459,12 @@ std::vector<vtkm::cont::VariantArrayHandle> GetDimensionsInternal(
   const fides::metadata::MetaData& selections)
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
-  size_t currentStep = reader.CurrentStep();
-  auto blocksInfo = reader.BlocksInfo(varADIOS2, currentStep);
+  size_t step = reader.CurrentStep();
+  if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
+  {
+    step = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
+  }
+  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
   if (blocksInfo.empty())
   {
     throw std::runtime_error("blocksInfo is 0 for variable: " + varName);
@@ -694,7 +724,7 @@ std::vector<vtkm::cont::VariantArrayHandle> DataSource::ReadVariable(
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> DataSource::ReadXGC3DVariable(
+std::vector<vtkm::cont::VariantArrayHandle> DataSource::ReadMultiBlockVariable(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
@@ -715,8 +745,8 @@ std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> DataSource::ReadXGC3D
     throw std::runtime_error("Variable type unavailable.");
   }
 
-  fidesTemplateMacro(ReadXGC3DVariableInternal<fides_TT>(
-    this->AdiosIO, this->Reader, varName, selections, this->AdiosEngineType));
+  fidesTemplateMacro(ReadVariableBlocksInternal<fides_TT>(
+    this->AdiosIO, this->Reader, varName, selections, this->AdiosEngineType, IsVector::No, true));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }

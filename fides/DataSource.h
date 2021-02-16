@@ -112,12 +112,12 @@ struct DataSource
     const fides::metadata::MetaData& selections,
     IsVector isit = IsVector::Auto);
 
-  /// Similar to\c ReadVariable() but for XGC 3D variables.
-  /// fides::keys::PLANE_SELECTION to determine which ADIOS blocks to read and returns a
-  /// map of plane ids to the associated ArrayHandle.
+  /// Similar to\c ReadVariable() but for variables where multiple blocks
+  /// should be written to a single ArrayHandle (useful for XGC, GTC).
   /// As with \c ReadVariable(), actual reading happens when \c DoAllReads() or
   /// \c EndStep() is called.
-  std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> ReadXGC3DVariable(
+  /// Inline engine is not supported with this type of read
+  std::vector<vtkm::cont::VariantArrayHandle> ReadMultiBlockVariable(
     const std::string& varName,
     const fides::metadata::MetaData& selections);
 
