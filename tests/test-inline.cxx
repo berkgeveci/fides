@@ -76,7 +76,8 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
     throw std::runtime_error("Error: expected testvar array, but not found");
   }
 
-  const auto& arrHandle = ds.GetField("testvar").GetData().Cast<vtkm::cont::ArrayHandle<int>>();
+  const auto& arrHandle =
+    ds.GetField("testvar").GetData().AsArrayHandle<vtkm::cont::ArrayHandle<int>>();
   vtkm::cont::ArrayHandle<vtkm::Range> rangeArray = vtkm::cont::ArrayRangeCompute(arrHandle);
   auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min != min)

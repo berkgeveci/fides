@@ -413,8 +413,8 @@ int ValidateVectorArray(const vtkm::cont::ArrayHandle<vtkm::Vec3f>& arr1,
 
 int ValidateScalar(const vtkm::cont::Field& field1, const vtkm::cont::Field& field2)
 {
-  auto arr1 = field1.GetData().Cast<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>();
-  auto arr2 = field2.GetData().Cast<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>();
+  auto arr1 = field1.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>();
+  auto arr2 = field2.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>();
   vtkm::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
   {
@@ -440,8 +440,8 @@ int ValidateScalar(const vtkm::cont::Field& field1, const vtkm::cont::Field& fie
 
 int ValidateVector(const vtkm::cont::Field& field1, const vtkm::cont::Field& field2)
 {
-  auto arr1 = field1.GetData().Cast<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>();
-  auto arr2 = field2.GetData().Cast<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>();
+  auto arr1 = field1.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>();
+  auto arr2 = field2.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>();
 
   vtkm::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
@@ -466,10 +466,15 @@ int ValidateVector(const vtkm::cont::Field& field1, const vtkm::cont::Field& fie
   return 0;
 }
 
-int ValidateFields(const vtkm::cont::DataSet& ds1, const vtkm::cont::DataSet& ds2)
+int ValidateFields(const vtkm::cont::DataSet& ds1,
+                   const vtkm::cont::DataSet& ds2,
+                   const std::vector<std::string>& writeVars)
 {
+  bool writeAll = (writeVars.size() == 1 && writeVars[0] == "ALL");
+
   vtkm::IdComponent numFields = ds1.GetNumberOfFields();
-  if (numFields != ds2.GetNumberOfFields())
+  //ds2 should always have <= than ds1.
+  if (numFields < ds2.GetNumberOfFields())
   {
     std::cerr << "Wrong number of fields in data set" << std::endl;
     return 1;
@@ -478,7 +483,26 @@ int ValidateFields(const vtkm::cont::DataSet& ds1, const vtkm::cont::DataSet& ds
   for (vtkm::IdComponent j = 0; j < numFields; j++)
   {
     auto field1 = ds1.GetField(j);
-    auto field2 = ds2.GetField(j);
+    auto fieldName = field1.GetName();
+    bool ds2HasField = ds2.HasField(fieldName);
+    bool writeField =
+      (writeAll || (std::find(writeVars.begin(), writeVars.end(), fieldName) != writeVars.end()));
+
+    // ds2HasField and writeField are always the same.
+    // otherwise it's an error.
+    if (ds2HasField != writeField)
+    {
+      std::cerr << "Missing field in data set: " << fieldName << std::endl;
+      return 1;
+    }
+
+    //We didn't write out this field, so nothing to validate.
+    if (!ds2HasField)
+    {
+      continue;
+    }
+
+    auto field2 = ds2.GetField(fieldName);
 
     if (field1.GetName() != field2.GetName())
     {
@@ -531,13 +555,13 @@ int ValidateUniformDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Dat
     return 1;
   }
 
-  auto ucoords1 = ds1.GetCoordinateSystem().GetData().Cast<UniformCoordType>();
+  auto ucoords1 = ds1.GetCoordinateSystem().GetData().AsArrayHandle<UniformCoordType>();
   auto origin1 = ucoords1.ReadPortal().GetOrigin();
   auto spacing1 = ucoords1.ReadPortal().GetSpacing();
   auto cellSet1 = ds1.GetCellSet().Cast<UniformCellType>();
   auto dim1 = cellSet1.GetPointDimensions();
 
-  auto ucoords2 = ds2.GetCoordinateSystem().GetData().Cast<UniformCoordType>();
+  auto ucoords2 = ds2.GetCoordinateSystem().GetData().AsArrayHandle<UniformCoordType>();
   auto origin2 = ucoords2.ReadPortal().GetOrigin();
   auto spacing2 = ucoords2.ReadPortal().GetSpacing();
   auto cellSet2 = ds2.GetCellSet().Cast<UniformCellType>();
@@ -578,14 +602,14 @@ int ValidateRectilinearDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont:
     return 1;
   }
 
-  const auto& coords1 = ds1.GetCoordinateSystem().GetData().Cast<RectilinearCoordType>();
+  const auto& coords1 = ds1.GetCoordinateSystem().GetData().AsArrayHandle<RectilinearCoordType>();
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1x(coords1.GetFirstArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1y(coords1.GetSecondArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1z(coords1.GetThirdArray());
   auto cellSet1 = ds1.GetCellSet().Cast<StructuredCellType>();
   auto dim1 = cellSet1.GetPointDimensions();
 
-  const auto& coords2 = ds2.GetCoordinateSystem().GetData().Cast<RectilinearCoordType>();
+  const auto& coords2 = ds2.GetCoordinateSystem().GetData().AsArrayHandle<RectilinearCoordType>();
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2x(coords2.GetFirstArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2y(coords2.GetSecondArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2z(coords2.GetThirdArray());
@@ -624,8 +648,8 @@ int ValidateUnstructuredSingleTypeDataSet(const vtkm::cont::DataSet& ds1,
     return 1;
   }
 
-  const auto& coords1 = ds1.GetCoordinateSystem().GetData().Cast<UnstructuredCoordsType>();
-  const auto& coords2 = ds2.GetCoordinateSystem().GetData().Cast<UnstructuredCoordsType>();
+  const auto& coords1 = ds1.GetCoordinateSystem().GetData().AsArrayHandle<UnstructuredCoordsType>();
+  const auto& coords2 = ds2.GetCoordinateSystem().GetData().AsArrayHandle<UnstructuredCoordsType>();
 
   if (ValidateVectorArray(coords1, coords2) != 0)
   {
@@ -683,8 +707,8 @@ int ValidateExplicitDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Da
   using Explicit = vtkm::cont::CellSetExplicit<>;
   using UnstructuredCoordsType = vtkm::cont::ArrayHandle<vtkm::Vec3f>;
 
-  const auto& coords1 = ds1.GetCoordinateSystem().GetData().Cast<UnstructuredCoordsType>();
-  const auto& coords2 = ds2.GetCoordinateSystem().GetData().Cast<UnstructuredCoordsType>();
+  const auto& coords1 = ds1.GetCoordinateSystem().GetData().AsArrayHandle<UnstructuredCoordsType>();
+  const auto& coords2 = ds2.GetCoordinateSystem().GetData().AsArrayHandle<UnstructuredCoordsType>();
 
   int retVal = 0;
   if (ValidateVectorArray(coords1, coords2) != 0)
@@ -750,7 +774,8 @@ int ValidateExplicitDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Da
 }
 
 int ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1,
-                     const vtkm::cont::PartitionedDataSet& pds2)
+                     const vtkm::cont::PartitionedDataSet& pds2,
+                     const std::vector<std::string>& writeVars)
 {
   using UniformCoordType = vtkm::cont::ArrayHandleUniformPointCoordinates;
   using RectilinearCoordType =
@@ -775,7 +800,7 @@ int ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1,
     const auto& ds1 = pds1.GetPartition(i);
     const auto& ds2 = pds2.GetPartition(i);
 
-    if (ValidateFields(ds1, ds2) != 0)
+    if (ValidateFields(ds1, ds2, writeVars) != 0)
     {
       std::cerr << __FILE__ << ":" << __LINE__ << " Fields are invalid.\n";
       return 1;
@@ -872,22 +897,34 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
 
     auto vecPDS1 = GenerateTestDataSets(dataSetType, numBlocks, rank, randomNumbers);
 
-    for (const auto& pds1 : vecPDS1)
+    std::vector<std::vector<std::string>> writeFields;
+    writeFields = { { "ALL" }, //write all fields
+                    {},
+                    { "varPoint" },
+                    { "varPoint", "vecPoint" },
+                    { "varPoint", "varCell", "vecPoint", "vecCell" } };
+
+    for (const auto& wf : writeFields)
     {
-      fides::io::DataSetWriter writer(fname);
-      writer.Write(pds1, "BPFile");
-      auto pds2 = ReadData(numBlocks, rank, fname);
-      retVal = ValidateDataSets(pds1, pds2);
+      for (const auto& pds1 : vecPDS1)
+      {
+        fides::io::DataSetWriter writer(fname);
+        if (!(wf.size() == 1 && wf[0] == "ALL"))
+          writer.SetWriteFields(wf);
+        writer.Write(pds1, "BPFile");
+        auto pds2 = ReadData(numBlocks, rank, fname);
+        retVal = ValidateDataSets(pds1, pds2, wf);
 
 #ifdef FIDES_USE_MPI
-      MPI_Barrier(MPI_COMM_WORLD);
+        MPI_Barrier(MPI_COMM_WORLD);
 #endif
-      if (rank == 0)
-        system(ss.str().c_str());
+        if (rank == 0)
+          system(ss.str().c_str());
 
-      if (retVal != 0)
-      {
-        return retVal;
+        if (retVal != 0)
+        {
+          return retVal;
+        }
       }
     }
   }
@@ -921,50 +958,62 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
     }
     std::size_t numPDS = allPDS1[0].size();
 
-    for (std::size_t i = 0; i < numPDS; i++)
+    std::vector<std::vector<std::string>> writeFields;
+    writeFields = { { "ALL" }, //write all fields
+                    {},
+                    { "varPoint" },
+                    { "varPoint", "vecPoint" },
+                    { "varPoint", "varCell", "vecPoint", "vecCell" } };
+
+    for (const auto& wf : writeFields)
     {
-      //Need to remove file BEFORE create the writer. Otherwise the engine close when
-      //the reader destructs will fail.
+      for (std::size_t i = 0; i < numPDS; i++)
+      {
+        //Need to remove file BEFORE create the writer. Otherwise the engine close when
+        //the reader destructs will fail.
 #ifdef FIDES_USE_MPI
-      MPI_Barrier(MPI_COMM_WORLD);
+        MPI_Barrier(MPI_COMM_WORLD);
 #endif
-      if (rank == 0)
-        system(ss.str().c_str());
+        if (rank == 0)
+          system(ss.str().c_str());
 
-      //Write each step.
-      fides::io::DataSetAppendWriter writer(fname);
-      for (std::size_t t = 0; t < nTime; t++)
-      {
-        auto pds = allPDS1[t][i];
-        writer.Write(pds, "BPFile");
-      }
-      writer.Close();
+        //Write each step.
+        fides::io::DataSetAppendWriter writer(fname);
+        if (!(wf.size() == 1 && wf[0] == "ALL"))
+          writer.SetWriteFields(wf);
 
-      //Now, read them back in.
-      auto blockSelection = CreateBlockSelection(rank, numBlocks);
-
-      fides::io::DataSetReader reader(fname, "fides/schema");
-      std::unordered_map<std::string, std::string> paths;
-      paths["source"] = fname;
-      auto metaData = reader.ReadMetaData(paths);
-      metaData.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
-
-      for (std::size_t t = 0; t < nTime; t++)
-      {
-        fides::StepStatus status = reader.PrepareNextStep(paths);
-        if (status == fides::StepStatus::EndOfStream)
+        for (std::size_t t = 0; t < nTime; t++)
         {
-          retVal = 1;
-          break;
+          auto pds = allPDS1[t][i];
+          writer.Write(pds, "BPFile");
         }
-        auto pds2 = reader.ReadDataSet(paths, metaData);
-        retVal = ValidateDataSets(allPDS1[t][i], pds2);
-        if (retVal)
-          break;
+        writer.Close();
+
+        //Now, read them back in.
+        auto blockSelection = CreateBlockSelection(rank, numBlocks);
+
+        fides::io::DataSetReader reader(fname, "fides/schema");
+        std::unordered_map<std::string, std::string> paths;
+        paths["source"] = fname;
+        auto metaData = reader.ReadMetaData(paths);
+        metaData.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
+
+        for (std::size_t t = 0; t < nTime; t++)
+        {
+          fides::StepStatus status = reader.PrepareNextStep(paths);
+          if (status == fides::StepStatus::EndOfStream)
+          {
+            retVal = 1;
+            break;
+          }
+          auto pds2 = reader.ReadDataSet(paths, metaData);
+          retVal = ValidateDataSets(allPDS1[t][i], pds2, wf);
+          if (retVal)
+            break;
+        }
       }
     }
   }
-
   return retVal;
 }
 

@@ -9,11 +9,10 @@
 //============================================================================
 
 #include <fides/Array.h>
-#include <fides/xgc/ArrayHandleXGCCoords.h>
-#include <fides/xgc/ArrayHandleXGCField.h>
-
 #include <vtkm/cont/ArrayHandleCompositeVector.h>
+#include <vtkm/cont/ArrayHandleStride.h>
 #include <vtkm/cont/ArrayHandleUniformPointCoordinates.h>
+#include <vtkm/cont/ArrayHandleXGCCoordinates.h>
 
 namespace fides
 {
@@ -496,7 +495,7 @@ struct ArrayXGCCoordinates::AddToVectorFunctor
                             vtkm::Id planeStartId,
                             bool isCylindrical) const
   {
-    retVal.push_back(vtkm::cont::make_ArrayHandleXGCCoords(
+    retVal.push_back(vtkm::cont::make_ArrayHandleXGCCoordinates(
       array, numberOfPlanes, numberOfPlanesOwned, planeStartId, isCylindrical));
   }
 };
@@ -558,7 +557,7 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCCoordinates::Read(
   for (size_t i = 0; i < blocksInfo.size(); ++i)
   {
     const auto& block = blocksInfo[i];
-    coordsAH.ResetTypes(vtkm::TypeListScalarAll())
+    coordsAH.ResetTypes(vtkm::TypeListFieldScalar())
       .CastAndCall(AddToVectorFunctor(),
                    retVal,
                    NumberOfPlanes,
@@ -587,24 +586,28 @@ struct ArrayXGCField::AddToVectorFunctor
   /// This version is for creating the field AHs
   template <typename T>
   VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T, vtkm::cont::StorageTagBasic>& array,
-                            std::vector<vtkm::cont::VariantArrayHandle>& allPlanes,
                             std::vector<vtkm::cont::VariantArrayHandle>& retVal,
                             vtkm::Id numberOfPlanesOwned,
                             bool is2dField) const
   {
-    std::vector<vtkm::cont::ArrayHandle<T>> planesCasted;
-    planesCasted.push_back(array);
-    for (size_t i = 1; i < allPlanes.size(); i++)
+    if (is2dField)
     {
-      planesCasted.push_back(allPlanes[i].Cast<vtkm::cont::ArrayHandle<T>>());
+      // In this case, the planes are replicated, so we set ArrayHandleStride to have
+      // the number of values in a single plane times number of planes in this partition.
+      // We also need to give the modulo which is number of values in a single plane
+      retVal.push_back(vtkm::cont::ArrayHandleStride<T>(
+        array, array.GetNumberOfValues() * numberOfPlanesOwned, 1, 0, array.GetNumberOfValues()));
     }
-
-    retVal.push_back(
-      vtkm::cont::make_ArrayHandleXGCField(planesCasted, numberOfPlanesOwned, is2dField));
+    else
+    {
+      // in this case the array's number of values is all the planes in this partition,
+      // and modulo is not needed.
+      retVal.push_back(vtkm::cont::ArrayHandleStride<T>(array, array.GetNumberOfValues(), 1, 0));
+    }
   }
 };
 
-std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> ArrayXGCField::Read3DVariable(
+vtkm::cont::VariantArrayHandle ArrayXGCField::Read3DVariable(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
@@ -618,7 +621,12 @@ std::unordered_map<size_t, vtkm::cont::VariantArrayHandle> ArrayXGCField::Read3D
   const auto& ds = sources[this->DataSourceName];
   std::string path = itr->second + ds->FileName;
   ds->OpenSource(path);
-  return ds->ReadXGC3DVariable(this->VariableName, selections);
+  auto arrays = ds->ReadMultiBlockVariable(this->VariableName, selections);
+  if (arrays.size() != 1)
+  {
+    throw std::runtime_error("3d field should be read into a single ArrayHandle");
+  }
+  return arrays[0];
 }
 
 std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCField::Read(
@@ -673,7 +681,6 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCField::Read(
     info = this->CommonImpl->GetXGCBlockInfoWithPlaneSelection(std::vector<size_t>());
   }
   auto& blocksInfo = info.first;
-  auto& planesToRead = info.second;
   if (blocksInfo.empty())
   {
     throw std::runtime_error(
@@ -689,33 +696,31 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCField::Read(
     {
       const auto& block = blocksInfo[i];
       fieldAH.ResetTypes(vtkm::TypeListScalarAll())
-        .CastAndCall(
-          AddToVectorFunctor(), fieldData, retVal, block.NumberOfPlanesOwned, this->Is2DField);
+        .CastAndCall(AddToVectorFunctor(), retVal, block.NumberOfPlanesOwned, this->Is2DField);
     }
   }
   else
   {
-    newSelections.Set(fides::keys::PLANE_SELECTION(), planesToRead);
     // read all planes (if its in a requested blocks) once only
-    auto planeData = this->Read3DVariable(paths, sources, newSelections);
     for (const auto& block : blocksInfo)
     {
-      std::vector<vtkm::cont::VariantArrayHandle> planes;
+      fides::metadata::Vector<size_t> planesToRead;
+
       for (vtkm::Id i = block.PlaneStartId; i < block.PlaneStartId + block.NumberOfPlanesOwned; ++i)
       {
-        vtkm::Id planeId = i;
+        auto planeId = i;
         if (planeId == this->NumberOfPlanes)
         {
           // to handle last plane on n-1 block
           planeId = 0;
         }
-        auto& plane = planeData[static_cast<size_t>(planeId)];
-        planes.push_back(plane);
+        planesToRead.Data.push_back(static_cast<size_t>(planeId));
       }
-      auto& fieldAH = planes[0];
-      fieldAH.ResetTypes(vtkm::TypeListScalarAll())
-        .CastAndCall(
-          AddToVectorFunctor(), planes, retVal, block.NumberOfPlanesOwned, this->Is2DField);
+      newSelections.Remove(fides::keys::BLOCK_SELECTION());
+      newSelections.Set(fides::keys::BLOCK_SELECTION(), planesToRead);
+      auto planeData = this->Read3DVariable(paths, sources, newSelections);
+      planeData.ResetTypes(vtkm::TypeListScalarAll())
+        .CastAndCall(AddToVectorFunctor(), retVal, block.NumberOfPlanesOwned, this->Is2DField);
     }
   }
 
