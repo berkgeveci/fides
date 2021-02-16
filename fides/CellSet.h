@@ -208,8 +208,6 @@ private:
 /// \c CellSetGTC objects.
 struct CellSetGTC : public CellSetBase
 {
-  CellSetGTC() {}
-
   /// Overridden to handle CellSetGTC specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
