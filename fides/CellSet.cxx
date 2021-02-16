@@ -540,7 +540,7 @@ std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
   std::vector<vtkm::Id> neighborIndex(nNodes);
   for (size_t k = nPoloidalNodes.size() - 1; k > 0; --k)
   {
-    for (size_t j = 0; j < nPoloidalNodes[k] - 1; ++j)
+    for (size_t j = 0; j < static_cast<size_t>(nPoloidalNodes[k] - 1); ++j)
     {
       // Index of the working node.
       int l = poloidalIndex[k] + j;
@@ -551,7 +551,7 @@ std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
       // Never search the last node because it is the same as the
       // first node.
       T minDist = vtkm::Infinity<T>();
-      for (size_t i = 0; i < nPoloidalNodes[k - 1] - 1; i++)
+      for (size_t i = 0; i < static_cast<size_t>(nPoloidalNodes[k - 1] - 1); i++)
       {
         // Index of the test node.
         vtkm::Id m = poloidalIndex[k - 1] + i;
@@ -573,12 +573,11 @@ std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
   // Work from the outside to the inside because there are more nodes
   // on the outside. As such, neighbors will get used multiple times
   // thus allowing for degenerate connections to be found.
-  int numElements = 0;
   for (size_t k = nPoloidalNodes.size() - 1; k > 0; k--)
   {
-    for (size_t j = 0; j < nPoloidalNodes[k] - 1; j++)
+    for (size_t j = 0; j < static_cast<size_t>(nPoloidalNodes[k] - 1); j++)
     {
-      vtkm::Id l = poloidalIndex[k] + j;
+      vtkm::Id l = poloidalIndex[k] + static_cast<vtkm::Id>(j);
       vtkm::Id l1 = (l + 1);
 
       // Never use the last node cause it is the same as the first node.
@@ -631,8 +630,6 @@ std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
 
 void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
 {
-  vtkm::Id nNodes = this->NumberOfPointsPerPlane;
-
   vtkm::cont::ArrayHandle<int> igrid = this->IGridArrays[0].Cast<vtkm::cont::ArrayHandle<int>>();
 
   //These are fortran indices, so need to make it 0 based.
@@ -646,13 +643,13 @@ void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
   vtkm::Id numCoords = 0;
   if (cs.IsType<GTCCoordsType32>())
   {
-    auto coords = cs.Cast<GTCCoordsType32>();
+    auto coords = cs.AsArrayHandle<GTCCoordsType32>();
     connIds = this->ComputeConnectivity(coords, igrid);
     numCoords = coords.GetNumberOfValues();
   }
   else if (cs.IsType<GTCCoordsType64>())
   {
-    auto coords = cs.Cast<GTCCoordsType64>();
+    auto coords = cs.AsArrayHandle<GTCCoordsType64>();
     connIds = this->ComputeConnectivity(coords, igrid);
     numCoords = coords.GetNumberOfValues();
   }
