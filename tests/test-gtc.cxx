@@ -94,7 +94,7 @@ int main(int argc, char** argv)
     retVal = 1;
   }
 
-  const auto& phiHandle = phi.GetData().Cast<vtkm::cont::ArrayHandle<float>>();
+  const auto& phiHandle = phi.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<float>>();
   auto rangeArray = vtkm::cont::ArrayRangeCompute(phiHandle);
   auto rangePortal = rangeArray.ReadPortal();
 
@@ -104,7 +104,7 @@ int main(int argc, char** argv)
     retVal = 1;
   }
 
-  const auto& bHandle = b.GetData().Cast<vtkm::cont::ArrayHandle<float>>();
+  const auto& bHandle = b.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<float>>();
   rangeArray = vtkm::cont::ArrayRangeCompute(bHandle);
   rangePortal = rangeArray.ReadPortal();
 
