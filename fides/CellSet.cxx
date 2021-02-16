@@ -517,7 +517,7 @@ void CellSetGTC::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
 template <typename T, typename C>
 std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
   const vtkm::cont::ArrayHandle<vtkm::Vec<T, 3>, C>& coords,
-  const vtkm::cont::ArrayHandle<vtkm::Id>& igrid)
+  const vtkm::cont::ArrayHandle<int>& igrid)
 {
   std::vector<vtkm::Id> nPoloidalNodes; // Number of nodes in each poloidal contour
   std::vector<vtkm::Id> poloidalIndex;  // Starting node index of each poloidal contour
@@ -529,7 +529,7 @@ std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
   for (vtkm::Id i = 0; i < igrid.GetNumberOfValues() - 1; i++)
   {
     poloidalIndex.push_back(igridPortal.Get(i));
-    vtkm::Id nPts = igridPortal.Get(i + 1) - igridPortal.Get(i);
+    vtkm::Id nPts = static_cast<vtkm::Id>(igridPortal.Get(i + 1) - igridPortal.Get(i));
     nPoloidalNodes.push_back(nPts);
   }
 
@@ -633,8 +633,7 @@ void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
 {
   vtkm::Id nNodes = this->NumberOfPointsPerPlane;
 
-  vtkm::cont::ArrayHandle<vtkm::Id> igrid =
-    this->IGridArrays[0].Cast<vtkm::cont::ArrayHandle<vtkm::Id>>();
+  vtkm::cont::ArrayHandle<int> igrid = this->IGridArrays[0].Cast<vtkm::cont::ArrayHandle<int>>();
 
   //These are fortran indices, so need to make it 0 based.
   //Use VTKm to do this.

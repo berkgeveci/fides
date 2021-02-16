@@ -239,7 +239,7 @@ private:
   template <typename T, typename C>
   std::vector<vtkm::Id> ComputeConnectivity(
     const vtkm::cont::ArrayHandle<vtkm::Vec<T, 3>, C>& coords,
-    const vtkm::cont::ArrayHandle<vtkm::Id>& igrid);
+    const vtkm::cont::ArrayHandle<int>& igrid);
 
   std::vector<vtkm::cont::VariantArrayHandle> IGridArrays;
   std::vector<vtkm::cont::VariantArrayHandle> MGridArrays;
