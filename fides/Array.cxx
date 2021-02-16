@@ -798,7 +798,7 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCCoordinates::Read(
   }
   else
   {
-    throw std::runtime_error("Only float and double arrays are supported in cartesian products.");
+    throw std::runtime_error("Only float and double arrays are supported in ArrayGTC products.");
   }
   return retVal;
 }

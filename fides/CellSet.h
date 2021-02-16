@@ -249,9 +249,7 @@ private:
   std::unique_ptr<Array> CommSize = nullptr;
   vtkm::Id NumberOfPlanes = -1;
   vtkm::Id NumberOfPointsPerPlane = -1;
-  bool IsPeriodic = false;
 };
-
 
 }
 }

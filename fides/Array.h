@@ -287,7 +287,7 @@ private:
 };
 
 /// \brief Class to read \c ArrayGTCCoordinates objects.
-class ArrayGTCCoordinates : public ArrayBase
+struct ArrayGTCCoordinates : public ArrayBase
 {
   /// Overridden to handle ArrayXGCCoordinates specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
@@ -311,7 +311,7 @@ private:
 };
 
 /// \brief Class to read \c ArrayGTCField objects.
-class ArrayGTCField : public ArrayBase
+struct ArrayGTCField : public ArrayBase
 {
   /// Reads and returns array handles.
   std::vector<vtkm::cont::VariantArrayHandle> Read(
@@ -321,14 +321,12 @@ class ArrayGTCField : public ArrayBase
 
   /// Returns the number of blocks in the underlying variable.
   /// Used by the reader to provide meta-data on blocks.
-  /// Uses the number of blocks in the first (x) array.
+  /// For GTC, there are always only 1 block.
   size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
                            DataSourcesType& sources) override
   {
     return 1;
   }
-
-private:
 };
 
 

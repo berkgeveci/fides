@@ -439,21 +439,21 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
 
 void CellSetGTC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
-  if (!json.HasMember("igrid"))
+  if (!json.HasMember("igrid") || !json["igrid"].IsObject())
   {
     throw std::runtime_error("must provide a igrid object for GTC CellSet.");
   }
   this->IGrid.reset(new Array());
   this->IGrid->ProcessJSON(json["igrid"], sources);
 
-  if (!json.HasMember("mgrid"))
+  if (!json.HasMember("mgrid") || !json["mgrid"].IsObject())
   {
     throw std::runtime_error("must provide a mgrid object for GTC CellSet.");
   }
   this->MGrid.reset(new Array());
   this->MGrid->ProcessJSON(json["mgrid"], sources);
 
-  if (!json.HasMember("toroidal_root_comm_size"))
+  if (!json.HasMember("toroidal_root_comm_size") || !json["toroidal_root_comm_size"].IsObject())
   {
     throw std::runtime_error("must provide a toroidal_root_comm_size object for GTC CellSet.");
   }
@@ -478,9 +478,9 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
 
   this->CommSizeArrays = this->CommSize->Read(paths, sources, selections);
   if (this->CommSizeArrays.size() != 1)
-    throw std::runtime_error("mgrid object not found for GTC CellSet.");
+    throw std::runtime_error("toroidal_root_comm_size object not found for GTC CellSet.");
   if (this->CommSizeArrays[0].GetNumberOfValues() != 1)
-    throw std::runtime_error("mgrid object not found for GTC CellSet.");
+    throw std::runtime_error("toroidal_root_comm_size object not found for GTC CellSet.");
 
   //Create the cell sets. We will fill them in PostRead
   std::vector<vtkm::cont::DynamicCellSet> cellSets;
