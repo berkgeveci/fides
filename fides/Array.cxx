@@ -783,17 +783,17 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCCoordinates::Read(
   using doubleType = vtkm::cont::ArrayHandle<double>;
   if (xarray.IsType<floatType>() && yarray.IsType<floatType>() && zarray.IsType<floatType>())
   {
-    auto xarrayF = xarray.Cast<floatType>();
-    auto yarrayF = yarray.Cast<floatType>();
-    auto zarrayF = zarray.Cast<floatType>();
+    auto xarrayF = xarray.AsArrayHandle<floatType>();
+    auto yarrayF = yarray.AsArrayHandle<floatType>();
+    auto zarrayF = zarray.AsArrayHandle<floatType>();
     retVal.push_back(vtkm::cont::make_ArrayHandleCompositeVector(xarrayF, yarrayF, zarrayF));
   }
   else if (xarray.IsType<doubleType>() && yarray.IsType<doubleType>() &&
            zarray.IsType<doubleType>())
   {
-    auto xarrayD = xarray.Cast<doubleType>();
-    auto yarrayD = yarray.Cast<doubleType>();
-    auto zarrayD = zarray.Cast<doubleType>();
+    auto xarrayD = xarray.AsArrayHandle<doubleType>();
+    auto yarrayD = yarray.AsArrayHandle<doubleType>();
+    auto zarrayD = zarray.AsArrayHandle<doubleType>();
     retVal.push_back(vtkm::cont::make_ArrayHandleCompositeVector(xarrayD, yarrayD, zarrayD));
   }
   else

@@ -502,8 +502,8 @@ void CellSetGTC::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
     throw std::runtime_error("Wrong type for GTC cell dims.");
   }
 
-  auto mgridI = mgrid.Cast<intType>();
-  auto commSzI = commSz.Cast<intType>();
+  auto mgridI = mgrid.AsArrayHandle<intType>();
+  auto commSzI = commSz.AsArrayHandle<intType>();
 
   this->NumberOfPointsPerPlane = static_cast<vtkm::Id>(mgridI.ReadPortal().Get(0));
   this->NumberOfPlanes = static_cast<vtkm::Id>(commSzI.ReadPortal().Get(0));
@@ -630,7 +630,8 @@ std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
 
 void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
 {
-  vtkm::cont::ArrayHandle<int> igrid = this->IGridArrays[0].Cast<vtkm::cont::ArrayHandle<int>>();
+  vtkm::cont::ArrayHandle<int> igrid =
+    this->IGridArrays[0].AsArrayHandle<vtkm::cont::ArrayHandle<int>>();
 
   //These are fortran indices, so need to make it 0 based.
   //Use VTKm to do this.
