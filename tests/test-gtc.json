@@ -33,17 +33,16 @@
           "data_source": "source",
           "variable" : "igrid"
         },
-        "mgrid" : {
+        "num_planes" : {
           "array_type" : "basic",
           "data_source": "source",
-          "variable" : "mgrid"
+          "variable" : "numPlanes"
         },
-        "toroidal_root_comm_size" : {
+        "num_pts_per_plane" : {
           "array_type" : "basic",
           "data_source": "source",
-          "variable" : "toroidal_root_comm_size"
+          "variable" : "numPtsPerPlane"
         },
-      "periodic": false,
       "static" : true
     },
     "fields": [

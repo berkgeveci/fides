@@ -446,19 +446,19 @@ void CellSetGTC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
   this->IGrid.reset(new Array());
   this->IGrid->ProcessJSON(json["igrid"], sources);
 
-  if (!json.HasMember("mgrid") || !json["mgrid"].IsObject())
+  if (!json.HasMember("num_planes") || !json["num_planes"].IsObject())
   {
-    throw std::runtime_error("must provide a mgrid object for GTC CellSet.");
+    throw std::runtime_error("must provide a num_planes object for GTC CellSet.");
   }
-  this->MGrid.reset(new Array());
-  this->MGrid->ProcessJSON(json["mgrid"], sources);
+  this->NumPlanes.reset(new Array());
+  this->NumPlanes->ProcessJSON(json["num_planes"], sources);
 
-  if (!json.HasMember("toroidal_root_comm_size") || !json["toroidal_root_comm_size"].IsObject())
+  if (!json.HasMember("num_pts_per_plane") || !json["num_pts_per_plane"].IsObject())
   {
-    throw std::runtime_error("must provide a toroidal_root_comm_size object for GTC CellSet.");
+    throw std::runtime_error("must provide a num_pts_per_plane object for GTC CellSet.");
   }
-  this->CommSize.reset(new Array());
-  this->CommSize->ProcessJSON(json["toroidal_root_comm_size"], sources);
+  this->NumPtsPerPlane.reset(new Array());
+  this->NumPtsPerPlane->ProcessJSON(json["num_pts_per_plane"], sources);
 }
 
 std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
@@ -470,17 +470,17 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
   if (this->IGridArrays.size() != 1)
     throw std::runtime_error("igrid object not found for GTC CellSet.");
 
-  this->MGridArrays = this->MGrid->Read(paths, sources, selections);
-  if (this->MGridArrays.size() != 1)
-    throw std::runtime_error("mgrid object not found for GTC CellSet.");
-  if (this->MGridArrays[0].GetNumberOfValues() != 1)
-    throw std::runtime_error("mgrid object not found for GTC CellSet.");
+  this->NumPlanesArrays = this->NumPlanes->Read(paths, sources, selections);
+  if (this->NumPlanesArrays.size() != 1)
+    throw std::runtime_error("num_planes object not found for GTC CellSet.");
+  if (this->NumPlanesArrays[0].GetNumberOfValues() != 1)
+    throw std::runtime_error("num_planes object not found for GTC CellSet.");
 
-  this->CommSizeArrays = this->CommSize->Read(paths, sources, selections);
-  if (this->CommSizeArrays.size() != 1)
-    throw std::runtime_error("toroidal_root_comm_size object not found for GTC CellSet.");
-  if (this->CommSizeArrays[0].GetNumberOfValues() != 1)
-    throw std::runtime_error("toroidal_root_comm_size object not found for GTC CellSet.");
+  this->NumPtsPerPlaneArrays = this->NumPtsPerPlane->Read(paths, sources, selections);
+  if (this->NumPtsPerPlaneArrays.size() != 1)
+    throw std::runtime_error("num_pts_per_plane object not found for GTC CellSet.");
+  if (this->NumPtsPerPlaneArrays[0].GetNumberOfValues() != 1)
+    throw std::runtime_error("num_pts_per_plane object not found for GTC CellSet.");
 
   //Create the cell sets. We will fill them in PostRead
   std::vector<vtkm::cont::DynamicCellSet> cellSets;
@@ -493,20 +493,20 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
 void CellSetGTC::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
                           const fides::metadata::MetaData& /* selections */)
 {
-  auto mgrid = this->MGridArrays[0];
-  auto commSz = this->CommSizeArrays[0];
+  auto nPlns = this->NumPlanesArrays[0];
+  auto nPtsPerPln = this->NumPtsPerPlaneArrays[0];
 
   using intType = vtkm::cont::ArrayHandle<int>;
-  if (!(mgrid.IsType<intType>() && commSz.IsType<intType>()))
+  if (!(nPlns.IsType<intType>() && nPtsPerPln.IsType<intType>()))
   {
-    throw std::runtime_error("Wrong type for GTC cell dims.");
+    throw std::runtime_error("Wrong type for num_planes and/or num_pts_per_plane in GTC cell.");
   }
 
-  auto mgridI = mgrid.AsArrayHandle<intType>();
-  auto commSzI = commSz.AsArrayHandle<intType>();
+  auto numPlanesI = nPlns.AsArrayHandle<intType>();
+  auto numPtsPerPlaneI = nPtsPerPln.AsArrayHandle<intType>();
 
-  this->NumberOfPointsPerPlane = static_cast<vtkm::Id>(mgridI.ReadPortal().Get(0));
-  this->NumberOfPlanes = static_cast<vtkm::Id>(commSzI.ReadPortal().Get(0));
+  this->NumberOfPointsPerPlane = static_cast<vtkm::Id>(numPtsPerPlaneI.ReadPortal().Get(0));
+  this->NumberOfPlanes = static_cast<vtkm::Id>(numPlanesI.ReadPortal().Get(0));
 
   for (auto& ds : partitions)
   {

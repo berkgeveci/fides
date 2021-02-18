@@ -66,9 +66,10 @@ int main(int argc, char** argv)
 
   vtkm::cont::CellSetSingleType<> css = cellSet.Cast<vtkm::cont::CellSetSingleType<>>();
 
-  if (css.GetNumberOfCells() != 2301254)
+  if (css.GetNumberOfCells() != 519638)
   {
     std::cerr << "Wrong number of cells." << std::endl;
+    std::cerr << css.GetNumberOfCells() << std::endl;
     retVal = 1;
   }
   if (css.GetCellShapeAsId() != vtkm::CellShapeTagWedge::Id)
@@ -79,7 +80,7 @@ int main(int argc, char** argv)
 
   vtkm::Id nPts = ds.GetNumberOfPoints();
 
-  if (nPts != 1226080)
+  if (nPts != 306520)
   {
     std::cerr << "Wrong number of points." << std::endl;
     retVal = 1;

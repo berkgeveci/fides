@@ -240,11 +240,11 @@ private:
     const vtkm::cont::ArrayHandle<int>& igrid);
 
   std::vector<vtkm::cont::VariantArrayHandle> IGridArrays;
-  std::vector<vtkm::cont::VariantArrayHandle> MGridArrays;
-  std::vector<vtkm::cont::VariantArrayHandle> CommSizeArrays;
+  std::vector<vtkm::cont::VariantArrayHandle> NumPlanesArrays;
+  std::vector<vtkm::cont::VariantArrayHandle> NumPtsPerPlaneArrays;
   std::unique_ptr<Array> IGrid = nullptr;
-  std::unique_ptr<Array> MGrid = nullptr;
-  std::unique_ptr<Array> CommSize = nullptr;
+  std::unique_ptr<Array> NumPlanes = nullptr;
+  std::unique_ptr<Array> NumPtsPerPlane = nullptr;
   vtkm::Id NumberOfPlanes = -1;
   vtkm::Id NumberOfPointsPerPlane = -1;
 };
