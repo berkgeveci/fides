@@ -202,6 +202,53 @@ private:
   std::unique_ptr<XGCCommon> CommonImpl;
 };
 
+/// \brief Class to read GTC cell set.
+///
+/// This class implements the \c CellSetBase API for reading
+/// \c CellSetGTC objects.
+struct CellSetGTC : public CellSetBase
+{
+  /// Overridden to handle CellSetGTC specific items.
+  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
+
+  /// Reads and returns the cell sets.
+  /// The paths are passed to the \c DataSources to create
+  /// file paths. \c selections restrict the data that is loaded.
+  std::vector<vtkm::cont::DynamicCellSet> Read(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const fides::metadata::MetaData& selections) override;
+
+  void PostRead(std::vector<vtkm::cont::DataSet>& partitions,
+                const fides::metadata::MetaData& selections) override;
+
+private:
+  using GTCCoordsType32 =
+    vtkm::cont::ArrayHandleCompositeVector<vtkm::cont::ArrayHandle<vtkm::Float32>,
+                                           vtkm::cont::ArrayHandle<vtkm::Float32>,
+                                           vtkm::cont::ArrayHandle<vtkm::Float32>>;
+  using GTCCoordsType64 =
+    vtkm::cont::ArrayHandleCompositeVector<vtkm::cont::ArrayHandle<vtkm::Float64>,
+                                           vtkm::cont::ArrayHandle<vtkm::Float64>,
+                                           vtkm::cont::ArrayHandle<vtkm::Float64>>;
+
+  void ComputeCellSet(vtkm::cont::DataSet& dataSet);
+
+  template <typename T, typename C>
+  std::vector<vtkm::Id> ComputeConnectivity(
+    const vtkm::cont::ArrayHandle<vtkm::Vec<T, 3>, C>& coords,
+    const vtkm::cont::ArrayHandle<int>& igrid);
+
+  std::vector<vtkm::cont::VariantArrayHandle> IGridArrays;
+  std::vector<vtkm::cont::VariantArrayHandle> NumPlanesArrays;
+  std::vector<vtkm::cont::VariantArrayHandle> NumPtsPerPlaneArrays;
+  std::unique_ptr<Array> IGrid = nullptr;
+  std::unique_ptr<Array> NumPlanes = nullptr;
+  std::unique_ptr<Array> NumPtsPerPlane = nullptr;
+  vtkm::Id NumberOfPlanes = -1;
+  vtkm::Id NumberOfPointsPerPlane = -1;
+};
+
 }
 }
 

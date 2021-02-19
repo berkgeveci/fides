@@ -464,6 +464,7 @@ std::vector<vtkm::cont::VariantArrayHandle> GetDimensionsInternal(
   {
     step = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
   }
+
   auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
   if (blocksInfo.empty())
   {

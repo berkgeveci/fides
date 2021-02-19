@@ -9,7 +9,7 @@
 //============================================================================
 
 #include <fides/Array.h>
-
+#include <vtkm/cont/ArrayHandleCompositeVector.h>
 #include <vtkm/cont/ArrayHandleStride.h>
 #include <vtkm/cont/ArrayHandleUniformPointCoordinates.h>
 #include <vtkm/cont/ArrayHandleXGCCoordinates.h>
@@ -87,6 +87,10 @@ void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     this->ArrayImpl.reset(new ArrayCartesianProduct());
   }
+  else if (arrayType == "gtc_coordinates")
+  {
+    this->ArrayImpl.reset(new ArrayGTCCoordinates());
+  }
   else if (arrayType == "xgc_coordinates")
   {
     this->ArrayImpl.reset(new ArrayXGCCoordinates());
@@ -94,6 +98,10 @@ void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   else if (arrayType == "xgc_field")
   {
     this->ArrayImpl.reset(new ArrayXGCField());
+  }
+  else if (arrayType == "gtc_field")
+  {
+    this->ArrayImpl.reset(new ArrayGTCField());
   }
   else
   {
@@ -717,6 +725,101 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCField::Read(
   }
 
   return retVal;
+}
+
+
+void ArrayGTCCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
+{
+  if (!json.HasMember("x_array") || !json["x_array"].IsObject())
+  {
+    throw std::runtime_error(this->ObjectName + " must provide a x_array object.");
+  }
+  this->XArray.reset(new ArrayBasic());
+  const auto& xarray = json["x_array"];
+  this->XArray->ProcessJSON(xarray, sources);
+
+  if (!json.HasMember("y_array") || !json["y_array"].IsObject())
+  {
+    throw std::runtime_error(this->ObjectName + " must provide a y_array object.");
+  }
+  this->YArray.reset(new ArrayBasic());
+  const auto& yarray = json["y_array"];
+  this->YArray->ProcessJSON(yarray, sources);
+
+  if (!json.HasMember("z_array") || !json["z_array"].IsObject())
+  {
+    throw std::runtime_error(this->ObjectName + " must provide a z_array object.");
+  }
+  this->ZArray.reset(new ArrayBasic());
+  const auto& zarray = json["z_array"];
+  this->ZArray->ProcessJSON(zarray, sources);
+}
+
+std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCCoordinates::Read(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections)
+{
+  auto newSelections = selections;
+  fides::metadata::Bool flag(true);
+  newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), flag);
+
+  //Add some checks.
+  auto xarrays = this->XArray->Read(paths, sources, newSelections);
+  auto yarrays = this->YArray->Read(paths, sources, newSelections);
+  auto zarrays = this->ZArray->Read(paths, sources, newSelections);
+  if (!(xarrays.size() == 1 && yarrays.size() == 1 && zarrays.size() == 1))
+  {
+    throw std::runtime_error("Wrong number arrays for GTC coords.");
+  }
+
+  auto& xarray = xarrays[0];
+  auto& yarray = yarrays[0];
+  auto& zarray = zarrays[0];
+
+  std::vector<vtkm::cont::VariantArrayHandle> retVal;
+
+  using floatType = vtkm::cont::ArrayHandle<float>;
+  using doubleType = vtkm::cont::ArrayHandle<double>;
+  if (xarray.IsType<floatType>() && yarray.IsType<floatType>() && zarray.IsType<floatType>())
+  {
+    auto xarrayF = xarray.AsArrayHandle<floatType>();
+    auto yarrayF = yarray.AsArrayHandle<floatType>();
+    auto zarrayF = zarray.AsArrayHandle<floatType>();
+    retVal.push_back(vtkm::cont::make_ArrayHandleCompositeVector(xarrayF, yarrayF, zarrayF));
+  }
+  else if (xarray.IsType<doubleType>() && yarray.IsType<doubleType>() &&
+           zarray.IsType<doubleType>())
+  {
+    auto xarrayD = xarray.AsArrayHandle<doubleType>();
+    auto yarrayD = yarray.AsArrayHandle<doubleType>();
+    auto zarrayD = zarray.AsArrayHandle<doubleType>();
+    retVal.push_back(vtkm::cont::make_ArrayHandleCompositeVector(xarrayD, yarrayD, zarrayD));
+  }
+  else
+  {
+    throw std::runtime_error("Only float and double arrays are supported in ArrayGTC products.");
+  }
+  return retVal;
+}
+
+size_t ArrayGTCCoordinates::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>&,
+                                              DataSourcesType&)
+{
+  return 1;
+}
+
+/// Reads and returns array handles.
+std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCField::Read(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections)
+{
+  auto newSelections = selections;
+  fides::metadata::Bool flag(true);
+  newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), flag);
+
+  return this->ReadSelf(paths, sources, newSelections);
 }
 
 }

@@ -33,11 +33,26 @@ std::vector<vtkm::cont::VariantArrayHandle> DataModelBase::ReadSelf(
     throw std::runtime_error("Could not find data_source with name " + this->DataSourceName +
                              " among the input paths.");
   }
+
   const auto& ds = sources[this->DataSourceName];
   std::string path = itr->second + ds->FileName;
   ds->OpenSource(path);
-  std::vector<vtkm::cont::VariantArrayHandle> var =
-    ds->ReadVariable(this->VariableName, selections, isItVector);
+  std::vector<vtkm::cont::VariantArrayHandle> var;
+  bool readAsMultiBlock = false;
+  if (selections.Has(fides::keys::READ_AS_MULTIBLOCK()))
+  {
+    readAsMultiBlock =
+      selections.Get<fides::metadata::Bool>(fides::keys::READ_AS_MULTIBLOCK()).Value;
+  }
+
+  if (readAsMultiBlock)
+  {
+    var = ds->ReadMultiBlockVariable(this->VariableName, selections);
+  }
+  else
+  {
+    var = ds->ReadVariable(this->VariableName, selections, isItVector);
+  }
   if (this->IsStatic)
   {
     this->Cache = var;
@@ -67,6 +82,7 @@ void DataModelBase::ProcessJSON(const rapidjson::Value& json, DataSourcesType& s
   {
     throw std::runtime_error(this->ObjectName + " must provide a variable.");
   }
+
   std::string varName = json["variable"].GetString();
   this->VariableName = varName;
   this->DataSourceName = this->FindDataSource(json, sources);

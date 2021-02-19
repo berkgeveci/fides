@@ -11,8 +11,12 @@
 #include <fides/CellSet.h>
 
 #include <vtkm/CellShape.h>
+#include <vtkm/VectorAnalysis.h>
 #include <vtkm/cont/Algorithm.h>
+#include <vtkm/cont/ArrayHandleCast.h>
+#include <vtkm/cont/ArrayHandleCompositeVector.h>
 #include <vtkm/cont/CellSetExtrude.h>
+#include <vtkm/cont/UnknownArrayHandle.h>
 
 namespace fides
 {
@@ -41,6 +45,10 @@ void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources
   else if (cellSetType == "xgc")
   {
     this->CellSetImpl.reset(new CellSetXGC());
+  }
+  else if (cellSetType == "gtc")
+  {
+    this->CellSetImpl.reset(new CellSetGTC());
   }
   else
   {
@@ -426,6 +434,239 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
     this->CellSetCache = cellSets;
   }
   return cellSets;
+}
+
+
+void CellSetGTC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
+{
+  if (!json.HasMember("igrid") || !json["igrid"].IsObject())
+  {
+    throw std::runtime_error("must provide a igrid object for GTC CellSet.");
+  }
+  this->IGrid.reset(new Array());
+  this->IGrid->ProcessJSON(json["igrid"], sources);
+
+  if (!json.HasMember("num_planes") || !json["num_planes"].IsObject())
+  {
+    throw std::runtime_error("must provide a num_planes object for GTC CellSet.");
+  }
+  this->NumPlanes.reset(new Array());
+  this->NumPlanes->ProcessJSON(json["num_planes"], sources);
+
+  if (!json.HasMember("num_pts_per_plane") || !json["num_pts_per_plane"].IsObject())
+  {
+    throw std::runtime_error("must provide a num_pts_per_plane object for GTC CellSet.");
+  }
+  this->NumPtsPerPlane.reset(new Array());
+  this->NumPtsPerPlane->ProcessJSON(json["num_pts_per_plane"], sources);
+}
+
+std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections)
+{
+  this->IGridArrays = this->IGrid->Read(paths, sources, selections);
+  if (this->IGridArrays.size() != 1)
+    throw std::runtime_error("igrid object not found for GTC CellSet.");
+
+  this->NumPlanesArrays = this->NumPlanes->Read(paths, sources, selections);
+  if (this->NumPlanesArrays.size() != 1)
+    throw std::runtime_error("num_planes object not found for GTC CellSet.");
+  if (this->NumPlanesArrays[0].GetNumberOfValues() != 1)
+    throw std::runtime_error("num_planes object not found for GTC CellSet.");
+
+  this->NumPtsPerPlaneArrays = this->NumPtsPerPlane->Read(paths, sources, selections);
+  if (this->NumPtsPerPlaneArrays.size() != 1)
+    throw std::runtime_error("num_pts_per_plane object not found for GTC CellSet.");
+  if (this->NumPtsPerPlaneArrays[0].GetNumberOfValues() != 1)
+    throw std::runtime_error("num_pts_per_plane object not found for GTC CellSet.");
+
+  //Create the cell sets. We will fill them in PostRead
+  std::vector<vtkm::cont::DynamicCellSet> cellSets;
+  vtkm::cont::CellSetSingleType<> cellSet;
+  cellSets.push_back(cellSet);
+
+  return cellSets;
+}
+
+void CellSetGTC::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
+                          const fides::metadata::MetaData& /* selections */)
+{
+  auto nPlns = this->NumPlanesArrays[0];
+  auto nPtsPerPln = this->NumPtsPerPlaneArrays[0];
+
+  using intType = vtkm::cont::ArrayHandle<int>;
+  if (!(nPlns.IsType<intType>() && nPtsPerPln.IsType<intType>()))
+  {
+    throw std::runtime_error("Wrong type for num_planes and/or num_pts_per_plane in GTC cell.");
+  }
+
+  auto numPlanesI = nPlns.AsArrayHandle<intType>();
+  auto numPtsPerPlaneI = nPtsPerPln.AsArrayHandle<intType>();
+
+  this->NumberOfPointsPerPlane = static_cast<vtkm::Id>(numPtsPerPlaneI.ReadPortal().Get(0));
+  this->NumberOfPlanes = static_cast<vtkm::Id>(numPlanesI.ReadPortal().Get(0));
+
+  for (auto& ds : partitions)
+  {
+    this->ComputeCellSet(ds);
+  }
+}
+
+template <typename T, typename C>
+std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
+  const vtkm::cont::ArrayHandle<vtkm::Vec<T, 3>, C>& coords,
+  const vtkm::cont::ArrayHandle<int>& igrid)
+{
+  std::vector<vtkm::Id> nPoloidalNodes; // Number of nodes in each poloidal contour
+  std::vector<vtkm::Id> poloidalIndex;  // Starting node index of each poloidal contour
+  vtkm::Id nNodes = this->NumberOfPointsPerPlane;
+
+  auto igridPortal = igrid.ReadPortal();
+  auto coordsPortal = coords.ReadPortal();
+
+  for (vtkm::Id i = 0; i < igrid.GetNumberOfValues() - 1; i++)
+  {
+    poloidalIndex.push_back(igridPortal.Get(i));
+    vtkm::Id nPts = static_cast<vtkm::Id>(igridPortal.Get(i + 1) - igridPortal.Get(i));
+    nPoloidalNodes.push_back(nPts);
+  }
+
+  // For each point get the nearest neighbor on the flux surface.
+  // Work from the outside to the inside because there are more nodes
+  // on the outside. As such, neighbors will get used multiple times
+  // thus allowing for degenerate connections to be found.
+  std::vector<vtkm::Id> neighborIndex(nNodes);
+  for (size_t k = nPoloidalNodes.size() - 1; k > 0; --k)
+  {
+    for (size_t j = 0; j < static_cast<size_t>(nPoloidalNodes[k] - 1); ++j)
+    {
+      // Index of the working node.
+      int l = poloidalIndex[k] + j;
+      auto basePt = coordsPortal.Get(l);
+
+      // Find the node on the adjacent contour that is the closest to
+      // the working node. Brute force search.
+      // Never search the last node because it is the same as the
+      // first node.
+      T minDist = vtkm::Infinity<T>();
+      for (size_t i = 0; i < static_cast<size_t>(nPoloidalNodes[k - 1] - 1); i++)
+      {
+        // Index of the test node.
+        vtkm::Id m = poloidalIndex[k - 1] + i;
+        auto tmpPt = coordsPortal.Get(m);
+
+        auto dist = vtkm::MagnitudeSquared(basePt - tmpPt);
+        if (dist < minDist)
+        {
+          neighborIndex[l] = m;
+          minDist = dist;
+        }
+      }
+    }
+  }
+
+  std::vector<vtkm::Id> vtxList;
+  vtkm::Id nElements = 0;
+
+  // Work from the outside to the inside because there are more nodes
+  // on the outside. As such, neighbors will get used multiple times
+  // thus allowing for degenerate connections to be found.
+  for (size_t k = nPoloidalNodes.size() - 1; k > 0; k--)
+  {
+    for (size_t j = 0; j < static_cast<size_t>(nPoloidalNodes[k] - 1); j++)
+    {
+      vtkm::Id l = poloidalIndex[k] + static_cast<vtkm::Id>(j);
+      vtkm::Id l1 = (l + 1);
+
+      // Never use the last node cause it is the same as the first node.
+      if (l1 == poloidalIndex[k] + nPoloidalNodes[k] - 1)
+        l1 = poloidalIndex[k];
+
+      // Check for a degenerate triangle
+      if (neighborIndex[l] == neighborIndex[l1])
+      {
+        vtxList.push_back(l);
+        vtxList.push_back(l1);
+        vtxList.push_back(neighborIndex[l]);
+        nElements++;
+      }
+      else
+      {
+        vtxList.push_back(l);
+        vtxList.push_back(l1);
+        vtxList.push_back(neighborIndex[l]);
+        nElements++;
+
+        vtxList.push_back(l1);
+        vtxList.push_back(neighborIndex[l1]);
+        vtxList.push_back(neighborIndex[l]);
+        nElements++;
+      }
+    }
+  }
+
+  std::vector<vtkm::Id> connIds;
+  connIds.reserve(nElements * 6 * (this->NumberOfPlanes - 1));
+  for (vtkm::Id i = 0; i < this->NumberOfPlanes - 1; i++)
+  {
+    vtkm::Id off = i * this->NumberOfPointsPerPlane;
+    vtkm::Id off2 = (i + 1) * this->NumberOfPointsPerPlane;
+    for (vtkm::Id j = 0; j < nElements; j++)
+    {
+      connIds.push_back(vtxList[j * 3 + 0] + off);
+      connIds.push_back(vtxList[j * 3 + 1] + off);
+      connIds.push_back(vtxList[j * 3 + 2] + off);
+
+      connIds.push_back(vtxList[j * 3 + 0] + off2);
+      connIds.push_back(vtxList[j * 3 + 1] + off2);
+      connIds.push_back(vtxList[j * 3 + 2] + off2);
+    }
+  }
+
+  return connIds;
+}
+
+void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
+{
+  vtkm::cont::ArrayHandle<int> igrid =
+    this->IGridArrays[0].AsArrayHandle<vtkm::cont::ArrayHandle<int>>();
+
+  //These are fortran indices, so need to make it 0 based.
+  //Use VTKm to do this.
+  auto portal = igrid.WritePortal();
+  for (int i = 0; i < portal.GetNumberOfValues(); i++)
+    portal.Set(i, portal.Get(i) - 1);
+
+  auto cs = dataSet.GetCoordinateSystem().GetData();
+  std::vector<vtkm::Id> connIds;
+  vtkm::Id numCoords = 0;
+  if (cs.IsType<GTCCoordsType32>())
+  {
+    auto coords = cs.AsArrayHandle<GTCCoordsType32>();
+    connIds = this->ComputeConnectivity(coords, igrid);
+    numCoords = coords.GetNumberOfValues();
+  }
+  else if (cs.IsType<GTCCoordsType64>())
+  {
+    auto coords = cs.AsArrayHandle<GTCCoordsType64>();
+    connIds = this->ComputeConnectivity(coords, igrid);
+    numCoords = coords.GetNumberOfValues();
+  }
+  else
+  {
+    throw std::runtime_error("Unsuported type for GTC coordinates system.");
+  }
+
+  if (!dataSet.GetCellSet().IsType<vtkm::cont::CellSetSingleType<>>())
+  {
+    throw std::runtime_error("Unsuported cellset type for GTC.");
+  }
+
+  auto& cellSet = dataSet.GetCellSet().Cast<vtkm::cont::CellSetSingleType<>>();
+  auto connIdsAH = vtkm::cont::make_ArrayHandle(connIds, vtkm::CopyFlag::On);
+  cellSet.Fill(numCoords, vtkm::CELL_SHAPE_WEDGE, 6, connIdsAH);
 }
 
 }

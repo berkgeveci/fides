@@ -1,0 +1,69 @@
+{
+  "GTC": {
+    "data_sources": [
+      {
+      "name": "source",
+      "filename_mode": "input"
+      }
+    ],
+    "coordinate_system" : {
+      "array" : {
+        "array_type" : "gtc_coordinates",
+        "x_array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "x"
+          },
+        "y_array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "y"
+          },
+        "z_array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "z"
+          }
+      }
+    },
+    "cell_set": {
+      "cell_set_type" : "gtc",
+        "igrid" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "igrid"
+        },
+        "num_planes" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "numPlanes"
+        },
+        "num_pts_per_plane" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "numPtsPerPlane"
+        },
+      "static" : true
+    },
+    "fields": [
+    {
+      "name": "b",
+      "association": "points",
+      "array": {
+        "array_type": "gtc_field",
+        "data_source": "source",
+        "variable": "b"
+      }
+    },
+    {
+        "name": "phi",
+        "association": "points",
+        "array": {
+          "array_type": "gtc_field",
+          "data_source": "source",
+          "variable": "phi"
+        }
+      }
+    ]
+  }
+}
