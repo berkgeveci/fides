@@ -446,6 +446,13 @@ void CellSetGTC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
   this->IGrid.reset(new Array());
   this->IGrid->ProcessJSON(json["igrid"], sources);
 
+  if (!json.HasMember("index_shift") || !json["index_shift"].IsObject())
+  {
+    throw std::runtime_error("must provide a index_shift object for GTC CellSet.");
+  }
+  this->IndexShift.reset(new Array());
+  this->IndexShift->ProcessJSON(json["index_shift"], sources);
+
   if (!json.HasMember("num_planes") || !json["num_planes"].IsObject())
   {
     throw std::runtime_error("must provide a num_planes object for GTC CellSet.");
@@ -469,6 +476,10 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
   this->IGridArrays = this->IGrid->Read(paths, sources, selections);
   if (this->IGridArrays.size() != 1)
     throw std::runtime_error("igrid object not found for GTC CellSet.");
+
+  this->IndexShiftArrays = this->IndexShift->Read(paths, sources, selections);
+  if (this->IndexShiftArrays.size() != 1)
+    throw std::runtime_error("index_shift object not found for GTC CellSet.");
 
   this->NumPlanesArrays = this->NumPlanes->Read(paths, sources, selections);
   if (this->NumPlanesArrays.size() != 1)
@@ -517,7 +528,8 @@ void CellSetGTC::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
 template <typename T, typename C>
 std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
   const vtkm::cont::ArrayHandle<vtkm::Vec<T, 3>, C>& coords,
-  const vtkm::cont::ArrayHandle<int>& igrid)
+  const vtkm::cont::ArrayHandle<int>& igrid,
+  const vtkm::cont::ArrayHandle<int>& indexShift)
 {
   std::vector<vtkm::Id> nPoloidalNodes; // Number of nodes in each poloidal contour
   std::vector<vtkm::Id> poloidalIndex;  // Starting node index of each poloidal contour
@@ -625,6 +637,45 @@ std::vector<vtkm::Id> CellSetGTC::ComputeConnectivity(
     }
   }
 
+  //Connect the first/last plane.
+  //Uses index-shift to map between flux surfaces.
+  auto indexShiftPortal = indexShift.ReadPortal();
+  std::vector<vtkm::Id> pn(this->NumberOfPointsPerPlane, -1);
+  vtkm::Id n = igridPortal.GetNumberOfValues();
+  for (vtkm::Id gi = 0; gi < n - 1; gi++)
+  {
+    vtkm::Id n0 = igridPortal.Get(gi);
+    vtkm::Id nn = igridPortal.Get(gi + 1) - 1;
+    vtkm::Id shift = static_cast<vtkm::Id>(indexShiftPortal.Get(gi));
+
+    for (vtkm::Id i = 0; i < (nn - n0); i++)
+    {
+      vtkm::Id i0 = i;
+      vtkm::Id i1 = i - shift;
+      if (i1 < 0)
+        i1 = i1 + (nn - n0);
+      pn[n0 + i0] = n0 + i1;
+    }
+  }
+
+  vtkm::Id offset = nNodes * (this->NumberOfPlanes - 1);
+  for (vtkm::Id i = 0; i < nElements; i++)
+  {
+    vtkm::Id ids[3] = { connIds[i * 6 + 0], connIds[i * 6 + 1], connIds[i * 6 + 2] };
+    if (!(ids[0] < nNodes && ids[1] < nNodes && ids[2] < nNodes))
+      throw std::runtime_error("Invalid connectivity for GTC Cellset.");
+
+    //plane 0
+    connIds.push_back(ids[0]);
+    connIds.push_back(ids[1]);
+    connIds.push_back(ids[2]);
+
+    //plane N-1
+    connIds.push_back(pn[ids[0]] + offset);
+    connIds.push_back(pn[ids[1]] + offset);
+    connIds.push_back(pn[ids[2]] + offset);
+  }
+
   return connIds;
 }
 
@@ -632,6 +683,8 @@ void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
 {
   vtkm::cont::ArrayHandle<int> igrid =
     this->IGridArrays[0].AsArrayHandle<vtkm::cont::ArrayHandle<int>>();
+  vtkm::cont::ArrayHandle<int> indexShift =
+    this->IndexShiftArrays[0].AsArrayHandle<vtkm::cont::ArrayHandle<int>>();
 
   //These are fortran indices, so need to make it 0 based.
   //Use VTKm to do this.
@@ -645,13 +698,13 @@ void CellSetGTC::ComputeCellSet(vtkm::cont::DataSet& dataSet)
   if (cs.IsType<GTCCoordsType32>())
   {
     auto coords = cs.AsArrayHandle<GTCCoordsType32>();
-    connIds = this->ComputeConnectivity(coords, igrid);
+    connIds = this->ComputeConnectivity(coords, igrid, indexShift);
     numCoords = coords.GetNumberOfValues();
   }
   else if (cs.IsType<GTCCoordsType64>())
   {
     auto coords = cs.AsArrayHandle<GTCCoordsType64>();
-    connIds = this->ComputeConnectivity(coords, igrid);
+    connIds = this->ComputeConnectivity(coords, igrid, indexShift);
     numCoords = coords.GetNumberOfValues();
   }
   else
