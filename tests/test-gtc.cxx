@@ -66,7 +66,7 @@ int main(int argc, char** argv)
 
   vtkm::cont::CellSetSingleType<> css = cellSet.Cast<vtkm::cont::CellSetSingleType<>>();
 
-  if (css.GetNumberOfCells() != 519638)
+  if (css.GetNumberOfCells() != 593872)
   {
     std::cerr << "Wrong number of cells." << std::endl;
     std::cerr << css.GetNumberOfCells() << std::endl;

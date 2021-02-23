@@ -237,12 +237,15 @@ private:
   template <typename T, typename C>
   std::vector<vtkm::Id> ComputeConnectivity(
     const vtkm::cont::ArrayHandle<vtkm::Vec<T, 3>, C>& coords,
-    const vtkm::cont::ArrayHandle<int>& igrid);
+    const vtkm::cont::ArrayHandle<int>& igrid,
+    const vtkm::cont::ArrayHandle<int>& indexShift);
 
   std::vector<vtkm::cont::VariantArrayHandle> IGridArrays;
+  std::vector<vtkm::cont::VariantArrayHandle> IndexShiftArrays;
   std::vector<vtkm::cont::VariantArrayHandle> NumPlanesArrays;
   std::vector<vtkm::cont::VariantArrayHandle> NumPtsPerPlaneArrays;
   std::unique_ptr<Array> IGrid = nullptr;
+  std::unique_ptr<Array> IndexShift = nullptr;
   std::unique_ptr<Array> NumPlanes = nullptr;
   std::unique_ptr<Array> NumPtsPerPlane = nullptr;
   vtkm::Id NumberOfPlanes = -1;

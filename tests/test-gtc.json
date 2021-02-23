@@ -33,6 +33,11 @@
           "data_source": "source",
           "variable" : "igrid"
         },
+        "index_shift" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "index-shift"
+        },
         "num_planes" : {
           "array_type" : "basic",
           "data_source": "source",
