@@ -16,6 +16,7 @@
 #include <fides/Value.h>
 #include <fides/xgc/XGCCommon.h>
 
+#include <vtkm/cont/ArrayHandleCompositeVector.h>
 #include <vtkm/cont/DynamicCellSet.h>
 #include <vtkm/cont/PartitionedDataSet.h>
 

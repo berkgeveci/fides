@@ -15,6 +15,7 @@
 #include <vector>
 
 #include <vtkm/cont/Algorithm.h>
+#include <vtkm/cont/ArrayRangeCompute.h>
 #include <vtkm/worklet/DispatcherMapTopology.h>
 #include <vtkm/worklet/ScatterPermutation.h>
 #include <vtkm/worklet/WorkletMapTopology.h>

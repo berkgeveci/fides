@@ -15,6 +15,8 @@
 #include <string>
 #include <unordered_map>
 
+#include <vtkm/cont/ArrayHandleBasic.h>
+#include <vtkm/cont/ArrayRangeCompute.h>
 #include <vtkm/io/writer/VTKDataSetWriter.h>
 
 int main(int argc, char** argv)
