@@ -14,7 +14,6 @@
 #include <vtkm/VectorAnalysis.h>
 #include <vtkm/cont/Algorithm.h>
 #include <vtkm/cont/ArrayHandleCast.h>
-#include <vtkm/cont/ArrayHandleCompositeVector.h>
 #include <vtkm/cont/CellSetExtrude.h>
 #include <vtkm/cont/UnknownArrayHandle.h>
 
