@@ -16,7 +16,7 @@
 #include <fides/Value.h>
 #include <fides/xgc/XGCCommon.h>
 
-#include <vtkm/cont/ArrayHandleCompositeVector.h>
+#include <vtkm/cont/ArrayHandleSOA.h>
 #include <vtkm/cont/DynamicCellSet.h>
 #include <vtkm/cont/PartitionedDataSet.h>
 
@@ -224,14 +224,8 @@ struct CellSetGTC : public CellSetBase
                 const fides::metadata::MetaData& selections) override;
 
 private:
-  using GTCCoordsType32 =
-    vtkm::cont::ArrayHandleCompositeVector<vtkm::cont::ArrayHandle<vtkm::Float32>,
-                                           vtkm::cont::ArrayHandle<vtkm::Float32>,
-                                           vtkm::cont::ArrayHandle<vtkm::Float32>>;
-  using GTCCoordsType64 =
-    vtkm::cont::ArrayHandleCompositeVector<vtkm::cont::ArrayHandle<vtkm::Float64>,
-                                           vtkm::cont::ArrayHandle<vtkm::Float64>,
-                                           vtkm::cont::ArrayHandle<vtkm::Float64>>;
+  using GTCCoordsType32 = vtkm::cont::ArrayHandleSOA<vtkm::Vec3f_32>;
+  using GTCCoordsType64 = vtkm::cont::ArrayHandleSOA<vtkm::Vec3f_64>;
 
   void ComputeCellSet(vtkm::cont::DataSet& dataSet);
 

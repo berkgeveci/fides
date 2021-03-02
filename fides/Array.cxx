@@ -9,7 +9,7 @@
 //============================================================================
 
 #include <fides/Array.h>
-#include <vtkm/cont/ArrayHandleCompositeVector.h>
+#include <vtkm/cont/ArrayHandleSOA.h>
 #include <vtkm/cont/ArrayHandleStride.h>
 #include <vtkm/cont/ArrayHandleUniformPointCoordinates.h>
 #include <vtkm/cont/ArrayHandleXGCCoordinates.h>
@@ -786,7 +786,8 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCCoordinates::Read(
     auto xarrayF = xarray.AsArrayHandle<floatType>();
     auto yarrayF = yarray.AsArrayHandle<floatType>();
     auto zarrayF = zarray.AsArrayHandle<floatType>();
-    retVal.push_back(vtkm::cont::make_ArrayHandleCompositeVector(xarrayF, yarrayF, zarrayF));
+    auto coords = vtkm::cont::make_ArrayHandleSOA<vtkm::Vec3f_32>({ xarrayF, yarrayF, zarrayF });
+    retVal.push_back(coords);
   }
   else if (xarray.IsType<doubleType>() && yarray.IsType<doubleType>() &&
            zarray.IsType<doubleType>())
@@ -794,7 +795,8 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCCoordinates::Read(
     auto xarrayD = xarray.AsArrayHandle<doubleType>();
     auto yarrayD = yarray.AsArrayHandle<doubleType>();
     auto zarrayD = zarray.AsArrayHandle<doubleType>();
-    retVal.push_back(vtkm::cont::make_ArrayHandleCompositeVector(xarrayD, yarrayD, zarrayD));
+    auto coords = vtkm::cont::make_ArrayHandleSOA<vtkm::Vec3f_64>({ xarrayD, yarrayD, zarrayD });
+    retVal.push_back(coords);
   }
   else
   {
