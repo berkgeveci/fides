@@ -10,6 +10,7 @@
 
 #include <fides/DataSetReader.h>
 
+#include <vtkm/cont/ArrayHandleXGCCoordinates.h>
 #include <vtkm/cont/ArrayRangeComputeTemplate.h>
 #include <vtkm/cont/CellSetExtrude.h>
 
@@ -17,6 +18,7 @@
 #include <mpi.h>
 #endif
 
+#include <cmath>
 #include <string>
 #include <unordered_map>
 
@@ -98,6 +100,21 @@ int main(int argc, char** argv)
   if (numPointsPerPlane * numPlanes != coordSys.GetNumberOfPoints())
   {
     throw std::runtime_error("The total number of points in the coordinate system is incorrect");
+  }
+  auto coords = coordSys.GetData().AsArrayHandle<vtkm::cont::ArrayHandleXGCCoordinates<double>>();
+  auto coordsPortal = coords.ReadPortal();
+  for (vtkm::Id i = 0; i < coordsPortal.GetNumberOfValues(); ++i)
+  {
+    auto v = coordsPortal.Get(i);
+    for (vtkm::Id j = 0; j < 3; ++j)
+    {
+      if (!std::isfinite(v[j]))
+      {
+        throw std::runtime_error(
+          "XGC coordinates should not be nan or inf. "
+          "Check that make_ArrayHandleXGCCoordinates is being passed correct values.");
+      }
+    }
   }
 
   // Fields checks

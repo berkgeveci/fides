@@ -496,7 +496,7 @@ struct ArrayXGCCoordinates::AddToVectorFunctor
                             bool isCylindrical) const
   {
     retVal.push_back(vtkm::cont::make_ArrayHandleXGCCoordinates(
-      array, numberOfPlanes, numberOfPlanesOwned, planeStartId, isCylindrical));
+      array, numberOfPlanesOwned, isCylindrical, numberOfPlanes, planeStartId));
   }
 };
 
