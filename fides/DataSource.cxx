@@ -652,9 +652,9 @@ std::vector<vtkm::cont::VariantArrayHandle> DataSource::GetVariableDimensions(
   auto itr = this->AvailVars.find(varName);
   if (itr == this->AvailVars.end())
   {
-    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Variable " +
-      varName + " was not found.";
-    throw std::runtime_error(err);
+    // previously we were throwing an error if the variable could not be found,
+    // but it's possible that a variable may just not be available on a certain timestep.
+    return std::vector<vtkm::cont::VariantArrayHandle>();
   }
 
   const std::string& type = itr->second["Type"];
@@ -680,9 +680,9 @@ std::vector<vtkm::cont::VariantArrayHandle> DataSource::GetScalarVariable(
   auto itr = this->AvailVars.find(varName);
   if (itr == this->AvailVars.end())
   {
-    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Variable " +
-      varName + " was not found.";
-    throw std::runtime_error(err);
+    // previously we were throwing an error if the variable could not be found,
+    // but it's possible that a variable may just not be available on a certain timestep.
+    return std::vector<vtkm::cont::VariantArrayHandle>();
   }
 
   const std::string& type = itr->second["Type"];
@@ -709,9 +709,9 @@ std::vector<vtkm::cont::VariantArrayHandle> DataSource::ReadVariable(
   auto itr = this->AvailVars.find(varName);
   if (itr == this->AvailVars.end())
   {
-    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Variable " +
-      varName + " was not found.";
-    throw std::runtime_error(err);
+    // previously we were throwing an error if the variable could not be found,
+    // but it's possible that a variable may just not be available on a certain timestep.
+    return std::vector<vtkm::cont::VariantArrayHandle>();
   }
   const std::string& type = itr->second["Type"];
   if (type.empty())
@@ -736,9 +736,9 @@ std::vector<vtkm::cont::VariantArrayHandle> DataSource::ReadMultiBlockVariable(
   auto itr = this->AvailVars.find(varName);
   if (itr == this->AvailVars.end())
   {
-    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Variable " +
-      varName + " was not found.";
-    throw std::runtime_error(err);
+    // previously we were throwing an error if the variable could not be found,
+    // but it's possible that a variable may just not be available on a certain timestep.
+    return std::vector<vtkm::cont::VariantArrayHandle>();
   }
   const std::string& type = itr->second["Type"];
   if (type.empty())
@@ -761,9 +761,7 @@ size_t DataSource::GetNumberOfBlocks(const std::string& varName)
   auto itr = this->AvailVars.find(varName);
   if (itr == this->AvailVars.end())
   {
-    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + ": Variable " +
-      varName + " was not found.";
-    throw std::runtime_error(err);
+    return 0;
   }
   const std::string& type = itr->second["Type"];
 
