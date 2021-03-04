@@ -305,6 +305,9 @@ struct ArrayGTCCoordinates : public ArrayBase
                            DataSourcesType& sources) override;
 
 private:
+  bool IsCached = false;
+  vtkm::cont::VariantArrayHandle CachedCoords;
+
   std::unique_ptr<ArrayBasic> XArray = nullptr;
   std::unique_ptr<ArrayBasic> YArray = nullptr;
   std::unique_ptr<ArrayBasic> ZArray = nullptr;

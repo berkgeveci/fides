@@ -227,6 +227,9 @@ private:
   using GTCCoordsType32 = vtkm::cont::ArrayHandleSOA<vtkm::Vec3f_32>;
   using GTCCoordsType64 = vtkm::cont::ArrayHandleSOA<vtkm::Vec3f_64>;
 
+  bool IsCached = false;
+  vtkm::cont::DynamicCellSet CachedCellSet;
+
   void ComputeCellSet(vtkm::cont::DataSet& dataSet);
 
   template <typename T, typename C>

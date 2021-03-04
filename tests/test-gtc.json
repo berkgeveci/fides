@@ -47,8 +47,7 @@
           "array_type" : "basic",
           "data_source": "source",
           "variable" : "numPtsPerPlane"
-        },
-      "static" : true
+        }
     },
     "fields": [
     {
@@ -58,7 +57,8 @@
         "array_type": "gtc_field",
         "data_source": "source",
         "variable": "b"
-      }
+      },
+      "static" : true
     },
     {
         "name": "phi",

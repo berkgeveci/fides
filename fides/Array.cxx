@@ -760,48 +760,55 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCCoordinates::Read(
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
 {
-  auto newSelections = selections;
-  fides::metadata::Bool flag(true);
-  newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), flag);
-
-  //Add some checks.
-  auto xarrays = this->XArray->Read(paths, sources, newSelections);
-  auto yarrays = this->YArray->Read(paths, sources, newSelections);
-  auto zarrays = this->ZArray->Read(paths, sources, newSelections);
-  if (!(xarrays.size() == 1 && yarrays.size() == 1 && zarrays.size() == 1))
-  {
-    throw std::runtime_error("Wrong number arrays for GTC coords.");
-  }
-
-  auto& xarray = xarrays[0];
-  auto& yarray = yarrays[0];
-  auto& zarray = zarrays[0];
-
   std::vector<vtkm::cont::VariantArrayHandle> retVal;
 
-  using floatType = vtkm::cont::ArrayHandle<float>;
-  using doubleType = vtkm::cont::ArrayHandle<double>;
-  if (xarray.IsType<floatType>() && yarray.IsType<floatType>() && zarray.IsType<floatType>())
+  //First time, so read and set cache.
+  if (!this->IsCached)
   {
-    auto xarrayF = xarray.AsArrayHandle<floatType>();
-    auto yarrayF = yarray.AsArrayHandle<floatType>();
-    auto zarrayF = zarray.AsArrayHandle<floatType>();
-    auto coords = vtkm::cont::make_ArrayHandleSOA<vtkm::Vec3f_32>({ xarrayF, yarrayF, zarrayF });
-    retVal.push_back(coords);
+    auto newSelections = selections;
+    fides::metadata::Bool flag(true);
+    newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), flag);
+
+    //Add some checks.
+    auto xarrays = this->XArray->Read(paths, sources, newSelections);
+    auto yarrays = this->YArray->Read(paths, sources, newSelections);
+    auto zarrays = this->ZArray->Read(paths, sources, newSelections);
+    if (!(xarrays.size() == 1 && yarrays.size() == 1 && zarrays.size() == 1))
+    {
+      throw std::runtime_error("Wrong number arrays for GTC coords.");
+    }
+
+    auto& xarray = xarrays[0];
+    auto& yarray = yarrays[0];
+    auto& zarray = zarrays[0];
+
+    using floatType = vtkm::cont::ArrayHandle<float>;
+    using doubleType = vtkm::cont::ArrayHandle<double>;
+    if (xarray.IsType<floatType>() && yarray.IsType<floatType>() && zarray.IsType<floatType>())
+    {
+      auto xarrayF = xarray.AsArrayHandle<floatType>();
+      auto yarrayF = yarray.AsArrayHandle<floatType>();
+      auto zarrayF = zarray.AsArrayHandle<floatType>();
+      this->CachedCoords =
+        vtkm::cont::make_ArrayHandleSOA<vtkm::Vec3f_32>({ xarrayF, yarrayF, zarrayF });
+    }
+    else if (xarray.IsType<doubleType>() && yarray.IsType<doubleType>() &&
+             zarray.IsType<doubleType>())
+    {
+      auto xarrayD = xarray.AsArrayHandle<doubleType>();
+      auto yarrayD = yarray.AsArrayHandle<doubleType>();
+      auto zarrayD = zarray.AsArrayHandle<doubleType>();
+      this->CachedCoords =
+        vtkm::cont::make_ArrayHandleSOA<vtkm::Vec3f_64>({ xarrayD, yarrayD, zarrayD });
+    }
+    else
+    {
+      throw std::runtime_error("Only float and double arrays are supported in ArrayGTC products.");
+    }
+    this->IsCached = true;
   }
-  else if (xarray.IsType<doubleType>() && yarray.IsType<doubleType>() &&
-           zarray.IsType<doubleType>())
-  {
-    auto xarrayD = xarray.AsArrayHandle<doubleType>();
-    auto yarrayD = yarray.AsArrayHandle<doubleType>();
-    auto zarrayD = zarray.AsArrayHandle<doubleType>();
-    auto coords = vtkm::cont::make_ArrayHandleSOA<vtkm::Vec3f_64>({ xarrayD, yarrayD, zarrayD });
-    retVal.push_back(coords);
-  }
-  else
-  {
-    throw std::runtime_error("Only float and double arrays are supported in ArrayGTC products.");
-  }
+
+  retVal.push_back(this->CachedCoords);
   return retVal;
 }
 
