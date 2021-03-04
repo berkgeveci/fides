@@ -472,37 +472,57 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetGTC::Read(
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
 {
-  this->IGridArrays = this->IGrid->Read(paths, sources, selections);
-  if (this->IGridArrays.size() != 1)
-    throw std::runtime_error("igrid object not found for GTC CellSet.");
-
-  this->IndexShiftArrays = this->IndexShift->Read(paths, sources, selections);
-  if (this->IndexShiftArrays.size() != 1)
-    throw std::runtime_error("index_shift object not found for GTC CellSet.");
-
-  this->NumPlanesArrays = this->NumPlanes->Read(paths, sources, selections);
-  if (this->NumPlanesArrays.size() != 1)
-    throw std::runtime_error("num_planes object not found for GTC CellSet.");
-  if (this->NumPlanesArrays[0].GetNumberOfValues() != 1)
-    throw std::runtime_error("num_planes object not found for GTC CellSet.");
-
-  this->NumPtsPerPlaneArrays = this->NumPtsPerPlane->Read(paths, sources, selections);
-  if (this->NumPtsPerPlaneArrays.size() != 1)
-    throw std::runtime_error("num_pts_per_plane object not found for GTC CellSet.");
-  if (this->NumPtsPerPlaneArrays[0].GetNumberOfValues() != 1)
-    throw std::runtime_error("num_pts_per_plane object not found for GTC CellSet.");
-
-  //Create the cell sets. We will fill them in PostRead
   std::vector<vtkm::cont::DynamicCellSet> cellSets;
-  vtkm::cont::CellSetSingleType<> cellSet;
-  cellSets.push_back(cellSet);
 
+  if (!this->IsCached)
+  {
+    this->IGridArrays = this->IGrid->Read(paths, sources, selections);
+    if (this->IGridArrays.size() != 1)
+    {
+      throw std::runtime_error("igrid object not found for GTC CellSet.");
+    }
+
+    this->IndexShiftArrays = this->IndexShift->Read(paths, sources, selections);
+    if (this->IndexShiftArrays.size() != 1)
+    {
+      throw std::runtime_error("index_shift object not found for GTC CellSet.");
+    }
+
+    this->NumPlanesArrays = this->NumPlanes->Read(paths, sources, selections);
+    if (this->NumPlanesArrays.size() != 1 || this->NumPlanesArrays[0].GetNumberOfValues() != 1)
+    {
+      throw std::runtime_error("num_planes object not found for GTC CellSet.");
+    }
+
+    this->NumPtsPerPlaneArrays = this->NumPtsPerPlane->Read(paths, sources, selections);
+    if (this->NumPtsPerPlaneArrays.size() != 1 ||
+        this->NumPtsPerPlaneArrays[0].GetNumberOfValues() != 1)
+    {
+      throw std::runtime_error("num_pts_per_plane object not found for GTC CellSet.");
+    }
+
+    //Create the cell sets. We will fill them in PostRead
+    vtkm::cont::CellSetSingleType<> cellSet;
+    this->CachedCellSet = cellSet;
+  }
+
+  cellSets.push_back(this->CachedCellSet);
   return cellSets;
 }
 
 void CellSetGTC::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
-                          const fides::metadata::MetaData& /* selections */)
+                          const fides::metadata::MetaData& fidesNotUsed(selections))
 {
+  if (partitions.size() != 1)
+  {
+    throw std::runtime_error("Wrong type for partitions for GTC DataSets.");
+  }
+
+  if (this->IsCached)
+  {
+    return;
+  }
+
   auto nPlns = this->NumPlanesArrays[0];
   auto nPtsPerPln = this->NumPtsPerPlaneArrays[0];
 
@@ -518,10 +538,11 @@ void CellSetGTC::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
   this->NumberOfPointsPerPlane = static_cast<vtkm::Id>(numPtsPerPlaneI.ReadPortal().Get(0));
   this->NumberOfPlanes = static_cast<vtkm::Id>(numPlanesI.ReadPortal().Get(0));
 
-  for (auto& ds : partitions)
-  {
-    this->ComputeCellSet(ds);
-  }
+  auto ds = partitions[0];
+  this->ComputeCellSet(ds);
+
+  //Cached cellset has been computed now.
+  this->IsCached = true;
 }
 
 template <typename T, typename C>
