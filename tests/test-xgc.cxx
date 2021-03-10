@@ -76,6 +76,11 @@ int main(int argc, char** argv)
     throw std::runtime_error("CellSet for XGC should be type CellSetExtrude");
   }
   auto& csXGC = cellSet.Cast<vtkm::cont::CellSetExtrude>();
+  if (!csXGC.GetIsPeriodic())
+  {
+    throw std::runtime_error("The json file specifies that this dataset should be periodic.");
+  }
+
   auto numPlanes = csXGC.GetNumberOfPlanes();
   if (numPlanes != 4)
   {
@@ -106,8 +111,16 @@ int main(int argc, char** argv)
   for (vtkm::Id i = 0; i < coordsPortal.GetNumberOfValues(); ++i)
   {
     auto v = coordsPortal.Get(i);
-    for (vtkm::Id j = 0; j < 3; ++j)
+
+    if (v[2] < -0.63904 || v[2] > 2.33904)
     {
+      throw std::runtime_error(
+        "z-coordinate out of bounds specified by the rz field in xgc.mesh.bp");
+    }
+
+    for (vtkm::Id j = 0; j < 2; ++j)
+    {
+
       if (!std::isfinite(v[j]))
       {
         throw std::runtime_error(
