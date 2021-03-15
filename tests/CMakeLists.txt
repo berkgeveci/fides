@@ -91,7 +91,7 @@ add_test(NAME test-inline
 
 add_executable(test-xgc test-xgc.cxx)
 target_compile_definitions(test-xgc PRIVATE ${MPI_DEFS})
-target_link_libraries(test-xgc PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-xgc PRIVATE fides adios2::adios2 vtkm_io ${MPI_LIBS})
 add_test(NAME test-xgc
   COMMAND test-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json

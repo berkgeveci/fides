@@ -194,6 +194,9 @@ struct CellSetXGC : public CellSetBase
     DataSourcesType& sources,
     const fides::metadata::MetaData& selections) override;
 
+  virtual void PostRead(std::vector<vtkm::cont::DataSet>& partitions,
+                        const fides::metadata::MetaData& selections) override;
+
 private:
   std::vector<vtkm::cont::DynamicCellSet> CellSetCache;
   std::unique_ptr<Array> CellConnectivity = nullptr;
@@ -201,6 +204,8 @@ private:
   vtkm::Id NumberOfPlanes = -1;
   bool IsPeriodic = true;
   std::unique_ptr<XGCCommon> CommonImpl;
+
+  class CalcPsi;
 };
 
 /// \brief Class to read GTC cell set.
@@ -240,17 +245,12 @@ private:
 
   std::vector<vtkm::cont::VariantArrayHandle> IGridArrays;
   std::vector<vtkm::cont::VariantArrayHandle> IndexShiftArrays;
-  std::vector<vtkm::cont::VariantArrayHandle> NumPlanesArrays;
-  std::vector<vtkm::cont::VariantArrayHandle> NumPtsPerPlaneArrays;
   std::unique_ptr<Array> IGrid = nullptr;
   std::unique_ptr<Array> IndexShift = nullptr;
-  std::unique_ptr<Array> NumPlanes = nullptr;
-  std::unique_ptr<Array> NumPtsPerPlane = nullptr;
   vtkm::Id NumberOfPlanes = -1;
   vtkm::Id NumberOfPointsPerPlane = -1;
 };
 
 }
 }
-
 #endif

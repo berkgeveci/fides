@@ -142,6 +142,12 @@ std::vector<vtkm::cont::Field> Field::Read(
   return fields;
 }
 
+void Field::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
+                     const fides::metadata::MetaData& selections)
+{
+  this->Array->PostRead(partitions, selections);
+}
+
 FieldData Field::ReadFieldData(const std::unordered_map<std::string, std::string>& paths,
                                DataSourcesType& sources,
                                const fides::metadata::MetaData& selections)
