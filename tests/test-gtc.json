@@ -54,11 +54,11 @@
       "name": "b",
       "association": "points",
       "array": {
-        "array_type": "gtc_field",
-        "data_source": "source",
-        "variable": "b"
-      },
+      "array_type": "gtc_field",
+      "data_source": "source",
+      "variable": "b",
       "static" : true
+      }
     },
     {
         "name": "phi",
