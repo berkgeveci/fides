@@ -11,6 +11,7 @@
 #ifndef fides_datamodel_Array_H_
 #define fides_datamodel_Array_H_
 
+#include <vtkm/cont/ArrayHandleSOA.h>
 #include <vtkm/cont/PartitionedDataSet.h>
 #include <vtkm/cont/VariantArrayHandle.h>
 
@@ -278,6 +279,9 @@ struct ArrayXGCField : public ArrayXGC
     DataSourcesType& sources,
     const fides::metadata::MetaData& selections);
 
+  void PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
+                const fides::metadata::MetaData& metaData) override;
+
 private:
   /// If Is2DField, then that means the variable is duplicated for each plane
   /// If false, then each plane has its own set of values.
@@ -304,13 +308,21 @@ struct ArrayGTCCoordinates : public ArrayBase
   size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
                            DataSourcesType& sources) override;
 
+  void PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
+                const fides::metadata::MetaData& metaData) override;
+
 private:
+  using GTCCoordsType32 = vtkm::cont::ArrayHandleSOA<vtkm::Vec3f_32>;
+  using GTCCoordsType64 = vtkm::cont::ArrayHandleSOA<vtkm::Vec3f_64>;
+
   bool IsCached = false;
   vtkm::cont::VariantArrayHandle CachedCoords;
 
   std::unique_ptr<ArrayBasic> XArray = nullptr;
   std::unique_ptr<ArrayBasic> YArray = nullptr;
   std::unique_ptr<ArrayBasic> ZArray = nullptr;
+
+  class PlaneInserter;
 };
 
 /// \brief Class to read \c ArrayGTCField objects.
@@ -330,6 +342,9 @@ struct ArrayGTCField : public ArrayBase
   {
     return 1;
   }
+
+  void PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
+                const fides::metadata::MetaData& metaData) override;
 };
 
 

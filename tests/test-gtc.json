@@ -23,7 +23,7 @@
           "array_type" : "basic",
           "data_source": "source",
           "variable" : "z"
-          }
+        }
       }
     },
     "cell_set": {
@@ -37,16 +37,6 @@
           "array_type" : "basic",
           "data_source": "source",
           "variable" : "index-shift"
-        },
-        "num_planes" : {
-          "array_type" : "basic",
-          "data_source": "source",
-          "variable" : "numPlanes"
-        },
-        "num_pts_per_plane" : {
-          "array_type" : "basic",
-          "data_source": "source",
-          "variable" : "numPtsPerPlane"
         }
     },
     "fields": [
@@ -68,7 +58,25 @@
           "data_source": "source",
           "variable": "phi"
         }
-      }
+    },
+    {
+        "name": "num_planes",
+        "association": "field_data",
+        "array": {
+          "array_type": "gtc_field",
+          "data_source": "source",
+          "variable": "numPlanes"
+        }
+    },
+    {
+        "name": "num_pts_per_plane",
+        "association": "field_data",
+        "array": {
+          "array_type": "gtc_field",
+          "data_source": "source",
+          "variable": "numPtsPerPlane"
+        }
+    }
     ]
   }
 }

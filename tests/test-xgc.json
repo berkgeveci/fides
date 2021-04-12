@@ -15,6 +15,11 @@
         "name": "diag",
         "filename_mode": "relative",
         "filename": "xgc.oneddiag.bp"
+      },
+      {
+        "name": "units",
+        "filename_mode": "relative",
+        "filename": "xgc.units.bp"
       }
     ],
     "coordinate_system": {
@@ -46,12 +51,39 @@
     },
     "fields": [
       {
-        "name": "psi",
+        "name": "PSI",
         "association": "field_data",
         "array": {
           "array_type": "basic",
           "data_source": "mesh",
           "variable": "psi"
+        }
+      },
+      {
+        "name": "psi_x",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "units",
+          "variable": "eq_x_psi"
+        }
+      },
+      {
+        "name": "x_point_r",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "units",
+          "variable": "eq_x_r"
+        }
+      },
+      {
+        "name": "x_point_z",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "units",
+          "variable": "eq_x_z"
         }
       },
       {
