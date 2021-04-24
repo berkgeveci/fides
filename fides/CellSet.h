@@ -105,7 +105,7 @@ struct CellSetSingleType : public CellSetBase
 protected:
   std::pair<unsigned char, int> CellInformation;
   std::vector<vtkm::cont::DynamicCellSet> CellSetCache;
-  std::vector<vtkm::cont::VariantArrayHandle> ConnectivityArrays;
+  std::vector<vtkm::cont::UnknownArrayHandle> ConnectivityArrays;
 };
 
 /// \brief Class to read unstructured grids of mixed cell types.
@@ -137,9 +137,9 @@ protected:
   std::unique_ptr<Array> CellTypes = nullptr;
   std::unique_ptr<Array> NumberOfVertices = nullptr;
   std::unique_ptr<Array> Connectivity = nullptr;
-  std::vector<vtkm::cont::VariantArrayHandle> CellTypesArrays;
-  std::vector<vtkm::cont::VariantArrayHandle> NumberOfVerticesArrays;
-  std::vector<vtkm::cont::VariantArrayHandle> ConnectivityArrays;
+  std::vector<vtkm::cont::UnknownArrayHandle> CellTypesArrays;
+  std::vector<vtkm::cont::UnknownArrayHandle> NumberOfVerticesArrays;
+  std::vector<vtkm::cont::UnknownArrayHandle> ConnectivityArrays;
 };
 
 /// \brief Class to read structured grids.
@@ -168,7 +168,7 @@ struct CellSetStructured : public CellSetBase
 
 private:
   std::unique_ptr<Value> Dimensions = nullptr;
-  std::vector<vtkm::cont::VariantArrayHandle> DimensionArrays;
+  std::vector<vtkm::cont::UnknownArrayHandle> DimensionArrays;
 };
 
 
@@ -243,8 +243,8 @@ private:
     const vtkm::cont::ArrayHandle<int>& igrid,
     const vtkm::cont::ArrayHandle<int>& indexShift);
 
-  std::vector<vtkm::cont::VariantArrayHandle> IGridArrays;
-  std::vector<vtkm::cont::VariantArrayHandle> IndexShiftArrays;
+  std::vector<vtkm::cont::UnknownArrayHandle> IGridArrays;
+  std::vector<vtkm::cont::UnknownArrayHandle> IndexShiftArrays;
   std::unique_ptr<Array> IGrid = nullptr;
   std::unique_ptr<Array> IndexShift = nullptr;
   vtkm::Id NumberOfPlanes = -1;

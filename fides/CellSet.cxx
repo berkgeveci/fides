@@ -215,7 +215,7 @@ void CellSetSingleType::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
   {
     auto& pds = partitions[i];
     vtkm::cont::ArrayHandle<vtkm::Id> connCasted =
-      this->ConnectivityArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::Id>>();
+      this->ConnectivityArrays[i].AsArrayHandle<vtkm::cont::ArrayHandle<vtkm::Id>>();
     auto& cellSet = pds.GetCellSet().Cast<vtkm::cont::CellSetSingleType<>>();
     cellSet.Fill(pds.GetNumberOfPoints(),
                  this->CellInformation.first,
@@ -298,16 +298,16 @@ void CellSetExplicit::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
   {
     const auto& pds = partitions[i];
     vtkm::cont::ArrayHandle<vtkm::IdComponent> nVertsCasted =
-      this->NumberOfVerticesArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::IdComponent>>();
+      this->NumberOfVerticesArrays[i].AsArrayHandle<vtkm::cont::ArrayHandle<vtkm::IdComponent>>();
     vtkm::cont::ArrayHandle<vtkm::Id> offsets;
     vtkm::cont::Algorithm::ScanExtended(
       vtkm::cont::make_ArrayHandleCast<vtkm::Id, vtkm::cont::ArrayHandle<vtkm::IdComponent>>(
         nVertsCasted),
       offsets);
     vtkm::cont::ArrayHandle<vtkm::Id> connCasted =
-      this->ConnectivityArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::Id>>();
+      this->ConnectivityArrays[i].AsArrayHandle<vtkm::cont::ArrayHandle<vtkm::Id>>();
     vtkm::cont::ArrayHandle<vtkm::UInt8> typesCasted =
-      this->CellTypesArrays[i].Cast<vtkm::cont::ArrayHandle<vtkm::UInt8>>();
+      this->CellTypesArrays[i].AsArrayHandle<vtkm::cont::ArrayHandle<vtkm::UInt8>>();
     auto& cellSet = pds.GetCellSet().Cast<vtkm::cont::CellSetExplicit<>>();
     cellSet.Fill(pds.GetNumberOfPoints(), typesCasted, connCasted, offsets);
   }
@@ -358,7 +358,8 @@ void CellSetStructured::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
   {
     const auto& ds = partitions[i];
     auto& cellSet = ds.GetCellSet().Cast<vtkm::cont::CellSetStructured<3>>();
-    const auto& dimArray = this->DimensionArrays[i].Cast<vtkm::cont::ArrayHandle<std::size_t>>();
+    const auto& dimArray =
+      this->DimensionArrays[i].AsArrayHandle<vtkm::cont::ArrayHandle<std::size_t>>();
     auto dimPortal = dimArray.ReadPortal();
 
     vtkm::Id3 dims(static_cast<vtkm::Id>(dimPortal.Get(0)),
@@ -427,7 +428,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
   std::vector<vtkm::cont::DynamicCellSet> cellSets;
 
   //load the connect_list
-  std::vector<vtkm::cont::VariantArrayHandle> connectivityVec =
+  std::vector<vtkm::cont::UnknownArrayHandle> connectivityVec =
     this->CellConnectivity->Read(paths, sources, newSelections);
   if (connectivityVec.size() != 1)
   {
@@ -438,14 +439,14 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
   intType connectivityAH;
   if (connectivityVec[0].IsType<intType>())
   {
-    connectivityVec[0].CopyTo(connectivityAH);
+    connectivityVec[0].AsArrayHandle(connectivityAH);
   }
   else
   {
     throw std::runtime_error("Only int arrays are supported for XGC cell connectivity.");
   }
 
-  std::vector<vtkm::cont::VariantArrayHandle> planeConnectivityVec =
+  std::vector<vtkm::cont::UnknownArrayHandle> planeConnectivityVec =
     this->PlaneConnectivity->Read(paths, sources, newSelections);
 
   if (planeConnectivityVec.size() > 1)
@@ -455,7 +456,7 @@ std::vector<vtkm::cont::DynamicCellSet> CellSetXGC::Read(
   intType planeConnectivityAH;
   if (planeConnectivityVec[0].IsType<intType>())
   {
-    planeConnectivityVec[0].CopyTo(planeConnectivityAH);
+    planeConnectivityVec[0].AsArrayHandle(planeConnectivityAH);
   }
   else
   {
