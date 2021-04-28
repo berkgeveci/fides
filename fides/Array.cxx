@@ -101,7 +101,7 @@ void ArrayPlaceholder::ProcessJSON(const rapidjson::Value& json, DataSourcesType
   this->DataSourceName = json["data_source"].GetString();
 }
 
-std::vector<vtkm::cont::VariantArrayHandle> ArrayPlaceholder::Read(
+std::vector<vtkm::cont::UnknownArrayHandle> ArrayPlaceholder::Read(
   const std::unordered_map<std::string, std::string>&,
   DataSourcesType&,
   const fides::metadata::MetaData&)
@@ -115,7 +115,7 @@ size_t ArrayPlaceholder::GetNumberOfBlocks(const std::unordered_map<std::string,
   throw std::runtime_error("ArrayPlaceholder::GetNumberOfBlocks should not be called");
 }
 
-std::vector<vtkm::cont::VariantArrayHandle> Array::Read(
+std::vector<vtkm::cont::UnknownArrayHandle> Array::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
@@ -213,7 +213,7 @@ void ArrayBasic::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
   }
 }
 
-std::vector<vtkm::cont::VariantArrayHandle> ArrayBasic::Read(
+std::vector<vtkm::cont::UnknownArrayHandle> ArrayBasic::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
@@ -294,25 +294,25 @@ void ArrayUniformPointCoordinates::ProcessJSON(const rapidjson::Value& json,
   }
 }
 
-std::vector<vtkm::cont::VariantArrayHandle> ArrayUniformPointCoordinates::Read(
+std::vector<vtkm::cont::UnknownArrayHandle> ArrayUniformPointCoordinates::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
 {
-  std::vector<vtkm::cont::VariantArrayHandle> ret;
+  std::vector<vtkm::cont::UnknownArrayHandle> ret;
 
   if (this->DefinedFromVariableShape)
   {
     // In this situation we can do everything now instead of waiting for
     // the PostRead
-    std::vector<vtkm::cont::VariantArrayHandle> dims =
+    std::vector<vtkm::cont::UnknownArrayHandle> dims =
       this->Dimensions->Read(paths, sources, selections);
-    std::vector<vtkm::cont::VariantArrayHandle> origins;
+    std::vector<vtkm::cont::UnknownArrayHandle> origins;
     if (this->Origin)
     {
       origins = this->Origin->Read(paths, sources, selections);
     }
-    std::vector<vtkm::cont::VariantArrayHandle> spacings;
+    std::vector<vtkm::cont::UnknownArrayHandle> spacings;
     if (this->Spacing)
     {
       spacings = this->Spacing->Read(paths, sources, selections);
@@ -323,7 +323,7 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayUniformPointCoordinates::Read(
 
     for (const auto& array : dims)
     {
-      auto dimsB = array.Cast<vtkm::cont::ArrayHandle<size_t>>();
+      auto dimsB = array.AsArrayHandle<vtkm::cont::ArrayHandle<size_t>>();
       auto dimsPortal = dimsB.ReadPortal();
       vtkm::Id3 dimValues(static_cast<vtkm::Id>(dimsPortal.Get(0)),
                           static_cast<vtkm::Id>(dimsPortal.Get(1)),
@@ -333,14 +333,14 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayUniformPointCoordinates::Read(
       if (this->Origin)
       {
         const auto& origin = origins[0];
-        auto originB = origin.Cast<vtkm::cont::ArrayHandle<double>>();
+        auto originB = origin.AsArrayHandle<vtkm::cont::ArrayHandle<double>>();
         auto originPortal = originB.ReadPortal();
         originA = vtkm::Vec3f(originPortal.Get(0), originPortal.Get(1), originPortal.Get(2));
       }
       if (this->Spacing)
       {
         const auto& spacing = spacings[0];
-        auto spacingB = spacing.Cast<vtkm::cont::ArrayHandle<double>>();
+        auto spacingB = spacing.AsArrayHandle<vtkm::cont::ArrayHandle<double>>();
         auto spacingPortal = spacingB.ReadPortal();
         spacingA = vtkm::Vec3f(spacingPortal.Get(0), spacingPortal.Get(1), spacingPortal.Get(2));
       }
@@ -357,7 +357,7 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayUniformPointCoordinates::Read(
   }
   else
   {
-    // in this situation, we need to save the VariantArrayHandles we read
+    // in this situation, we need to save the UnknownArrayHandles we read
     // and once we actually have the data in PostRead, then we can add the coordinates
     // to the dataset
     this->DimensionArrays = this->Dimensions->Read(paths, sources, selections);
@@ -382,9 +382,9 @@ void ArrayUniformPointCoordinates::PostRead(
     size_t nDims = this->DimensionArrays.size();
     for (std::size_t i = 0; i < nDims; i++)
     {
-      auto d = this->DimensionArrays[i].Cast<vtkm::cont::ArrayHandle<std::size_t>>();
-      auto o = this->OriginArrays[i].Cast<vtkm::cont::ArrayHandle<double>>();
-      auto s = this->SpacingArrays[i].Cast<vtkm::cont::ArrayHandle<double>>();
+      auto d = this->DimensionArrays[i].AsArrayHandle<vtkm::cont::ArrayHandle<std::size_t>>();
+      auto o = this->OriginArrays[i].AsArrayHandle<vtkm::cont::ArrayHandle<double>>();
+      auto s = this->SpacingArrays[i].AsArrayHandle<vtkm::cont::ArrayHandle<double>>();
       auto dPortal = d.ReadPortal();
       auto oPortal = o.ReadPortal();
       auto sPortal = s.ReadPortal();
@@ -437,17 +437,17 @@ void ArrayCartesianProduct::ProcessJSON(const rapidjson::Value& json, DataSource
   this->ZArray->ProcessJSON(zarray, sources);
 }
 
-std::vector<vtkm::cont::VariantArrayHandle> ArrayCartesianProduct::Read(
+std::vector<vtkm::cont::UnknownArrayHandle> ArrayCartesianProduct::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
 {
-  std::vector<vtkm::cont::VariantArrayHandle> retVal;
-  std::vector<vtkm::cont::VariantArrayHandle> xarrays =
+  std::vector<vtkm::cont::UnknownArrayHandle> retVal;
+  std::vector<vtkm::cont::UnknownArrayHandle> xarrays =
     this->XArray->Read(paths, sources, selections);
-  std::vector<vtkm::cont::VariantArrayHandle> yarrays =
+  std::vector<vtkm::cont::UnknownArrayHandle> yarrays =
     this->YArray->Read(paths, sources, selections);
-  std::vector<vtkm::cont::VariantArrayHandle> zarrays =
+  std::vector<vtkm::cont::UnknownArrayHandle> zarrays =
     this->ZArray->Read(paths, sources, selections);
   size_t nArrays = xarrays.size();
   for (size_t i = 0; i < nArrays; i++)
@@ -459,17 +459,17 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayCartesianProduct::Read(
     using doubleType = vtkm::cont::ArrayHandle<double>;
     if (xarray.IsType<floatType>() && yarray.IsType<floatType>() && zarray.IsType<floatType>())
     {
-      auto xarrayF = xarray.Cast<floatType>();
-      auto yarrayF = yarray.Cast<floatType>();
-      auto zarrayF = zarray.Cast<floatType>();
+      auto xarrayF = xarray.AsArrayHandle<floatType>();
+      auto yarrayF = yarray.AsArrayHandle<floatType>();
+      auto zarrayF = zarray.AsArrayHandle<floatType>();
       retVal.push_back(vtkm::cont::make_ArrayHandleCartesianProduct(xarrayF, yarrayF, zarrayF));
     }
     else if (xarray.IsType<doubleType>() && yarray.IsType<doubleType>() &&
              zarray.IsType<doubleType>())
     {
-      auto xarrayD = xarray.Cast<doubleType>();
-      auto yarrayD = yarray.Cast<doubleType>();
-      auto zarrayD = zarray.Cast<doubleType>();
+      auto xarrayD = xarray.AsArrayHandle<doubleType>();
+      auto yarrayD = yarray.AsArrayHandle<doubleType>();
+      auto zarrayD = zarray.AsArrayHandle<doubleType>();
       retVal.push_back(vtkm::cont::make_ArrayHandleCartesianProduct(xarrayD, yarrayD, zarrayD));
     }
     else
@@ -537,7 +537,7 @@ std::vector<size_t> ArrayXGC::GetShape(const std::unordered_map<std::string, std
   return ds->GetVariableShape(this->VariableName);
 }
 
-/// Functor created so that VariantArrayHandle's CastAndCall() will handle making the
+/// Functor created so that UnknownArrayHandle's CastAndCall() will handle making the
 /// appropriate cast to an ArrayHandle.
 /// The specialization is because it tries to use other StorageTags when compiling,
 /// but we only want to support StorageTagBasic.
@@ -545,7 +545,7 @@ struct ArrayXGCCoordinates::AddToVectorFunctor
 {
   template <typename T, typename S>
   VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T, S>&,
-                            std::vector<vtkm::cont::VariantArrayHandle>&,
+                            std::vector<vtkm::cont::UnknownArrayHandle>&,
                             vtkm::Id,
                             vtkm::Id,
                             vtkm::Id,
@@ -556,7 +556,7 @@ struct ArrayXGCCoordinates::AddToVectorFunctor
   /// This version is for creating the coordinates AHs.
   template <typename T>
   VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T, vtkm::cont::StorageTagBasic>& array,
-                            std::vector<vtkm::cont::VariantArrayHandle>& retVal,
+                            std::vector<vtkm::cont::UnknownArrayHandle>& retVal,
                             vtkm::Id numberOfPlanes,
                             vtkm::Id numberOfPlanesOwned,
                             vtkm::Id planeStartId,
@@ -577,7 +577,7 @@ void ArrayXGCCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesT
   this->IsCylindrical = json["is_cylindrical"].GetBool();
 }
 
-std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCCoordinates::Read(
+std::vector<vtkm::cont::UnknownArrayHandle> ArrayXGCCoordinates::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
@@ -596,7 +596,7 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCCoordinates::Read(
   // Removing because for XGC Fides blocks are not the same as ADIOS blocks
   newSelections.Remove(fides::keys::BLOCK_SELECTION());
 
-  std::vector<vtkm::cont::VariantArrayHandle> retVal;
+  std::vector<vtkm::cont::UnknownArrayHandle> retVal;
 
   auto coordArrays = this->ReadSelf(paths, sources, newSelections, fides::io::IsVector::No);
   if (coordArrays.size() != 1)
@@ -631,18 +631,19 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCCoordinates::Read(
   for (size_t i = 0; i < blocksInfo.size(); ++i)
   {
     const auto& block = blocksInfo[i];
-    coordsAH.ResetTypes(vtkm::TypeListFieldScalar())
-      .CastAndCall(AddToVectorFunctor(),
-                   retVal,
-                   NumberOfPlanes * (1 + numInsertPlanes),
-                   block.NumberOfPlanesOwned * (1 + numInsertPlanes),
-                   block.PlaneStartId * (1 + numInsertPlanes),
-                   this->IsCylindrical);
+    coordsAH
+      .CastAndCallForTypes<vtkm::TypeListFieldScalar, vtkm::List<vtkm::cont::StorageTagBasic>>(
+        AddToVectorFunctor(),
+        retVal,
+        NumberOfPlanes * (1 + numInsertPlanes),
+        block.NumberOfPlanesOwned * (1 + numInsertPlanes),
+        block.PlaneStartId * (1 + numInsertPlanes),
+        this->IsCylindrical);
   }
   return retVal;
 }
 
-/// Functor created so that VariantArrayHandle's CastAndCall() will handle making the
+/// Functor created so that UnknownArrayHandle's CastAndCall() will handle making the
 /// appropriate cast to an ArrayHandle.
 /// The specialization is because it tries to use other StorageTags when compiling,
 /// but we only want to support StorageTagBasic.
@@ -650,8 +651,8 @@ struct ArrayXGCField::AddToVectorFunctor
 {
   template <typename T, typename S>
   VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T, S>&,
-                            std::vector<vtkm::cont::VariantArrayHandle>&,
-                            std::vector<vtkm::cont::VariantArrayHandle>&,
+                            std::vector<vtkm::cont::UnknownArrayHandle>&,
+                            std::vector<vtkm::cont::UnknownArrayHandle>&,
                             vtkm::Id,
                             bool) const
   {
@@ -660,7 +661,7 @@ struct ArrayXGCField::AddToVectorFunctor
   /// This version is for creating the field AHs
   template <typename T>
   VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T, vtkm::cont::StorageTagBasic>& array,
-                            std::vector<vtkm::cont::VariantArrayHandle>& retVal,
+                            std::vector<vtkm::cont::UnknownArrayHandle>& retVal,
                             vtkm::Id numberOfPlanesOwned,
                             bool is2dField) const
   {
@@ -681,7 +682,7 @@ struct ArrayXGCField::AddToVectorFunctor
   }
 };
 
-vtkm::cont::VariantArrayHandle ArrayXGCField::Read3DVariable(
+vtkm::cont::UnknownArrayHandle ArrayXGCField::Read3DVariable(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
@@ -703,7 +704,7 @@ vtkm::cont::VariantArrayHandle ArrayXGCField::Read3DVariable(
   return arrays[0];
 }
 
-std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCField::Read(
+std::vector<vtkm::cont::UnknownArrayHandle> ArrayXGCField::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
@@ -739,7 +740,7 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCField::Read(
     this->FieldDimsChecked = true;
   }
 
-  std::vector<vtkm::cont::VariantArrayHandle> retVal;
+  std::vector<vtkm::cont::UnknownArrayHandle> retVal;
 
   metadata::MetaData newSelections = selections;
   // Removing because for XGC Fides blocks are not the same as ADIOS blocks
@@ -769,8 +770,8 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCField::Read(
     for (size_t i = 0; i < blocksInfo.size(); ++i)
     {
       const auto& block = blocksInfo[i];
-      fieldAH.ResetTypes(vtkm::TypeListScalarAll())
-        .CastAndCall(AddToVectorFunctor(), retVal, block.NumberOfPlanesOwned, this->Is2DField);
+      fieldAH.CastAndCallForTypes<vtkm::TypeListScalarAll, vtkm::List<vtkm::cont::StorageTagBasic>>(
+        AddToVectorFunctor(), retVal, block.NumberOfPlanesOwned, this->Is2DField);
     }
   }
   else
@@ -794,8 +795,9 @@ std::vector<vtkm::cont::VariantArrayHandle> ArrayXGCField::Read(
       newSelections.Set(fides::keys::BLOCK_SELECTION(), planesToRead);
       auto planeData = this->Read3DVariable(paths, sources, newSelections);
 
-      planeData.ResetTypes(vtkm::TypeListScalarAll())
-        .CastAndCall(AddToVectorFunctor(), retVal, block.NumberOfPlanesOwned, this->Is2DField);
+      planeData
+        .CastAndCallForTypes<vtkm::TypeListScalarAll, vtkm::List<vtkm::cont::StorageTagBasic>>(
+          AddToVectorFunctor(), retVal, block.NumberOfPlanesOwned, this->Is2DField);
     }
   }
 
@@ -888,12 +890,12 @@ void ArrayGTCCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesT
   this->ZArray->ProcessJSON(zarray, sources);
 }
 
-std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCCoordinates::Read(
+std::vector<vtkm::cont::UnknownArrayHandle> ArrayGTCCoordinates::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
 {
-  std::vector<vtkm::cont::VariantArrayHandle> retVal;
+  std::vector<vtkm::cont::UnknownArrayHandle> retVal;
 
   //First time, so read and set cache.
   if (!this->IsCached)
@@ -1113,7 +1115,7 @@ void ArrayGTCCoordinates::PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
 }
 
 /// Reads and returns array handles.
-std::vector<vtkm::cont::VariantArrayHandle> ArrayGTCField::Read(
+std::vector<vtkm::cont::UnknownArrayHandle> ArrayGTCField::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)

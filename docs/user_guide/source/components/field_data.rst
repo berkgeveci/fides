@@ -8,8 +8,8 @@ For example, XGC requires reading some fields that do not have the same dimensio
 ``fides::datamodel::FieldData`` objects that are very loosely based on ``vtkm::cont::Field`` and this should only be used for data that does not have a point or cell association, because it does not become part of the ``vtkm::cont::DataSet`` that Fides creates.
 
 When specifying fields in the data model JSON, the association should be set to ``field_data``.
-When reading, Fides will save that data into a ``std::vector<vtkm::cont::VariantArrayHandle>``,
-where each VariantArrayHandle is a block of the data read from ADIOS2.
+When reading, Fides will save that data into a ``std::vector<vtkm::cont::UnknownArrayHandle>``,
+where each UnknownArrayHandle is a block of the data read from ADIOS2.
 
 For example, in the field declaration for the XGC data model, the JSON would look like the following:
 
