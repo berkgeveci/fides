@@ -1043,11 +1043,6 @@ void ArrayGTCCoordinates::PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
     throw std::runtime_error("Wrong number of partitions for GTC DataSets.");
   }
 
-  if (!dataSets[0].HasField("num_planes") || !dataSets[0].HasField("num_pts_per_plane"))
-  {
-    throw std::runtime_error("num_planes and/or num_pts_per_plane not found.");
-  }
-
   auto& dataSet = dataSets[0];
   auto& cs = dataSet.GetCoordinateSystem();
 
@@ -1065,7 +1060,7 @@ void ArrayGTCCoordinates::PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
   }
   else if (!this->IsCached)
   {
-    //Add additional planes.
+    //Make sure fields are there.
     if (!dataSet.HasField("num_planes") || !dataSet.HasField("num_pts_per_plane"))
     {
       throw std::runtime_error("num_planes and/or num_pts_per_plane not found.");
@@ -1149,33 +1144,39 @@ void ArrayGTCField::PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
 
   //Add additional planes.
   auto& dataSet = dataSets[0];
-  if (!dataSet.HasField("num_planes") || !dataSet.HasField("num_pts_per_plane"))
+
+  //Grab metadata on the first read.
+  if (!this->IsCached)
   {
-    throw std::runtime_error("num_planes and/or num_pts_per_plane not found.");
+    if (!dataSet.HasField("num_planes") || !dataSet.HasField("num_pts_per_plane"))
+    {
+      throw std::runtime_error("num_planes and/or num_pts_per_plane not found.");
+    }
+    using intType = vtkm::cont::ArrayHandle<int>;
+    auto numPlanes = dataSet.GetField("num_planes").GetData().AsArrayHandle<intType>();
+    auto numPtsPerPlane = dataSet.GetField("num_pts_per_plane").GetData().AsArrayHandle<intType>();
+
+    this->NumberOfPointsPerPlane = static_cast<vtkm::Id>(numPtsPerPlane.ReadPortal().Get(0));
+    this->NumberOfPlanes = static_cast<vtkm::Id>(numPlanes.ReadPortal().Get(0));
+
+    this->IsCached = true;
   }
-
-  using intType = vtkm::cont::ArrayHandle<int>;
-  auto numPlanes = dataSet.GetField("num_planes").GetData().AsArrayHandle<intType>();
-  auto numPtsPerPlane = dataSet.GetField("num_pts_per_plane").GetData().AsArrayHandle<intType>();
-
-  int numberOfPointsPerPlane = static_cast<vtkm::Id>(numPtsPerPlane.ReadPortal().Get(0));
-  int numberOfPlanes = static_cast<vtkm::Id>(numPlanes.ReadPortal().Get(0));
 
   if (dataSet.HasPointField(this->VariableName))
   {
     const auto& field = dataSet.GetField(this->VariableName);
     const auto& arr = field.GetData();
 
-    vtkm::Id numTotalPlanes = numberOfPlanes * (1 + numInsertPlanes);
+    vtkm::Id numTotalPlanes = this->NumberOfPlanes * (1 + numInsertPlanes);
     fusionutil::PlaneInserterField planeInserter(
-      numberOfPlanes, numberOfPointsPerPlane, numInsertPlanes);
+      this->NumberOfPlanes, this->NumberOfPointsPerPlane, numInsertPlanes);
     vtkm::cont::Invoker invoke;
 
     if (arr.IsType<vtkm::cont::ArrayHandle<vtkm::Float32>>())
     {
       auto inArr = arr.AsArrayHandle<vtkm::cont::ArrayHandle<vtkm::Float32>>();
       vtkm::cont::ArrayHandle<vtkm::Float32> outArr;
-      outArr.Allocate(numTotalPlanes * numberOfPointsPerPlane);
+      outArr.Allocate(numTotalPlanes * this->NumberOfPointsPerPlane);
       invoke(planeInserter, inArr, outArr);
 
       dataSet.AddPointField(this->VariableName, outArr);
@@ -1184,7 +1185,7 @@ void ArrayGTCField::PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
     {
       auto inArr = arr.AsArrayHandle<vtkm::cont::ArrayHandle<vtkm::Float64>>();
       vtkm::cont::ArrayHandle<vtkm::Float64> outArr;
-      outArr.Allocate(numTotalPlanes * numberOfPointsPerPlane);
+      outArr.Allocate(numTotalPlanes * this->NumberOfPointsPerPlane);
       invoke(planeInserter, inArr, outArr);
 
       dataSet.AddPointField(this->VariableName, outArr);

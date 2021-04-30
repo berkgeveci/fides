@@ -345,8 +345,12 @@ struct ArrayGTCField : public ArrayBase
 
   void PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
                 const fides::metadata::MetaData& metaData) override;
-};
 
+private:
+  vtkm::Id NumberOfPlanes = -1;
+  vtkm::Id NumberOfPointsPerPlane = -1;
+  bool IsCached = false;
+};
 
 }
 }
