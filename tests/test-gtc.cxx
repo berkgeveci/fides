@@ -37,7 +37,6 @@ int main(int argc, char** argv)
   if (argc >= 4)
     writeVTK = std::atoi(argv[3]) == 1;
 
-  //time varying.
   fides::io::DataSetReader reader(argv[1]);
   std::unordered_map<std::string, std::string> paths;
   paths["source"] = std::string(argv[2]) + "/gtc.bp";
@@ -76,7 +75,9 @@ int main(int argc, char** argv)
 
       fides::StepStatus status = reader.PrepareNextStep(paths);
       if (status == fides::StepStatus::EndOfStream)
+      {
         break;
+      }
 
       auto output = reader.ReadStep(paths, metaData);
       if (output.GetNumberOfPartitions() != 1)
@@ -187,6 +188,13 @@ int main(int argc, char** argv)
         writer.WriteDataSet(ds);
       }
       stepCount++;
+    }
+
+    if (stepCount != 2)
+    {
+      std::cerr << "Should be 2 steps in GTC file." << std::endl;
+      retVal = 1;
+      break;
     }
   }
 
