@@ -190,7 +190,7 @@ int main(int argc, char** argv)
       throw std::runtime_error("No output from XGC reader");
     }
 
-    vtkm::cont::DataSet ds = output.GetPartition(0);
+    const auto& ds = output.GetPartition(0);
 
     CheckDataSet(ds, addPlanes);
 
@@ -252,7 +252,7 @@ int main(int argc, char** argv)
       std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()
                 << std::endl;
     }
-    vtkm::cont::DataSet ds = output.GetPartition(0);
+    const auto& ds = output.GetPartition(0);
     CheckDataSet(ds);
 
     CheckField<vtkm::Float64>(ds, "R", vtkm::Range(1.060, 1.061), vtkm::Range(2.339, 2.34));
