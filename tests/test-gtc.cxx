@@ -62,7 +62,7 @@ int main(int argc, char** argv)
     metaData.Set(fides::keys::fusion::ADD_PHI_FIELD(), addPhi);
 
     int stepCount = 0;
-    while (1)
+    while (true)
     {
       std::cout << "Step= " << stepCount << std::endl;
 
