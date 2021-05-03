@@ -55,7 +55,7 @@ static void CheckDataSet(const vtkm::cont::DataSet& ds, int addPlanes = 0)
   }
 
   // CoordinateSystem checks
-  vtkm::cont::CoordinateSystem coordSys = ds.GetCoordinateSystem(0);
+  const auto& coordSys = ds.GetCoordinateSystem(0);
   if (ds.GetNumberOfCoordinateSystems() < 1)
   {
     throw std::runtime_error("XGC should have a coordinate system");
@@ -64,8 +64,9 @@ static void CheckDataSet(const vtkm::cont::DataSet& ds, int addPlanes = 0)
   {
     throw std::runtime_error("The total number of points in the coordinate system is incorrect");
   }
-  auto coords = coordSys.GetData().AsArrayHandle<vtkm::cont::ArrayHandleXGCCoordinates<double>>();
-  auto coordsPortal = coords.ReadPortal();
+  const auto& coords =
+    coordSys.GetData().AsArrayHandle<vtkm::cont::ArrayHandleXGCCoordinates<double>>();
+  const auto coordsPortal = coords.ReadPortal();
   for (vtkm::Id i = 0; i < coordsPortal.GetNumberOfValues(); ++i)
   {
     auto v = coordsPortal.Get(i);
