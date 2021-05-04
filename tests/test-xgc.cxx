@@ -120,6 +120,13 @@ static void CheckField(const vtkm::cont::DataSet& ds,
   }
 }
 
+template <typename T>
+static void CheckField(const vtkm::cont::DataSet& ds, const std::string& vname)
+{
+  vtkm::Range r(-1e20, 1e20);
+  CheckField<T>(ds, vname, r, r);
+}
+
 
 int main(int argc, char** argv)
 {
@@ -165,24 +172,6 @@ int main(int argc, char** argv)
     selections.Set(fides::keys::fusion::ADD_R_FIELD(), addR);
     selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), addPhi);
     selections.Set(fides::keys::fusion::ADD_PSI_FIELD(), addPsi);
-
-    using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
-    FieldInfoType fieldSelection;
-    fieldSelection.Data.push_back(
-      fides::metadata::FieldInformation("pot0", fides::Association::FIELD_DATA));
-    fieldSelection.Data.push_back(
-      fides::metadata::FieldInformation("dpot", fides::Association::POINTS));
-
-    if (addPsi.Value)
-    {
-      fieldSelection.Data.push_back(
-        fides::metadata::FieldInformation("psi", fides::Association::FIELD_DATA));
-      fieldSelection.Data.push_back(
-        fides::metadata::FieldInformation("PSI", fides::Association::FIELD_DATA));
-      fieldSelection.Data.push_back(
-        fides::metadata::FieldInformation("psi_x", fides::Association::FIELD_DATA));
-    }
-    selections.Set(fides::keys::FIELDS(), fieldSelection);
 
     vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
     if (output.GetNumberOfPartitions() == 0)
@@ -255,10 +244,12 @@ int main(int argc, char** argv)
     const auto& ds = output.GetPartition(0);
     CheckDataSet(ds);
 
+    CheckField<vtkm::Float64>(ds, "pot0");
+    CheckField<vtkm::Float64>(ds, "dpot");
+
     CheckField<vtkm::Float64>(ds, "R", vtkm::Range(1.060, 1.061), vtkm::Range(2.339, 2.34));
     CheckField<vtkm::Float64>(ds, "Psi", vtkm::Range(-.001, 0.001), vtkm::Range(0.02463, 0.02464));
 
-    //vtkm::Float64 N = static_cast<vtkm::Float64>((4*(1+addPlanes)));
     vtkm::Float64 phiMax = vtkm::TwoPi() * 0.75;
     CheckField<vtkm::Float64>(
       ds, "Phi", vtkm::Range(-.001, 0.001), vtkm::Range(phiMax - 0.01, phiMax + 0.01));
