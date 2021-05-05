@@ -37,6 +37,10 @@ int main(int argc, char** argv)
   if (argc >= 4)
     writeVTK = std::atoi(argv[3]) == 1;
 
+  fides::io::DataSetReader reader(argv[1]);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = std::string(argv[2]) + "/gtc.bp";
+
   int retVal = 0;
   for (int addPlanes = 0; addPlanes < 3; addPlanes++)
   {
@@ -57,111 +61,140 @@ int main(int argc, char** argv)
     metaData.Set(fides::keys::fusion::ADD_R_FIELD(), addR);
     metaData.Set(fides::keys::fusion::ADD_PHI_FIELD(), addPhi);
 
-    vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, metaData);
-    if (output.GetNumberOfPartitions() != 1)
+    int stepCount = 0;
+    while (true)
     {
-      std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()
-                << std::endl;
-      retVal = 1;
-    }
-    vtkm::cont::DataSet ds = output.GetPartition(0);
-    vtkm::cont::DynamicCellSet cellSet = ds.GetCellSet();
+      std::cout << "Step= " << stepCount << std::endl;
 
-    if (!cellSet.IsType<vtkm::cont::CellSetSingleType<>>())
-    {
-      std::cerr << "Wrong cell type. Expected CellSetSingleType." << std::endl;
-      retVal = 1;
-    }
-
-    vtkm::cont::CellSetSingleType<> css = cellSet.Cast<vtkm::cont::CellSetSingleType<>>();
-    vtkm::Id numExpectedCells = 593872 * (1 + addPlanes);
-    if (css.GetNumberOfCells() != numExpectedCells)
-    {
-      std::cerr << "Wrong number of cells: " << css.GetNumberOfCells() << std::endl;
-      std::cerr << numExpectedCells << std::endl;
-      retVal = 1;
-    }
-    if (css.GetCellShapeAsId() != vtkm::CellShapeTagWedge::Id)
-    {
-      std::cerr << "Wrong cell type." << std::endl;
-      retVal = 1;
-    }
-
-    vtkm::Id nPts = ds.GetNumberOfPoints();
-    vtkm::Id numExpectedPoints = 306520 * (1 + addPlanes);
-    if (nPts != numExpectedPoints)
-    {
-      std::cerr << "Wrong number of points." << std::endl;
-      retVal = 1;
-    }
-
-    //Make sure we got what we asked for.
-    std::vector<std::string> reqFields = { "phi", "b", "R", "Phi" };
-    for (const auto& f : reqFields)
-    {
-      if (!ds.HasPointField(f))
+      if (stepCount > 2)
       {
-        std::cerr << "Missing field: " << f << std::endl;
+        std::cerr << "Should only be 2 steps in GTC file." << std::endl;
+        retVal = 1;
+        break;
+      }
+
+      fides::StepStatus status = reader.PrepareNextStep(paths);
+      if (status == fides::StepStatus::EndOfStream)
+      {
+        break;
+      }
+
+      auto output = reader.ReadStep(paths, metaData);
+      if (output.GetNumberOfPartitions() != 1)
+      {
+        std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()
+                  << std::endl;
         retVal = 1;
       }
+      vtkm::cont::DataSet ds = output.GetPartition(0);
+      vtkm::cont::DynamicCellSet cellSet = ds.GetCellSet();
+
+      if (!cellSet.IsType<vtkm::cont::CellSetSingleType<>>())
+      {
+        std::cerr << "Wrong cell type. Expected CellSetSingleType." << std::endl;
+        retVal = 1;
+      }
+
+      vtkm::cont::CellSetSingleType<> css = cellSet.Cast<vtkm::cont::CellSetSingleType<>>();
+      vtkm::Id numExpectedCells = 30944 * (1 + addPlanes);
+      if (css.GetNumberOfCells() != numExpectedCells)
+      {
+        std::cerr << "Wrong number of cells: " << css.GetNumberOfCells() << std::endl;
+        std::cerr << numExpectedCells << std::endl;
+        retVal = 1;
+      }
+      if (css.GetCellShapeAsId() != vtkm::CellShapeTagWedge::Id)
+      {
+        std::cerr << "Wrong cell type." << std::endl;
+        retVal = 1;
+      }
+
+      vtkm::Id nPts = ds.GetNumberOfPoints();
+      vtkm::Id numExpectedPoints = 17160 * (1 + addPlanes);
+      if (nPts != numExpectedPoints)
+      {
+        std::cerr << "Wrong number of points: " << nPts << " expected: " << numExpectedPoints
+                  << std::endl;
+        retVal = 1;
+      }
+
+      //Make sure we got what we asked for.
+      std::vector<std::string> reqFields = { "phi", "b", "R", "Phi" };
+      for (const auto& f : reqFields)
+      {
+        if (!ds.HasPointField(f))
+        {
+          std::cerr << "Missing field: " << f << std::endl;
+          retVal = 1;
+        }
+      }
+
+      //Check that all fields are the right size.
+      for (vtkm::Id i = 0; i < ds.GetNumberOfFields(); i++)
+      {
+        const auto& field = ds.GetField(i);
+        if (field.IsFieldPoint())
+        {
+          if (field.GetNumberOfValues() != numExpectedPoints)
+          {
+            std::cerr << "Wrong number of values in " << field.GetName() << std::endl;
+            retVal = 1;
+          }
+        }
+        else if (field.IsFieldCell())
+        {
+          if (field.GetNumberOfValues() != numExpectedCells)
+          {
+            std::cerr << "Wrong number of values in " << field.GetName() << std::endl;
+            retVal = 1;
+          }
+        }
+
+        if (field.GetName() == "phi")
+        {
+          const auto& phiHandle = field.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<float>>();
+          auto rangeArray = vtkm::cont::ArrayRangeCompute(phiHandle);
+          auto rangePortal = rangeArray.ReadPortal();
+
+          if (!(rangePortal.Get(0).Min > -2.0e-11 || rangePortal.Get(0).Max < 1.59e-11))
+          {
+            std::cerr << "Wrong range for phi variable." << std::endl;
+            retVal = 1;
+          }
+        }
+        else if (field.GetName() == "b")
+        {
+          const auto& bHandle = field.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<float>>();
+          auto rangeArray = vtkm::cont::ArrayRangeCompute(bHandle);
+          auto rangePortal = rangeArray.ReadPortal();
+
+          if (!(rangePortal.Get(0).Min > 0.762 || rangePortal.Get(0).Max < 1.485))
+          {
+            std::cerr << "Wrong range for b variable." << std::endl;
+            retVal = 1;
+          }
+        }
+      }
+
+      if (writeVTK)
+      {
+        std::string fname = "gtc-output.vtk";
+        if (addPlanes > 0)
+          fname = "gtc-output-" + std::to_string(addPlanes) + ".step" + std::to_string(stepCount) +
+            ".vtk";
+
+        std::cout << "writing output in vtk format to " << fname << std::endl;
+        vtkm::io::VTKDataSetWriter writer(fname);
+        writer.WriteDataSet(ds);
+      }
+      stepCount++;
     }
 
-    //Check that all fields are the right size.
-    for (vtkm::Id i = 0; i < ds.GetNumberOfFields(); i++)
+    if (stepCount != 2)
     {
-      const auto& field = ds.GetField(i);
-      if (field.IsFieldPoint())
-      {
-        if (field.GetNumberOfValues() != numExpectedPoints)
-        {
-          std::cerr << "Wrong number of values in " << field.GetName() << std::endl;
-          retVal = 1;
-        }
-      }
-      else if (field.IsFieldCell())
-      {
-        if (field.GetNumberOfValues() != numExpectedCells)
-        {
-          std::cerr << "Wrong number of values in " << field.GetName() << std::endl;
-          retVal = 1;
-        }
-      }
-
-      if (field.GetName() == "phi")
-      {
-        const auto& phiHandle = field.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<float>>();
-        auto rangeArray = vtkm::cont::ArrayRangeCompute(phiHandle);
-        auto rangePortal = rangeArray.ReadPortal();
-
-        if (!(rangePortal.Get(0).Min > -7.34e-12 || rangePortal.Get(0).Max < 8.78e-12))
-        {
-          std::cerr << "Wrong range for phi variable." << std::endl;
-          retVal = 1;
-        }
-      }
-      else if (field.GetName() == "b")
-      {
-        const auto& bHandle = field.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<float>>();
-        auto rangeArray = vtkm::cont::ArrayRangeCompute(bHandle);
-        auto rangePortal = rangeArray.ReadPortal();
-
-        if (!(rangePortal.Get(0).Min > 0.762 || rangePortal.Get(0).Max < 1.485))
-        {
-          std::cerr << "Wrong range for b variable." << std::endl;
-          retVal = 1;
-        }
-      }
-    }
-
-    if (writeVTK)
-    {
-      std::string fname = "gtc-output.vtk";
-      if (addPlanes > 0)
-        fname = "gtc-output-" + std::to_string(addPlanes) + ".vtk";
-
-      std::cout << "writing output in vtk format to " << fname << std::endl;
-      vtkm::io::VTKDataSetWriter writer(fname);
-      writer.WriteDataSet(ds);
+      std::cerr << "Should be 2 steps in GTC file." << std::endl;
+      retVal = 1;
+      break;
     }
   }
 

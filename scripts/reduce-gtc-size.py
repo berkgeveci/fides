@@ -34,17 +34,25 @@ reader = readIO.Open('gtc.bp', adios2.Mode.Read)
 reader.PerformGets()
 reader.Close()
 
-#write out the two fields
 writer = readIO.Open('gtc.2.bp', adios2.Mode.Write)
+#write the grid information.
 writer.Put(xVar, xArr, adios2.Mode.Sync)
 writer.Put(yVar, yArr, adios2.Mode.Sync)
 writer.Put(zVar, zArr, adios2.Mode.Sync)
-writer.Put(bVar, bArr, adios2.Mode.Sync)
-writer.Put(phiVar, phiArr, adios2.Mode.Sync)
 writer.Put(igVar, igArr, adios2.Mode.Sync)
 writer.Put(shiftVar, shiftArr, adios2.Mode.Sync)
 writer.Put(numPlnVar, numPlnArr, adios2.Mode.Sync)
 writer.Put(numPtsVar, numPtsArr, adios2.Mode.Sync)
 
-writer.PerformPuts()
+#write out two steps for each of the two fields.
+writer.BeginStep()
+writer.Put(bVar, bArr, adios2.Mode.Sync)
+writer.Put(phiVar, phiArr, adios2.Mode.Sync)
+writer.EndStep()
+
+writer.BeginStep()
+writer.Put(bVar, bArr, adios2.Mode.Sync)
+writer.Put(phiVar, phiArr, adios2.Mode.Sync)
+writer.EndStep()
+
 writer.Close()
