@@ -9,7 +9,6 @@
 //============================================================================
 
 #include <fides/DataSetWriter.h>
-#include <fides/FieldData.h>
 #include <fides/predefined/DataModelFactory.h>
 #include <fides/predefined/DataModelHelperFunctions.h>
 #include <fides/predefined/InternalMetadataSource.h>
