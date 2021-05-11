@@ -10,7 +10,6 @@
 
 #include <fides/Array.h>
 #include <vtkm/cont/ArrayHandleSOA.h>
-#include <vtkm/cont/ArrayHandleStride.h>
 #include <vtkm/cont/ArrayHandleUniformPointCoordinates.h>
 #include <vtkm/cont/ArrayHandleXGCCoordinates.h>
 
@@ -665,20 +664,22 @@ struct ArrayXGCField::AddToVectorFunctor
                             vtkm::Id numberOfPlanesOwned,
                             bool is2dField) const
   {
+#if 0
     if (is2dField)
     {
       // In this case, the planes are replicated, so we set ArrayHandleStride to have
       // the number of values in a single plane times number of planes in this partition.
       // We also need to give the modulo which is number of values in a single plane
-      retVal.push_back(vtkm::cont::ArrayHandleStride<T>(
+      retVal.push_back(vtkm::cont::ArrayHandle<T>(
         array, array.GetNumberOfValues() * numberOfPlanesOwned, 1, 0, array.GetNumberOfValues()));
     }
     else
     {
       // in this case the array's number of values is all the planes in this partition,
       // and modulo is not needed.
-      retVal.push_back(vtkm::cont::ArrayHandleStride<T>(array, array.GetNumberOfValues(), 1, 0));
+      retVal.push_back(vtkm::cont::ArrayHandle<T>(array, array.GetNumberOfValues(), 1, 0));
     }
+#endif
   }
 };
 
@@ -770,8 +771,11 @@ std::vector<vtkm::cont::UnknownArrayHandle> ArrayXGCField::Read(
     for (size_t i = 0; i < blocksInfo.size(); ++i)
     {
       const auto& block = blocksInfo[i];
+      /*
       fieldAH.CastAndCallForTypes<vtkm::TypeListScalarAll, vtkm::List<vtkm::cont::StorageTagBasic>>(
         AddToVectorFunctor(), retVal, block.NumberOfPlanesOwned, this->Is2DField);
+      */
+      retVal.push_back(fieldAH);
     }
   }
   else
@@ -794,10 +798,12 @@ std::vector<vtkm::cont::UnknownArrayHandle> ArrayXGCField::Read(
       newSelections.Remove(fides::keys::BLOCK_SELECTION());
       newSelections.Set(fides::keys::BLOCK_SELECTION(), planesToRead);
       auto planeData = this->Read3DVariable(paths, sources, newSelections);
-
+      retVal.push_back(planeData);
+      /*
       planeData
         .CastAndCallForTypes<vtkm::TypeListScalarAll, vtkm::List<vtkm::cont::StorageTagBasic>>(
           AddToVectorFunctor(), retVal, block.NumberOfPlanesOwned, this->Is2DField);
+*/
     }
   }
 
@@ -840,8 +846,8 @@ void ArrayXGCField::PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
 
   vtkm::cont::Invoker invoke;
 
-  using floatType = vtkm::cont::ArrayHandleStride<float>;
-  using doubleType = vtkm::cont::ArrayHandleStride<double>;
+  using floatType = vtkm::cont::ArrayHandle<float>;
+  using doubleType = vtkm::cont::ArrayHandle<double>;
   fusionutil::PlaneInserterField planeInserter(numPlanes, ptsPerPlane, numInsertPlanes);
   if (fieldArray.IsType<floatType>())
   {
