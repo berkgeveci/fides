@@ -287,7 +287,6 @@ private:
   /// If false, then each plane has its own set of values.
   bool Is2DField = true;
   bool FieldDimsChecked = false;
-  struct AddToVectorFunctor;
 };
 
 /// \brief Class to read \c ArrayGTCCoordinates objects.
