@@ -61,22 +61,10 @@ Keys and MetaData
    :members:
 
 
-FieldData related classes
--------------------------
-
-.. doxygenclass:: fides::datamodel::FieldData
-   :members:
-
-.. doxygenclass:: fides::datamodel::FieldDataManager
-   :members:
-
-
 Useful enums and typedefs
 -------------------------
 
 .. doxygenenum:: fides::StepStatus
-
-.. doxygenenum:: fides::Association
 
 .. doxygentypedef:: fides::DataSourceParams
 

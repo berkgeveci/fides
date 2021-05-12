@@ -214,5 +214,5 @@ If no field selection is made, then Fides will read all fields by default.
 
     fides::metadata::Vector<fides::metadata::FieldInformation> fieldSelection;
     fieldSelection.Data.push_back(
-      fides::metadata::FieldInformation("dpot", fides::Association::POINTS));
+      fides::metadata::FieldInformation("dpot", vtkm::cont::Field::Association::POINTS));
     selections.Set(fides::keys::FIELDS(), fieldSelection);
