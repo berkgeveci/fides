@@ -148,6 +148,7 @@ void Field::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
   this->Array->PostRead(partitions, selections);
 }
 
+FIDES_DEPRECATED_SUPPRESS_BEGIN
 FieldData Field::ReadFieldData(const std::unordered_map<std::string, std::string>& paths,
                                DataSourcesType& sources,
                                const fides::metadata::MetaData& selections)
@@ -156,6 +157,7 @@ FieldData Field::ReadFieldData(const std::unordered_map<std::string, std::string
     this->Array->Read(paths, sources, selections);
   return FieldData(this->Name, std::move(arrays));
 }
+FIDES_DEPRECATED_SUPPRESS_END
 
 Field::WildcardFieldInfo Field::GetWildcardFieldLists(
   std::shared_ptr<predefined::InternalMetadataSource> source)

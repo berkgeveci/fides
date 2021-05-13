@@ -98,6 +98,7 @@ struct FIDES_EXPORT FieldInformation
   {
   }
 
+  FIDES_DEPRECATED_SUPPRESS_BEGIN
   FIDES_DEPRECATED(
     1.1,
     "fides::Association is no longer used. Use vtkm::cont::Field::Association directly.")
@@ -106,6 +107,7 @@ struct FIDES_EXPORT FieldInformation
   {
     this->Association = ConvertToVTKmAssociation(assoc);
   }
+  FIDES_DEPRECATED_SUPPRESS_END
 
   /// Name of the field.
   std::string Name;

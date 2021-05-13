@@ -37,7 +37,6 @@ int main(int argc, char** argv)
   if (argc >= 4)
     writeVTK = std::atoi(argv[3]) == 1;
 
-  fides::io::DataSetReader reader(argv[1]);
   std::unordered_map<std::string, std::string> paths;
   paths["source"] = std::string(argv[2]) + "/gtc.bp";
 
@@ -45,8 +44,6 @@ int main(int argc, char** argv)
   for (int addPlanes = 0; addPlanes < 3; addPlanes++)
   {
     fides::io::DataSetReader reader(argv[1]);
-    std::unordered_map<std::string, std::string> paths;
-    paths["source"] = std::string(argv[2]) + "/gtc.bp";
 
     std::cout << "Reading: " << paths["source"] << std::endl;
     auto metaData = reader.ReadMetaData(paths);

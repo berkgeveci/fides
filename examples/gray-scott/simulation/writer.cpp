@@ -1,5 +1,11 @@
 #include "writer.h"
 
+// Silencing build warnings from original code
+#if defined(__GNUC__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wshadow"
+#endif
+
 Writer::Writer(const Settings &settings, const GrayScott &sim, adios2::IO io)
     : settings(settings), io(io)
 {
@@ -86,3 +92,7 @@ void Writer::write(int step, const GrayScott &sim)
 }
 
 void Writer::close() { writer.Close(); }
+
+#if defined(__GNUC__)
+#pragma GCC diagnostic pop
+#endif
