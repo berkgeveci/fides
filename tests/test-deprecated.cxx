@@ -88,14 +88,15 @@ int main()
 #endif
             << std::endl;
 
-  if (FIDES_DEPRECATED_MAKE_MESSAGE(X.Y) != " Deprecated in version X.Y.")
+  std::string msg = FIDES_DEPRECATED_MAKE_MESSAGE(X.Y);
+  if (msg != " Deprecated in version X.Y.")
   {
-    std::runtime_error("error in FIDES_DEPRECATD_MAKE_MESSAGE");
+    std::runtime_error("error in FIDES_DEPRECATED_MAKE_MESSAGE");
   }
-  if (FIDES_DEPRECATED_MAKE_MESSAGE(X.Y.Z, "Use feature foo instead.") !=
-      "Use feature foo instead. Deprecated in version X.Y.Z.")
+  msg = FIDES_DEPRECATED_MAKE_MESSAGE(X.Y.Z, "Use feature foo instead.");
+  if (msg != "Use feature foo instead. Deprecated in version X.Y.Z.")
   {
-    std::runtime_error("error in FIDES_DEPRECATD_MAKE_MESSAGE");
+    std::runtime_error("error in FIDES_DEPRECATED_MAKE_MESSAGE");
   }
 
   // Using valid classes with unused deprecated parts should be fine.
