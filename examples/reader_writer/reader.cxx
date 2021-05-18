@@ -39,7 +39,9 @@ int main(int argc, char** argv)
 #endif
 
   std::string fname = "out.bp";
-  fides::io::DataSetReader reader(fname, "fides/schema");
+  std::string jsonFile = "../fides/examples/reader_writer/dataset.json";
+  //fides::io::DataSetReader reader(fname, "fides/schema");
+  fides::io::DataSetReader reader(jsonFile);
   std::unordered_map<std::string, std::string> paths;
   paths["source"] = fname;
 
@@ -63,6 +65,7 @@ int main(int argc, char** argv)
       std::cout << "Stream is done" << std::endl;
       break;
     }
+    /*
     // When using SST, a BeginStep call must happen before any attempt to read data.
     // For XGC, ReadMetaData requires reading the nphi variable in order to determine
     // the number of blocks, this means for XGC ReadMetaData must be called after
@@ -73,15 +76,13 @@ int main(int argc, char** argv)
       metaData = reader.ReadMetaData(paths);
       metadataRead = true;
     }
+    */
+
     fides::metadata::MetaData selections;
 
     auto output = reader.ReadStep(paths, selections);
     std::cout << "Step: " << step << " #ds= " << output.GetNumberOfPartitions() << std::endl;
-
-    if (output.GetNumberOfPartitions() == 0)
-    {
-      continue;
-    }
+    //output.PrintSummary(std::cout);
 
     step++;
   }

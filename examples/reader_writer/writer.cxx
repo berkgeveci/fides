@@ -190,15 +190,16 @@ int main(int argc, char** argv)
   fides::io::DataSetWriter writer(fname);
   std::cout << __LINE__ << std::endl;
 
-  auto pds = MakeUniformData({ 2 }, 0, randomNumbers);
-  std::cout << __LINE__ << std::endl;
-
-  writer.Write(pds[0], "SST");
-  //writer.Write(pds[0], "BPFile");
-  std::cout << __LINE__ << std::endl;
-
+  int step = 0;
   while (1)
   {
+    auto pds = MakeUniformData({ 1 }, 0, randomNumbers);
+    std::cout << "Write step: " << step << std::endl;
+    //pds[0].PrintSummary(std::cout);
+    //writer.Write(pds[0], "BPFile");
+    writer.Write(pds[0], "SST");
+    step++;
+    sleep(2);
   }
 
   //writer.Close();

@@ -1,0 +1,83 @@
+{
+    "uniform_grid": {
+        "data_sources": [
+            {
+                "name": "source",
+                "filename_mode": "input"
+            }
+        ],
+        "coordinate_system": {
+            "array": {
+                "array_type": "uniform_point_coordinates",
+                "dimensions": {
+                    "source": "array_variable",
+                    "data_source": "source",
+                    "variable": "dims"
+                },
+                "origin": {
+                    "source": "array_variable",
+                    "data_source": "source",
+                    "variable": "origin"
+                },
+                "spacing": {
+                    "source": "array_variable",
+                    "data_source": "source",
+                    "variable": "spacing"
+                }
+            }
+        },
+        "cell_set": {
+            "cell_set_type": "structured",
+            "dimensions": {
+                "source": "array_variable",
+                "data_source": "source",
+                "variable": "dims"
+            }
+        },
+        "fields": [
+            {
+                "name": "varCell",
+                "association": "cell_set",
+                "array": {
+                    "array_type": "basic",
+                    "data_source": "source",
+                    "is_vector": "false",
+                    "variable": "varCell"
+                }
+            },
+            {
+                "name": "varPoint",
+                "association": "points",
+                "array": {
+                    "array_type": "basic",
+                    "data_source": "source",
+                    "is_vector": "false",
+                    "variable": "varPoint"
+                }
+            },
+            {
+                "name": "vecCell",
+                "association": "cell_set",
+                "array": {
+                    "array_type": "basic",
+                    "data_source": "source",
+                    "is_vector": "true",
+                    "variable": "vecCell"
+                }
+            },
+            {
+                "name": "vecPoint",
+                "association": "points",
+                "array": {
+                    "array_type": "basic",
+                    "data_source": "source",
+                    "is_vector": "true",
+                    "variable": "vecPoint"
+                }
+            }
+        ],
+        "step_information": {
+            "data_source": "source"
+        }
+    }
+}
