@@ -184,3 +184,8 @@ add_test(NAME validate-xgc
   COMMAND validate-schema
   ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
   ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json)
+
+add_executable(test-deprecated test-deprecated.cxx)
+target_link_libraries(test-deprecated PRIVATE fides)
+add_test(NAME test-deprecated
+  COMMAND test-deprecated)

@@ -642,47 +642,6 @@ std::vector<vtkm::cont::UnknownArrayHandle> ArrayXGCCoordinates::Read(
   return retVal;
 }
 
-/// Functor created so that UnknownArrayHandle's CastAndCall() will handle making the
-/// appropriate cast to an ArrayHandle.
-/// The specialization is because it tries to use other StorageTags when compiling,
-/// but we only want to support StorageTagBasic.
-struct ArrayXGCField::AddToVectorFunctor
-{
-  template <typename T, typename S>
-  VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T, S>&,
-                            std::vector<vtkm::cont::UnknownArrayHandle>&,
-                            std::vector<vtkm::cont::UnknownArrayHandle>&,
-                            vtkm::Id,
-                            bool) const
-  {
-  }
-
-  /// This version is for creating the field AHs
-  template <typename T>
-  VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T, vtkm::cont::StorageTagBasic>& array,
-                            std::vector<vtkm::cont::UnknownArrayHandle>& retVal,
-                            vtkm::Id numberOfPlanesOwned,
-                            bool is2dField) const
-  {
-#if 0
-    if (is2dField)
-    {
-      // In this case, the planes are replicated, so we set ArrayHandleStride to have
-      // the number of values in a single plane times number of planes in this partition.
-      // We also need to give the modulo which is number of values in a single plane
-      retVal.push_back(vtkm::cont::ArrayHandle<T>(
-        array, array.GetNumberOfValues() * numberOfPlanesOwned, 1, 0, array.GetNumberOfValues()));
-    }
-    else
-    {
-      // in this case the array's number of values is all the planes in this partition,
-      // and modulo is not needed.
-      retVal.push_back(vtkm::cont::ArrayHandle<T>(array, array.GetNumberOfValues(), 1, 0));
-    }
-#endif
-  }
-};
-
 vtkm::cont::UnknownArrayHandle ArrayXGCField::Read3DVariable(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
@@ -767,16 +726,7 @@ std::vector<vtkm::cont::UnknownArrayHandle> ArrayXGCField::Read(
   {
     auto fieldData = this->ReadSelf(paths, sources, newSelections, fides::io::IsVector::No);
     assert(fieldData.size() == 1);
-    auto& fieldAH = fieldData[0];
-    for (size_t i = 0; i < blocksInfo.size(); ++i)
-    {
-      const auto& block = blocksInfo[i];
-      /*
-      fieldAH.CastAndCallForTypes<vtkm::TypeListScalarAll, vtkm::List<vtkm::cont::StorageTagBasic>>(
-        AddToVectorFunctor(), retVal, block.NumberOfPlanesOwned, this->Is2DField);
-      */
-      retVal.push_back(fieldAH);
-    }
+    retVal.push_back(fieldData[0]);
   }
   else
   {
@@ -799,11 +749,6 @@ std::vector<vtkm::cont::UnknownArrayHandle> ArrayXGCField::Read(
       newSelections.Set(fides::keys::BLOCK_SELECTION(), planesToRead);
       auto planeData = this->Read3DVariable(paths, sources, newSelections);
       retVal.push_back(planeData);
-      /*
-      planeData
-        .CastAndCallForTypes<vtkm::TypeListScalarAll, vtkm::List<vtkm::cont::StorageTagBasic>>(
-          AddToVectorFunctor(), retVal, block.NumberOfPlanesOwned, this->Is2DField);
-*/
     }
   }
 
