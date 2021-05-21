@@ -187,7 +187,7 @@ int main(int argc, char** argv)
 
   std::cout << __LINE__ << std::endl;
   std::string fname = "out.bp";
-  fides::io::DataSetWriter writer(fname);
+  fides::io::DataSetAppendWriter writer(fname);
   std::cout << __LINE__ << std::endl;
 
   int step = 0;
