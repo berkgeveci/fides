@@ -191,7 +191,7 @@ int main(int argc, char** argv)
   std::cout << __LINE__ << std::endl;
 
   int step = 0;
-  while (1)
+  while (true)
   {
     auto pds = MakeUniformData({ 1 }, 0, randomNumbers);
     std::cout << "Write step: " << step << std::endl;
