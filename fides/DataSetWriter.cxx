@@ -81,10 +81,8 @@ public:
     MPI_Comm_size(MPI_COMM_WORLD, &this->NumRanks);
 #endif
 
-    std::cout << "WRITER: OutputMode= " << outputMode << " appendMode= " << appendMode << std::endl;
     this->IO = this->Adios.DeclareIO(outputMode);
     this->IO.SetEngine(outputMode);
-    std::cout << "Enforce no Append when SST" << std::endl;
     this->Engine = this->IO.Open(this->OutputFileName,
                                  (appendMode ? adios2::Mode::Append : adios2::Mode::Write));
   }
