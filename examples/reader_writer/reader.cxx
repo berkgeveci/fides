@@ -72,7 +72,6 @@ int main(int argc, char** argv)
   reader.SetDataSourceParameters("source", params);
 
   size_t step = 0;
-  bool metadataRead = false;
   while (true)
   {
     auto status = reader.PrepareNextStep(paths);
@@ -86,18 +85,6 @@ int main(int argc, char** argv)
       std::cout << "Stream is done" << std::endl;
       break;
     }
-    /*
-    // When using SST, a BeginStep call must happen before any attempt to read data.
-    // For XGC, ReadMetaData requires reading the nphi variable in order to determine
-    // the number of blocks, this means for XGC ReadMetaData must be called after
-    // PrepareNextStep.
-    fides::metadata::MetaData metaData;
-    if (!metadataRead)
-    {
-      metaData = reader.ReadMetaData(paths);
-      metadataRead = true;
-    }
-    */
 
     fides::metadata::MetaData selections;
     selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
