@@ -1,0 +1,11 @@
+if (VTKm_ENABLE_RENDERING)
+  set(RENDERING_DEFS USE_VTKM_RENDERING)
+  set(RENDERING_LIBS vtkm_rendering)
+endif()
+add_executable(writer writer.cxx)
+target_compile_definitions(writer PRIVATE ${MPI_DEFS} ${RENDERING_DEFS})
+target_link_libraries(writer fides adios2::adios2 vtkm_filter ${RENDERING_LIBS})
+
+add_executable(reader reader.cxx)
+target_compile_definitions(reader PRIVATE ${MPI_DEFS} ${RENDERING_DEFS})
+target_link_libraries(reader fides adios2::adios2 vtkm_filter ${RENDERING_LIBS})
