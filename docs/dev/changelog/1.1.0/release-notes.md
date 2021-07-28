@@ -1,4 +1,54 @@
-# Add FIDES_DEPRECATED macro
+Fides 1.1.0 Release Notes
+=========================
+
+# Table of Contents
+1. [Core](#Core)
+    - Add dataset writer
+    - PostRead functionality for CoordinateSystems
+    - GTC support
+    - GEM example
+    - ArrayHandle classes for XGC are now in VTK-m
+    - Add additional planes for fusion readers
+2. [Build](#Build)
+    - Add FIDES_DEPRECATED macro
+3. [Other](#Other)
+    - Add Gray Scott example using ParaView's Fides reader
+
+
+# Core
+
+## Add dataset writer
+
+DataSetWriter class takes in a VTK-m dataset and writes the data to ADIOS.
+
+## PostRead functionality for CoordinateSystems
+
+In Fides, `Read()` doesn't necessarily mean the data is available (due to deferred processing in ADIOS),
+but in some cases cell sets and coordinate systems need to be created once data is actually read.
+Previously only `CellSet`s had a `PostRead` capability where the VTK-m `CellSet` could be created
+after data is available.
+Now the `CoordinateSystem` class (along with the `Array` classes) have this capability as well.
+
+## GTC Support
+
+GTC is now supported in Fides.
+
+## GEM Example
+
+Added example/unit test for GEM data.
+
+## ArrayHandle classes for XGC now in VTK-m
+
+Fides used to have it's own ArrayHandle classes for XGC fields and coordinate systems.
+The corresponding classes have been improved in VTK-m and removed from Fides.
+
+## Add additional planes for fusion readers
+
+For XGC and GTC, additional interpolated planes can now be added.
+
+# Build
+
+## Add FIDES_DEPRECATED macro
 
 The `FIDES_DEPRECATED` macro allows us to remove (and usually replace)
 features from Fides in minor releases while still following the conventions
@@ -12,7 +62,7 @@ version may be removed.
 The deprecation code was adapted from VTK-m, so if you're familiar with
 deprecation in VTK-m, it works the same for Fides.
 
-## Declaring things deprecated
+### Declaring things deprecated
 
 Classes and methods are marked deprecated using the `FIDES_DEPRECATED`
 macro. The first argument of `FIDES_DEPRECATED` should be set to the first
@@ -72,7 +122,7 @@ enum struct NewEnum
 };
 ```
 
-## Using deprecated items
+### Using deprecated items
 
 Using deprecated items should work, but the compiler will give a warning.
 That is the point. However, sometimes you need to legitimately use a
@@ -95,3 +145,11 @@ void ImportantMethod()
   FIDES_DEPRECATED_SUPPRESS_END
 }
 ```
+
+# Other
+
+## Add Gray Scott example using ParaView's Fides reader
+
+Example located at `fides/examples/gray-scott`.
+The example also includes instructions in the user guide that walk through running a
+python script using ParaView to perform visualization.
