@@ -100,16 +100,16 @@ const bool xgcRegistered =
   DataModelFactory::GetInstance().RegisterDataModel(DataModelTypes::XGC, CreateXGC);
 
 const bool uniformDSRegistered =
-  DataModelFactory::GetInstance().RegisterDataModelFromDS(DataModelTypes::UNIFORM_FROM_DATASET,
+  DataModelFactory::GetInstance().RegisterDataModelFromDS(DataModelTypes::UNIFORM,
                                                           CreateUniformFromDataSet);
 const bool rectilinearDSRegistered =
-  DataModelFactory::GetInstance().RegisterDataModelFromDS(DataModelTypes::RECTILINEAR_FROM_DATASET,
+  DataModelFactory::GetInstance().RegisterDataModelFromDS(DataModelTypes::RECTILINEAR,
                                                           CreateRectilinearFromDataSet);
-const bool unstructuredSingleDSRegistered = DataModelFactory::GetInstance().RegisterDataModelFromDS(
-  DataModelTypes::UNSTRUCTURED_SINGLE_FROM_DATASET,
-  CreateUnstructuredSingleTypeFromDataSet);
+const bool unstructuredSingleDSRegistered =
+  DataModelFactory::GetInstance().RegisterDataModelFromDS(DataModelTypes::UNSTRUCTURED_SINGLE,
+                                                          CreateUnstructuredSingleTypeFromDataSet);
 const bool unstructuredDSRegistered =
-  DataModelFactory::GetInstance().RegisterDataModelFromDS(DataModelTypes::UNSTRUCTURED_FROM_DATASET,
+  DataModelFactory::GetInstance().RegisterDataModelFromDS(DataModelTypes::UNSTRUCTURED,
                                                           CreateUnstructuredFromDataSet);
 
 // some helper functions that are used by different data model classes
