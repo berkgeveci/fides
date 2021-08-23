@@ -181,12 +181,23 @@ void CreateValueArray(rapidjson::Document::AllocatorType& allocator,
                       rapidjson::Value& parent,
                       std::shared_ptr<InternalMetadataSource> source,
                       const std::string& attrName,
-                      const std::string& memberName)
+                      const std::string& memberName,
+                      const std::string& dataSourceName)
 {
   auto typeStr = source->GetAttributeType(attrName);
   if (typeStr.empty())
   {
     throw std::runtime_error(attrName + " could not be found.");
+  }
+  if (typeStr == GetType<std::string>())
+  {
+    auto varName = source->GetAttribute<std::string>(attrName);
+    if (varName.size() != 1)
+    {
+      throw std::runtime_error(memberName + " should have a single value. Check " + attrName +
+                               " attribute.");
+    }
+    CreateValueScalar(allocator, parent, memberName, "array_variable", dataSourceName, varName[0]);
   }
 #define declare_type(T)                                                        \
   if (typeStr == GetType<T>())                                                 \
