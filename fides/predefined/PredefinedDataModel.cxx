@@ -158,12 +158,38 @@ std::string GetRequiredVariableName(std::shared_ptr<InternalMetadataSource> sour
   return dimVarName[0];
 }
 
+const std::string DataModelAttrName = "Fides_Data_Model";
+const std::string OriginAttrName = "Fides_Origin";
+const std::string SpacingAttrName = "Fides_Spacing";
+const std::string DimensionsAttrName = "Fides_Dimensions";
+const std::string DimensionsVarAttrName = "Fides_Dimension_Variable";
+const std::string XVarAttrName = "Fides_X_Variable";
+const std::string YVarAttrName = "Fides_Y_Variable";
+const std::string ZVarAttrName = "Fides_Z_Variable";
+const std::string CoordinatesAttrName = "Fides_Coordinates_Variable";
+const std::string ConnectivityAttrName = "Fides_Connectivity_Variable";
+const std::string CellTypesAttrName = "Fides_Cell_Types_Variable";
+const std::string CellTypeAttrName = "Fides_Cell_Type";
+const std::string NumVertsAttrName = "Fides_Num_Vertices_Variable";
+
+const std::string VarListAttrName = "Fides_Variable_List";
+const std::string AssocListAttrName = "Fides_Variable_Associations";
+const std::string VarSourcesAttrName = "Fides_Variable_Sources";
+const std::string VarArrayTypesAttrName = "Fides_Variable_Array_Types";
+
+const std::string XGCNumPlanesAttrName = "Fides_Number_Of_Planes_Variable";
+const std::string XGCMeshAttrName = "Fides_XGC_Mesh_Filename";
+const std::string XGC3dAttrName = "Fides_XGC_3d_Filename";
+const std::string XGCDiagAttrName = "Fides_XGC_Diag_Filename";
+const std::string XGCTriConnAttrName = "Fides_Triangle_Connectivity_Variable";
+const std::string XGCPlaneConnAttrName = "Fides_Plane_Connectivity_Variable";
+
 void createDimensionsJSON(std::shared_ptr<InternalMetadataSource> mdSource,
                           rapidjson::Document::AllocatorType& allocator,
                           rapidjson::Value& arrObj,
                           const std::string& dataSourceName)
 {
-  auto retVal = GetOptionalVariableName(mdSource, "Fides_Dimension_Variable");
+  auto retVal = GetOptionalVariableName(mdSource, DimensionsVarAttrName);
   std::string dimVarName;
   if (retVal.first)
   {
@@ -173,15 +199,14 @@ void createDimensionsJSON(std::shared_ptr<InternalMetadataSource> mdSource,
   }
   else
   {
-    retVal = GetOptionalVariableName(mdSource, "Fides_Dimensions");
+    retVal = GetOptionalVariableName(mdSource, DimensionsAttrName);
     if (!retVal.first)
     {
-      throw std::runtime_error("Fides_Dimension_Variable or Fides_Dimensions required");
+      throw std::runtime_error(DimensionsAttrName + " or " + DimensionsVarAttrName + " required");
     }
     CreateValueArrayVariable(allocator, arrObj, retVal.second, dataSourceName, "dimensions");
   }
 }
-
 
 } // end anonymous namespace
 
@@ -257,8 +282,8 @@ void PredefinedDataModel::AddFieldAttributes(
   std::unordered_map<std::string, std::vector<std::string>>& attrMap)
 {
   vtkm::Id numFields = this->DataSetSource.GetNumberOfFields();
-  attrMap["Fides_Variable_List"] = std::vector<std::string>();
-  attrMap["Fides_Variable_Associations"] = std::vector<std::string>();
+  attrMap[VarListAttrName] = std::vector<std::string>();
+  attrMap[AssocListAttrName] = std::vector<std::string>();
   for (vtkm::Id i = 0; i < numFields; i++)
   {
     auto field = this->DataSetSource.GetField(i);
@@ -283,8 +308,8 @@ void PredefinedDataModel::AddFieldAttributes(
       throw std::runtime_error("Unsupported field association");
     }
 
-    attrMap["Fides_Variable_List"].push_back(field.GetName());
-    attrMap["Fides_Variable_Associations"].push_back(assoc);
+    attrMap[VarListAttrName].push_back(field.GetName());
+    attrMap[AssocListAttrName].push_back(assoc);
   }
 }
 
@@ -342,7 +367,7 @@ void PredefinedDataModel::CreateFields(rapidjson::Value& parent)
     return;
   }
 
-  auto varList = this->MetadataSource->GetAttribute<std::string>("Fides_Variable_List");
+  auto varList = this->MetadataSource->GetAttribute<std::string>(VarListAttrName);
   if (varList.empty())
   {
     // In this case there are no fields specified in an ADIOS attribute
@@ -350,9 +375,10 @@ void PredefinedDataModel::CreateFields(rapidjson::Value& parent)
   }
   rapidjson::Value fields(rapidjson::kArrayType);
   rapidjson::Value field(rapidjson::kObjectType);
-  field.AddMember("variable_list_attribute_name", "Fides_Variable_List", this->Doc.GetAllocator());
-  field.AddMember(
-    "variable_association_attribute_name", "Fides_Variable_Associations", this->Doc.GetAllocator());
+  auto varListName = SetString(this->Doc.GetAllocator(), VarListAttrName);
+  field.AddMember("variable_list_attribute_name", varListName, this->Doc.GetAllocator());
+  auto assocListName = SetString(this->Doc.GetAllocator(), AssocListAttrName);
+  field.AddMember("variable_association_attribute_name", assocListName, this->Doc.GetAllocator());
   rapidjson::Value arrObj(rapidjson::kObjectType);
   CreateArrayBasic(this->Doc.GetAllocator(), arrObj, this->DataSourceName, "");
   field.AddMember("array", arrObj, this->Doc.GetAllocator());
@@ -382,10 +408,10 @@ UniformDataModel::UniformDataModel(const vtkm::cont::DataSet& dataSet)
 std::unordered_map<std::string, std::vector<std::string>> UniformDataModel::GetAttributes()
 {
   std::unordered_map<std::string, std::vector<std::string>> attrMap;
-  attrMap["Fides_Data_Model"] = std::vector<std::string>(1, "uniform");
-  attrMap["Fides_Origin"] = std::vector<std::string>(1, "origin");
-  attrMap["Fides_Spacing"] = std::vector<std::string>(1, "spacing");
-  attrMap["Fides_Dimensions"] = std::vector<std::string>(1, "dims");
+  attrMap[DataModelAttrName] = std::vector<std::string>(1, "uniform");
+  attrMap[OriginAttrName] = std::vector<std::string>(1, "origin");
+  attrMap[SpacingAttrName] = std::vector<std::string>(1, "spacing");
+  attrMap[DimensionsAttrName] = std::vector<std::string>(1, "dims");
   this->AddFieldAttributes(attrMap);
   return attrMap;
 }
@@ -414,13 +440,13 @@ void UniformDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
   CreateValueArray(this->Doc.GetAllocator(),
                    arrObj,
                    this->MetadataSource,
-                   "Fides_Origin",
+                   OriginAttrName,
                    "origin",
                    this->DataSourceName);
   CreateValueArray(this->Doc.GetAllocator(),
                    arrObj,
                    this->MetadataSource,
-                   "Fides_Spacing",
+                   SpacingAttrName,
                    "spacing",
                    this->DataSourceName);
 
@@ -461,11 +487,11 @@ RectilinearDataModel::RectilinearDataModel(const vtkm::cont::DataSet& dataSet)
 std::unordered_map<std::string, std::vector<std::string>> RectilinearDataModel::GetAttributes()
 {
   std::unordered_map<std::string, std::vector<std::string>> attrMap;
-  attrMap["Fides_Data_Model"] = std::vector<std::string>(1, "rectilinear");
-  attrMap["Fides_X_Variable"] = std::vector<std::string>(1, "x_array");
-  attrMap["Fides_Y_Variable"] = std::vector<std::string>(1, "y_array");
-  attrMap["Fides_Z_Variable"] = std::vector<std::string>(1, "z_array");
-  attrMap["Fides_Dimensions"] = std::vector<std::string>(1, "dims");
+  attrMap[DataModelAttrName] = std::vector<std::string>(1, "rectilinear");
+  attrMap[XVarAttrName] = std::vector<std::string>(1, "x_array");
+  attrMap[YVarAttrName] = std::vector<std::string>(1, "y_array");
+  attrMap[ZVarAttrName] = std::vector<std::string>(1, "z_array");
+  attrMap[DimensionsAttrName] = std::vector<std::string>(1, "dims");
   this->AddFieldAttributes(attrMap);
   return attrMap;
 }
@@ -527,11 +553,11 @@ UnstructuredDataModel::UnstructuredDataModel(const vtkm::cont::DataSet& dataSet)
 std::unordered_map<std::string, std::vector<std::string>> UnstructuredDataModel::GetAttributes()
 {
   std::unordered_map<std::string, std::vector<std::string>> attrMap;
-  attrMap["Fides_Data_Model"] = std::vector<std::string>(1, "unstructured");
-  attrMap["Fides_Coordinates_Variable"] = std::vector<std::string>(1, "coordinates");
-  attrMap["Fides_Connectivity_Variable"] = std::vector<std::string>(1, "connectivity");
-  attrMap["Fides_Cell_Types_Variable"] = std::vector<std::string>(1, "cell_types");
-  attrMap["Fides_Num_Vertices_Variable"] = std::vector<std::string>(1, "num_verts");
+  attrMap[DataModelAttrName] = std::vector<std::string>(1, "unstructured");
+  attrMap[CoordinatesAttrName] = std::vector<std::string>(1, "coordinates");
+  attrMap[ConnectivityAttrName] = std::vector<std::string>(1, "connectivity");
+  attrMap[CellTypesAttrName] = std::vector<std::string>(1, "cell_types");
+  attrMap[NumVertsAttrName] = std::vector<std::string>(1, "num_verts");
   this->AddFieldAttributes(attrMap);
   return attrMap;
 }
@@ -552,8 +578,7 @@ void UnstructuredDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
 
   rapidjson::Value coordSys(rapidjson::kObjectType);
   rapidjson::Value arrObj(rapidjson::kObjectType);
-  auto varName =
-    GetOptionalVariableName(this->MetadataSource, "Fides_Coordinates_Variable", "points");
+  auto varName = GetOptionalVariableName(this->MetadataSource, CoordinatesAttrName, "points");
   CreateArrayBasic(this->Doc.GetAllocator(), arrObj, this->DataSourceName, varName, true);
   coordSys.AddMember("array", arrObj, this->Doc.GetAllocator());
   parent.AddMember("coordinate_system", coordSys, this->Doc.GetAllocator());
@@ -566,19 +591,19 @@ void UnstructuredDataModel::CreateCellSet(rapidjson::Value& parent)
 
   rapidjson::Value connectivity(rapidjson::kObjectType);
   std::string connName =
-    GetOptionalVariableName(this->MetadataSource, "Fides_Connectivity_Variable", "connectivity");
+    GetOptionalVariableName(this->MetadataSource, ConnectivityAttrName, "connectivity");
   CreateArrayBasic(this->Doc.GetAllocator(), connectivity, this->DataSourceName, connName);
   cellSet.AddMember("connectivity", connectivity, this->Doc.GetAllocator());
 
   rapidjson::Value cellTypes(rapidjson::kObjectType);
   std::string ctName =
-    GetOptionalVariableName(this->MetadataSource, "Fides_Cell_Types_Variable", "cell_types");
+    GetOptionalVariableName(this->MetadataSource, CellTypesAttrName, "cell_types");
   CreateArrayBasic(this->Doc.GetAllocator(), cellTypes, this->DataSourceName, ctName);
   cellSet.AddMember("cell_types", cellTypes, this->Doc.GetAllocator());
 
   rapidjson::Value numVertices(rapidjson::kObjectType);
   std::string vertName =
-    GetOptionalVariableName(this->MetadataSource, "Fides_Num_Vertices_Variable", "num_verts");
+    GetOptionalVariableName(this->MetadataSource, NumVertsAttrName, "num_verts");
   CreateArrayBasic(this->Doc.GetAllocator(), numVertices, this->DataSourceName, vertName);
   cellSet.AddMember("number_of_vertices", numVertices, this->Doc.GetAllocator());
 
@@ -606,14 +631,14 @@ std::unordered_map<std::string, std::vector<std::string>>
 UnstructuredSingleTypeDataModel::GetAttributes()
 {
   std::unordered_map<std::string, std::vector<std::string>> attrMap;
-  attrMap["Fides_Data_Model"] = std::vector<std::string>(1, "unstructured_single");
-  attrMap["Fides_Coordinates_Variable"] = std::vector<std::string>(1, "coordinates");
-  attrMap["Fides_Connectivity_Variable"] = std::vector<std::string>(1, "connectivity");
+  attrMap[DataModelAttrName] = std::vector<std::string>(1, "unstructured_single");
+  attrMap[CoordinatesAttrName] = std::vector<std::string>(1, "coordinates");
+  attrMap[ConnectivityAttrName] = std::vector<std::string>(1, "connectivity");
 
   const auto& cellSet = this->DataSetSource.GetCellSet().Cast<UnstructuredSingleType>();
   vtkm::UInt8 shapeId = cellSet.GetCellShape(0);
   std::string cellType = fides::ConvertVTKmCellTypeToFides(shapeId);
-  attrMap["Fides_Cell_Type"] = std::vector<std::string>(1, cellType);
+  attrMap[CellTypeAttrName] = std::vector<std::string>(1, cellType);
   this->AddFieldAttributes(attrMap);
   return attrMap;
 }
@@ -646,7 +671,7 @@ void UnstructuredSingleTypeDataModel::CreateCellSet(rapidjson::Value& parent)
   cellSet.AddMember("data_source", srcName, this->Doc.GetAllocator());
 
   auto connName =
-    GetOptionalVariableName(this->MetadataSource, "Fides_Connectivity_Variable", "connectivity");
+    GetOptionalVariableName(this->MetadataSource, ConnectivityAttrName, "connectivity");
   auto conn = SetString(this->Doc.GetAllocator(), connName);
   cellSet.AddMember("variable", conn, this->Doc.GetAllocator());
 
@@ -667,7 +692,7 @@ XGCDataModel::XGCDataModel(std::shared_ptr<InternalMetadataSource> source)
 std::unordered_map<std::string, std::vector<std::string>> XGCDataModel::GetAttributes()
 {
   std::unordered_map<std::string, std::vector<std::string>> attrMap;
-  attrMap["Fides_Data_Model"] = std::vector<std::string>(1, "xgc");
+  attrMap[DataModelAttrName] = std::vector<std::string>(1, "xgc");
   this->AddFieldAttributes(attrMap);
   return attrMap;
 }
@@ -680,8 +705,7 @@ rapidjson::Document& XGCDataModel::GetDOM(bool print /* = false*/)
     throw std::runtime_error("doc doesn't have xgc member");
   }
   auto& root = this->Doc["xgc"];
-  auto nplanes =
-    GetOptionalVariableName(this->MetadataSource, "Fides_Number_Of_Planes_Variable", "nphi");
+  auto nplanes = GetOptionalVariableName(this->MetadataSource, XGCNumPlanesAttrName, "nphi");
   CreateValueScalar(this->Doc.GetAllocator(), root, "number_of_planes", "scalar", "3d", "nphi");
 
   if (print)
@@ -695,14 +719,12 @@ rapidjson::Document& XGCDataModel::GetDOM(bool print /* = false*/)
 void XGCDataModel::CreateDataSources(rapidjson::Value& parent)
 {
   rapidjson::Value allSources(rapidjson::kArrayType);
-  auto meshFilename =
-    GetOptionalVariableName(this->MetadataSource, "Fides_XGC_Mesh_Filename", "xgc.mesh.bp");
+  auto meshFilename = GetOptionalVariableName(this->MetadataSource, XGCMeshAttrName, "xgc.mesh.bp");
   this->CreateDataSource(allSources, "mesh", "relative", meshFilename);
-  auto dFilename =
-    GetOptionalVariableName(this->MetadataSource, "Fides_XGC_3d_Filename", "xgc.3d.bp");
+  auto dFilename = GetOptionalVariableName(this->MetadataSource, XGC3dAttrName, "xgc.3d.bp");
   this->CreateDataSource(allSources, "3d", "relative", dFilename);
   auto diagFilename =
-    GetOptionalVariableName(this->MetadataSource, "Fides_XGC_Diag_Filename", "xgc.oneddiag.bp");
+    GetOptionalVariableName(this->MetadataSource, XGCDiagAttrName, "xgc.oneddiag.bp");
   this->CreateDataSource(allSources, "diag", "relative", diagFilename);
   parent.AddMember("data_sources", allSources, this->Doc.GetAllocator());
 }
@@ -718,7 +740,7 @@ void XGCDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
 {
   rapidjson::Value coordSys(rapidjson::kObjectType);
   rapidjson::Value arrObj(rapidjson::kObjectType);
-  auto coords = GetOptionalVariableName(this->MetadataSource, "Fides_Coordinates_Variable", "rz");
+  auto coords = GetOptionalVariableName(this->MetadataSource, CoordinatesAttrName, "rz");
   CreateArrayXGCCoordinates(this->Doc.GetAllocator(), arrObj, "mesh", coords);
   coordSys.AddMember("array", arrObj, this->Doc.GetAllocator());
   parent.AddMember("coordinate_system", coordSys, this->Doc.GetAllocator());
@@ -730,16 +752,15 @@ void XGCDataModel::CreateCellSet(rapidjson::Value& parent)
   cellSet.AddMember("cell_set_type", "xgc", this->Doc.GetAllocator());
   cellSet.AddMember("periodic", true, this->Doc.GetAllocator());
 
-  auto triConn = GetOptionalVariableName(
-    this->MetadataSource, "Fides_Triangle_Connectivity_Variable", "nd_connect_list");
+  auto triConn =
+    GetOptionalVariableName(this->MetadataSource, XGCTriConnAttrName, "nd_connect_list");
   rapidjson::Value cells(rapidjson::kObjectType);
   CreateArrayBasic(this->Doc.GetAllocator(), cells, "mesh", triConn);
   cells.AddMember("static", true, this->Doc.GetAllocator());
   cells.AddMember("is_vector", "false", this->Doc.GetAllocator());
   cellSet.AddMember("cells", cells, this->Doc.GetAllocator());
 
-  auto planeConn =
-    GetOptionalVariableName(this->MetadataSource, "Fides_Plane_Connectivity_Variable", "nextnode");
+  auto planeConn = GetOptionalVariableName(this->MetadataSource, XGCPlaneConnAttrName, "nextnode");
   rapidjson::Value conn(rapidjson::kObjectType);
   CreateArrayBasic(this->Doc.GetAllocator(), conn, "mesh", planeConn);
   conn.AddMember("static", true, this->Doc.GetAllocator());
@@ -753,13 +774,14 @@ void XGCDataModel::CreateFields(rapidjson::Value& parent)
 {
   rapidjson::Value fields(rapidjson::kArrayType);
   rapidjson::Value field(rapidjson::kObjectType);
-  field.AddMember("variable_list_attribute_name", "Fides_Variable_List", this->Doc.GetAllocator());
-  field.AddMember(
-    "variable_association_attribute_name", "Fides_Variable_Associations", this->Doc.GetAllocator());
-  field.AddMember(
-    "variable_sources_attribute_name", "Fides_Variable_Sources", this->Doc.GetAllocator());
-  field.AddMember(
-    "variable_arrays_attribute_name", "Fides_Variable_Array_Types", this->Doc.GetAllocator());
+  auto varListName = SetString(this->Doc.GetAllocator(), VarListAttrName);
+  field.AddMember("variable_list_attribute_name", varListName, this->Doc.GetAllocator());
+  auto assocListName = SetString(this->Doc.GetAllocator(), AssocListAttrName);
+  field.AddMember("variable_association_attribute_name", assocListName, this->Doc.GetAllocator());
+  auto varSourcesName = SetString(this->Doc.GetAllocator(), VarSourcesAttrName);
+  field.AddMember("variable_sources_attribute_name", varSourcesName, this->Doc.GetAllocator());
+  auto varArrayTypesName = SetString(this->Doc.GetAllocator(), VarArrayTypesAttrName);
+  field.AddMember("variable_arrays_attribute_name", varArrayTypesName, this->Doc.GetAllocator());
 
   rapidjson::Value arrObj(rapidjson::kObjectType);
   CreateArrayBasic(this->Doc.GetAllocator(), arrObj, "", "", false, "");
