@@ -547,7 +547,7 @@ bool DataSetReader::CheckForDataModelAttribute(const std::string& filename,
   source->OpenSource(filename);
   if (source->GetAttributeType(attrName) != "string")
   {
-    throw std::runtime_error("Attribute " + attrName + " should have type string");
+    return false;
   }
   std::vector<std::string> result = source->ReadAttribute<std::string>(attrName);
   if (result.empty())
