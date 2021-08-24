@@ -116,9 +116,9 @@ public:
   std::unordered_map<std::string, std::vector<std::string>> GetAttributes() override;
 
 protected:
-  void CreateCoordinateSystem(rapidjson::Value& parent);
-  void CreateCellSet(rapidjson::Value& parent);
-  void AddRootToDocument(rapidjson::Value& root);
+  void CreateCoordinateSystem(rapidjson::Value& parent) override;
+  void CreateCellSet(rapidjson::Value& parent) override;
+  void AddRootToDocument(rapidjson::Value& root) override;
   bool GetDimensionFieldName(std::string& varName) const;
 };
 
@@ -143,9 +143,9 @@ public:
   std::unordered_map<std::string, std::vector<std::string>> GetAttributes() override;
 
 protected:
-  void CreateCoordinateSystem(rapidjson::Value& parent);
-  void CreateCellSet(rapidjson::Value& parent);
-  void AddRootToDocument(rapidjson::Value& root);
+  void CreateCoordinateSystem(rapidjson::Value& parent) override;
+  void CreateCellSet(rapidjson::Value& parent) override;
+  void AddRootToDocument(rapidjson::Value& root) override;
 };
 
 /// Creates a data model for an unstructured grid where the coordinate system
@@ -165,9 +165,9 @@ public:
   std::unordered_map<std::string, std::vector<std::string>> GetAttributes() override;
 
 protected:
-  void CreateCoordinateSystem(rapidjson::Value& parent);
-  void CreateCellSet(rapidjson::Value& parent);
-  void AddRootToDocument(rapidjson::Value& root);
+  void CreateCoordinateSystem(rapidjson::Value& parent) override;
+  void CreateCellSet(rapidjson::Value& parent) override;
+  void AddRootToDocument(rapidjson::Value& root) override;
 };
 
 /// Similar to UnstructuredDataModel, except for data sets with only
