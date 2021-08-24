@@ -160,14 +160,16 @@ std::string GetRequiredVariableName(std::shared_ptr<InternalMetadataSource> sour
 
 void createDimensionsJSON(std::shared_ptr<InternalMetadataSource> mdSource,
                           rapidjson::Document::AllocatorType& allocator,
-                          rapidjson::Value& arrObj)
+                          rapidjson::Value& arrObj,
+                          const std::string& dataSourceName)
 {
   auto retVal = GetOptionalVariableName(mdSource, "Fides_Dimension_Variable");
   std::string dimVarName;
   if (retVal.first)
   {
     dimVarName = retVal.second;
-    CreateValueVariableDimensions(allocator, arrObj, "variable_dimensions", "source", dimVarName);
+    CreateValueVariableDimensions(
+      allocator, arrObj, "variable_dimensions", dataSourceName, dimVarName);
   }
   else
   {
@@ -176,9 +178,10 @@ void createDimensionsJSON(std::shared_ptr<InternalMetadataSource> mdSource,
     {
       throw std::runtime_error("Fides_Dimension_Variable or Fides_Dimensions required");
     }
-    CreateValueArrayVariable(allocator, arrObj, retVal.second, "source", "dimensions");
+    CreateValueArrayVariable(allocator, arrObj, retVal.second, dataSourceName, "dimensions");
   }
 }
+
 
 } // end anonymous namespace
 
@@ -218,7 +221,7 @@ rapidjson::Document& PredefinedDataModel::GetDOM(bool print /* = false*/)
 void PredefinedDataModel::CreateDataSources(rapidjson::Value& parent)
 {
   rapidjson::Value allSources(rapidjson::kArrayType);
-  this->CreateDataSource(allSources, "source", "input");
+  this->CreateDataSource(allSources, this->DataSourceName, "input");
   parent.AddMember("data_sources", allSources, this->Doc.GetAllocator());
 }
 
@@ -245,7 +248,8 @@ void PredefinedDataModel::CreateDataSource(rapidjson::Value& parent,
 void PredefinedDataModel::AddStepInformation(rapidjson::Value& parent)
 {
   rapidjson::Value stepInfo(rapidjson::kObjectType);
-  stepInfo.AddMember("data_source", "source", this->Doc.GetAllocator());
+  auto srcName = SetString(this->Doc.GetAllocator(), this->DataSourceName);
+  stepInfo.AddMember("data_source", srcName, this->Doc.GetAllocator());
   parent.AddMember("step_information", stepInfo, this->Doc.GetAllocator());
 }
 
@@ -320,7 +324,8 @@ void PredefinedDataModel::CreateFields(rapidjson::Value& parent)
 
       rapidjson::Value arrObj(rapidjson::kObjectType);
       arrObj.AddMember("array_type", "basic", this->Doc.GetAllocator());
-      arrObj.AddMember("data_source", "source", this->Doc.GetAllocator());
+      auto srcName = SetString(this->Doc.GetAllocator(), this->DataSourceName);
+      arrObj.AddMember("data_source", srcName, this->Doc.GetAllocator());
       if (isVector)
         arrObj.AddMember("is_vector", "true", this->Doc.GetAllocator());
       else
@@ -349,7 +354,7 @@ void PredefinedDataModel::CreateFields(rapidjson::Value& parent)
   field.AddMember(
     "variable_association_attribute_name", "Fides_Variable_Associations", this->Doc.GetAllocator());
   rapidjson::Value arrObj(rapidjson::kObjectType);
-  CreateArrayBasic(this->Doc.GetAllocator(), arrObj, "source", "");
+  CreateArrayBasic(this->Doc.GetAllocator(), arrObj, this->DataSourceName, "");
   field.AddMember("array", arrObj, this->Doc.GetAllocator());
   fields.PushBack(field, this->Doc.GetAllocator());
   parent.AddMember("fields", fields, this->Doc.GetAllocator());
@@ -403,12 +408,21 @@ void UniformDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
   rapidjson::Value coordSys(rapidjson::kObjectType);
   rapidjson::Value arrObj(rapidjson::kObjectType);
   arrObj.AddMember("array_type", "uniform_point_coordinates", this->Doc.GetAllocator());
-  createDimensionsJSON(this->MetadataSource, this->Doc.GetAllocator(), arrObj);
+  createDimensionsJSON(
+    this->MetadataSource, this->Doc.GetAllocator(), arrObj, this->DataSourceName);
 
-  CreateValueArray(
-    this->Doc.GetAllocator(), arrObj, this->MetadataSource, "Fides_Origin", "origin", "source");
-  CreateValueArray(
-    this->Doc.GetAllocator(), arrObj, this->MetadataSource, "Fides_Spacing", "spacing", "source");
+  CreateValueArray(this->Doc.GetAllocator(),
+                   arrObj,
+                   this->MetadataSource,
+                   "Fides_Origin",
+                   "origin",
+                   this->DataSourceName);
+  CreateValueArray(this->Doc.GetAllocator(),
+                   arrObj,
+                   this->MetadataSource,
+                   "Fides_Spacing",
+                   "spacing",
+                   this->DataSourceName);
 
   coordSys.AddMember("array", arrObj, this->Doc.GetAllocator());
   parent.AddMember("coordinate_system", coordSys, this->Doc.GetAllocator());
@@ -423,7 +437,8 @@ void UniformDataModel::CreateCellSet(rapidjson::Value& parent)
   }
   rapidjson::Value cellSet(rapidjson::kObjectType);
   cellSet.AddMember("cell_set_type", "structured", this->Doc.GetAllocator());
-  createDimensionsJSON(this->MetadataSource, this->Doc.GetAllocator(), cellSet);
+  createDimensionsJSON(
+    this->MetadataSource, this->Doc.GetAllocator(), cellSet, this->DataSourceName);
   parent.AddMember("cell_set", cellSet, this->Doc.GetAllocator());
 }
 
@@ -472,7 +487,8 @@ void RectilinearDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
 
   rapidjson::Value coordSys(rapidjson::kObjectType);
   rapidjson::Value arrObj(rapidjson::kObjectType);
-  CreateArrayCartesianProduct(this->Doc.GetAllocator(), arrObj, this->MetadataSource, "source");
+  CreateArrayCartesianProduct(
+    this->Doc.GetAllocator(), arrObj, this->MetadataSource, this->DataSourceName);
   coordSys.AddMember("array", arrObj, this->Doc.GetAllocator());
   parent.AddMember("coordinate_system", coordSys, this->Doc.GetAllocator());
 }
@@ -487,7 +503,8 @@ void RectilinearDataModel::CreateCellSet(rapidjson::Value& parent)
 
   rapidjson::Value cellSet(rapidjson::kObjectType);
   cellSet.AddMember("cell_set_type", "structured", this->Doc.GetAllocator());
-  createDimensionsJSON(this->MetadataSource, this->Doc.GetAllocator(), cellSet);
+  createDimensionsJSON(
+    this->MetadataSource, this->Doc.GetAllocator(), cellSet, this->DataSourceName);
   parent.AddMember("cell_set", cellSet, this->Doc.GetAllocator());
 }
 
@@ -537,7 +554,7 @@ void UnstructuredDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
   rapidjson::Value arrObj(rapidjson::kObjectType);
   auto varName =
     GetOptionalVariableName(this->MetadataSource, "Fides_Coordinates_Variable", "points");
-  CreateArrayBasic(this->Doc.GetAllocator(), arrObj, "source", varName, true);
+  CreateArrayBasic(this->Doc.GetAllocator(), arrObj, this->DataSourceName, varName, true);
   coordSys.AddMember("array", arrObj, this->Doc.GetAllocator());
   parent.AddMember("coordinate_system", coordSys, this->Doc.GetAllocator());
 }
@@ -550,19 +567,19 @@ void UnstructuredDataModel::CreateCellSet(rapidjson::Value& parent)
   rapidjson::Value connectivity(rapidjson::kObjectType);
   std::string connName =
     GetOptionalVariableName(this->MetadataSource, "Fides_Connectivity_Variable", "connectivity");
-  CreateArrayBasic(this->Doc.GetAllocator(), connectivity, "source", connName);
+  CreateArrayBasic(this->Doc.GetAllocator(), connectivity, this->DataSourceName, connName);
   cellSet.AddMember("connectivity", connectivity, this->Doc.GetAllocator());
 
   rapidjson::Value cellTypes(rapidjson::kObjectType);
   std::string ctName =
     GetOptionalVariableName(this->MetadataSource, "Fides_Cell_Types_Variable", "cell_types");
-  CreateArrayBasic(this->Doc.GetAllocator(), cellTypes, "source", ctName);
+  CreateArrayBasic(this->Doc.GetAllocator(), cellTypes, this->DataSourceName, ctName);
   cellSet.AddMember("cell_types", cellTypes, this->Doc.GetAllocator());
 
   rapidjson::Value numVertices(rapidjson::kObjectType);
   std::string vertName =
     GetOptionalVariableName(this->MetadataSource, "Fides_Num_Vertices_Variable", "num_verts");
-  CreateArrayBasic(this->Doc.GetAllocator(), numVertices, "source", vertName);
+  CreateArrayBasic(this->Doc.GetAllocator(), numVertices, this->DataSourceName, vertName);
   cellSet.AddMember("number_of_vertices", numVertices, this->Doc.GetAllocator());
 
   parent.AddMember("cell_set", cellSet, this->Doc.GetAllocator());
@@ -625,7 +642,8 @@ void UnstructuredSingleTypeDataModel::CreateCellSet(rapidjson::Value& parent)
   std::string cellType = this->MetadataSource->GetDataModelCellType();
   rapidjson::Value ct = SetString(this->Doc.GetAllocator(), cellType);
   cellSet.AddMember("cell_type", ct, this->Doc.GetAllocator());
-  cellSet.AddMember("data_source", "source", this->Doc.GetAllocator());
+  auto srcName = SetString(this->Doc.GetAllocator(), this->DataSourceName);
+  cellSet.AddMember("data_source", srcName, this->Doc.GetAllocator());
 
   auto connName =
     GetOptionalVariableName(this->MetadataSource, "Fides_Connectivity_Variable", "connectivity");
