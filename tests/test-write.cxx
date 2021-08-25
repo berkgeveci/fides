@@ -340,7 +340,7 @@ vtkm::cont::PartitionedDataSet ReadData(const std::vector<int>& numBlocks,
                                         const std::string& fname)
 {
   auto blockSelection = CreateBlockSelection(rank, numBlocks);
-  fides::io::DataSetReader reader(fname, "fides/schema");
+  fides::io::DataSetReader reader(fname, fides::io::DataSetReader::DataModelInput::BPFile);
   std::unordered_map<std::string, std::string> paths;
   paths["source"] = fname;
   auto metaData = reader.ReadMetaData(paths);
@@ -992,7 +992,7 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
         //Now, read them back in.
         auto blockSelection = CreateBlockSelection(rank, numBlocks);
 
-        fides::io::DataSetReader reader(fname, "fides/schema");
+        fides::io::DataSetReader reader(fname, fides::io::DataSetReader::DataModelInput::BPFile);
         std::unordered_map<std::string, std::string> paths;
         paths["source"] = fname;
         auto metaData = reader.ReadMetaData(paths);
