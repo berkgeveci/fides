@@ -263,11 +263,23 @@ public:
       if (this->FieldsToWriteSet)
         dm->SetFieldsToWrite(this->FieldsToWrite);
       auto& doc = dm->GetDOM(false);
+      auto attrMap = dm->GetAttributes();
       rapidjson::StringBuffer buf;
       rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buf);
       doc.Accept(writer);
       std::string schema = buf.GetString();
       this->IO.DefineAttribute<std::string>("fides/schema", schema);
+      for (auto& attr : attrMap)
+      {
+        if (attr.second.size() == 1)
+        {
+          this->IO.DefineAttribute<std::string>(attr.first, attr.second[0]);
+        }
+        else
+        {
+          this->IO.DefineAttribute<std::string>(attr.first, attr.second.data(), attr.second.size());
+        }
+      }
     }
   }
 

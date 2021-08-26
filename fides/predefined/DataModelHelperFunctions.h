@@ -74,7 +74,8 @@ void CreateValueArray(rapidjson::Document::AllocatorType& allocator,
                       rapidjson::Value& parent,
                       std::shared_ptr<InternalMetadataSource> source,
                       const std::string& attrName,
-                      const std::string& memberName);
+                      const std::string& memberName,
+                      const std::string& dataSourceName);
 
 
 void CreateValueArrayVariable(rapidjson::Document::AllocatorType& allocator,
