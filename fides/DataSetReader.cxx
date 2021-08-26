@@ -389,26 +389,31 @@ public:
         // as well as create the associated Field object
         auto& names = lists.Names;
         auto& associations = lists.Associations;
-        // next 2 are optional; if we don't find them, just assume for all variables
-        // that data_source is "source" and array_type is "basic"
-        auto& sources = lists.Sources;
-        auto& arrayTypes = lists.ArrayTypes;
 
         for (size_t i = 0; i < names.size(); ++i)
         {
+          std::string isVector = "auto";
+          std::string source = "source";
+          std::string arrayType = "basic";
+          if (!lists.IsVector.empty() && i < lists.IsVector.size())
+          {
+            isVector = lists.IsVector[i];
+          }
+          if (!lists.Sources.empty() && i < lists.Sources.size())
+          {
+            source = lists.Sources[i];
+          }
+          if (!lists.ArrayTypes.empty() && i < lists.ArrayTypes.size())
+          {
+            arrayType = lists.ArrayTypes[i];
+          }
+
           // the wildcard field uses an ArrayPlaceholder. Now we have enough info
           // to create the actual JSON for the Array object for this Field. This can
           // then be passed to Field.ProcessExpandedField which will use it to create
           // the actual array object.
           rapidjson::Document arrayObj;
-          if (sources.empty() || arrayTypes.empty())
-          {
-            arrayObj = predefined::CreateFieldArrayDoc(names[i], "source", "basic");
-          }
-          else
-          {
-            arrayObj = predefined::CreateFieldArrayDoc(names[i], sources[i], arrayTypes[i]);
-          }
+          arrayObj = predefined::CreateFieldArrayDoc(names[i], source, arrayType, isVector);
 
           if (!arrayObj.HasMember("array"))
           {
