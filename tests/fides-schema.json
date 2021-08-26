@@ -98,6 +98,9 @@
         "variable_association_attribute_name": {
           "type": "string"
         },
+        "variable_vector_attribute_name": {
+          "type": "string"
+        },
         "variable_sources_attribute_name": {
           "type": "string"
         },
