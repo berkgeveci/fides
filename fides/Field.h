@@ -76,6 +76,7 @@ struct Field : public DataModelBase
   {
     std::vector<std::string> Names;
     std::vector<std::string> Associations;
+    std::vector<std::string> IsVector;
     std::vector<std::string> Sources;
     std::vector<std::string> ArrayTypes;
   };
@@ -96,6 +97,7 @@ private:
   std::shared_ptr<fides::datamodel::Array> Array;
   std::string VariableAttributeName;
   std::string AssociationAttributeName;
+  std::string VectorAttributeName;
   std::string SourcesAttributeName;
   std::string ArrayTypesAttributeName;
   bool WildcardField = false;

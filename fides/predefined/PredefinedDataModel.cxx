@@ -174,6 +174,7 @@ const std::string NumVertsAttrName = "Fides_Num_Vertices_Variable";
 
 const std::string VarListAttrName = "Fides_Variable_List";
 const std::string AssocListAttrName = "Fides_Variable_Associations";
+const std::string VectorListAttrName = "Fides_Variable_Vectors";
 const std::string VarSourcesAttrName = "Fides_Variable_Sources";
 const std::string VarArrayTypesAttrName = "Fides_Variable_Array_Types";
 
@@ -284,6 +285,7 @@ void PredefinedDataModel::AddFieldAttributes(
   vtkm::Id numFields = this->DataSetSource.GetNumberOfFields();
   attrMap[VarListAttrName] = std::vector<std::string>();
   attrMap[AssocListAttrName] = std::vector<std::string>();
+  attrMap[VectorListAttrName] = std::vector<std::string>();
   for (vtkm::Id i = 0; i < numFields; i++)
   {
     auto field = this->DataSetSource.GetField(i);
@@ -308,8 +310,15 @@ void PredefinedDataModel::AddFieldAttributes(
       throw std::runtime_error("Unsupported field association");
     }
 
+    // we handle isVector as string instead of bool, because there's also a
+    // case where it could be "auto", but in this case it's always true or false
+    std::string isVector = "false";
+    if (field.GetData().GetNumberOfComponents() > 1)
+      isVector = "true";
+
     attrMap[VarListAttrName].push_back(field.GetName());
     attrMap[AssocListAttrName].push_back(assoc);
+    attrMap[VectorListAttrName].push_back(isVector);
   }
 }
 
@@ -379,6 +388,8 @@ void PredefinedDataModel::CreateFields(rapidjson::Value& parent)
   field.AddMember("variable_list_attribute_name", varListName, this->Doc.GetAllocator());
   auto assocListName = SetString(this->Doc.GetAllocator(), AssocListAttrName);
   field.AddMember("variable_association_attribute_name", assocListName, this->Doc.GetAllocator());
+  auto vecListName = SetString(this->Doc.GetAllocator(), VectorListAttrName);
+  field.AddMember("variable_vector_attribute_name", vecListName, this->Doc.GetAllocator());
   rapidjson::Value arrObj(rapidjson::kObjectType);
   CreateArrayBasic(this->Doc.GetAllocator(), arrObj, this->DataSourceName, "");
   field.AddMember("array", arrObj, this->Doc.GetAllocator());
@@ -579,7 +590,7 @@ void UnstructuredDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
   rapidjson::Value coordSys(rapidjson::kObjectType);
   rapidjson::Value arrObj(rapidjson::kObjectType);
   auto varName = GetOptionalVariableName(this->MetadataSource, CoordinatesAttrName, "points");
-  CreateArrayBasic(this->Doc.GetAllocator(), arrObj, this->DataSourceName, varName, true);
+  CreateArrayBasic(this->Doc.GetAllocator(), arrObj, this->DataSourceName, varName, false);
   coordSys.AddMember("array", arrObj, this->Doc.GetAllocator());
   parent.AddMember("coordinate_system", coordSys, this->Doc.GetAllocator());
 }
