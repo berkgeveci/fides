@@ -20,6 +20,7 @@
 #include <vtkm/cont/DataSetBuilderRectilinear.h>
 #include <vtkm/cont/DataSetBuilderUniform.h>
 
+#include <numeric>
 #include <random>
 #include <string>
 #include <vector>
