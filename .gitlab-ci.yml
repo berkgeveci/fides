@@ -1,5 +1,6 @@
 include:
     # Metadata shared by many jobs
+    - local: .gitlab/rules.yml
     - local: .gitlab/artifacts.yml
 
 # CI strategy for Fides.
@@ -11,11 +12,6 @@ include:
 # - .gitlab/ci/docker/ubuntu18-ompi
 #   - gcc 7.5.0
 #   - clang 8.0.0
-
-.only_settings: &only_settings
-    - merge_requests
-    - branches@vtk/fides
-    - tags@vtk/fides
 
 .ubuntu18: &ubuntu18
     image: "kitware/vtk:ci-fides-vtkm4df064f3-adiosbf3a13d9-ompi-latest"
@@ -80,7 +76,6 @@ include:
 
 .cmake_build_unix: &cmake_build_unix
     stage: build
-    only: *only_settings
     tags:
         - build
         - docker
@@ -99,11 +94,13 @@ include:
 
     extends:
         - .cmake_build_artifacts
+        - .run_automatically
     interruptible: true
 
 .cmake_test_unix: &cmake_test_unix
     stage: test
-    only: *only_settings
+    extends:
+        - .run_automatically
     tags:
         - build
         - docker
@@ -117,7 +114,8 @@ include:
 
 .cmake_memcheck_unix: &cmake_memcheck_unix
     stage: test
-    only: *only_settings
+    extends:
+        - .run_automatically
     tags:
         - build
         - docker
@@ -138,7 +136,8 @@ include:
 
 .cmake_coverage: &cmake_coverage
     stage: analyze
-    only: *only_settings
+    extends:
+        - .run_automatically
     tags:
         - build
         - docker
@@ -216,7 +215,8 @@ build:ubuntu18-tidy:
     <<:
         - *ubuntu18_tidy
     stage: build
-    only: *only_settings
+    extends:
+        - .run_automatically
     tags:
         - build
         - docker
