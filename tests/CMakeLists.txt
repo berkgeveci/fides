@@ -189,3 +189,5 @@ add_executable(test-deprecated test-deprecated.cxx)
 target_link_libraries(test-deprecated PRIVATE fides)
 add_test(NAME test-deprecated
   COMMAND test-deprecated)
+
+fides_sanitizer_apply_env(ALL_IN_DIRECTORY)

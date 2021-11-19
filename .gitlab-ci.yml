@@ -1,325 +1,142 @@
-# CI strategy for Fides.
-#
-# Docker Images:
-#
-# * .gitlab/ci/docker/ubuntu18
-#   - gcc 7.5.0
-# - .gitlab/ci/docker/ubuntu18-ompi
-#   - gcc 7.5.0
-#   - clang 8.0.0
+include:
+    # Metadata shared by many jobs
+    - local: .gitlab/rules.yml
+    - local: .gitlab/artifacts.yml
 
-.only_settings: &only_settings
-    - merge_requests
-    - branches@vtk/fides
-    - tags@vtk/fides
-
-.ubuntu18: &ubuntu18
-    image: "kitware/vtk:ci-fides-vtkm4df064f3-adiosbf3a13d9-ompi-latest"
-
-    variables:
-        GIT_SUBMODULE_STRATEGY: recursive
-        CMAKE: cmake
-        CTEST: ctest
-        GIT_CLONE_PATH: $CI_BUILDS_DIR/gitlab-kitware-sciviz-ci
-        SCCACHE_REDIS: redis://redis.kitware.com:6380
-
-.ubuntu18_gcc: &ubuntu18_gcc
-    extends: .ubuntu18
-    variables:
-        CMAKE_CONFIGURATION: ubuntu18_gcc
-        CC: gcc
-        CXX: g++
-
-.ubuntu18_clang: &ubuntu18_clang
-    extends: .ubuntu18
-    variables:
-        CMAKE_CONFIGURATION: ubuntu18_clang
-        CC: clang-8
-        CXX: clang++-8
-
-.ubuntu18_tidy: &ubuntu18_tidy
-    extends: .ubuntu18_clang
-
-    variables:
-        CMAKE_CONFIGURATION: ubuntu18_tidy
-        CTEST_NO_WARNINGS_ALLOWED: 1
-
-.ubuntu18_memcheck: &ubuntu18_memcheck
-    extends: .ubuntu18_gcc
-    image: "kitware/vtk:ci-fides-vtkm4df064f3-adiosbf3a13d9-latest"
-
-    variables:
-        CMAKE_BUILD_TYPE: RelWithDebInfo
-
-.ubuntu18_asan: &ubuntu18_asan
-    extends: .ubuntu18_memcheck
-
-    variables:
-        CMAKE_CONFIGURATION: ubuntu18_asan
-        CTEST_MEMORYCHECK_TYPE: AddressSanitizer
-
-.ubuntu18_ubsan: &ubuntu18_ubsan
-    extends: .ubuntu18_memcheck
-
-    variables:
-        CMAKE_CONFIGURATION: ubuntu18_ubsan
-        CTEST_MEMORYCHECK_TYPE: UndefinedBehaviorSanitizer
-
-.ubuntu18_coverage: &ubuntu18_coverage
-    extends: .ubuntu18_gcc
-
-    variables:
-        CMAKE_BUILD_TYPE: Debug
-        CMAKE_CONFIGURATION: ubuntu18_coverage
-        CTEST_COVERAGE: 1
-        CMAKE_GENERATOR: Unix Makefiles
-
-.cmake_build_unix: &cmake_build_unix
-    stage: build
-    only: *only_settings
-    tags:
-        - build
-        - docker
-        - linux
-        #- vtk
-
-    script:
-        - .gitlab/ci/sccache.sh
-        - export PATH=$PATH:$PWD/.gitlab
-        - sccache --start-server
-        - sccache --show-stats
-        - "$CMAKE --version"
-        - "$LAUNCHER $CTEST -VV -S .gitlab/ci/ctest_configure.cmake"
-        - "$LAUNCHER $CTEST -VV -S .gitlab/ci/ctest_build.cmake"
-        - sccache --show-stats
-
-    artifacts:
-        expire_in: 1d
-        paths:
-            # The artifacts of the build.
-            # Generated headers.
-            # XXX(globbing): Can be simplified with support from
-            # https://gitlab.com/gitlab-org/gitlab-runner/issues/4840
-            - build/fides/*.h
-            - build/fides/*.so
-            - build/tests/test-*
-            - build/tests/validate-schema
-            - build/*/*.h
-
-            # CTest files.
-            # XXX(globbing): Can be simplified with support from
-            # https://gitlab.com/gitlab-org/gitlab-runner/issues/4840
-            - build/CTestCustom*.cmake
-            - build/CTestTestfile.cmake
-            - build/*/CTestTestfile.cmake
-            - build/*/*/CTestTestfile.cmake
-            - build/Testing/
-
-            # CTest coverage files
-            - build/CMakeFiles/TargetDirectories.txt
-            - build/*/*.gcno
-            - build/*/*/*.gcno
-            - build/*/*/*/*.gcno
-            - build/*/*/*/*/*.gcno
-            - build/*/*.gcda
-            - build/*/*/*.gcda
-            - build/*/*/*/*.gcda
-            - build/*/*/*/*/*.gcda
-
-            # CDash files.
-            - build/DartConfiguration.tcl
-    interruptible: true
-
-.cmake_test_unix: &cmake_test_unix
-    stage: test
-    only: *only_settings
-    tags:
-        - build
-        - docker
-        - linux
-        #- vtk
-
-    script:
-        - "$LAUNCHER $CTEST -VV -S .gitlab/ci/ctest_test.cmake"
-
-    interruptible: true
-
-.cmake_memcheck_unix: &cmake_memcheck_unix
-    stage: test
-    only: *only_settings
-    tags:
-        - build
-        - docker
-        - linux
-        #- vtk
-
-    script:
-        - export LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libasan.so.4
-        - "$LAUNCHER $CTEST -VV -S .gitlab/ci/ctest_memcheck.cmake"
-        - unset LD_PRELOAD
-
-    interruptible: true
-
-.cmake_memcheck_unix_priv: &cmake_memcheck_unix_priv
-    <<: *cmake_memcheck_unix
-    tags:
-        - docker
-        - linux
-        - privileged
-
-.cmake_coverage: &cmake_coverage
-    stage: analyze
-    only: *only_settings
-    tags:
-        - build
-        - docker
-        - linux
-        #- vtk
-
-    script:
-        - "$LAUNCHER $CTEST -V -S .gitlab/ci/ctest_coverage.cmake"
-    coverage: '/Percentage Coverage: \d+.\d+%/'
-
-    interruptible: true
+    # OS builds.
+    - local: .gitlab/os-linux.yml
 
 stages:
     - build
     - test
     - analyze
 
-build:ubuntu18_gcc:
-    <<:
-        - *ubuntu18_gcc
-        - *cmake_build_unix
+################################################################################
+# Job declarations
+#
+# Each job must pull in each of the following keys:
+#
+#   - a "base image"
+#   - a build script
+#   - tags for the jobs
+#   - rules for when to run the job
+#
+# Additionally, jobs may also contain:
+#
+#   - artifacts
+#   - dependency/needs jobs for required jobs
+################################################################################
 
-test:ubuntu18_gcc:
-    <<:
-        - *ubuntu18_gcc
-        - *cmake_test_unix
+ubuntu18-gcc:build:
+    extends:
+        - .ubuntu18_gcc
+        - .cmake_build_linux
+        - .linux_builder_tags
+        - .cmake_build_artifacts
+        - .run_automatically
+
+ubuntu18-gcc:test:
+    extends:
+        - .ubuntu18_gcc
+        - .cmake_test_linux
+        - .linux_builder_tags
+        - .run_automatically
     dependencies:
-        - build:ubuntu18_gcc
+        - ubuntu18-gcc:build
     needs:
-        - build:ubuntu18_gcc
+        - ubuntu18-gcc:build
 
-build:ubuntu18_clang:
-    <<:
-        - *ubuntu18_clang
-        - *cmake_build_unix
+ubuntu18-clang:build:
+    extends:
+        - .ubuntu18_clang
+        - .cmake_build_linux
+        - .linux_builder_tags
+        - .cmake_build_artifacts
+        - .run_automatically
 
-test:ubuntu18_clang:
-    <<:
-        - *ubuntu18_clang
-        - *cmake_test_unix
+ubuntu18-clang:test:
+    extends:
+        - .ubuntu18_clang
+        - .cmake_test_linux
+        - .linux_builder_tags
+        - .run_automatically
     dependencies:
-        - build:ubuntu18_clang
+        - ubuntu18-clang:build
     needs:
-        - build:ubuntu18_clang
+        - ubuntu18-clang:build
 
-build:ubuntu18-asan:
-    <<:
-        - *ubuntu18_asan
-        - *cmake_build_unix
+ubuntu18-asan:build:
+    extends:
+        - .ubuntu18_asan
+        - .cmake_build_linux
+        - .linux_builder_tags
+        - .cmake_build_artifacts
+        - .run_automatically
 
-test:ubuntu18-asan:
-    <<:
-        - *ubuntu18_asan
-        - *cmake_memcheck_unix_priv
+ubuntu18-asan:test:
+    extends:
+        - .ubuntu18_asan
+        - .cmake_memcheck_linux
+        - .linux_tester_priv_tags
+        - .run_automatically
     dependencies:
-        - build:ubuntu18-asan
+        - ubuntu18-asan:build
     needs:
-        - build:ubuntu18-asan
+        - ubuntu18-asan:build
 
-build:ubuntu18-ubsan:
-    <<:
-        - *ubuntu18_ubsan
-        - *cmake_build_unix
+ubuntu18-ubsan:build:
+    extends:
+        - .ubuntu18_ubsan
+        - .cmake_build_linux
+        - .linux_builder_tags
+        - .cmake_build_artifacts
+        - .run_automatically
 
-test:ubuntu18-ubsan:
-    <<:
-        - *ubuntu18_ubsan
-        - *cmake_memcheck_unix_priv
+ubuntu18-ubsan:test:
+    extends:
+        - .ubuntu18_ubsan
+        - .cmake_memcheck_linux
+        - .linux_tester_priv_tags
+        - .run_automatically
     dependencies:
-        - build:ubuntu18-ubsan
+        - ubuntu18-ubsan:build
     needs:
-        - build:ubuntu18-ubsan
+        - ubuntu18-ubsan:build
 
-build:ubuntu18-tidy:
-    <<:
-        - *ubuntu18_tidy
-    stage: build
-    only: *only_settings
-    tags:
-        - build
-        - docker
-        - linux
+ubuntu18-tidy:build:
+    extends:
+        - .ubuntu18_tidy
+        - .cmake_build_linux
+        - .linux_builder_tags
+        - .run_automatically
 
-    script:
-        - apt-get update
-        - apt-get install -y clang clang-tidy
-        - .gitlab/ci/sccache.sh
-        - export PATH=$PATH:$PWD/.gitlab
-        - sccache --start-server
-        - sccache --show-stats
-        - "$CMAKE --version"
-        - "$LAUNCHER $CTEST -VV -S .gitlab/ci/ctest_configure.cmake"
-        - "$LAUNCHER $CTEST -VV -S .gitlab/ci/ctest_build.cmake"
-        - sccache --show-stats
-    interruptible: true
+ubuntu18-coverage:build:
+    extends:
+        - .ubuntu18_coverage
+        - .cmake_build_linux
+        - .linux_builder_tags
+        - .cmake_build_artifacts
+        - .run_automatically
 
-build:ubuntu18-coverage:
-    <<:
-        - *ubuntu18_coverage
-        - *cmake_build_unix
-
-test:ubuntu18-coverage:
-    <<:
-        - *ubuntu18_coverage
-        - *cmake_test_unix
-    artifacts:
-        expire_in: 1d
-        paths:
-            # The artifacts of the build.
-            # Generated headers.
-            # XXX(globbing): Can be simplified with support from
-            # https://gitlab.com/gitlab-org/gitlab-runner/issues/4840
-            - build/fides/*.h
-            - build/fides/*.so
-            - build/tests/test-*
-            - build/tests/validate-schema
-            - build/*/*.h
-
-            # CTest files.
-            # XXX(globbing): Can be simplified with support from
-            # https://gitlab.com/gitlab-org/gitlab-runner/issues/4840
-            - build/CTestCustom*.cmake
-            - build/CTestTestfile.cmake
-            - build/*/CTestTestfile.cmake
-            - build/Testing/
-
-            # CTest coverage files
-            - build/CMakeFiles/TargetDirectories.txt
-            - build/*/*.gcno
-            - build/*/*/*.gcno
-            - build/*/*/*/*.gcno
-            - build/*/*/*/*/*.gcno
-            - build/*/*.gcda
-            - build/*/*/*.gcda
-            - build/*/*/*/*.gcda
-            - build/*/*/*/*/*.gcda
-
-            # CDash files.
-            - build/DartConfiguration.tcl
+ubuntu18-coverage:test:
+    extends:
+        - .ubuntu18_coverage
+        - .cmake_test_linux
+        - .linux_builder_tags
+        - .cmake_coverage_artifacts
+        - .run_automatically
     dependencies:
-        - build:ubuntu18-coverage
+        - ubuntu18-coverage:build
     needs:
-        - build:ubuntu18-coverage
+        - ubuntu18-coverage:build
 
-analyze:ubuntu18-coverage:
-    <<:
-        - *ubuntu18_coverage
-        - *cmake_coverage
+ubuntu18-coverage:analyze:
+    extends:
+        - .ubuntu18_coverage
+        - .cmake_coverage_linux
+        - .linux_builder_tags
+        - .run_automatically
     dependencies:
-        - test:ubuntu18-coverage
+        - ubuntu18-coverage:test
     needs:
-        - test:ubuntu18-coverage
-
+        - ubuntu18-coverage:test

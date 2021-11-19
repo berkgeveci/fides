@@ -1,0 +1,52 @@
+# Lists of paths for artifacts of various stages.
+
+.cmake_build_artifacts:
+    artifacts:
+        expire_in: 1d
+        # Because build logs are in here, we should always upload artifacts.
+        when: always
+        paths:
+            # The artifacts of the build.
+            # Generated headers.
+            - build/*/*.h
+            - build/fides/*.so
+            - build/tests/test-*
+            - build/tests/validate-schema
+
+            # CTest files.
+            - build/CTestCustom*.cmake
+            - build/CTestTestfile.cmake
+            - build/**/CTestTestfile.cmake
+            - build/Testing/
+
+            # CTest coverage files
+            - build/CMakeFiles/TargetDirectories.txt
+            - build/**/*.gcno
+            - build/**/*.gcda
+
+            # CDash files.
+            - build/DartConfiguration.tcl
+
+.cmake_coverage_artifacts:
+    artifacts:
+        expire_in: 1d
+        # Because build logs are in here, we should always upload artifacts.
+        when: always
+        paths:
+            # The artifacts of the build.
+            # Generated headers.
+            - build/*/*.h
+
+            # CTest files.
+            - build/CTestCustom*.cmake
+            - build/CTestTestfile.cmake
+            - build/**/CTestTestfile.cmake
+            - build/Testing/
+
+            # CTest coverage files
+            - build/CMakeFiles/TargetDirectories.txt
+            - build/**/*.gcno
+            - build/**/*.gcda
+
+            # CDash files.
+            - build/DartConfiguration.tcl
