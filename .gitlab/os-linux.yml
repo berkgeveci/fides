@@ -1,0 +1,126 @@
+# Linux-specific builder configurations and build commands
+
+## Base images
+
+.linux:
+    variables:
+        GIT_CLONE_PATH: $CI_BUILDS_DIR/gitlab-kitware-sciviz-ci
+        GIT_SUBMODULE_STRATEGY: none
+
+.ubuntu18:
+    extends: .linux
+    image: "kitware/vtk:ci-fides-vtkm4df064f3-adiosbf3a13d9-ompi-latest"
+
+.ubuntu18_gcc: &ubuntu18_gcc
+    extends: .ubuntu18
+    variables:
+        CMAKE_CONFIGURATION: ubuntu18_gcc
+        CC: gcc
+        CXX: g++
+
+.ubuntu18_clang: &ubuntu18_clang
+    extends: .ubuntu18
+    variables:
+        CMAKE_CONFIGURATION: ubuntu18_clang
+        CC: clang-8
+        CXX: clang++-8
+
+.ubuntu18_tidy: &ubuntu18_tidy
+    extends: .ubuntu18_clang
+
+    variables:
+        CMAKE_CONFIGURATION: ubuntu18_tidy
+        CTEST_NO_WARNINGS_ALLOWED: 1
+
+.ubuntu18_memcheck: &ubuntu18_memcheck
+    extends: .ubuntu18_gcc
+    image: "kitware/vtk:ci-fides-vtkm4df064f3-adiosbf3a13d9-latest"
+
+    variables:
+        CMAKE_BUILD_TYPE: RelWithDebInfo
+
+.ubuntu18_asan: &ubuntu18_asan
+    extends: .ubuntu18_memcheck
+
+    variables:
+        CMAKE_CONFIGURATION: ubuntu18_asan
+        CTEST_MEMORYCHECK_TYPE: AddressSanitizer
+
+.ubuntu18_ubsan: &ubuntu18_ubsan
+    extends: .ubuntu18_memcheck
+
+    variables:
+        CMAKE_CONFIGURATION: ubuntu18_ubsan
+        CTEST_MEMORYCHECK_TYPE: UndefinedBehaviorSanitizer
+
+.ubuntu18_coverage: &ubuntu18_coverage
+    extends: .ubuntu18_gcc
+
+    variables:
+        CMAKE_BUILD_TYPE: Debug
+        CMAKE_CONFIGURATION: ubuntu18_coverage
+        CTEST_COVERAGE: 1
+        CMAKE_GENERATOR: Unix Makefiles
+
+.linux_builder_tags:
+    tags:
+        - build
+        - docker
+        - linux
+        - vtk
+
+.linux_tester_priv_tags:
+    tags:
+        - docker
+        - linux
+        - privileged
+        - vtk
+
+## Linux-specific scripts
+
+.before_script_linux: &before_script_linux
+    - cmake --version
+    - ninja --version
+
+.cmake_build_linux:
+    stage: build
+
+    script:
+        - *before_script_linux
+        # FIXME: Install into the container.
+        - '[ "$CMAKE_CONFIGURATION"  = "ubuntu18_tidy" ] && apt-get update && apt-get install -y clang clang-tidy'
+        - .gitlab/ci/sccache.sh
+        - export PATH=$PWD/.gitlab:$PATH
+        - sccache --start-server
+        - sccache --show-stats
+        - $LAUNCHER ctest -VV -S .gitlab/ci/ctest_configure.cmake
+        - $LAUNCHER ctest -VV -S .gitlab/ci/ctest_build.cmake
+        - sccache --show-stats
+
+    interruptible: true
+
+.cmake_test_linux:
+    stage: test
+
+    script:
+        - *before_script_linux
+        - ctest -V --output-on-failure -S .gitlab/ci/ctest_test.cmake
+
+    interruptible: true
+
+.cmake_memcheck_linux:
+    stage: test
+
+    script:
+        - *before_script_linux
+        - "$LAUNCHER ctest --output-on-failure -V -S .gitlab/ci/ctest_memcheck.cmake"
+    interruptible: true
+
+.cmake_coverage_linux:
+    stage: analyze
+
+    script:
+        - *before_script_linux
+        - "$LAUNCHER ctest --output-on-failure -V -S .gitlab/ci/ctest_coverage.cmake"
+    coverage: '/Percentage Coverage: \d+.\d+%/'
+    interruptible: true
