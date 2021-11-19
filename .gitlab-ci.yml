@@ -98,33 +98,22 @@
         paths:
             # The artifacts of the build.
             # Generated headers.
-            # XXX(globbing): Can be simplified with support from
-            # https://gitlab.com/gitlab-org/gitlab-runner/issues/4840
-            - build/fides/*.h
+            - build/*/*.h
             - build/fides/*.so
             - build/tests/test-*
             - build/tests/validate-schema
-            - build/*/*.h
 
             # CTest files.
-            # XXX(globbing): Can be simplified with support from
-            # https://gitlab.com/gitlab-org/gitlab-runner/issues/4840
             - build/CTestCustom*.cmake
             - build/CTestTestfile.cmake
             - build/*/CTestTestfile.cmake
-            - build/*/*/CTestTestfile.cmake
+            - build/**/CTestTestfile.cmake
             - build/Testing/
 
             # CTest coverage files
             - build/CMakeFiles/TargetDirectories.txt
-            - build/*/*.gcno
-            - build/*/*/*.gcno
-            - build/*/*/*/*.gcno
-            - build/*/*/*/*/*.gcno
-            - build/*/*.gcda
-            - build/*/*/*.gcda
-            - build/*/*/*/*.gcda
-            - build/*/*/*/*/*.gcda
+            - build/**/*.gcno
+            - build/**/*.gcda
 
             # CDash files.
             - build/DartConfiguration.tcl
@@ -278,32 +267,21 @@ test:ubuntu18-coverage:
         paths:
             # The artifacts of the build.
             # Generated headers.
-            # XXX(globbing): Can be simplified with support from
-            # https://gitlab.com/gitlab-org/gitlab-runner/issues/4840
-            - build/fides/*.h
+            - build/*/*.h
             - build/fides/*.so
             - build/tests/test-*
             - build/tests/validate-schema
-            - build/*/*.h
 
             # CTest files.
-            # XXX(globbing): Can be simplified with support from
-            # https://gitlab.com/gitlab-org/gitlab-runner/issues/4840
             - build/CTestCustom*.cmake
             - build/CTestTestfile.cmake
-            - build/*/CTestTestfile.cmake
+            - build/**/CTestTestfile.cmake
             - build/Testing/
 
             # CTest coverage files
             - build/CMakeFiles/TargetDirectories.txt
-            - build/*/*.gcno
-            - build/*/*/*.gcno
-            - build/*/*/*/*.gcno
-            - build/*/*/*/*/*.gcno
-            - build/*/*.gcda
-            - build/*/*/*.gcda
-            - build/*/*/*/*.gcda
-            - build/*/*/*/*/*.gcda
+            - build/**/*.gcno
+            - build/**/*.gcda
 
             # CDash files.
             - build/DartConfiguration.tcl
