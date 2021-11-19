@@ -27,7 +27,7 @@ stages:
 #   - dependency/needs jobs for required jobs
 ################################################################################
 
-ubuntu18_gcc:build:
+ubuntu18-gcc:build:
     extends:
         - .ubuntu18_gcc
         - .cmake_build_linux
@@ -35,18 +35,18 @@ ubuntu18_gcc:build:
         - .cmake_build_artifacts
         - .run_automatically
 
-ubuntu18_gcc:test:
+ubuntu18-gcc:test:
     extends:
         - .ubuntu18_gcc
         - .cmake_test_linux
         - .linux_builder_tags
         - .run_automatically
     dependencies:
-        - ubuntu18_gcc:build
+        - ubuntu18-gcc:build
     needs:
-        - ubuntu18_gcc:build
+        - ubuntu18-gcc:build
 
-ubuntu18_clang:build:
+ubuntu18-clang:build:
     extends:
         - .ubuntu18_clang
         - .cmake_build_linux
@@ -54,18 +54,18 @@ ubuntu18_clang:build:
         - .cmake_build_artifacts
         - .run_automatically
 
-ubuntu18_clang:test:
+ubuntu18-clang:test:
     extends:
         - .ubuntu18_clang
         - .cmake_test_linux
         - .linux_builder_tags
         - .run_automatically
     dependencies:
-        - ubuntu18_clang:build
+        - ubuntu18-clang:build
     needs:
-        - ubuntu18_clang:build
+        - ubuntu18-clang:build
 
-ubuntu18_asan:build:
+ubuntu18-asan:build:
     extends:
         - .ubuntu18_asan
         - .cmake_build_linux
@@ -73,7 +73,7 @@ ubuntu18_asan:build:
         - .cmake_build_artifacts
         - .run_automatically
 
-ubuntu18_asan:test:
+ubuntu18-asan:test:
     extends:
         - .ubuntu18_asan
         - .cmake_memcheck_linux
