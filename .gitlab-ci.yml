@@ -154,9 +154,7 @@
         #- vtk
 
     script:
-        - export LD_PRELOAD=/usr/lib/x86_64-linux-gnu/libasan.so.4
         - "$LAUNCHER $CTEST -VV -S .gitlab/ci/ctest_memcheck.cmake"
-        - unset LD_PRELOAD
 
     interruptible: true
 
