@@ -11,29 +11,43 @@
     extends: .linux
     image: "kitware/vtk:ci-fides-vtkm4df064f3-adiosbf3a13d9-ompi-latest"
 
-.ubuntu18_gcc: &ubuntu18_gcc
-    extends: .ubuntu18
+.ubuntu_compiler_gcc_mixin:
     variables:
-        CMAKE_CONFIGURATION: ubuntu18_gcc
         CC: gcc
         CXX: g++
 
-.ubuntu18_clang: &ubuntu18_clang
-    extends: .ubuntu18
+.ubuntu_compiler_clang8_mixin:
     variables:
-        CMAKE_CONFIGURATION: ubuntu18_clang
         CC: clang-8
         CXX: clang++-8
 
+.ubuntu18_gcc: &ubuntu18_gcc
+    extends:
+        - .ubuntu18
+        - .ubuntu_compiler_gcc_mixin
+    variables:
+        CMAKE_CONFIGURATION: ubuntu18_gcc
+
+.ubuntu18_clang: &ubuntu18_clang
+    extends:
+        - .ubuntu18
+        - .ubuntu_compiler_clang8_mixin
+    variables:
+        CMAKE_CONFIGURATION: ubuntu18_clang
+
 .ubuntu18_tidy: &ubuntu18_tidy
-    extends: .ubuntu18_clang
+    extends:
+        - .ubuntu18
+        - .ubuntu_compiler_clang8_mixin
 
     variables:
         CMAKE_CONFIGURATION: ubuntu18_tidy
         CTEST_NO_WARNINGS_ALLOWED: 1
 
 .ubuntu18_memcheck: &ubuntu18_memcheck
-    extends: .ubuntu18_gcc
+    extends:
+        - .ubuntu18
+        - .ubuntu_compiler_gcc_mixin
     image: "kitware/vtk:ci-fides-vtkm4df064f3-adiosbf3a13d9-latest"
 
     variables:
@@ -54,7 +68,9 @@
         CTEST_MEMORYCHECK_TYPE: UndefinedBehaviorSanitizer
 
 .ubuntu18_coverage: &ubuntu18_coverage
-    extends: .ubuntu18_gcc
+    extends:
+        - .ubuntu18
+        - .ubuntu_compiler_gcc_mixin
 
     variables:
         CMAKE_BUILD_TYPE: Debug
