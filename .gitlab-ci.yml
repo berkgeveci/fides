@@ -1,3 +1,7 @@
+include:
+    # Metadata shared by many jobs
+    - local: .gitlab/artifacts.yml
+
 # CI strategy for Fides.
 #
 # Docker Images:
@@ -93,30 +97,8 @@
         - "$LAUNCHER $CTEST -VV -S .gitlab/ci/ctest_build.cmake"
         - sccache --show-stats
 
-    artifacts:
-        expire_in: 1d
-        paths:
-            # The artifacts of the build.
-            # Generated headers.
-            - build/*/*.h
-            - build/fides/*.so
-            - build/tests/test-*
-            - build/tests/validate-schema
-
-            # CTest files.
-            - build/CTestCustom*.cmake
-            - build/CTestTestfile.cmake
-            - build/*/CTestTestfile.cmake
-            - build/**/CTestTestfile.cmake
-            - build/Testing/
-
-            # CTest coverage files
-            - build/CMakeFiles/TargetDirectories.txt
-            - build/**/*.gcno
-            - build/**/*.gcda
-
-            # CDash files.
-            - build/DartConfiguration.tcl
+    extends:
+        - .cmake_build_artifacts
     interruptible: true
 
 .cmake_test_unix: &cmake_test_unix
@@ -262,26 +244,8 @@ test:ubuntu18-coverage:
     <<:
         - *ubuntu18_coverage
         - *cmake_test_unix
-    artifacts:
-        expire_in: 1d
-        paths:
-            # The artifacts of the build.
-            # Generated headers.
-            - build/*/*.h
-
-            # CTest files.
-            - build/CTestCustom*.cmake
-            - build/CTestTestfile.cmake
-            - build/**/CTestTestfile.cmake
-            - build/Testing/
-
-            # CTest coverage files
-            - build/CMakeFiles/TargetDirectories.txt
-            - build/**/*.gcno
-            - build/**/*.gcda
-
-            # CDash files.
-            - build/DartConfiguration.tcl
+    extends:
+        - .cmake_coverage_artifacts
     dependencies:
         - build:ubuntu18-coverage
     needs:
