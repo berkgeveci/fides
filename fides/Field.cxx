@@ -66,6 +66,12 @@ void Field::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
                              " must provide a valid association (points or cell_set).");
   }
 
+  if (json.HasMember("variable_vector_attribute_name") &&
+      json["variable_vector_attribute_name"].IsString())
+  {
+    this->VectorAttributeName = json["variable_vector_attribute_name"].GetString();
+  }
+
   if (json.HasMember("variable_sources_attribute_name") &&
       json["variable_sources_attribute_name"].IsString())
   {
@@ -182,6 +188,7 @@ Field::WildcardFieldInfo Field::GetWildcardFieldLists(
                              this->AssociationAttributeName);
   }
 
+  fieldInfo.IsVector = source->GetAttribute<std::string>(this->VectorAttributeName);
   fieldInfo.Sources = source->GetAttribute<std::string>(this->SourcesAttributeName);
   fieldInfo.ArrayTypes = source->GetAttribute<std::string>(this->ArrayTypesAttributeName);
 
@@ -189,6 +196,11 @@ Field::WildcardFieldInfo Field::GetWildcardFieldLists(
   {
     throw std::runtime_error(
       "The arrays read for Field Names and Associations should be the same size");
+  }
+  if (!fieldInfo.IsVector.empty() && fieldInfo.IsVector.size() != fieldInfo.Names.size())
+  {
+    throw std::runtime_error("If the array read for Field's is vector is not empty, it should be"
+                             " the same size as the Names array");
   }
   if (!fieldInfo.Sources.empty() && fieldInfo.Sources.size() != fieldInfo.Names.size())
   {
