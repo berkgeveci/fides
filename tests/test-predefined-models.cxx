@@ -63,7 +63,7 @@ void testReader(const std::string& dir, const std::string& dataModelStr)
 
   reader.PrepareNextStep(paths);
   fides::metadata::MetaData selections;
-  auto output = reader.ReadStep(paths, selections);
+  auto output = reader.ReadDataSet(paths, selections);
 }
 
 void validateSchema(const std::string& dir,

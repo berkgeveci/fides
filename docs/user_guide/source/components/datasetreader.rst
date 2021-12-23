@@ -172,7 +172,6 @@ Now you've got your data in VTK-m format, so you can use the VTK-m API to access
 **Step streaming**
 
 In this case we don't need to add a step selection to ``selections``.
-We'll also call ``reader.ReadStep()`` instead of ``reader.ReadDataSet()``.
 Before we can read the step though, we'll need to call ``reader.PrepareNextStep()`` and check the return value.
 ``PrepareNextStep()`` will return either ``OK`` or ``EndOfStream``.
 If any data source is not ready, Fides will internally loop on that data source until it returns ``OK`` or ``EndOfStream``.
@@ -190,7 +189,7 @@ When ``PrepareNextStep()`` returns ``EndOfStream`` that means all data sources h
         break;
       }
       // PrepareNextStep only returns EndOfStream or OK
-      vtkm::cont::PartitionedDataSet output = reader.ReadStep(paths, selections);
+      vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
       // perform what ever vis/analysis tasks you want on this step
     }
 

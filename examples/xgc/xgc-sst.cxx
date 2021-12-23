@@ -100,7 +100,7 @@ int main(int argc, char** argv)
     }
     fides::metadata::MetaData selections;
 
-    auto output = reader.ReadStep(paths, selections);
+    auto output = reader.ReadDataSet(paths, selections);
 
     if (output.GetNumberOfPartitions() == 0)
     {

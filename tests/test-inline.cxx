@@ -55,7 +55,7 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
     fides::metadata::FieldInformation("testvar", vtkm::cont::Field::Association::POINTS));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadStep(paths, selections);
+  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::stringstream ss;
