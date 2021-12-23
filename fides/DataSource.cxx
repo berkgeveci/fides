@@ -106,7 +106,7 @@ void DataSource::SetupEngine()
   }
 }
 
-void DataSource::OpenSource(const std::string& fname)
+void DataSource::OpenSource(const std::string& fname, bool useMPI /* = true */)
 {
   //if the reader (ADIOS engine) is already been set, do nothing
   if (this->Reader)
@@ -121,7 +121,14 @@ void DataSource::OpenSource(const std::string& fname)
       //if the factory pointer and the specific IO is empty
       //reset the implementation
 #ifdef FIDES_USE_MPI
-      this->Adios.reset(new adios2::ADIOS(MPI_COMM_WORLD));
+      if (useMPI)
+      {
+        this->Adios.reset(new adios2::ADIOS(MPI_COMM_WORLD));
+      }
+      else
+      {
+        this->Adios.reset(new adios2::ADIOS);
+      }
 #else
       // The ADIOS2 docs say "do not use () for the empty constructor"
       // See here: https://adios2.readthedocs.io/en/latest/components/components.html#components-overview
