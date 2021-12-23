@@ -180,6 +180,7 @@ private:
   EngineType AdiosEngineType = EngineType::BPFile;
   DataSourceParams SourceParams;
   std::string ReaderID = "inline-reader"; // Only used for Inline Engine
+  StepStatus MostRecentStepStatus = StepStatus::NotReady;
 
   enum class VarType
   {

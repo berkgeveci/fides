@@ -541,6 +541,7 @@ public:
   using FieldsKeyType = std::pair<std::string, vtkm::cont::Field::Association>;
   std::map<FieldsKeyType, std::shared_ptr<fides::datamodel::Field>> Fields;
   std::string StepSource;
+  bool StreamingMode = false;
 };
 
 bool DataSetReader::CheckForDataModelAttribute(const std::string& filename,
@@ -636,7 +637,14 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSet(
   const fides::metadata::MetaData& selections)
 {
   auto ds = this->ReadDataSetInternal(paths, selections);
-  this->Impl->DoAllReads();
+  if (this->Impl->StreamingMode)
+  {
+    this->Impl->EndStep();
+  }
+  else
+  {
+    this->Impl->DoAllReads();
+  }
   this->Impl->PostRead(ds, selections);
 
   // for(size_t i=0; i<ds.GetNumberOfPartitions(); i++)
@@ -651,6 +659,7 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSet(
 
 StepStatus DataSetReader::PrepareNextStep(const std::unordered_map<std::string, std::string>& paths)
 {
+  this->Impl->StreamingMode = true;
   return this->Impl->BeginStep(paths);
 }
 
@@ -658,11 +667,7 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadStep(
   const std::unordered_map<std::string, std::string>& paths,
   const fides::metadata::MetaData& selections)
 {
-  auto ds = this->ReadDataSetInternal(paths, selections);
-  this->Impl->EndStep();
-  this->Impl->PostRead(ds, selections);
-
-  return vtkm::cont::PartitionedDataSet(ds);
+  return this->ReadDataSet(paths, selections);
 }
 
 // Returning vector of DataSets instead of PartitionedDataSet because

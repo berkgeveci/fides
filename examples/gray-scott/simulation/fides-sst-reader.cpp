@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
         selections.Set(fides::keys::FIELDS(), fieldSelection);
 
 
-        vtkm::cont::PartitionedDataSet output = fides_reader.ReadStep(paths, selections);
+        vtkm::cont::PartitionedDataSet output = fides_reader.ReadDataSet(paths, selections);
         auto inputData = output.GetPartition(0);
 
         auto pointFieldU = inputData.GetPointField("U");
