@@ -807,21 +807,29 @@ StepStatus DataSource::BeginStep()
     throw std::runtime_error("Cannot read variables without setting the adios engine.");
   }
 
-  auto retVal = this->Reader.BeginStep();
-  switch (retVal)
+  if (this->MostRecentStepStatus != StepStatus::EndOfStream)
   {
-    case adios2::StepStatus::OK:
-      this->Refresh();
-      return StepStatus::OK;
-    case adios2::StepStatus::NotReady:
-      return StepStatus::NotReady;
-    case adios2::StepStatus::EndOfStream:
-      return StepStatus::EndOfStream;
-    case adios2::StepStatus::OtherError:
-      return StepStatus::NotReady;
-    default:
-      throw std::runtime_error("DataSource::BeginStep received unknown StepStatus from ADIOS");
+    auto retVal = this->Reader.BeginStep();
+    switch (retVal)
+    {
+      case adios2::StepStatus::OK:
+        this->Refresh();
+        this->MostRecentStepStatus = StepStatus::OK;
+        break;
+      case adios2::StepStatus::NotReady:
+        this->MostRecentStepStatus = StepStatus::NotReady;
+        break;
+      case adios2::StepStatus::EndOfStream:
+        this->MostRecentStepStatus = StepStatus::EndOfStream;
+        break;
+      case adios2::StepStatus::OtherError:
+        this->MostRecentStepStatus = StepStatus::NotReady;
+        break;
+      default:
+        throw std::runtime_error("DataSource::BeginStep received unknown StepStatus from ADIOS");
+    }
   }
+  return this->MostRecentStepStatus;
 }
 
 size_t DataSource::CurrentStep()
@@ -841,7 +849,10 @@ void DataSource::EndStep()
     throw std::runtime_error("Cannot read variables without setting the adios engine.");
   }
 
-  this->Reader.EndStep();
+  if (this->MostRecentStepStatus == StepStatus::OK)
+  {
+    this->Reader.EndStep();
+  }
 }
 
 std::vector<size_t> DataSource::GetVariableShape(std::string& varName)
