@@ -23,6 +23,7 @@
 #include <cmath>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 static void CheckDataSet(const vtkm::cont::DataSet& ds, int addPlanes = 0)
 {
@@ -38,6 +39,7 @@ static void CheckDataSet(const vtkm::cont::DataSet& ds, int addPlanes = 0)
   }
 
   vtkm::Id numExpectedPlanes = 4 * (1 + addPlanes);
+
   auto numPlanes = csXGC.GetNumberOfPlanes();
   if (numPlanes != numExpectedPlanes)
   {
@@ -145,65 +147,72 @@ int main(int argc, char** argv)
   MPI_Init(&argc, &argv);
 #endif
 
-  for (int addPlanes = 0; addPlanes < 3; addPlanes++)
+  std::vector<bool> boolVals = { true, false };
+  for (const auto& isPeriodic : boolVals)
   {
-    std::string dataModelFile = std::string(argv[1]);
-    fides::io::DataSetReader reader(dataModelFile);
-
-    std::unordered_map<std::string, std::string> paths;
-    paths["mesh"] = std::string(argv[2]) + "/";
-    paths["3d"] = std::string(argv[2]) + "/";
-    paths["diag"] = std::string(argv[2]) + "/";
-    paths["units"] = std::string(argv[2]) + "/";
-
-    auto metaData = reader.ReadMetaData(paths);
-
-    fides::metadata::MetaData selections;
-    if (addPlanes > 0)
+    for (int addPlanes = 0; addPlanes < 3; addPlanes++)
     {
-      fides::metadata::Size numAddPlanes(addPlanes);
-      selections.Set(fides::keys::fusion::PLANE_INSERTION(), numAddPlanes);
-    }
+      std::string dataModelFile = std::string(argv[1]);
+      fides::io::DataSetReader reader(dataModelFile);
 
-    fides::metadata::Index idx(2);
-    selections.Set(fides::keys::STEP_SELECTION(), idx);
+      std::unordered_map<std::string, std::string> paths;
+      paths["mesh"] = std::string(argv[2]) + "/";
+      paths["3d"] = std::string(argv[2]) + "/";
+      paths["diag"] = std::string(argv[2]) + "/";
+      paths["units"] = std::string(argv[2]) + "/";
 
-    fides::metadata::Bool addR(true), addPhi(true), addPsi(true);
-    selections.Set(fides::keys::fusion::ADD_R_FIELD(), addR);
-    selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), addPhi);
-    selections.Set(fides::keys::fusion::ADD_PSI_FIELD(), addPsi);
+      auto metaData = reader.ReadMetaData(paths);
 
-    vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
-    if (output.GetNumberOfPartitions() == 0)
-    {
-      throw std::runtime_error("No output from XGC reader");
-    }
-
-    const auto& ds = output.GetPartition(0);
-
-    CheckDataSet(ds, addPlanes);
-
-    CheckField<vtkm::Float64>(
-      ds, "pot0", vtkm::Range(1.67863, 1.67865), vtkm::Range(90.7623, 90.7625));
-    CheckField<vtkm::Float64>(
-      ds, "dpot", vtkm::Range(-15.1787, -15.1785), vtkm::Range(15.5977, 15.5979));
-
-    CheckField<vtkm::Float64>(ds, "R", vtkm::Range(1.060, 1.061), vtkm::Range(2.339, 2.34));
-    CheckField<vtkm::Float64>(ds, "Psi", vtkm::Range(-.001, 0.001), vtkm::Range(0.02463, 0.02464));
-
-    vtkm::Float64 N = static_cast<vtkm::Float64>((4 * (1 + addPlanes)));
-    vtkm::Float64 phiMax = vtkm::TwoPi() * (N - 1) / N;
-    CheckField<vtkm::Float64>(
-      ds, "Phi", vtkm::Range(-.001, 0.001), vtkm::Range(phiMax - 0.01, phiMax + 0.01));
-
-    if (writeVTK)
-    {
-      std::string fname = "xgc-output.vtk";
+      fides::metadata::MetaData selections;
+      fides::metadata::Bool periodic(isPeriodic);
+      selections.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), periodic);
       if (addPlanes > 0)
-        fname = "xgc-output-" + std::to_string(addPlanes) + ".vtk";
-      std::cout << "writing output in vtk format to " << fname << std::endl;
-      vtkm::io::VTKDataSetWriter writer(fname);
-      writer.WriteDataSet(ds);
+      {
+        fides::metadata::Size numAddPlanes(addPlanes);
+        selections.Set(fides::keys::fusion::PLANE_INSERTION(), numAddPlanes);
+      }
+
+      fides::metadata::Index idx(2);
+      selections.Set(fides::keys::STEP_SELECTION(), idx);
+
+      fides::metadata::Bool addR(true), addPhi(true), addPsi(true);
+      selections.Set(fides::keys::fusion::ADD_R_FIELD(), addR);
+      selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), addPhi);
+      selections.Set(fides::keys::fusion::ADD_PSI_FIELD(), addPsi);
+
+      vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+      if (output.GetNumberOfPartitions() == 0)
+      {
+        throw std::runtime_error("No output from XGC reader");
+      }
+
+      const auto& ds = output.GetPartition(0);
+
+      CheckDataSet(ds, addPlanes);
+
+      CheckField<vtkm::Float64>(
+        ds, "pot0", vtkm::Range(1.67863, 1.67865), vtkm::Range(90.7623, 90.7625));
+      CheckField<vtkm::Float64>(
+        ds, "dpot", vtkm::Range(-15.1787, -15.1785), vtkm::Range(15.5977, 15.5979));
+
+      CheckField<vtkm::Float64>(ds, "R", vtkm::Range(1.060, 1.061), vtkm::Range(2.339, 2.34));
+      CheckField<vtkm::Float64>(
+        ds, "Psi", vtkm::Range(-.001, 0.001), vtkm::Range(0.02463, 0.02464));
+
+      vtkm::Float64 N = static_cast<vtkm::Float64>((4 * (1 + addPlanes)));
+      vtkm::Float64 phiMax = vtkm::TwoPi() * (N - 1) / N;
+      CheckField<vtkm::Float64>(
+        ds, "Phi", vtkm::Range(-.001, 0.001), vtkm::Range(phiMax - 0.01, phiMax + 0.01));
+
+      if (writeVTK)
+      {
+        std::string fname = "xgc-output.vtk";
+        if (addPlanes > 0)
+          fname = "xgc-output-" + std::to_string(addPlanes) + ".vtk";
+        std::cout << "writing output in vtk format to " << fname << std::endl;
+        vtkm::io::VTKDataSetWriter writer(fname);
+        writer.WriteDataSet(ds);
+      }
     }
   }
 
