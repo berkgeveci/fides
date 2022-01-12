@@ -89,11 +89,11 @@ int main(int argc, char** argv)
   fieldSelection.Data.push_back(
     fides::metadata::FieldInformation("dpot2", vtkm::cont::Field::Association::POINTS));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
-  reader.ReadStep(paths, selections);
+  reader.ReadDataSet(paths, selections);
   reader.PrepareNextStep(paths);
-  reader.ReadStep(paths, selections);
+  reader.ReadDataSet(paths, selections);
   reader.PrepareNextStep(paths);
-  vtkm::cont::PartitionedDataSet output = reader.ReadStep(paths, selections);
+  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfPartitions()

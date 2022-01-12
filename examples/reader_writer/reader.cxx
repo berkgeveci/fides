@@ -89,7 +89,7 @@ int main(int argc, char** argv)
     fides::metadata::MetaData selections;
     selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
 
-    auto output = reader.ReadStep(paths, selections);
+    auto output = reader.ReadDataSet(paths, selections);
     if (rank == 0)
     {
       std::cout << "Step: " << step << " #ds= " << output.GetNumberOfPartitions() << std::endl;
