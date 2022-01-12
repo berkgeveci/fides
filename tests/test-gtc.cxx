@@ -83,7 +83,7 @@ int main(int argc, char** argv)
           break;
         }
 
-        auto output = reader.ReadStep(paths, metaData);
+        auto output = reader.ReadDataSet(paths, metaData);
         if (output.GetNumberOfPartitions() != 1)
         {
           std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()
