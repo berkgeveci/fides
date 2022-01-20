@@ -62,6 +62,11 @@ FIDES_EXPORT KeyType PLANE_INSERTION();
 /// Uses fides::metadata::Bool
 FIDES_EXPORT KeyType ADD_R_FIELD();
 
+/// Key used for specifying that the mesh should be periodic
+/// for GTC and XGC data.
+/// Uses fides::metadata::Bool
+FIDES_EXPORT KeyType FUSION_PERIODIC_CELLSET();
+
 /// Key used for specifying that the Phi field should be added.
 /// for GTC and XGC data.
 /// Uses fides::metadata::Bool

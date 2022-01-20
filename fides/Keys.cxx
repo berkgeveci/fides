@@ -66,6 +66,11 @@ KeyType ADD_PHI_FIELD()
   return reinterpret_cast<KeyType>(&ADD_PHI_FIELD);
 }
 
+KeyType FUSION_PERIODIC_CELLSET()
+{
+  return reinterpret_cast<KeyType>(&FUSION_PERIODIC_CELLSET);
+}
+
 KeyType ADD_PSI_FIELD()
 {
   return reinterpret_cast<KeyType>(&ADD_PSI_FIELD);
