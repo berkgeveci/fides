@@ -66,9 +66,14 @@ public:
       vtkm::Id outIdx = (firstOutputPlaneIndex + i + 1) * this->PtsPerPlane + pt0Offset;
       if (outIdx > numOutCoords)
       {
+#if defined(VTKM_ENABLE_CUDA) || defined(VTKM_ENABLE_KOKKOS)
+        // cuda doesn't like std::string::data
+        this->RaiseError("Output index is outside the bounds of output array");
+#else
         std::string err = "Output index is computed to be " + std::to_string(outIdx) +
           ", but the output array has size " + std::to_string(numOutCoords);
         this->RaiseError(err.data());
+#endif
       }
       // To see this is correct, consider insertion of 1 plane.
       // Then y = (y0 + y1)/2.
@@ -966,9 +971,14 @@ public:
       vtkm::Id outIdx = (firstOutputPlaneIndex + i + 1) * this->PtsPerPlane + pt0Offset;
       if (outIdx > numOutCoords)
       {
+#if defined(VTKM_ENABLE_CUDA) || defined(VTKM_ENABLE_KOKKOS)
+        // cuda doesn't like std::string::data
+        this->RaiseError("Output index is outside the bounds of output array");
+#else
         std::string err = "Output index is computed to be " + std::to_string(outIdx) +
           ", but the output array has size " + std::to_string(numOutCoords);
         this->RaiseError(err.data());
+#endif
       }
       //interpolate phi, convert to cartesian.
       auto phi = phi0 + t * (phi1 - phi0);

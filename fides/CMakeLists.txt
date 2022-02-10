@@ -36,6 +36,15 @@ set(headers
 
 include(${FIDES_SOURCE_DIR}/cmake/fides_generate_export_header.cmake)
 add_library(fides ${srcs})
+vtkm_add_target_information(fides
+    DROP_UNUSED_SYMBOLS
+    MODIFY_CUDA_FLAGS
+    DEVICE_SOURCES ${srcs})
+
+if (VTKm_ENABLE_CUDA)
+  set_target_properties(fides PROPERTIES CUDA_SEPARABLE_COMPILATION ON)
+  set_target_properties(fides PROPERTIES POSITION_INDEPENDENT_CODE ON)
+endif()
 
 fides_generate_export_header(fides)
 

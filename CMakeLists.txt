@@ -24,8 +24,12 @@ include(FidesModule)
 find_package(ADIOS2 REQUIRED)
 find_package(VTKm REQUIRED)
 
+if (VTKm_ENABLE_CUDA)
+  enable_language(CUDA)
+endif()
+
 option(BUILD_SHARED_LIBS "Build fides with shared libraries" ON)
-set(FIDES_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
+
 option(FIDES_ENABLE_TESTING "Enable Fides Testing" ON)
 option(FIDES_ENABLE_EXAMPLES "Build Fides Examples" ON)
 

@@ -1,4 +1,8 @@
 add_executable(test-basic test-basic.cxx)
+vtkm_add_target_information(test-basic
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-basic.cxx)
 target_compile_definitions(test-basic PRIVATE ${MPI_DEFS})
 target_link_libraries(test-basic PRIVATE fides adios2::adios2 ${MPI_LIBS})
 add_test(NAME test-basic
@@ -8,6 +12,10 @@ add_test(NAME test-basic
 )
 
 add_executable(test-explicit test-explicit.cxx)
+vtkm_add_target_information(test-explicit
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-explicit.cxx)
 target_compile_definitions(test-explicit PRIVATE ${MPI_DEFS})
 target_link_libraries(test-explicit PRIVATE fides adios2::adios2 ${MPI_LIBS})
 add_test(NAME test-explicit
@@ -17,6 +25,10 @@ add_test(NAME test-explicit
 )
 
 add_executable(test-streaming test-streaming.cxx)
+vtkm_add_target_information(test-streaming
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-streaming.cxx)
 target_compile_definitions(test-streaming PRIVATE ${MPI_DEFS})
 target_link_libraries(test-streaming PRIVATE fides adios2::adios2 ${MPI_LIBS})
 add_test(NAME test-streaming
@@ -28,6 +40,10 @@ add_test(NAME test-streaming
 add_executable(test-streaming-separate-sources
   test-streaming-separate-sources.cxx
 )
+vtkm_add_target_information(test-streaming-separate-sources
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-streaming-separate-sources.cxx)
 target_compile_definitions(test-streaming-separate-sources PRIVATE ${MPI_DEFS})
 target_link_libraries(test-streaming-separate-sources
   PRIVATE fides adios2::adios2 ${MPI_LIBS}
@@ -39,6 +55,10 @@ add_test(NAME test-streaming-separate-sources
 )
 
 add_executable(test-time test-time.cxx)
+vtkm_add_target_information(test-time
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-time.cxx)
 target_compile_definitions(test-time PRIVATE ${MPI_DEFS})
 target_link_libraries(test-time PRIVATE fides adios2::adios2 ${MPI_LIBS})
 add_test(NAME test-time
@@ -48,6 +68,10 @@ add_test(NAME test-time
 )
 
 add_executable(test-cartesian test-cartesian.cxx)
+vtkm_add_target_information(test-cartesian
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-cartesian.cxx)
 target_compile_definitions(test-cartesian PRIVATE ${MPI_DEFS})
 target_link_libraries(test-cartesian PRIVATE fides adios2::adios2 ${MPI_LIBS})
 add_test(NAME test-cartesian
@@ -57,6 +81,10 @@ add_test(NAME test-cartesian
 )
 
 add_executable(test-write test-write.cxx)
+vtkm_add_target_information(test-write
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-write.cxx)
 target_compile_definitions(test-write PRIVATE ${MPI_DEFS})
 target_link_libraries(test-write PRIVATE fides adios2::adios2 fides_rapidjson ${MPI_LIBS})
 add_test(NAME test-write
@@ -64,6 +92,10 @@ add_test(NAME test-write
 )
 
 add_executable(test-structured test-structured.cxx)
+vtkm_add_target_information(test-structured
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-structured.cxx)
 target_compile_definitions(test-structured PRIVATE ${MPI_DEFS})
 target_link_libraries(test-structured PRIVATE fides adios2::adios2 ${MPI_LIBS})
 add_test(NAME test-structured
@@ -73,6 +105,10 @@ add_test(NAME test-structured
 )
 
 add_executable(test-rectilinear test-rectilinear.cxx)
+vtkm_add_target_information(test-rectilinear
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-rectilinear.cxx)
 target_compile_definitions(test-rectilinear PRIVATE ${MPI_DEFS})
 target_link_libraries(test-rectilinear PRIVATE fides adios2::adios2 ${MPI_LIBS})
 add_test(NAME test-rectilinear
@@ -82,6 +118,10 @@ add_test(NAME test-rectilinear
 )
 
 add_executable(test-inline test-inline.cxx)
+vtkm_add_target_information(test-inline
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-inline.cxx)
 target_compile_definitions(test-inline PRIVATE ${MPI_DEFS})
 target_link_libraries(test-inline PRIVATE fides adios2::adios2 ${MPI_LIBS})
 add_test(NAME test-inline
@@ -90,6 +130,10 @@ add_test(NAME test-inline
 )
 
 add_executable(test-xgc test-xgc.cxx)
+vtkm_add_target_information(test-xgc
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-xgc.cxx)
 target_compile_definitions(test-xgc PRIVATE ${MPI_DEFS})
 target_link_libraries(test-xgc PRIVATE fides adios2::adios2 vtkm_io ${MPI_LIBS})
 add_test(NAME test-xgc
@@ -99,6 +143,10 @@ add_test(NAME test-xgc
 )
 
 add_executable(test-gem test-gem.cxx)
+vtkm_add_target_information(test-gem
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-gem.cxx)
 target_compile_definitions(test-gem PRIVATE ${MPI_DEFS})
 target_link_libraries(test-gem PRIVATE fides adios2::adios2 vtkm_io ${MPI_LIBS})
 add_test(NAME test-gem
@@ -108,6 +156,10 @@ add_test(NAME test-gem
 )
 
 add_executable(test-gtc test-gtc.cxx)
+vtkm_add_target_information(test-gtc
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-gtc.cxx)
 target_compile_definitions(test-gtc PRIVATE ${MPI_DEFS})
 target_link_libraries(test-gtc PRIVATE fides adios2::adios2 vtkm_io ${MPI_LIBS})
 add_test(NAME test-gtc
@@ -117,6 +169,11 @@ add_test(NAME test-gtc
 )
 
 add_executable(test-predefined-model test-predefined-models.cxx)
+vtkm_add_target_information(test-predefined-model
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-predefined-models.cxx)
+
 target_compile_definitions(test-predefined-model PRIVATE ${MPI_DEFS})
 target_link_libraries(test-predefined-model PRIVATE fides adios2::adios2 fides_rapidjson ${MPI_LIBS})
 add_test(NAME test-predefined-model-uniform
