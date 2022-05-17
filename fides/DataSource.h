@@ -137,6 +137,10 @@ struct DataSource
     const std::string& varName,
     const fides::metadata::MetaData& selections);
 
+  std::vector<vtkm::cont::UnknownArrayHandle> GetTimeArray(
+    const std::string& varName,
+    const fides::metadata::MetaData& selections);
+
   /// Returns the dimensions and start of an n-dimensional variable.
   /// The first n values are the dimensions and the last n the start.
   /// Unlike ReadVariable(), the values are accessible immediately.
