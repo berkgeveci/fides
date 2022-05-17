@@ -135,6 +135,17 @@ public:
     ds.SetDataSourceIO(io);
   }
 
+  void SetDataSourceIO(const std::string source, const std::string& io)
+  {
+    auto it = this->DataSources.find(source);
+    if (it == this->DataSources.end())
+    {
+      throw std::runtime_error("Source name was not found in DataSources.");
+    }
+    auto& ds = *(it->second);
+    ds.SetDataSourceIO(io);
+  }
+
   template <typename ValueType>
   void ProcessDataSources(const ValueType& dataSources)
   {
@@ -741,6 +752,11 @@ void DataSetReader::SetDataSourceParameters(const std::string source,
 }
 
 void DataSetReader::SetDataSourceIO(const std::string source, void* io)
+{
+  this->Impl->SetDataSourceIO(source, io);
+}
+
+void DataSetReader::SetDataSourceIO(const std::string source, const std::string& io)
 {
   this->Impl->SetDataSourceIO(source, io);
 }

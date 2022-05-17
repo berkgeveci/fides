@@ -56,6 +56,14 @@ void DataSource::SetDataSourceIO(void* io)
   this->OpenSource(this->ReaderID);
 }
 
+void DataSource::SetDataSourceIO(const std::string& ioAddress)
+{
+  long long hexAddress = std::stoll(ioAddress, nullptr, 16);
+  this->AdiosIO = *(reinterpret_cast<adios2::IO*>(hexAddress));
+  this->SetupEngine();
+  this->OpenSource(this->ReaderID);
+}
+
 void DataSource::SetupEngine()
 {
   auto it = this->SourceParams.find("engine_type");
