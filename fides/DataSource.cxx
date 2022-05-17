@@ -92,15 +92,6 @@ void DataSource::SetupEngine()
                                "a valid pointer to an adios2::IO object.");
     }
     this->AdiosIO.SetEngine("Inline");
-
-    it = this->SourceParams.find("writer_id");
-    if (it == this->SourceParams.end())
-    {
-      throw std::runtime_error("Inline engine requires a valid writer_id.");
-    }
-    this->AdiosIO.SetParameter("writerID", it->second);
-
-    this->AdiosIO.SetParameter("readerID", this->ReaderID);
   }
   else
   {

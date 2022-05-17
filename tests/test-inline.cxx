@@ -114,7 +114,6 @@ int main(int argc, char** argv)
   fides::io::DataSetReader reader(argv[1]);
   fides::DataSourceParams params;
   params["engine_type"] = "Inline";
-  params["writer_id"] = writer_id;
   reader.SetDataSourceParameters(source_name, std::move(params));
   reader.SetDataSourceIO(source_name, &io);
 
