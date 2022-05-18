@@ -39,6 +39,16 @@ KeyType STEP_SELECTION()
   return reinterpret_cast<KeyType>(&STEP_SELECTION);
 }
 
+KeyType TIME_VALUE()
+{
+  return reinterpret_cast<KeyType>(&TIME_VALUE);
+}
+
+KeyType TIME_ARRAY()
+{
+  return reinterpret_cast<KeyType>(&TIME_ARRAY);
+}
+
 KeyType PLANE_SELECTION()
 {
   return reinterpret_cast<KeyType>(&PLANE_SELECTION);

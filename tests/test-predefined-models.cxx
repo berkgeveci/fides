@@ -32,7 +32,7 @@
 std::vector<std::string> bpFiles = { "cartesian-attr.bp",
                                      "rectilinear-attr.bp",
                                      "tris-explicit-attr.bp",
-                                     "tris-blocks-attr.bp",
+                                     "tris-blocks-time-attr.bp",
                                      "xgc-attr.bp" };
 
 void testReader(const std::string& dir, const std::string& dataModelStr)

@@ -11,6 +11,23 @@ Currently they must be written as ADIOS ``Attributes`` and not ``Variables``, an
 
     If the attributes are written in a file separate from the actual data, Fides expects that it is in the same directory as the data to be read.
 
+General Attributes
+==================
+
+This attribute can be used with any data model to use one of your ADIOS Variables as the time values.
+For instance, in ParaView (whether it's post-processing or using Catalyst), specifying the time variable will use the values in the specified array instead of just the ADIOS step numbers.
+
+.. list-table:: Attributes
+   :header-rows: 1
+
+   * - Attribute Name
+     - Possible types/values
+     - Default
+   * - ``Fides_Time_Variable``
+     - string: name of variable to use for time
+     - none
+
+
 Supported Data Models
 =====================
 
