@@ -42,8 +42,8 @@ int main(int argc, char** argv)
     retVal = 1;
   }
   vtkm::cont::DataSet ds = output.GetPartition(0);
-  vtkm::cont::DynamicCellSet cellSet = ds.GetCellSet();
-  vtkm::cont::CellSetStructured<3> css = cellSet.Cast<vtkm::cont::CellSetStructured<3>>();
+  vtkm::cont::UnknownCellSet cellSet = ds.GetCellSet();
+  vtkm::cont::CellSetStructured<3> css = cellSet.AsCellSet<vtkm::cont::CellSetStructured<3>>();
   auto dims = css.GetPointDimensions();
   std::cout << dims[0] << " " << dims[1] << " " << dims[2] << std::endl;
   if (dims[0] != 24 || dims[1] != 33 || dims[2] != 11)

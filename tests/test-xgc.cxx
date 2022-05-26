@@ -32,7 +32,7 @@ static void CheckDataSet(const vtkm::cont::DataSet& ds, int addPlanes = 0)
   {
     throw std::runtime_error("CellSet for XGC should be type CellSetExtrude");
   }
-  auto& csXGC = cellSet.Cast<vtkm::cont::CellSetExtrude>();
+  auto csXGC = cellSet.AsCellSet<vtkm::cont::CellSetExtrude>();
   if (!csXGC.GetIsPeriodic())
   {
     throw std::runtime_error("The json file specifies that this dataset should be periodic.");

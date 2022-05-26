@@ -364,7 +364,7 @@ std::vector<vtkm::cont::UnknownArrayHandle> ArrayUniformPointCoordinates::Read(
     this->SpacingArrays = this->Spacing->Read(paths, sources, selections);
 
     // In the case of CellSets that use data read from the ADIOS files,
-    // we create empty DynamicCellSets for each partition and return a
+    // we create empty UnknownCellSets for each partition and return a
     // vector of those. For CoordinateSystem, we'll actually create those
     // objects at PostRead and just return an empty vector here.
   }
@@ -777,7 +777,7 @@ void ArrayXGCField::PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
   if (!cs.IsType<vtkm::cont::CellSetExtrude>())
     throw std::runtime_error("Wrong type of cell set for XGC dataset.");
 
-  auto cellSet = cs.Cast<vtkm::cont::CellSetExtrude>();
+  auto cellSet = cs.AsCellSet<vtkm::cont::CellSetExtrude>();
   vtkm::Id ptsPerPlane = cellSet.GetNumberOfPointsPerPlane();
   vtkm::Id numPlanes = this->NumberOfPlanes;
   vtkm::Id totNumPlanes = numPlanes + (numPlanes * numInsertPlanes);

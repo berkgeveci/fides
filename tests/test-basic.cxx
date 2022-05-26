@@ -85,7 +85,7 @@ int main(int argc, char** argv)
   selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation("dpot2", vtkm::cont::Field::Association::POINTS));
+    fides::metadata::FieldInformation("dpot2", vtkm::cont::Field::Association::Points));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
   vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
   if (output.GetNumberOfPartitions() != 1)
@@ -101,7 +101,7 @@ int main(int argc, char** argv)
     std::cerr << "Error: expected 1 output array, got " << nFields << std::endl;
     retVal = 1;
   }
-  if (!ds.HasField("dpot2", vtkm::cont::Field::Association::POINTS))
+  if (!ds.HasField("dpot2", vtkm::cont::Field::Association::Points))
   {
     std::cerr << "Error: expected a dpot2 array. Did not get it." << std::endl;
     retVal = 1;
@@ -109,7 +109,7 @@ int main(int argc, char** argv)
   std::vector<vtkm::Id3> groundTruth = { { 2, 8, 0 }, { 8, 14, 0 } };
   groundTruth.resize(48);
   vtkm::cont::ArrayHandle<bool> result;
-  auto cellSet = ds.GetCellSet().Cast<vtkm::cont::CellSetSingleType<>>();
+  auto cellSet = ds.GetCellSet().AsCellSet<vtkm::cont::CellSetSingleType<>>();
   std::vector<vtkm::Id> cellsToVisit;
   cellsToVisit.push_back(0);
   cellsToVisit.push_back(1);

@@ -84,7 +84,7 @@ int main(int argc, char** argv)
   std::vector<vtkm::Id3> groundTruth = { { 2, 8, 0 }, { 8, 14, 0 } };
   groundTruth.resize(96);
   vtkm::cont::ArrayHandle<bool> result;
-  auto cellSet = ds.GetCellSet().Cast<vtkm::cont::CellSetExplicit<>>();
+  auto cellSet = ds.GetCellSet().AsCellSet<vtkm::cont::CellSetExplicit<>>();
   std::vector<vtkm::Id> cellsToVisit;
   cellsToVisit.push_back(0);
   cellsToVisit.push_back(1);

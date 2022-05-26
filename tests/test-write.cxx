@@ -559,13 +559,13 @@ int ValidateUniformDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Dat
   auto ucoords1 = ds1.GetCoordinateSystem().GetData().AsArrayHandle<UniformCoordType>();
   auto origin1 = ucoords1.ReadPortal().GetOrigin();
   auto spacing1 = ucoords1.ReadPortal().GetSpacing();
-  auto cellSet1 = ds1.GetCellSet().Cast<UniformCellType>();
+  auto cellSet1 = ds1.GetCellSet().AsCellSet<UniformCellType>();
   auto dim1 = cellSet1.GetPointDimensions();
 
   auto ucoords2 = ds2.GetCoordinateSystem().GetData().AsArrayHandle<UniformCoordType>();
   auto origin2 = ucoords2.ReadPortal().GetOrigin();
   auto spacing2 = ucoords2.ReadPortal().GetSpacing();
-  auto cellSet2 = ds2.GetCellSet().Cast<UniformCellType>();
+  auto cellSet2 = ds2.GetCellSet().AsCellSet<UniformCellType>();
   auto dim2 = cellSet2.GetPointDimensions();
 
   const auto eps = std::numeric_limits<vtkm::FloatDefault>::epsilon();
@@ -607,14 +607,14 @@ int ValidateRectilinearDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont:
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1x(coords1.GetFirstArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1y(coords1.GetSecondArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1z(coords1.GetThirdArray());
-  auto cellSet1 = ds1.GetCellSet().Cast<StructuredCellType>();
+  auto cellSet1 = ds1.GetCellSet().AsCellSet<StructuredCellType>();
   auto dim1 = cellSet1.GetPointDimensions();
 
   const auto& coords2 = ds2.GetCoordinateSystem().GetData().AsArrayHandle<RectilinearCoordType>();
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2x(coords2.GetFirstArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2y(coords2.GetSecondArray());
   vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2z(coords2.GetThirdArray());
-  auto cellSet2 = ds2.GetCellSet().Cast<StructuredCellType>();
+  auto cellSet2 = ds2.GetCellSet().AsCellSet<StructuredCellType>();
   auto dim2 = cellSet2.GetPointDimensions();
 
   if (dim1 != dim2)
@@ -658,8 +658,8 @@ int ValidateUnstructuredSingleTypeDataSet(const vtkm::cont::DataSet& ds1,
     return 1;
   }
 
-  const auto& cellSet1 = ds1.GetCellSet().Cast<UnstructuredSingleType>();
-  const auto& cellSet2 = ds2.GetCellSet().Cast<UnstructuredSingleType>();
+  const auto& cellSet1 = ds1.GetCellSet().AsCellSet<UnstructuredSingleType>();
+  const auto& cellSet2 = ds2.GetCellSet().AsCellSet<UnstructuredSingleType>();
   vtkm::Id numCells1 = cellSet1.GetNumberOfCells();
   if (numCells1 != cellSet2.GetNumberOfCells())
   {
@@ -718,8 +718,8 @@ int ValidateExplicitDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Da
     retVal = 1;
   }
 
-  const vtkm::cont::CellSetExplicit<>& cellSet1 = ds1.GetCellSet().Cast<Explicit>();
-  const auto& cellSet2 = ds2.GetCellSet().Cast<Explicit>();
+  const vtkm::cont::CellSetExplicit<>& cellSet1 = ds1.GetCellSet().AsCellSet<Explicit>();
+  const auto& cellSet2 = ds2.GetCellSet().AsCellSet<Explicit>();
   vtkm::Id numCells1 = cellSet1.GetNumberOfCells();
   vtkm::Id numCells2 = cellSet2.GetNumberOfCells();
 

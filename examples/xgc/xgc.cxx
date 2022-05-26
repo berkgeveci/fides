@@ -91,7 +91,7 @@ int main(int argc, char** argv)
     return 0;
   }
 
-  vtkm::filter::CleanGrid clean;
+  vtkm::filter::clean_grid::CleanGrid clean;
   auto outputDataPDS = clean.Execute(output);
   if (outputVTK)
   {
