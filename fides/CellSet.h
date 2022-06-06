@@ -197,6 +197,9 @@ struct CellSetXGC : public CellSetBase
   virtual void PostRead(std::vector<vtkm::cont::DataSet>& partitions,
                         const fides::metadata::MetaData& selections) override;
 
+  // cuda doesn't like this class being private...
+  class CalcPsi;
+
 private:
   std::vector<vtkm::cont::UnknownCellSet> CellSetCache;
   std::unique_ptr<Array> CellConnectivity = nullptr;
@@ -204,8 +207,6 @@ private:
   vtkm::Id NumberOfPlanes = -1;
   bool IsPeriodic = true;
   std::unique_ptr<XGCCommon> CommonImpl;
-
-  class CalcPsi;
 };
 
 /// \brief Class to read GTC cell set.

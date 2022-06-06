@@ -8,6 +8,10 @@ if (FIDES_USE_MPI)
   target_link_libraries(gray-scott adios2::adios2 MPI::MPI_C MPI::MPI_CXX fides)
 
   add_executable(fides-sst-reader simulation/fides-sst-reader.cpp)
+  vtkm_add_target_information(fides-sst-reader
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES simulation/fides-sst-reader.cpp)
   target_link_libraries(fides-sst-reader PUBLIC
     adios2::adios2 vtkm_cont vtkm_rendering vtkm_filter MPI::MPI_C MPI::MPI_CXX fides)
 
