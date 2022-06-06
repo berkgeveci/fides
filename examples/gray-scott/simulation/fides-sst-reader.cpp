@@ -46,7 +46,7 @@ int main(int argc, char** argv) {
         selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
 
         FieldInfoType fieldSelection;
-        fieldSelection.Data.push_back(fides::metadata::FieldInformation("U", vtkm::cont::Field::Association::POINTS));
+        fieldSelection.Data.push_back(fides::metadata::FieldInformation("U", vtkm::cont::Field::Association::Points));
         selections.Set(fides::keys::FIELDS(), fieldSelection);
 
 
@@ -58,7 +58,7 @@ int main(int argc, char** argv) {
         vtkm::Float64 isovalue = 0.240858;
 
         // Create an isosurface filter
-        vtkm::filter::Contour filter;
+        vtkm::filter::contour::Contour filter;
         filter.SetIsoValue(isovalue);
         filter.SetActiveField("U");
         vtkm::cont::DataSet outputData = filter.Execute(inputData);

@@ -186,7 +186,7 @@ add_test(NAME validate-xgc
   ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json)
 
 add_executable(test-deprecated test-deprecated.cxx)
-target_link_libraries(test-deprecated PRIVATE fides)
+target_link_libraries(test-deprecated PRIVATE fides ${MPI_LIBS})
 add_test(NAME test-deprecated
   COMMAND test-deprecated)
 

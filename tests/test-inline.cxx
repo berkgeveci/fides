@@ -52,7 +52,7 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
 
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation("testvar", vtkm::cont::Field::Association::POINTS));
+    fides::metadata::FieldInformation("testvar", vtkm::cont::Field::Association::Points));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
   vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
@@ -72,7 +72,7 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
     throw std::runtime_error(ss.str());
   }
 
-  if (!ds.HasField("testvar", vtkm::cont::Field::Association::POINTS))
+  if (!ds.HasField("testvar", vtkm::cont::Field::Association::Points))
   {
     throw std::runtime_error("Error: expected testvar array, but not found");
   }

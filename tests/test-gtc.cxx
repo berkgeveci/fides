@@ -91,7 +91,7 @@ int main(int argc, char** argv)
           retVal = 1;
         }
         vtkm::cont::DataSet ds = output.GetPartition(0);
-        vtkm::cont::DynamicCellSet cellSet = ds.GetCellSet();
+        vtkm::cont::UnknownCellSet cellSet = ds.GetCellSet();
 
         if (!cellSet.IsType<vtkm::cont::CellSetSingleType<>>())
         {
@@ -99,7 +99,7 @@ int main(int argc, char** argv)
           retVal = 1;
         }
 
-        vtkm::cont::CellSetSingleType<> css = cellSet.Cast<vtkm::cont::CellSetSingleType<>>();
+        vtkm::cont::CellSetSingleType<> css = cellSet.AsCellSet<vtkm::cont::CellSetSingleType<>>();
         static constexpr vtkm::Id numTrisPerPlane = 3868;
         static constexpr vtkm::Id numPlanes = 8;
         vtkm::Id totNumPlanes = numPlanes * (1 + addPlanes);
