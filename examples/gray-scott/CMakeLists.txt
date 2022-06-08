@@ -12,8 +12,14 @@ if (FIDES_USE_MPI)
     adios2::adios2 vtkm_cont vtkm_rendering vtkm_filter MPI::MPI_C MPI::MPI_CXX fides)
 
   # copy the files necessary for running example to the build dir
+  # sst config files
   configure_file(adios2-fides.xml "${CMAKE_CURRENT_BINARY_DIR}" COPYONLY)
   configure_file(fides-gray-scott.json "${CMAKE_CURRENT_BINARY_DIR}" COPYONLY)
   configure_file(settings-staging.json "${CMAKE_CURRENT_BINARY_DIR}" COPYONLY)
   configure_file(gs-vis.py "${CMAKE_CURRENT_BINARY_DIR}" COPYONLY)
+  # inline/catalyst config files
+  configure_file(adios2-inline-plugin.xml "${CMAKE_CURRENT_BINARY_DIR}" COPYONLY)
+  configure_file(settings-inline.json "${CMAKE_CURRENT_BINARY_DIR}" COPYONLY)
+  configure_file(gs-catalyst-fides.json "${CMAKE_CURRENT_BINARY_DIR}" COPYONLY)
+  configure_file(gs-catalyst-fides.py "${CMAKE_CURRENT_BINARY_DIR}" COPYONLY)
 endif()

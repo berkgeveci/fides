@@ -22,6 +22,7 @@ Using this data model, Fides maps `ADIOS2 <https://github.com/ornladios/ADIOS2>`
    :caption: Basics
 
    components/components
+   schema/schema
    api/api
 
 .. toctree::
