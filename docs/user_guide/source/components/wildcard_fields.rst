@@ -1,3 +1,5 @@
+.. _wildcard-fields:
+
 ***************
 Wildcard Fields
 ***************

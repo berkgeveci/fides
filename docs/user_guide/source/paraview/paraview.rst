@@ -9,7 +9,8 @@ as well as provide an example on how to use the reader in ParaView.
 ***************************************
 Building ParaView with the Fides Reader
 ***************************************
-Currently Fides is not on by default in ParaView, so you will need to build from source (as opposed to downloading the binaries for your system).
+
+To enable Fides support in ParaView, you can either build from source or `download the binaries for your system <https://paraview.org/download>`_.
 If you're used to building ParaView, the instructions don't change much for building Fides.
 Full ParaView build instructions are outside the scope of this guide, but can be found in the `ParaView repo <https://gitlab.kitware.com/paraview/paraview/blob/master/Documentation/dev/build.md>`_.
 
@@ -26,8 +27,8 @@ A couple of notes:
 Gray-Scott Example
 ******************
 
-The Gray-Scott example is pulled from the `ADIOS VM Tutorials <https://github.com/pnorbert/adiosvm/tree/master/Tutorial/gray-scott>`_.
-We are including the code in the Fides repo under ``examples/gray-scott``, so you do not need to pull anything from this repo.
+The Gray-Scott example is pulled from the `ADIOS2 Examples repo <https://github.com/ornladios/ADIOS2-Examples>`_.
+We are including the Gray-Scott code in the Fides repo under ``examples/gray-scott``, so you do not need to pull anything from ADIOS Examples.
 To run this example, you'll need to build Fides with the CMake option ``-DFIDES_ENABLE_EXAMPLES=ON``.
 CMake should also copy the configuration files needed to your build folder, so all files referenced in the example should be located in ``/path/to/fides-build/examples/gray-scott``.
 
@@ -146,3 +147,50 @@ On the first step, we call ``SetupVis()``, which sets up our visualization pipel
 The full explanation of the ParaView objects used is outside the scope of this guide, see the `ParaView User Guide <https://docs.paraview.org/en/latest/index.html#>`_.
 
 On all steps, we call ``UpdateVis()``, which simply tells ParaView to update the pipeline and save a screenshot to the directory specified by the output_path argument we passed to the script.
+
+******************************************************
+In Situ Visualization with ParaView Catalyst and Fides
+******************************************************
+
+Fides has also been integrated into ParaView Catalyst.
+ParaView provides an engine plugin for ADIOS that simplifies using Catalyst.
+This requires using ADIOS v2.8.0 or later, due to the use of an `ADIOS plugin <https://adios2.readthedocs.io/en/latest/advanced/plugins.html>`_.
+Internally, this plugin uses the ADIOS inline engine to pass data pointers to ParaView's Fides reader and uses ParaView `Catalyst <https://catalyst-in-situ.readthedocs.io/en/latest/index.html>`_ to process a user python script that contains a ParaView pipeline.
+Normally, using Catalyst would require writing adaptors, but with Fides it is possible to do in situ visualization of ADIOS2-enabled codes without writing adaptors.
+
+This example is also using the Gray-Scott simulation described above that is provided in the ``examples/gray-scott`` directory of the Fides repo.
+``settings-inline.json`` uses the ``adios2-inline-plugin.xml`` configuration file.
+It sets the engine type to ``plugin`` and provides the ``PluginName`` and ``PluginLibrary`` parameters required when using ADIOS engine plugins.
+In addition, you will need to set the environment variable ``ADIOS2_PLUGIN_PATH`` to contain the path to the ``libParaViewADIOSInSituEngine.so`` shared library built by ParaView.
+
+This example uses the data model file ``gs-catalyst-fides.json``.
+The ``gs-catalyst-fides.py`` contains the pipeline Catalyst will execute on each step.
+These files are passed as parameters to the engine plugin (see parameters ``DataModel`` and ``Script`` in the ``adios2-inline-plugin.xml`` file).
+
+.. note::
+
+    Currently you must provide the JSON file with the data model.
+    Support for generating the data model from ADIOS Attributes will be added soon.
+
+Build and Run
+=============
+
+This example is built as described above; just need to make sure to use the CMake option ``-DFIDES_ENABLE_EXAMPLES=ON``.
+In addition, you must be using ADIOS v2.8.0 or later.
+You must also have built ParaView with the following options: ``-DPARAVIEW_ENABLE_FIDES=ON``, ``-DPARAVIEW_ENABLE_CATALYST=ON``, ``-DPARAVIEW_USE_PYTHON=ON``, ``-DPARAVIEW_USE_MPI=ON``.
+Again, ParaView must be built with ADIOS v2.8.0 or later.
+
+The lib directory should contain ``libParaViewADIOSInSituEngine.so``.
+Set the following env variables.
+
+.. code-block:: bash
+
+    $ export ADIOS2_PLUGIN_PATH=/path/to/paraview-build/lib
+    $ export CATALYST_IMPLEMENTATION_NAME=paraview
+    $ export CATALYST_IMPLEMENTATION_PATHS=/path/to/paraview-build/lib/catalyst
+
+To run:
+
+.. code-block:: bash
+
+    $ mpirun -n 4 ./gray-scott simulation/settings-inline.json
