@@ -210,8 +210,11 @@ void CellSetSingleType::PostRead(std::vector<vtkm::cont::DataSet>& partitions,
   for (size_t i = 0; i < nParts; i++)
   {
     auto& pds = partitions[i];
-    vtkm::cont::ArrayHandle<vtkm::Id> connCasted =
-      this->ConnectivityArrays[i].AsArrayHandle<vtkm::cont::ArrayHandle<vtkm::Id>>();
+    // if the array isn't stored as a signed int, we'll have to do a deep copy
+    // into another UnknownArrayHandle
+    vtkm::cont::UnknownArrayHandle connUnknown = vtkm::cont::ArrayHandle<vtkm::Id>{};
+    connUnknown.CopyShallowIfPossible(this->ConnectivityArrays[i]);
+    auto connCasted = connUnknown.AsArrayHandle<vtkm::cont::ArrayHandle<vtkm::Id>>();
 
     vtkm::cont::CellSetSingleType<> cellSet;
     if (pds.GetCellSet().IsValid())
