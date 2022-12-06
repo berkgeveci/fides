@@ -158,6 +158,10 @@ void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     this->ArrayImpl.reset(new ArrayCartesianProduct());
   }
+  else if (arrayType == "composite")
+  {
+    this->ArrayImpl.reset(new ArrayComposite());
+  }
   else if (arrayType == "gtc_coordinates")
   {
     this->ArrayImpl.reset(new ArrayGTCCoordinates());
@@ -489,6 +493,51 @@ size_t ArrayCartesianProduct::GetNumberOfBlocks(
   DataSourcesType& sources)
 {
   return this->XArray->GetNumberOfBlocks(paths, sources);
+}
+
+std::vector<vtkm::cont::UnknownArrayHandle> ArrayComposite::Read(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections)
+{
+  std::vector<vtkm::cont::UnknownArrayHandle> retVal;
+  std::vector<vtkm::cont::UnknownArrayHandle> xarrays =
+    this->XArray->Read(paths, sources, selections);
+  std::vector<vtkm::cont::UnknownArrayHandle> yarrays =
+    this->YArray->Read(paths, sources, selections);
+  std::vector<vtkm::cont::UnknownArrayHandle> zarrays =
+    this->ZArray->Read(paths, sources, selections);
+  size_t nArrays = xarrays.size();
+  for (size_t i = 0; i < nArrays; i++)
+  {
+    auto& xarray = xarrays[i];
+    auto& yarray = yarrays[i];
+    auto& zarray = zarrays[i];
+    using floatType = vtkm::cont::ArrayHandle<float>;
+    using doubleType = vtkm::cont::ArrayHandle<double>;
+    if (xarray.IsType<floatType>() && yarray.IsType<floatType>() && zarray.IsType<floatType>())
+    {
+      auto xarrayF = xarray.AsArrayHandle<floatType>();
+      auto yarrayF = yarray.AsArrayHandle<floatType>();
+      auto zarrayF = zarray.AsArrayHandle<floatType>();
+      retVal.push_back(
+        vtkm::cont::make_ArrayHandleSOA<vtkm::Vec3f_32>({ xarrayF, yarrayF, zarrayF }));
+    }
+    else if (xarray.IsType<doubleType>() && yarray.IsType<doubleType>() &&
+             zarray.IsType<doubleType>())
+    {
+      auto xarrayD = xarray.AsArrayHandle<doubleType>();
+      auto yarrayD = yarray.AsArrayHandle<doubleType>();
+      auto zarrayD = zarray.AsArrayHandle<doubleType>();
+      retVal.push_back(
+        vtkm::cont::make_ArrayHandleSOA<vtkm::Vec3f_64>({ xarrayD, yarrayD, zarrayD }));
+    }
+    else
+    {
+      throw std::runtime_error("Only float and double arrays are supported in cartesian products.");
+    }
+  }
+  return retVal;
 }
 
 ArrayXGC::ArrayXGC()
