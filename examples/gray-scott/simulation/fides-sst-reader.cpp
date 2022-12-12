@@ -21,7 +21,7 @@ using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>
 int main(int argc, char** argv) {
     MPI_Init(&argc, &argv);
 
-    adios2::ADIOS adios(MPI_COMM_WORLD, adios2::DebugON);
+    adios2::ADIOS adios(MPI_COMM_WORLD);
     const std::string source_name = "the-source";
 
     fides::io::DataSetReader fides_reader("fides-gray-scott.json");

@@ -145,7 +145,7 @@ int main(int argc, char** argv)
         for (vtkm::Id i = 0; i < ds.GetNumberOfFields(); i++)
         {
           const auto& field = ds.GetField(i);
-          if (field.IsFieldPoint())
+          if (field.IsPointField())
           {
             if (field.GetNumberOfValues() != numExpectedPoints)
             {
@@ -153,7 +153,7 @@ int main(int argc, char** argv)
               retVal = 1;
             }
           }
-          else if (field.IsFieldCell())
+          else if (field.IsCellField())
           {
             if (field.GetNumberOfValues() != numExpectedCells)
             {

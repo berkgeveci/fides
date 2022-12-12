@@ -71,9 +71,9 @@ public:
     : DataSets(dataSets)
     , OutputFileName(fname)
 #ifdef FIDES_USE_MPI
-    , Adios(MPI_COMM_WORLD, adios2::DebugON)
+    , Adios(MPI_COMM_WORLD)
 #else
-    , Adios(true)
+    , Adios()
 #endif
     , FieldsToWriteSet(false)
   {
