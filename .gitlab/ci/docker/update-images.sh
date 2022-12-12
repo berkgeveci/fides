@@ -1,11 +1,11 @@
 #!/bin/bash
 
-# VTK-m master - May 26, 2022
-VTKM_HASH=d60bcd253650a6d66551bf201d3d6a1301256ba4
+# VTK-m v1.9.0 - Oct 11, 2022
+VTKM_HASH=902fdac6fafb6358ce88f8747d55e2c0715241f1
 VTKM_SHORT_HASH=${VTKM_HASH:0:8}
 
-# ADIOS2 master - May 26, 2022
-ADIOS_HASH=e8f5d52cd450f1edab7f3c7cc43288d5d4e4ebc9
+# ADIOS2 master - Dec 9, 2022
+ADIOS_HASH=b11cde59d82756bcd5cf3a9720958a3add030f5a
 ADIOS_SHORT_HASH=${ADIOS_HASH:0:8}
 
 cp install_cmake.sh ubuntu18
