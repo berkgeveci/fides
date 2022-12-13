@@ -138,8 +138,13 @@ void DataSource::OpenSource(const std::string& fname, bool useMPI /* = true */)
     this->AdiosIO = this->Adios->DeclareIO("adios-io-read");
     this->SetupEngine();
   }
+  auto mode = adios2::Mode::Read;
+  if (!this->StreamingMode)
+  {
+    mode = adios2::Mode::ReadRandomAccess;
+  }
 
-  this->Reader = this->AdiosIO.Open(fname, adios2::Mode::Read);
+  this->Reader = this->AdiosIO.Open(fname, mode);
   this->Refresh();
 }
 

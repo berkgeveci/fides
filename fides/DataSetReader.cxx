@@ -46,8 +46,12 @@ using DataSourcesType = std::unordered_map<std::string, std::shared_ptr<DataSour
 class DataSetReader::DataSetReaderImpl
 {
 public:
-  DataSetReaderImpl(const std::string dataModel, DataModelInput inputType, const Params& params)
+  DataSetReaderImpl(const std::string dataModel,
+                    DataModelInput inputType,
+                    bool streamSteps,
+                    const Params& params)
   {
+    this->StreamingMode = streamSteps;
     this->Cleanup();
     if (inputType == DataModelInput::BPFile)
     {
@@ -461,6 +465,15 @@ public:
 
   fides::metadata::MetaData ReadMetaData(const std::unordered_map<std::string, std::string>& paths)
   {
+    if (!this->StreamingMode)
+    {
+      // for bp5, if we're reading random access, we have to specify it now
+      // otherwise we won't be able to read any variables or attributes
+      for (const auto& source : this->DataSources)
+      {
+        source.second->StreamingMode = false;
+      }
+    }
     if (!this->CoordinateSystem)
     {
       throw std::runtime_error("Cannot read missing coordinate system.");
@@ -635,6 +648,7 @@ bool DataSetReader::CheckForDataModelAttribute(const std::string& filename,
   // MPI mode. vtkFidesReader::CanReadFile uses this function to see if it can read
   // a given ADIOS file. When running in parallel, only rank 0 will execute this, so we need
   // to make sure that we don't do collective calls.
+  source->StreamingMode = false;
   source->OpenSource(filename, false);
   if (source->GetAttributeType(attrName) == "string")
   {
@@ -659,11 +673,19 @@ bool DataSetReader::CheckForDataModelAttribute(const std::string& filename,
 DataSetReader::DataSetReader(const std::string dataModel,
                              DataModelInput inputType /*=DataModelInput::JSONFile*/,
                              const Params& params)
+  : DataSetReader(dataModel, inputType, false, params)
+{
+}
+
+DataSetReader::DataSetReader(const std::string dataModel,
+                             DataModelInput inputType,
+                             bool streamSteps,
+                             const Params& params)
   : Impl(nullptr)
 {
   if (inputType != DataModelInput::BPFile)
   {
-    this->Impl.reset(new DataSetReaderImpl(dataModel, inputType, params));
+    this->Impl.reset(new DataSetReaderImpl(dataModel, inputType, streamSteps, params));
     return;
   }
 
@@ -673,6 +695,9 @@ DataSetReader::DataSetReader(const std::string dataModel,
   auto source = std::make_shared<DataSourceType>();
   source->Mode = fides::io::FileNameMode::Relative;
   source->FileName = dataModel; // in this case dataModel should be bp filename
+  // streaming mode should always be false in this case because
+  // we're simply reading an attribute
+  source->StreamingMode = false;
   source->OpenSource(dataModel);
   if (source->GetAttributeType(fidesAttr) == "string")
   {
@@ -681,7 +706,7 @@ DataSetReader::DataSetReader(const std::string dataModel,
     {
       if (predefined::DataModelSupported(result[0]))
       {
-        this->Impl.reset(new DataSetReaderImpl(dataModel, inputType, params));
+        this->Impl.reset(new DataSetReaderImpl(dataModel, inputType, streamSteps, params));
         return;
       }
     }
@@ -694,7 +719,8 @@ DataSetReader::DataSetReader(const std::string dataModel,
     auto schema = source->ReadAttribute<std::string>(schemaAttr);
     if (!schema.empty())
     {
-      this->Impl.reset(new DataSetReaderImpl(schema[0], DataModelInput::JSONString, params));
+      this->Impl.reset(
+        new DataSetReaderImpl(schema[0], DataModelInput::JSONString, streamSteps, params));
       return;
     }
   }
