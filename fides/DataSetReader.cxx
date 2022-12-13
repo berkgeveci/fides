@@ -529,12 +529,10 @@ public:
         if (!timeVec.empty())
         {
           auto& timeAH = timeVec[0];
-          if (!timeAH.CanConvert<vtkm::cont::ArrayHandle<vtkm::Float64>>())
-          {
-            std::runtime_error("can't convert time array to double");
-          }
-          vtkm::cont::ArrayHandle<vtkm::Float64> timeCasted =
-            timeAH.AsArrayHandle<vtkm::cont::ArrayHandle<vtkm::Float64>>();
+          vtkm::cont::UnknownArrayHandle tUAH = timeAH.NewInstanceFloatBasic();
+          tUAH.CopyShallowIfPossible(timeAH);
+          vtkm::cont::ArrayHandle<vtkm::FloatDefault> timeCasted =
+            tUAH.AsArrayHandle<vtkm::cont::ArrayHandle<vtkm::FloatDefault>>();
 
           auto timePortal = timeCasted.ReadPortal();
           fides::metadata::Vector<double> time;
