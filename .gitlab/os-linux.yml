@@ -82,13 +82,13 @@
     tags:
         - build
         - docker
-        - linux
+        - linux-x86_64
         - vtk
 
 .linux_tester_priv_tags:
     tags:
         - docker
-        - linux
+        - linux-x86_64
         - privileged
         - vtk
 
