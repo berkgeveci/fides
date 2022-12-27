@@ -22,7 +22,7 @@ include(cmake/FidesCoverage.cmake)
 include(FidesModule)
 
 find_package(ADIOS2 REQUIRED)
-find_package(VTKm REQUIRED)
+find_package(VTKm 2.0 REQUIRED)
 
 if (VTKm_ENABLE_CUDA)
   enable_language(CUDA)

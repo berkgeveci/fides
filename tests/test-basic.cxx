@@ -96,7 +96,9 @@ int main(int argc, char** argv)
   }
   vtkm::cont::DataSet ds = output.GetPartition(0);
   vtkm::IdComponent nFields = ds.GetNumberOfFields();
-  if (nFields != 1)
+
+  // Two fields: One for the output; another one for the coordinates.
+  if (nFields != 2)
   {
     std::cerr << "Error: expected 1 output array, got " << nFields << std::endl;
     retVal = 1;

@@ -485,6 +485,13 @@ int ValidateFields(const vtkm::cont::DataSet& ds1,
   {
     auto field1 = ds1.GetField(j);
     auto fieldName = field1.GetName();
+
+    // We do not validate CoordinatesSystems here
+    if (ds1.HasCoordinateSystem(fieldName))
+    {
+      continue;
+    }
+
     bool ds2HasField = ds2.HasField(fieldName);
     bool writeField =
       (writeAll || (std::find(writeVars.begin(), writeVars.end(), fieldName) != writeVars.end()));

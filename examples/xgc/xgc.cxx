@@ -13,7 +13,7 @@
 #include <vtkm/cont/CellSetExtrude.h>
 #include <vtkm/cont/ColorTable.h>
 #include <vtkm/cont/Initialize.h>
-#include <vtkm/filter/CleanGrid.h>
+#include <vtkm/filter/clean_grid/CleanGrid.h>
 #ifdef USE_VTKM_RENDERING
 #include <vtkm/rendering/Camera.h>
 #include <vtkm/rendering/CanvasRayTracer.h>
@@ -21,7 +21,7 @@
 #include <vtkm/rendering/Scene.h>
 #include <vtkm/rendering/View3D.h>
 #endif
-#include <vtkm/io/writer/VTKDataSetWriter.h>
+#include <vtkm/io/VTKDataSetWriter.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>

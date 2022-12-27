@@ -17,7 +17,7 @@
 
 #include <vtkm/cont/ArrayHandleBasic.h>
 #include <vtkm/cont/ArrayRangeCompute.h>
-#include <vtkm/io/writer/VTKDataSetWriter.h>
+#include <vtkm/io/VTKDataSetWriter.h>
 
 int main(int argc, char** argv)
 {
