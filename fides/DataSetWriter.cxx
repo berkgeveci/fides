@@ -316,6 +316,12 @@ public:
       if (!this->ShouldWriteVariable(name))
         continue;
 
+      // CoordinatesSystems are handled at WriteCoordinates
+      if (ds0.HasCoordinateSystem(name))
+      {
+        continue;
+      }
+
       std::size_t numComponents = static_cast<std::size_t>(field.GetData().GetNumberOfComponents());
       std::vector<std::size_t> shape, offset, size;
 

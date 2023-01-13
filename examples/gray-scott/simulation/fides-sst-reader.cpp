@@ -12,7 +12,7 @@
 #include <vtkm/rendering/MapperRayTracer.h>
 #include <vtkm/rendering/CanvasRayTracer.h>
 #include <vtkm/rendering/View3D.h>
-#include <vtkm/filter/Contour.h>
+#include <vtkm/filter/contour/Contour.h>
 #include <vtkm/cont/ColorTable.h>
 
 

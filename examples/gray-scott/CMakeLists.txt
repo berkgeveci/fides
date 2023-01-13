@@ -13,7 +13,7 @@ if (FIDES_USE_MPI)
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES simulation/fides-sst-reader.cpp)
   target_link_libraries(fides-sst-reader PUBLIC
-    adios2::adios2 vtkm_cont vtkm_rendering vtkm_filter MPI::MPI_C MPI::MPI_CXX fides)
+    adios2::adios2 vtkm::cont vtkm::rendering vtkm::filter MPI::MPI_C MPI::MPI_CXX fides)
 
   # copy the files necessary for running example to the build dir
   # sst config files
