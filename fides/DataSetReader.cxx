@@ -497,13 +497,6 @@ public:
       metaData.Set(fides::keys::FIELDS(), fields);
     }
 
-    size_t nSteps = this->GetNumberOfSteps();
-    if (nSteps > 0)
-    {
-      fides::metadata::Size nStepsM(nSteps);
-      metaData.Set(fides::keys::NUMBER_OF_STEPS(), nStepsM);
-    }
-
     auto it = this->DataSources.find(this->StepSource);
     if (it != this->DataSources.end())
     {
@@ -555,6 +548,13 @@ public:
           metaData.Set(fides::keys::TIME_ARRAY(), time);
         }
       }
+    }
+
+    size_t nSteps = this->GetNumberOfSteps();
+    if (nSteps > 0)
+    {
+      fides::metadata::Size nStepsM(nSteps);
+      metaData.Set(fides::keys::NUMBER_OF_STEPS(), nStepsM);
     }
 
     return metaData;
