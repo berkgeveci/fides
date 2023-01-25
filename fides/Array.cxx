@@ -859,6 +859,8 @@ std::vector<vtkm::cont::UnknownArrayHandle> ArrayGTCCoordinates::Read(
     auto newSelections = selections;
     fides::metadata::Bool flag(true);
     newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), flag);
+    // Removing because for XGC Fides blocks are not the same as ADIOS blocks
+    newSelections.Remove(fides::keys::BLOCK_SELECTION());
 
     //Add some checks.
     auto xarrays = this->XArray->Read(paths, sources, newSelections);
@@ -1079,6 +1081,8 @@ std::vector<vtkm::cont::UnknownArrayHandle> ArrayGTCField::Read(
   auto newSelections = selections;
   fides::metadata::Bool flag(true);
   newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), flag);
+  // Removing because for XGC Fides blocks are not the same as ADIOS blocks
+  newSelections.Remove(fides::keys::BLOCK_SELECTION());
 
   return this->ReadSelf(paths, sources, newSelections);
 }
