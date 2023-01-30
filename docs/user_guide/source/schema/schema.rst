@@ -64,7 +64,7 @@ Coordinate System
 
 The ``coordinate_system`` object will map your ADIOS Variable(s) to the appropriate VTK-m coordinate system.
 For any coordinate system, there is an ``array`` object that specifies the ``array_type``.
-Possible values are ``basic``, ``uniform_point_coordinates``, or ``cartesian_product``.
+Possible values are ``basic``, ``uniform_point_coordinates``, ``cartesian_product``, or ``composite``.
 
 The following example describes a coordinate system with uniform point coordinates:
 
@@ -125,6 +125,9 @@ The following example describes a coordinate system with a cartesian product for
 In this case, you need to specify your x, y, and z arrays as shown in the example.
 The ``array_type`` should be set to ``basic`` for the x, y, and z arrays.
 Again, ``data_source`` should name the appropriate data source.
+
+The ``composite`` ``array_type`` is similar to ``cartesian_product``, except that instead of performing a cartesian product
+on the arrays, the array values are zipped together to form points (x0, y0, z0), (x1, y1, z1), ..., (xn, yn, zn).
 
 The final ``array_type`` of ``basic`` for the coordinate system is shown in the following example:
 

@@ -9,7 +9,7 @@
 
 .ubuntu18:
     extends: .linux
-    image: "kitware/vtk:ci-fides-vtkmd2ee109c-adiosb11cde59-ompi-latest"
+    image: "kitware/vtk:ci-fides-vtkmd2ee109c-adios289fabbc-ompi-latest"
 
 .ubuntu_compiler_gcc_mixin:
     variables:
@@ -48,7 +48,7 @@
     extends:
         - .ubuntu18
         - .ubuntu_compiler_gcc_mixin
-    image: "kitware/vtk:ci-fides-vtkmd2ee109c-adiosb11cde59-latest"
+    image: "kitware/vtk:ci-fides-vtkmd2ee109c-adios289fabbc-latest"
 
     variables:
         CMAKE_BUILD_TYPE: RelWithDebInfo

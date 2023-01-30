@@ -63,6 +63,11 @@ public:
                 DataModelInput inputType = DataModelInput::JSONFile,
                 const Params& params = Params());
 
+  DataSetReader(const std::string dataModel,
+                DataModelInput inputType,
+                bool streamSteps,
+                const Params& params = Params());
+
   ~DataSetReader();
 
   /// Checks a bp file for an attribute containing information that Fides can

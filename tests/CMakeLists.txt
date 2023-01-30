@@ -168,6 +168,19 @@ add_test(NAME test-gtc
     ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
+add_executable(test-composite test-composite.cxx)
+vtkm_add_target_information(test-composite
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-composite.cxx)
+target_compile_definitions(test-composite PRIVATE ${MPI_DEFS})
+target_link_libraries(test-composite PRIVATE fides adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-composite
+  COMMAND test-composite
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-composite-points.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+
 add_executable(test-predefined-model test-predefined-models.cxx)
 vtkm_add_target_information(test-predefined-model
                             DROP_UNUSED_SYMBOLS
