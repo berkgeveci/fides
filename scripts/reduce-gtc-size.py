@@ -13,7 +13,7 @@ comm = MPI.COMM_WORLD
 rank = comm.Get_rank()
 size = comm.Get_size()
 
-adios = adios2.ADIOS(MPI.COMM_WORLD, adios2.DebugON)
+adios = adios2.ADIOS(MPI.COMM_WORLD)
 
 # read in only gem_den_3d and gem_field_3d
 # xgc type data is really large and we don't really care about it for testing

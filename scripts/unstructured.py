@@ -3,7 +3,7 @@ from mpi4py import MPI
 import numpy
 import sys
 
-adios = adios2.ADIOS(MPI.COMM_WORLD, adios2.DebugON)
+adios = adios2.ADIOS(MPI.COMM_WORLD)
 bpIO = adios.DeclareIO("BPFile")
 bpIO.SetEngine('bp3')
 

@@ -6,7 +6,7 @@ comm = MPI.COMM_WORLD
 rank = comm.Get_rank()
 size = comm.Get_size()
 
-adios = adios2.ADIOS(MPI.COMM_WORLD, adios2.DebugON)
+adios = adios2.ADIOS(MPI.COMM_WORLD)
 bpIO = adios.DeclareIO("BPFile")
 bpIO.SetEngine('bp3')
 
