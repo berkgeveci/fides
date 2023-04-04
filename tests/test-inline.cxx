@@ -20,6 +20,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <vtkm/Version.h>
 #include <vtkm/cont/Algorithm.h>
 #include <vtkm/cont/ArrayRangeCompute.h>
 #include <vtkm/worklet/DispatcherMapTopology.h>
@@ -66,8 +67,12 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
   vtkm::cont::DataSet ds = output.GetPartition(0);
   vtkm::IdComponent nFields = ds.GetNumberOfFields();
 
+#if VTKM_VERSION_MAJOR < 2
+  if (nFields != 1)
+#else
   // Two fields: One for the output; another one for the coordinates.
   if (nFields != 2)
+#endif
   {
     std::stringstream ss;
     ss << "Error: expected 1 output array, got " << nFields;
