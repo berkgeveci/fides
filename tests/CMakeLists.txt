@@ -1,3 +1,9 @@
+if (VTKm_VERSION VERSION_EQUAL "1.9")
+  set(VTKM_LIBS vtkm_io)
+elseif(VTKm_VERSION VERSION_GREATER_EQUAL "2.0")
+  set(VTKM_LIBS vtkm::io)
+endif()
+
 add_executable(test-basic test-basic.cxx)
 vtkm_add_target_information(test-basic
                             DROP_UNUSED_SYMBOLS
@@ -135,7 +141,7 @@ vtkm_add_target_information(test-xgc
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-xgc.cxx)
 target_compile_definitions(test-xgc PRIVATE ${MPI_DEFS})
-target_link_libraries(test-xgc PRIVATE fides adios2::adios2 vtkm::io ${MPI_LIBS})
+target_link_libraries(test-xgc PRIVATE fides adios2::adios2 ${VTKM_LIBS} ${MPI_LIBS})
 add_test(NAME test-xgc
   COMMAND test-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json
@@ -148,7 +154,7 @@ vtkm_add_target_information(test-gem
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-gem.cxx)
 target_compile_definitions(test-gem PRIVATE ${MPI_DEFS})
-target_link_libraries(test-gem PRIVATE fides adios2::adios2 vtkm::io ${MPI_LIBS})
+target_link_libraries(test-gem PRIVATE fides adios2::adios2 ${VTKM_LIBS} ${MPI_LIBS})
 add_test(NAME test-gem
   COMMAND test-gem
     ${CMAKE_CURRENT_SOURCE_DIR}/test-gem.json
@@ -161,7 +167,7 @@ vtkm_add_target_information(test-gtc
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-gtc.cxx)
 target_compile_definitions(test-gtc PRIVATE ${MPI_DEFS})
-target_link_libraries(test-gtc PRIVATE fides adios2::adios2 vtkm::io ${MPI_LIBS})
+target_link_libraries(test-gtc PRIVATE fides adios2::adios2 ${VTKM_LIBS} ${MPI_LIBS})
 add_test(NAME test-gtc
   COMMAND test-gtc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-gtc.json

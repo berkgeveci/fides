@@ -17,7 +17,7 @@ if(FIDES_PACKAGE_IN_BUILD)
 endif()
 
 # lets see if we can cache the VTK-m location
-find_package(VTKm 2.0 REQUIRED QUIET)
+find_package(VTKm REQUIRED QUIET)
 
 # lets see if we can cache the ADIOS2 location
 find_package(ADIOS2 REQUIRED QUIET)

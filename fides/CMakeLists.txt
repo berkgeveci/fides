@@ -49,7 +49,12 @@ endif()
 fides_generate_export_header(fides)
 
 target_compile_definitions(fides PRIVATE ${MPI_DEFS})
-target_link_libraries(fides PUBLIC vtkm::cont adios2::adios2 PRIVATE
+if (VTKm_VERSION VERSION_EQUAL "1.9")
+  set(VTKM_LIBS vtkm_cont)
+elseif(VTKm_VERSION VERSION_GREATER_EQUAL "2.0")
+  set(VTKM_LIBS vtkm::cont)
+endif()
+target_link_libraries(fides PUBLIC ${VTKM_LIBS} adios2::adios2 PRIVATE
   fides_rapidjson)
 
 target_include_directories(fides PUBLIC

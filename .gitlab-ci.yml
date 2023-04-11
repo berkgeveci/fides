@@ -46,6 +46,25 @@ ubuntu18-gcc:test:
     needs:
         - ubuntu18-gcc:build
 
+ubuntu18-gcc-vtkm19:build:
+    extends:
+        - .ubuntu18_gcc_vtkm19
+        - .cmake_build_linux
+        - .linux_builder_tags
+        - .cmake_build_artifacts
+        - .run_automatically
+
+ubuntu18-gcc-vtkm19:test:
+    extends:
+        - .ubuntu18_gcc_vtkm19
+        - .cmake_test_linux
+        - .linux_builder_tags
+        - .run_automatically
+    dependencies:
+        - ubuntu18-gcc-vtkm19:build
+    needs:
+        - ubuntu18-gcc-vtkm19:build
+
 ubuntu18-clang:build:
     extends:
         - .ubuntu18_clang
