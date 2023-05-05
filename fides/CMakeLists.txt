@@ -48,7 +48,7 @@ endif()
 
 fides_generate_export_header(fides)
 
-target_compile_definitions(fides PRIVATE ${MPI_DEFS})
+target_compile_definitions(fides PRIVATE ${MPI_DEFS} ${ADIOS_DEFS})
 if (VTKm_VERSION VERSION_EQUAL "1.9")
   set(VTKM_LIBS vtkm_cont)
 elseif(VTKm_VERSION VERSION_GREATER_EQUAL "2.0")
