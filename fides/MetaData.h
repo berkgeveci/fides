@@ -40,7 +40,7 @@ protected:
   virtual MetaDataItem* CloneImpl() const = 0;
 
 public:
-  virtual ~MetaDataItem() {}
+  virtual ~MetaDataItem() = default;
   std::unique_ptr<MetaDataItem> Clone() const { return std::unique_ptr<MetaDataItem>(CloneImpl()); }
 };
 
@@ -136,7 +136,7 @@ struct FIDES_EXPORT Vector : public MetaDataItem
     : Data(vec)
   {
   }
-  Vector() {}
+  Vector() = default;
   std::vector<T> Data;
 
 protected:
@@ -151,7 +151,7 @@ struct FIDES_EXPORT Set : public MetaDataItem
     : Data(data)
   {
   }
-  Set() {}
+  Set() = default;
   std::set<T> Data;
 
 protected:
