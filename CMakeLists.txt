@@ -23,6 +23,10 @@ include(FidesModule)
 
 find_package(ADIOS2 REQUIRED)
 
+if (ADIOS2_VERSION VERSION_GREATER_EQUAL "2.8.0")
+  set(ADIOS_DEFS FIDES_ADIOS_HAS_RANDOM_ACCESS)
+endif()
+
 # need to continue to support v1.9 for awhile
 find_package(VTKm REQUIRED)
 
