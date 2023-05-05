@@ -46,7 +46,7 @@ using DataSourcesType = std::unordered_map<std::string, std::shared_ptr<DataSour
 class DataSetReader::DataSetReaderImpl
 {
 public:
-  DataSetReaderImpl(const std::string dataModel,
+  DataSetReaderImpl(const std::string& dataModel,
                     DataModelInput inputType,
                     bool streamSteps,
                     const Params& params)
@@ -117,7 +117,7 @@ public:
     }
   }
 
-  void SetDataSourceParameters(const std::string source, const DataSourceParams& params)
+  void SetDataSourceParameters(const std::string& source, const DataSourceParams& params)
   {
     auto it = this->DataSources.find(source);
     if (it == this->DataSources.end())
@@ -128,7 +128,7 @@ public:
     ds.SetDataSourceParameters(params);
   }
 
-  void SetDataSourceIO(const std::string source, void* io)
+  void SetDataSourceIO(const std::string& source, void* io)
   {
     auto it = this->DataSources.find(source);
     if (it == this->DataSources.end())
@@ -139,7 +139,7 @@ public:
     ds.SetDataSourceIO(io);
   }
 
-  void SetDataSourceIO(const std::string source, const std::string& io)
+  void SetDataSourceIO(const std::string& source, const std::string& io)
   {
     auto it = this->DataSources.find(source);
     if (it == this->DataSources.end())
@@ -276,7 +276,7 @@ public:
   }
 
   template <typename ValueType>
-  const rapidjson::Value& FindAndReturnObject(ValueType& root, const std::string name)
+  const rapidjson::Value& FindAndReturnObject(ValueType& root, const std::string& name)
   {
     if (!root.HasMember(name.c_str()))
     {
@@ -670,14 +670,14 @@ bool DataSetReader::CheckForDataModelAttribute(const std::string& filename,
   return found;
 }
 
-DataSetReader::DataSetReader(const std::string dataModel,
+DataSetReader::DataSetReader(const std::string& dataModel,
                              DataModelInput inputType /*=DataModelInput::JSONFile*/,
                              const Params& params)
   : DataSetReader(dataModel, inputType, false, params)
 {
 }
 
-DataSetReader::DataSetReader(const std::string dataModel,
+DataSetReader::DataSetReader(const std::string& dataModel,
                              DataModelInput inputType,
                              bool streamSteps,
                              const Params& params)
@@ -842,18 +842,18 @@ std::vector<vtkm::cont::DataSet> DataSetReader::ReadDataSetInternal(
   return dataSets;
 }
 
-void DataSetReader::SetDataSourceParameters(const std::string source,
+void DataSetReader::SetDataSourceParameters(const std::string& source,
                                             const DataSourceParams& params)
 {
   this->Impl->SetDataSourceParameters(source, params);
 }
 
-void DataSetReader::SetDataSourceIO(const std::string source, void* io)
+void DataSetReader::SetDataSourceIO(const std::string& source, void* io)
 {
   this->Impl->SetDataSourceIO(source, io);
 }
 
-void DataSetReader::SetDataSourceIO(const std::string source, const std::string& io)
+void DataSetReader::SetDataSourceIO(const std::string& source, const std::string& io)
 {
   this->Impl->SetDataSourceIO(source, io);
 }
