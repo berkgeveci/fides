@@ -413,6 +413,64 @@ struct WriteExplicitCellsFunctor
   }
 };
 
+struct WriteFieldFunctor
+{
+  template <typename T>
+  VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<vtkm::Vec<T, 3>>& array,
+                            adios2::IO& io,
+                            adios2::Engine& engine,
+                            const std::string& name,
+                            size_t totalSize,
+                            size_t offset,
+                            size_t numValues)
+  {
+    auto var = io.template InquireVariable<T>(name);
+    var.SetShape({ totalSize, 3 });
+
+    adios2::Box<adios2::Dims> sel({ offset, 0 }, { numValues, 3 });
+    var.SetSelection(sel);
+
+    vtkm::cont::ArrayHandleBasic<vtkm::Vec<T, 3>> arr(array);
+    const vtkm::Vec<T, 3>* buffVec = arr.GetReadPointer();
+    const T* buff = &buffVec[0][0];
+    engine.template Put<T>(var, buff);
+  }
+
+  template <typename T>
+  VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T>& array,
+                            adios2::IO& io,
+                            adios2::Engine& engine,
+                            const std::string& name,
+                            size_t totalSize,
+                            size_t offset,
+                            size_t numValues)
+  {
+    auto var = io.template InquireVariable<T>(name);
+    var.SetShape({ totalSize });
+
+    adios2::Box<adios2::Dims> sel({ offset }, { numValues });
+    var.SetSelection(sel);
+
+    vtkm::cont::ArrayHandleBasic<T> arr(array);
+    const T* buff = arr.GetReadPointer();
+    engine.template Put<T>(var, buff);
+  }
+
+  template <typename T, typename S>
+  VTKM_CONT void operator()(const vtkm::cont::ArrayHandle<T, S>& array,
+                            adios2::IO&,
+                            adios2::Engine&,
+                            const std::string&,
+                            size_t,
+                            size_t,
+                            size_t)
+  {
+    std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) + " " +
+      vtkm::cont::TypeToString(typeid(array)) + " is not supported";
+    throw std::runtime_error(err);
+  }
+};
+
 } // end anon namespace
 
 class DataSetWriter::GenericWriter
@@ -493,7 +551,7 @@ public:
 
   virtual void WriteFields()
   {
-    for (auto& var : this->PointCenteredFieldVars)
+    for (const auto& varName : this->PointCenteredFieldVars)
     {
       std::size_t ptsOffset = this->DataSetPointsOffset;
       for (vtkm::Id i = 0; i < this->DataSets.GetNumberOfPartitions(); i++)
@@ -501,54 +559,24 @@ public:
         const auto& ds = this->DataSets.GetPartition(i);
         std::size_t numPoints = static_cast<std::size_t>(ds.GetNumberOfPoints());
 
-        if (!ds.HasPointField(var.Name()))
+        if (!ds.HasPointField(varName))
         {
-          throw std::runtime_error("Variable " + var.Name() + " not in datasset.");
+          throw std::runtime_error("Variable " + varName + " not in datasset.");
         }
-        auto field = ds.GetField(var.Name());
-        std::size_t numComponents =
-          static_cast<std::size_t>(field.GetData().GetNumberOfComponents());
-
-        if (numComponents == 1)
-        {
-          if (i == 0) //Only set the shape for first dataset.
-          {
-            var.SetShape({ this->TotalNumberOfPoints });
-          }
-
-          adios2::Box<adios2::Dims> sel({ ptsOffset }, { numPoints });
-          var.SetSelection(sel);
-
-          auto arr =
-            field.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>();
-          const vtkm::FloatDefault* buff = arr.GetReadPointer();
-          this->Engine.Put<vtkm::FloatDefault>(var, buff);
-        }
-        else if (numComponents == 3)
-        {
-          if (i == 0) //Only set the shape for first dataset.
-          {
-            var.SetShape({ this->TotalNumberOfPoints, numComponents });
-          }
-
-          adios2::Box<adios2::Dims> sel({ ptsOffset, 0 }, { numPoints, 3 });
-          var.SetSelection(sel);
-
-          auto arr = field.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>();
-          const vtkm::Vec3f* buffVec = arr.GetReadPointer();
-          const vtkm::FloatDefault* buff = &buffVec[0][0];
-          this->Engine.Put<vtkm::FloatDefault>(var, buff);
-        }
-        else
-        {
-          throw std::runtime_error("Unsupported number of components in " + var.Name());
-        }
-
+        auto field = ds.GetField(varName).GetData();
+        field.CastAndCallForTypes<vtkm::TypeListCommon, VTKM_DEFAULT_STORAGE_LIST>(
+          WriteFieldFunctor{},
+          this->IO,
+          this->Engine,
+          varName,
+          this->TotalNumberOfPoints,
+          ptsOffset,
+          numPoints);
         ptsOffset += numPoints;
       }
     }
 
-    for (auto& var : this->CellCenteredFieldVars)
+    for (const auto& varName : this->CellCenteredFieldVars)
     {
       std::size_t cellsOffset = this->DataSetCellsOffset;
 
@@ -557,50 +585,20 @@ public:
         const auto& ds = this->DataSets.GetPartition(i);
         std::size_t numCells = static_cast<std::size_t>(ds.GetCellSet().GetNumberOfCells());
 
-        if (!ds.HasCellField(var.Name()))
+        if (!ds.HasCellField(varName))
         {
-          throw std::runtime_error("Variable " + var.Name() + " not in datasset.");
+          throw std::runtime_error("Variable " + varName + " not in datasset.");
         }
 
-        auto field = ds.GetField(var.Name());
-        std::size_t numComponents =
-          static_cast<std::size_t>(field.GetData().GetNumberOfComponents());
-
-        if (numComponents == 1)
-        {
-          auto arr =
-            field.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>();
-          const vtkm::FloatDefault* buff = arr.GetReadPointer();
-
-          if (i == 0) //Only set the shape for first dataset.
-          {
-            var.SetShape({ this->TotalNumberOfCells });
-          }
-
-          adios2::Box<adios2::Dims> sel({ cellsOffset }, { numCells });
-          var.SetSelection(sel);
-          this->Engine.Put<vtkm::FloatDefault>(var, buff);
-        }
-        else if (numComponents == 3)
-        {
-          if (i == 0) //Only set the shape for first dataset.
-          {
-            var.SetShape({ this->TotalNumberOfCells, 3 });
-          }
-
-          adios2::Box<adios2::Dims> sel({ cellsOffset, 0 }, { numCells, 3 });
-          var.SetSelection(sel);
-
-          auto arr = field.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>();
-          const vtkm::Vec3f* buffVec = arr.GetReadPointer();
-          const vtkm::FloatDefault* buff = &buffVec[0][0];
-          this->Engine.Put<vtkm::FloatDefault>(var, buff);
-        }
-        else
-        {
-          throw std::runtime_error("Unsupported number of components in " + var.Name());
-        }
-
+        auto field = ds.GetField(varName).GetData();
+        field.CastAndCallForTypes<vtkm::TypeListCommon, VTKM_DEFAULT_STORAGE_LIST>(
+          WriteFieldFunctor{},
+          this->IO,
+          this->Engine,
+          varName,
+          this->TotalNumberOfCells,
+          cellsOffset,
+          numCells);
         cellsOffset += numCells;
       }
     }
@@ -703,8 +701,9 @@ public:
           size = { numPoints, numComponents };
         }
 
-        auto var = this->IO.DefineVariable<vtkm::FloatDefault>(name, shape, offset, size);
-        this->PointCenteredFieldVars.push_back(var);
+        field.GetData().CastAndCallForTypes<vtkm::TypeListCommon, VTKM_DEFAULT_STORAGE_LIST>(
+          DefineVariableFunctor{}, shape, offset, size, this->IO, name);
+        this->PointCenteredFieldVars.push_back(name);
       }
       else if (field.GetAssociation() == vtkm::cont::Field::Association::Cells)
       {
@@ -720,8 +719,9 @@ public:
           offset = { this->DataSetCellsOffset, 0 };
           size = { numCells, numComponents };
         }
-        auto var = this->IO.DefineVariable<vtkm::FloatDefault>(name, shape, offset, size);
-        this->CellCenteredFieldVars.push_back(var);
+        field.GetData().CastAndCallForTypes<vtkm::TypeListCommon, VTKM_DEFAULT_STORAGE_LIST>(
+          DefineVariableFunctor{}, shape, offset, size, this->IO, name);
+        this->CellCenteredFieldVars.push_back(name);
       }
     }
   }
@@ -803,8 +803,8 @@ protected:
   adios2::IO IO;
   adios2::Engine Engine;
 
-  std::vector<adios2::Variable<vtkm::FloatDefault>> PointCenteredFieldVars;
-  std::vector<adios2::Variable<vtkm::FloatDefault>> CellCenteredFieldVars;
+  std::vector<std::string> PointCenteredFieldVars;
+  std::vector<std::string> CellCenteredFieldVars;
   bool FieldsToWriteSet;
   std::set<std::string> FieldsToWrite;
 
