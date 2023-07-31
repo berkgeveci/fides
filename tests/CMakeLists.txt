@@ -161,6 +161,18 @@ add_test(NAME test-gem
     ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
+add_executable(test-groups test-groups.cxx)
+vtkm_add_target_information(test-groups
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-groups.cxx)
+target_compile_definitions(test-groups PRIVATE ${MPI_DEFS})
+target_link_libraries(test-groups PRIVATE fides adios2::adios2 ${VTKM_LIBS} ${MPI_LIBS})
+add_test(NAME test-groups
+  COMMAND test-groups
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+
 add_executable(test-gtc test-gtc.cxx)
 vtkm_add_target_information(test-gtc
                             DROP_UNUSED_SYMBOLS
