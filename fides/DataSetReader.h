@@ -148,6 +148,8 @@ public:
 
   /// Get std::vector of DataSource names.
   std::vector<std::string> GetDataSourceNames();
+  /// Get all available group names.
+  std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>& paths);
 
 private:
   class DataSetReaderImpl;

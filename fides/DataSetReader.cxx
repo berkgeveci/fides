@@ -560,6 +560,38 @@ public:
     return metaData;
   }
 
+  std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>& paths)
+  {
+    if (!this->StreamingMode)
+    {
+      // for bp5, if we're reading random access, we have to specify it now
+      // otherwise we won't be able to read any variables or attributes
+      for (const auto& source : this->DataSources)
+      {
+        source.second->StreamingMode = false;
+      }
+    }
+    if (!this->CoordinateSystem)
+    {
+      throw std::runtime_error("Cannot read missing coordinate system.");
+    }
+    auto it = this->DataSources.find(this->StepSource);
+    if (it != this->DataSources.end())
+    {
+      auto ds = it->second;
+      auto itr = paths.find(this->StepSource);
+      if (itr == paths.end())
+      {
+        throw std::runtime_error("Could not find data_source with name " + this->StepSource +
+                                 " among the input paths.");
+      }
+      std::string path = itr->second + ds->FileName;
+      ds->OpenSource(path);
+      return this->CoordinateSystem->GetGroupNames(paths, this->DataSources);
+    }
+    return {};
+  }
+
   void PostRead(std::vector<vtkm::cont::DataSet>& pds, const fides::metadata::MetaData& selections)
   {
     this->CoordinateSystem->PostRead(pds, selections);
@@ -760,6 +792,12 @@ vtkm::cont::PartitionedDataSet DataSetReader::ReadDataSet(
   // }
 
   return vtkm::cont::PartitionedDataSet(ds);
+}
+
+std::set<std::string> DataSetReader::GetGroupNames(
+  const std::unordered_map<std::string, std::string>& paths)
+{
+  return this->Impl->GetGroupNames(paths);
 }
 
 StepStatus DataSetReader::PrepareNextStep(const std::unordered_map<std::string, std::string>& paths)
