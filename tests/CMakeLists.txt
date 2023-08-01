@@ -123,6 +123,19 @@ add_test(NAME test-rectilinear
     ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
+add_executable(test-static-mesh test-static-mesh.cxx)
+vtkm_add_target_information(test-static-mesh
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-static-mesh.cxx)
+target_compile_definitions(test-static-mesh PRIVATE ${MPI_DEFS})
+target_link_libraries(test-static-mesh PRIVATE fides adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-static-mesh
+  COMMAND test-static-mesh
+    ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-2.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+
 add_executable(test-inline test-inline.cxx)
 vtkm_add_target_information(test-inline
                             DROP_UNUSED_SYMBOLS
