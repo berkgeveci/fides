@@ -2,6 +2,7 @@ import adios2
 from mpi4py import MPI
 import numpy
 import sys
+import os
 
 comm = MPI.COMM_WORLD
 rank = comm.Get_rank()
@@ -25,8 +26,12 @@ triIds = tris.GetData()
 from vtk.numpy_interface import dataset_adapter as dsa
 
 attrOutput = False
-if len(sys.argv) == 2 and sys.argv[1] == "attributes":
-    attrOutput = True
+schemaOutput = False
+if len(sys.argv) == 2:
+    if sys.argv[1] == "attributes":
+        attrOutput = True
+    elif sys.argv[1] == "schema":
+        schemaOutput = True
 
 if attrOutput:
     bpIO.DefineAttribute("Fides_Data_Model", "unstructured_single")
@@ -38,6 +43,10 @@ if attrOutput:
     varAssoc = ["points", "points"]
     bpIO.DefineAttribute("Fides_Variable_Associations", varAssoc)
 
+if schemaOutput:
+    filename = os.path.join(os.path.dirname(os.path.dirname(__file__)), "tests", "vtk-uns-grid-2.json")
+    with open(filename) as f:
+        bpIO.DefineAttribute("fides/schema", f.read())
 tris = dsa.vtkDataArrayToVTKArray(triIds)
 ntris = int(tris.shape[0] / 4)
 vtkm_conn = tris.reshape([ntris,4])[:,1:4].flatten()
@@ -55,6 +64,8 @@ dpotVar2 = bpIO.DefineVariable("dpot2", dpot, [], [], list(sp), adios2.ConstantD
 bpFileWriter = None
 if attrOutput:
     bpFileWriter = bpIO.Open("tris-blocks-attr.bp", adios2.Mode.Write)
+elif schemaOutput:
+    bpFileWriter = bpIO.Open("tris-blocks-schema-as-json-string.bp", adios2.Mode.Write)
 else:
     bpFileWriter = bpIO.Open("tris-blocks.bp", adios2.Mode.Write)
 bpFileWriter.Put(conVar, vtkm_conn, adios2.Mode.Sync)
