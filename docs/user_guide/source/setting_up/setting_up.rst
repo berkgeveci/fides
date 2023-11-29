@@ -8,9 +8,9 @@ testing, and installing the library and utilities.
 ************
 Dependencies
 ************
-* `ADIOS2 <https://github.com/ornladios/ADIOS2>`_: Commit bf3a13d9 from Jan 7, 2021.
+* `ADIOS2 <https://github.com/ornladios/ADIOS2>`_: Most recent release is preferred, but most ADIOS2 versions should be fine.
 
-* `VTK-m <https://gitlab.kitware.com/vtk/vtk-m>`_: Commit d8dc8f98 from Feb 11, 2021.
+* `VTK-m <https://gitlab.kitware.com/vtk/vtk-m>`_: Version 1.9 or later, with 2.0 or later being recommended.
 
 *****************************************
 Building, Testing, and Installing Fides
