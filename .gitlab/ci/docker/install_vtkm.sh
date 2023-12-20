@@ -1,37 +1,28 @@
 #!/bin/sh
 set -x
 
-cd /tmp
-mkdir -p Software
+set -x
 
-# Install VTK-m
-cd /tmp/Software
-git clone -n https://gitlab.kitware.com/vtk/vtk-m.git
-cd vtk-m
-git checkout $VTKM_HASH_ENV
-cd ..
-mkdir -p vtkm-build
-cd vtkm-build
-if [ "$1" = "asan" ]; then
-  cmake -GNinja \
-    -DCMAKE_INSTALL_PREFIX=/opt/vtkm \
-    -DBUILD_SHARED_LIBS=ON \
-    -DCMAKE_BUILD_TYPE=Debug \
-    -DCMAKE_CXX_FLAGS_DEBUG='-g -fsanitize=address -fsanitize=undefined' \
-    -DVTKm_ENABLE_TESTING=OFF \
-    -DVTKm_USE_DOUBLE_PRECISION=ON \
-    ../vtk-m
-else
-  cmake -GNinja \
-    -DCMAKE_INSTALL_PREFIX=/opt/vtkm \
-    -DBUILD_SHARED_LIBS=ON \
-    -DCMAKE_BUILD_TYPE=Debug \
-    -DVTKm_ENABLE_TESTING=OFF \
-    -DVTKm_USE_DOUBLE_PRECISION=ON \
-    ../vtk-m
-fi
-ninja
-ninja install
+readonly vtkm_repo="https://gitlab.kitware.com/vtk/vtk-m"
+readonly vtkm_commit="v2.1.0"
 
-cd /tmp
-rm -fr Software/
+readonly vtkm_root="$HOME/vtkm"
+readonly vtkm_src="$vtkm_root/src"
+readonly vtkm_build_root="$vtkm_root/build"
+
+git clone -b "$vtkm_commit" "$vtkm_repo" "$vtkm_src"
+
+cmake -GNinja \
+    -S "$vtkm_src" \
+    -B "$vtkm_build_root" \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SHARED_LIBS=ON \
+    -DBUILD_TESTING=OFF \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DVTKm_ENABLE_TESTING=OFF \
+    -DVTKm_USE_DOUBLE_PRECISION=ON
+cmake --build "$vtkm_build_root"
+cmake --build "$vtkm_build_root" --target install
+
+rm -rf "$vtkm_root"
