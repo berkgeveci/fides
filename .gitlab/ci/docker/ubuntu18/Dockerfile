@@ -13,6 +13,3 @@ RUN sh /root/install_adios2.sh "asan"
 
 COPY install_vtkm.sh /root/install_vtkm.sh
 RUN sh /root/install_vtkm.sh
-
-COPY ubuntu18/asan-suppressions.txt /root/asan-suppressions.txt
-ENV LSAN_OPTIONS="suppressions=/root/asan-suppressions.txt"
