@@ -22,6 +22,13 @@ ctest_memcheck(
   DEFECT_COUNT defects)
 ctest_submit(PARTS Memcheck)
 
+include("${CMAKE_CURRENT_LIST_DIR}/ctest_annotation.cmake")
+if (build_id)
+  ctest_annotation_report("${CTEST_BINARY_DIRECTORY}/ctest_annotations.json"
+    "Dynamic Analysis" "https://open.cdash.org/viewDynamicAnalysis.php?buildid=${build_id}"
+  )
+endif ()
+
 if (test_result)
   message(FATAL_ERROR
     "Failed to test")
