@@ -28,7 +28,7 @@ ctest_submit(PARTS Configure)
 
 include("${CMAKE_CURRENT_LIST_DIR}/ctest_annotation.cmake")
 if (build_id)
-  ctest_annotation_report("${CTEST_BINARY_DIRECTORY}/ctest_annotations.json"
+  ctest_annotation_report("${CTEST_BINARY_DIRECTORY}/annotations.json"
     "Build Summary" "https://open.cdash.org/build/${build_id}"
     "Update" "https://open.cdash.org/build/${build_id}/update"
     "Configure" "https://open.cdash.org/build/${build_id}/configure"

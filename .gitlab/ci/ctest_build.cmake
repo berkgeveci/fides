@@ -22,7 +22,7 @@ ctest_submit(PARTS Build)
 
 include("${CMAKE_CURRENT_LIST_DIR}/ctest_annotation.cmake")
 if (build_id)
-  ctest_annotation_report("${CTEST_BINARY_DIRECTORY}/ctest_annotations.json"
+  ctest_annotation_report("${CTEST_BINARY_DIRECTORY}/annotations.json"
     "Build Errors (${num_errors})" "https://open.cdash.org/viewBuildError.php?buildid=${build_id}"
     "Build Warnings (${num_warnings})" "https://open.cdash.org/viewBuildError.php?type=1&buildid=${build_id}"
   )

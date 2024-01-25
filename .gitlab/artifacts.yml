@@ -31,6 +31,34 @@
             - build/DartConfiguration.tcl
             - build/cdash-build-id
 
+.cmake_test_artifacts:
+    artifacts:
+        expire_in: 1d
+        # Because build logs are in here, we should always upload artifacts.
+        when: always
+        reports:
+            annotations:
+                - build/annotations.json
+        paths:
+            # The artifacts of the build.
+            # Generated headers.
+            - build/*/*.h
+
+            # CTest files.
+            - build/CTestCustom*.cmake
+            - build/CTestTestfile.cmake
+            - build/**/CTestTestfile.cmake
+            - build/Testing/
+
+            # CTest coverage files
+            - build/CMakeFiles/TargetDirectories.txt
+            - build/**/*.gcno
+            - build/**/*.gcda
+
+            # CDash files.
+            - build/DartConfiguration.tcl
+            - build/cdash-build-id
+
 .cmake_coverage_artifacts:
     artifacts:
         expire_in: 1d

@@ -9,7 +9,7 @@
 
 .ubuntu18:
     extends: .linux
-    image: "kitware/vtk:ci-fides-vtkmcfd6d3fb-adios289fabbc-ompi-2024-01-24"
+    image: "kitware/vtk:ci-fides-vtkmcfd6d3fb-adios289fabbc-ompi-latest"
 
 .ubuntu_compiler_gcc_mixin:
     variables:
@@ -39,7 +39,7 @@
     extends:
       - .ubuntu18
       - .ubuntu_compiler_gcc_mixin
-    image: "kitware/vtk:ci-fides-vtkm902fdac6-adios289fabbc-ompi-2024-01-24"
+    image: "kitware/vtk:ci-fides-vtkm902fdac6-adios289fabbc-ompi-latest"
     variables:
         CMAKE_CONFIGURATION: ubuntu18_gcc
 
@@ -56,7 +56,7 @@
     extends:
         - .ubuntu18
         - .ubuntu_compiler_gcc_mixin
-    image: "kitware/vtk:ci-fides-vtkmcfd6d3fb-adios289fabbc-2024-01-24"
+    image: "kitware/vtk:ci-fides-vtkmcfd6d3fb-adios289fabbc-latest"
 
     variables:
         CMAKE_BUILD_TYPE: RelWithDebInfo
@@ -103,6 +103,9 @@
 ## Linux-specific scripts
 
 .before_script_linux: &before_script_linux
+    - .gitlab/ci/cmake.sh
+    - .gitlab/ci/ninja.sh
+    - export PATH=$PWD/.gitlab/:$PWD/.gitlab/cmake/bin/:$PATH
     - cmake --version
     - ninja --version
 

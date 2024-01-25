@@ -20,7 +20,7 @@ ctest_submit(PARTS Test)
 
 include("${CMAKE_CURRENT_LIST_DIR}/ctest_annotation.cmake")
 if (build_id)
-  ctest_annotation_report("${CTEST_BINARY_DIRECTORY}/ctest_annotations.json"
+  ctest_annotation_report("${CTEST_BINARY_DIRECTORY}/annotations.json"
     "Build Summary" "https://open.cdash.org/build/${build_id}"
     "All Tests"     "https://open.cdash.org/viewTest.php?buildid=${build_id}"
     "Test Failures" "https://open.cdash.org/viewTest.php?onlyfailed&buildid=${build_id}"

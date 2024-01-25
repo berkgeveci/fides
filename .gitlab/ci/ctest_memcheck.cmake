@@ -24,7 +24,7 @@ ctest_submit(PARTS Memcheck)
 
 include("${CMAKE_CURRENT_LIST_DIR}/ctest_annotation.cmake")
 if (build_id)
-  ctest_annotation_report("${CTEST_BINARY_DIRECTORY}/ctest_annotations.json"
+  ctest_annotation_report("${CTEST_BINARY_DIRECTORY}/annotations.json"
     "Dynamic Analysis" "https://open.cdash.org/viewDynamicAnalysis.php?buildid=${build_id}"
   )
 endif ()
