@@ -8,10 +8,15 @@ VTKM_SHORT_HASH=${VTKM_HASH:0:8}
 ADIOS_HASH=289fabbc1c19f18ba00f3075b0782857514a412f
 ADIOS_SHORT_HASH=${ADIOS_HASH:0:8}
 
+tag_suffix="latest"
+if [ ! -z $1 ]; then
+  tag_suffix="$1"
+fi
+
 cp install_cmake.sh ubuntu18
 cp install_adios2.sh ubuntu18
 cp install_vtkm.sh ubuntu18
-IMAGE_NAME=kitware/vtk:ci-fides-vtkm${VTKM_SHORT_HASH}-adios${ADIOS_SHORT_HASH}-latest
+IMAGE_NAME=kitware/vtk:ci-fides-vtkm${VTKM_SHORT_HASH}-adios${ADIOS_SHORT_HASH}-${tag_suffix}
 docker image build --build-arg VTKM_HASH=$VTKM_HASH \
   --build-arg ADIOS_HASH=$ADIOS_HASH \
   -t $IMAGE_NAME \
@@ -24,7 +29,7 @@ docker push $IMAGE_NAME
 cp install_cmake.sh ubuntu18-ompi
 cp install_adios2.sh ubuntu18-ompi
 cp install_vtkm.sh ubuntu18-ompi
-IMAGE_NAME=kitware/vtk:ci-fides-vtkm${VTKM_SHORT_HASH}-adios${ADIOS_SHORT_HASH}-ompi-latest
+IMAGE_NAME=kitware/vtk:ci-fides-vtkm${VTKM_SHORT_HASH}-adios${ADIOS_SHORT_HASH}-ompi-${tag_suffix}
 docker image build --build-arg VTKM_HASH=$VTKM_HASH \
   --build-arg ADIOS_HASH=$ADIOS_HASH \
   -t $IMAGE_NAME \
