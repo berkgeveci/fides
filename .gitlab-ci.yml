@@ -59,6 +59,7 @@ ubuntu18-gcc-vtkm19:test:
         - .ubuntu18_gcc_vtkm19
         - .cmake_test_linux
         - .linux_builder_tags
+        - .cmake_test_artifacts
         - .run_automatically
     dependencies:
         - ubuntu18-gcc-vtkm19:build
@@ -78,6 +79,7 @@ ubuntu18-clang:test:
         - .ubuntu18_clang
         - .cmake_test_linux
         - .linux_builder_tags
+        - .cmake_test_artifacts
         - .run_automatically
     dependencies:
         - ubuntu18-clang:build
@@ -97,6 +99,7 @@ ubuntu18-asan:test:
         - .ubuntu18_asan
         - .cmake_memcheck_linux
         - .linux_tester_priv_tags
+        - .cmake_test_artifacts
         - .run_automatically
     dependencies:
         - ubuntu18-asan:build
@@ -116,6 +119,7 @@ ubuntu18-ubsan:test:
         - .ubuntu18_ubsan
         - .cmake_memcheck_linux
         - .linux_tester_priv_tags
+        - .cmake_test_artifacts
         - .run_automatically
     dependencies:
         - ubuntu18-ubsan:build
@@ -127,6 +131,7 @@ ubuntu18-tidy:build:
         - .ubuntu18_tidy
         - .cmake_build_linux
         - .linux_builder_tags
+        - .cmake_build_artifacts
         - .run_automatically
 
 ubuntu18-coverage:build:
@@ -154,6 +159,7 @@ ubuntu18-coverage:analyze:
         - .ubuntu18_coverage
         - .cmake_coverage_linux
         - .linux_builder_tags
+        - .cmake_coverage_artifacts
         - .run_automatically
     dependencies:
         - ubuntu18-coverage:test
