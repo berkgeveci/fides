@@ -32,12 +32,12 @@ In most cases ``filename_mode`` will be ``input``. In this case, the specific fi
 
 .. code-block:: json
 
-    "data_sources": {
+    "data_sources": [
       {
       "name": "source",
       "filename_mode": "input"
       }
-    }
+    ]
 
 The following example shows two data sources being defined, one for the mesh and one for the fields.
 The ``filename_mode`` is set to ``relative``, which means that ``filename`` is now required.
@@ -45,18 +45,18 @@ Filename is the actual name of the BP file/stream. The path is not necessary, as
 
 .. code-block:: json
 
-    "data_sources": {
+    "data_sources": [
       {
-      "name": "mesh",
-      "filename_mode": "relative",
-      "filename": "mesh.bp"
+        "name": "mesh",
+        "filename_mode": "relative",
+        "filename": "mesh.bp"
       },
       {
-      "name": "fields",
-      "filename_mode": "relative",
-      "filename": "fields.bp"
+        "name": "fields",
+        "filename_mode": "relative",
+        "filename": "fields.bp"
       }
-    }
+    ]
 
 
 Coordinate System
@@ -213,7 +213,7 @@ For example:
 
 .. code-block:: json
 
-    "fields": {
+    "fields": [
       {
         "name": "density",
         "association": "points",
@@ -223,7 +223,7 @@ For example:
           "variable": "density"
         }
       }
-    }
+    ]
 
 ``name`` allows you to specify a different name for the field (or you can choose the same name as it's called in ADIOS).
 ``association`` should be either ``points`` or ``cells``.
