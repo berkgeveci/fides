@@ -11,7 +11,6 @@
 #include <fides/DataSetReader.h>
 
 #include <vtkm/cont/ArrayHandleXGCCoordinates.h>
-#include <vtkm/cont/ArrayRangeComputeTemplate.h>
 #include <vtkm/cont/CellSetExtrude.h>
 
 #include <vtkm/io/VTKDataSetWriter.h>
@@ -101,20 +100,7 @@ static void CheckField(const vtkm::cont::DataSet& ds,
     throw std::runtime_error("Field not found: " + vname);
   }
 
-  vtkm::cont::ArrayHandle<vtkm::Range> rangeArray;
-
-  const auto& field = ds.GetField(vname).GetData();
-  if (field.IsType<vtkm::cont::ArrayHandleStride<T>>())
-  {
-    auto tmp = field.AsArrayHandle<vtkm::cont::ArrayHandleStride<T>>();
-    rangeArray = vtkm::cont::ArrayRangeCompute(tmp, vtkm::cont::DeviceAdapterTagAny());
-  }
-  else if (field.IsType<vtkm::cont::ArrayHandle<T>>())
-  {
-    auto tmp = field.AsArrayHandle<vtkm::cont::ArrayHandle<T>>();
-    rangeArray = vtkm::cont::ArrayRangeCompute(tmp, vtkm::cont::DeviceAdapterTagAny());
-  }
-
+  vtkm::cont::ArrayHandle<vtkm::Range> rangeArray = ds.GetField(vname).GetRange();
   auto vRange = rangeArray.ReadPortal().Get(0);
   if (!minRange.Contains(vRange.Min) || !maxRange.Contains(vRange.Max))
   {
