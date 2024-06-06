@@ -1,8 +1,4 @@
-if (VTKm_VERSION VERSION_EQUAL "1.9")
-  set(VTKM_LIBS vtkm_io)
-elseif(VTKm_VERSION VERSION_GREATER_EQUAL "2.0")
-  set(VTKM_LIBS vtkm::io)
-endif()
+set(VTKM_LIBS vtkm::io)
 
 add_executable(test-basic test-basic.cxx)
 vtkm_add_target_information(test-basic

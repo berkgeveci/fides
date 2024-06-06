@@ -1123,11 +1123,7 @@ void ArrayGTCCoordinates::PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
   }
 
   auto& dataSet = dataSets[0];
-#if VTKM_VERSION_MAJOR < 2
-  auto& cs = dataSet.GetCoordinateSystem();
-#else
   auto& cs = dataSet.GetField(dataSet.GetCoordinateSystemName());
-#endif
 
   size_t numInsertPlanes = 0;
   if (metaData.Has(fides::keys::fusion::PLANE_INSERTION()))
