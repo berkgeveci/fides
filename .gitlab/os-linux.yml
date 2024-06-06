@@ -35,14 +35,6 @@
     variables:
         CMAKE_CONFIGURATION: ubuntu18_clang
 
-.ubuntu18_gcc_vtkm19: &ubuntu18_gcc
-    extends:
-      - .ubuntu18
-      - .ubuntu_compiler_gcc_mixin
-    image: "kitware/vtk:ci-fides-vtkm902fdac6-adios289fabbc-ompi-latest"
-    variables:
-        CMAKE_CONFIGURATION: ubuntu18_gcc
-
 .ubuntu18_tidy: &ubuntu18_tidy
     extends:
         - .ubuntu18
