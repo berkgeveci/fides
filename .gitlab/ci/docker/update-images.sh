@@ -1,7 +1,7 @@
 #!/bin/bash
 
-# VTK-m v2.0.0 - Feb 15, 2023
-VTKM_HASH=cfd6d3fbe534343d217c2dce47a46763692db0ec
+# VTK-m v2.1.0 - Nov 29, 2023
+VTKM_HASH=a057f62e756efc43095e72c5813aaaf2dea36ebb
 VTKM_SHORT_HASH=${VTKM_HASH:0:8}
 
 # ADIOS2 master - Jan 25, 2023
