@@ -927,7 +927,13 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
         MPI_Barrier(MPI_COMM_WORLD);
 #endif
         if (rank == 0)
-          system(ss.str().c_str());
+        {
+          int result = system(ss.str().c_str());
+          if (result != 0)
+          {
+            std::cout << "rm command failed!\n";
+          }
+        }
 
         if (retVal != 0)
         {
@@ -983,7 +989,13 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
         MPI_Barrier(MPI_COMM_WORLD);
 #endif
         if (rank == 0)
-          system(ss.str().c_str());
+        {
+          int result = system(ss.str().c_str());
+          if (result != 0)
+          {
+            std::cout << "rm command failed!\n";
+          }
+        }
 
         //Write each step.
         fides::io::DataSetAppendWriter writer(fname);
