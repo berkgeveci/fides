@@ -1,4 +1,5 @@
 #!/bin/sh
+set -x
 
 cd /tmp
 mkdir -p Software

@@ -12,6 +12,7 @@ tag_suffix=${1:-latest}
 
 cp install_adios2.sh ubuntu18
 cp install_vtkm.sh ubuntu18
+cp cmake.sh ubuntu18
 IMAGE_NAME=kitware/vtk:ci-fides-vtkm${VTKM_SHORT_HASH}-adios${ADIOS_SHORT_HASH}-${tag_suffix}
 docker image build --build-arg VTKM_HASH=$VTKM_HASH \
   --build-arg ADIOS_HASH=$ADIOS_HASH \
@@ -19,10 +20,12 @@ docker image build --build-arg VTKM_HASH=$VTKM_HASH \
   ubuntu18/
 rm ubuntu18/install_adios2.sh
 rm ubuntu18/install_vtkm.sh
+rm ubuntu18/cmake.sh
 docker push $IMAGE_NAME
 
 cp install_adios2.sh ubuntu18-ompi
 cp install_vtkm.sh ubuntu18-ompi
+cp cmake.sh ubuntu18-ompi
 IMAGE_NAME=kitware/vtk:ci-fides-vtkm${VTKM_SHORT_HASH}-adios${ADIOS_SHORT_HASH}-ompi-${tag_suffix}
 docker image build --build-arg VTKM_HASH=$VTKM_HASH \
   --build-arg ADIOS_HASH=$ADIOS_HASH \
@@ -30,6 +33,7 @@ docker image build --build-arg VTKM_HASH=$VTKM_HASH \
   ubuntu18-ompi/
 rm ubuntu18-ompi/install_adios2.sh
 rm ubuntu18-ompi/install_vtkm.sh
+rm ubuntu18-ompi/cmake.sh
 docker push $IMAGE_NAME
 
 #edit names in .gitlab-ci.yml
