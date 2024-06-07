@@ -9,7 +9,7 @@
 
 .ubuntu18:
     extends: .linux
-    image: "kitware/vtk:ci-fides-vtkmcfd6d3fb-adios289fabbc-ompi-latest"
+    image: "kitware/vtk:ci-fides-vtkma057f62e-adios289fabbc-ompi-latest"
 
 .ubuntu_compiler_gcc_mixin:
     variables:
@@ -35,14 +35,6 @@
     variables:
         CMAKE_CONFIGURATION: ubuntu18_clang
 
-.ubuntu18_gcc_vtkm19: &ubuntu18_gcc
-    extends:
-      - .ubuntu18
-      - .ubuntu_compiler_gcc_mixin
-    image: "kitware/vtk:ci-fides-vtkm902fdac6-adios289fabbc-ompi-latest"
-    variables:
-        CMAKE_CONFIGURATION: ubuntu18_gcc
-
 .ubuntu18_tidy: &ubuntu18_tidy
     extends:
         - .ubuntu18
@@ -56,7 +48,7 @@
     extends:
         - .ubuntu18
         - .ubuntu_compiler_gcc_mixin
-    image: "kitware/vtk:ci-fides-vtkmcfd6d3fb-adios289fabbc-latest"
+    image: "kitware/vtk:ci-fides-vtkma057f62e-adios289fabbc-latest"
 
     variables:
         CMAKE_BUILD_TYPE: RelWithDebInfo

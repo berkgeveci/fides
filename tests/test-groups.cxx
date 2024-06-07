@@ -78,16 +78,10 @@ int main(int argc, char** argv)
         std::cerr << "Error: expected 8 cells, got " << nCells << std::endl;
         retVal |= 1;
       }
-#if VTKM_VERSION_MAJOR < 2
-      if (nFields != 10)
-      {
-        std::cerr << "Error: expected 10 output arrays, got " << nFields << std::endl;
-#else
       // 11 fields: 10 for the output; another one for the coordinates.
       if (nFields != 11)
       {
         std::cerr << "Error: expected 11 output arrays, got " << nFields << std::endl;
-#endif
         retVal |= 1;
       }
       if (!ds.HasField("accel", vtkm::cont::Field::Association::Points))

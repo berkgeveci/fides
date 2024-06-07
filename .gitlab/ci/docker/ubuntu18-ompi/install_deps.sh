@@ -8,7 +8,7 @@ apt-get install build-essential sudo curl \
                 openmpi-bin libopenmpi-dev \
                 python3-dev python3-mpi4py python3-numpy python3-pip \
                 libbz2-dev libpng-dev rapidjson-dev \
-                cmake ninja-build \
+                ninja-build \
                 git git-lfs vim \
                 libssl-dev \
                 clang-8 \

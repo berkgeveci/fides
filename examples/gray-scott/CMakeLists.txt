@@ -12,11 +12,7 @@ if (FIDES_USE_MPI)
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES simulation/fides-sst-reader.cpp)
-  if (VTKm_VERSION VERSION_EQUAL "1.9")
-    set(VTKM_LIBS vtkm_cont vtkm_rendering vtkm_filter)
-  elseif(VTKm_VERSION VERSION_GREATER_EQUAL "2.0")
-    set(VTKM_LIBS vtkm::cont vtkm::rendering vtkm::filter)
-  endif()
+  set(VTKM_LIBS vtkm::cont vtkm::rendering vtkm::filter)
   target_link_libraries(fides-sst-reader PUBLIC
     adios2::adios2 ${VTKM_LIBS} MPI::MPI_C MPI::MPI_CXX fides)
 

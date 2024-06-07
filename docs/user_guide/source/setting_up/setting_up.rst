@@ -10,7 +10,7 @@ Dependencies
 ************
 * `ADIOS2 <https://github.com/ornladios/ADIOS2>`_: Most recent release is preferred, but most ADIOS2 versions should be fine.
 
-* `VTK-m <https://gitlab.kitware.com/vtk/vtk-m>`_: Version 1.9 or later, with 2.0 or later being recommended.
+* `VTK-m <https://gitlab.kitware.com/vtk/vtk-m>`_: Version 2.1 or later.
 
 *****************************************
 Building, Testing, and Installing Fides

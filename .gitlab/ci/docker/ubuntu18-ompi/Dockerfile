@@ -4,6 +4,10 @@ MAINTAINER Caitlin Ross <caitlin.ross@kitware.com>
 COPY install_deps.sh /root/install_deps.sh
 RUN sh /root/install_deps.sh
 
+COPY cmake.sh /root/cmake.sh
+RUN sh /root/cmake.sh
+ENV PATH="${PATH}:/opt/cmake/bin"
+
 ARG ADIOS_HASH
 ENV ADIOS_HASH_ENV=$ADIOS_HASH
 COPY install_adios2.sh /root/install_adios2.sh
