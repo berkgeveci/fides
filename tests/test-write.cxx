@@ -525,16 +525,16 @@ int ValidateFields(const vtkm::cont::DataSet& ds1,
       return 1;
     }
 
-    if (field1.GetData().IsType<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>() &&
-        field2.GetData().IsType<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>())
+    if (field1.GetData().CanConvert<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>() &&
+        field2.GetData().CanConvert<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>())
     {
       if (ValidateScalar(field1, field2) != 0)
       {
         return 1;
       }
     }
-    else if (field1.GetData().IsType<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>() &&
-             field2.GetData().IsType<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>())
+    else if (field1.GetData().CanConvert<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>() &&
+             field2.GetData().CanConvert<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>())
     {
       if (ValidateVector(field1, field2) != 0)
       {
@@ -557,7 +557,7 @@ int ValidateUniformDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Dat
   using UniformCoordType = vtkm::cont::ArrayHandleUniformPointCoordinates;
   using UniformCellType = vtkm::cont::CellSetStructured<3>;
 
-  if (!ds2.GetCoordinateSystem().GetData().IsType<UniformCoordType>())
+  if (!ds2.GetCoordinateSystem().GetData().CanConvert<UniformCoordType>())
   {
     std::cerr << "Wrong dataset type." << std::endl;
     return 1;
@@ -604,7 +604,7 @@ int ValidateRectilinearDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont:
                                             vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
   using StructuredCellType = vtkm::cont::CellSetStructured<3>;
 
-  if (!ds2.GetCoordinateSystem().GetData().IsType<RectilinearCoordType>())
+  if (!ds2.GetCoordinateSystem().GetData().CanConvert<RectilinearCoordType>())
   {
     std::cerr << "Wrong dataset type." << std::endl;
     return 1;
@@ -647,10 +647,10 @@ int ValidateUnstructuredSingleTypeDataSet(const vtkm::cont::DataSet& ds1,
   using UnstructuredSingleType = vtkm::cont::CellSetSingleType<>;
   using UnstructuredCoordsType = vtkm::cont::ArrayHandle<vtkm::Vec3f>;
 
-  if (!ds1.GetCoordinateSystem().GetData().IsType<UnstructuredCoordsType>() ||
-      !ds2.GetCoordinateSystem().GetData().IsType<UnstructuredCoordsType>() ||
-      !ds1.GetCellSet().IsType<UnstructuredSingleType>() ||
-      !ds2.GetCellSet().IsType<UnstructuredSingleType>())
+  if (!ds1.GetCoordinateSystem().GetData().CanConvert<UnstructuredCoordsType>() ||
+      !ds2.GetCoordinateSystem().GetData().CanConvert<UnstructuredCoordsType>() ||
+      !ds1.GetCellSet().CanConvert<UnstructuredSingleType>() ||
+      !ds2.GetCellSet().CanConvert<UnstructuredSingleType>())
   {
     std::cerr << "Wrong dataset type." << std::endl;
     return 1;
@@ -814,7 +814,7 @@ int ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1,
       return 1;
     }
 
-    if (ds1.GetCoordinateSystem().GetData().IsType<UniformCoordType>())
+    if (ds1.GetCoordinateSystem().GetData().CanConvert<UniformCoordType>())
     {
       if (ValidateUniformDataSet(ds1, ds2) != 0)
       {
@@ -822,7 +822,7 @@ int ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1,
         return 1;
       }
     }
-    else if (ds1.GetCoordinateSystem().GetData().IsType<RectilinearCoordType>())
+    else if (ds1.GetCoordinateSystem().GetData().CanConvert<RectilinearCoordType>())
     {
       if (ValidateRectilinearDataSet(ds1, ds2) != 0)
       {
@@ -830,7 +830,7 @@ int ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1,
         return 1;
       }
     }
-    else if (ds1.GetCellSet().IsType<UnstructuredSingleType>())
+    else if (ds1.GetCellSet().CanConvert<UnstructuredSingleType>())
     {
       if (ValidateUnstructuredSingleTypeDataSet(ds1, ds2))
       {
@@ -838,7 +838,7 @@ int ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1,
         return 1;
       }
     }
-    else if (ds1.GetCellSet().IsType<Explicit>())
+    else if (ds1.GetCellSet().CanConvert<Explicit>())
     {
       if (ValidateExplicitDataSet(ds1, ds2))
       {
