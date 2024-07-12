@@ -1044,7 +1044,7 @@ protected:
     for (auto const& ds : DataSets)
     {
       auto const& dCellSet = ds.GetCellSet();
-      vtkm::cont::CellSetExplicit<> cellSet = dCellSet.AsCellSet<UnstructuredExplicitType>();
+      const auto& cellSet = dCellSet.AsCellSet<UnstructuredExplicitType>();
       const auto& conn = cellSet.GetConnectivityArray(vtkm::TopologyElementTagCell{},
                                                       vtkm::TopologyElementTagPoint{});
       std::size_t numConn = static_cast<std::size_t>(conn.GetNumberOfValues());
