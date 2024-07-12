@@ -693,23 +693,26 @@ bool DataSetReader::CheckForDataModelAttribute(const std::string& filename,
   // to make sure that we don't do collective calls.
   source->StreamingMode = false;
   source->OpenSource(filename, false);
-  if (source->GetAttributeType(attrName) == "string")
+
+  //See if we have a data model in fides/schema
+  std::string schemaAttr = "fides/schema";
+  if (source->GetAttributeType(schemaAttr) == "string")
   {
-    std::vector<std::string> result = source->ReadAttribute<std::string>(attrName);
+    std::vector<std::string> result = source->ReadAttribute<std::string>(schemaAttr);
     if (!result.empty())
-    {
-      found = predefined::DataModelSupported(result[0]);
-    }
+      found = true;
   }
+
   if (!found)
   {
-    // Fides_Data_Model attribute not found, now look for a fides/schema attribute
-    std::string schemaAttr = "fides/schema";
-    if (source->GetAttributeType(schemaAttr) == "string")
+    if (source->GetAttributeType(attrName) == "string")
     {
-      found = true;
+      std::vector<std::string> result = source->ReadAttribute<std::string>(attrName);
+      if (!result.empty())
+        found = predefined::DataModelSupported(result[0]);
     }
   }
+
   return found;
 }
 
@@ -745,6 +748,21 @@ DataSetReader::DataSetReader(const std::string& dataModel,
   // we're simply reading an attribute
   source->StreamingMode = false;
   source->OpenSource(dataModel);
+
+  // Check for fides/schema first.
+  std::string schemaAttr = "fides/schema";
+  if (source->GetAttributeType(schemaAttr) == "string")
+  {
+    auto schema = source->ReadAttribute<std::string>(schemaAttr);
+    if (!schema.empty())
+    {
+      this->Impl.reset(new DataSetReaderImpl(
+        schema[0], DataModelInput::JSONString, streamSteps, params, createSharedPoints));
+      return;
+    }
+  }
+
+  // if not found, check for Fides_Data_Model.
   if (source->GetAttributeType(fidesAttr) == "string")
   {
     std::vector<std::string> result = source->ReadAttribute<std::string>(fidesAttr);
@@ -756,19 +774,6 @@ DataSetReader::DataSetReader(const std::string& dataModel,
           new DataSetReaderImpl(dataModel, inputType, streamSteps, params, createSharedPoints));
         return;
       }
-    }
-  }
-
-  // Fides_Data_Model either not found or value was incorrect, now look for fides/schema
-  std::string schemaAttr = "fides/schema";
-  if (source->GetAttributeType(schemaAttr) == "string")
-  {
-    auto schema = source->ReadAttribute<std::string>(schemaAttr);
-    if (!schema.empty())
-    {
-      this->Impl.reset(new DataSetReaderImpl(
-        schema[0], DataModelInput::JSONString, streamSteps, params, createSharedPoints));
-      return;
     }
   }
 

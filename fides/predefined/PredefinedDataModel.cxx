@@ -334,6 +334,11 @@ void PredefinedDataModel::CreateFields(rapidjson::Value& parent)
       {
         continue;
       }
+      //Don't write field if it's a coordinate array.
+      if (field.GetName() == this->DataSetSource.GetCoordinateSystemName())
+      {
+        continue;
+      }
 
       rapidjson::Value fieldObj(rapidjson::kObjectType);
       auto fieldName = SetString(this->Doc.GetAllocator(), field.GetName());
