@@ -293,6 +293,12 @@ void PredefinedDataModel::AddFieldAttributes(
       continue;
     }
 
+    //Don't include coordinates variable name.
+    if (this->DataSetSource.GetCoordinateSystemName() == field.GetName())
+    {
+      continue;
+    }
+
     std::string assoc;
     if (field.IsCellField())
     {
