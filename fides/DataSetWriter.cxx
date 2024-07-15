@@ -1112,8 +1112,8 @@ unsigned char DataSetWriter::GetDataSetType(const vtkm::cont::DataSet& ds)
 
   using UnstructuredExplicitType = vtkm::cont::CellSetExplicit<>;
 
-  vtkm::cont::CoordinateSystem coords = ds.GetCoordinateSystem();
-  vtkm::cont::UnknownCellSet cellSet = ds.GetCellSet();
+  const vtkm::cont::CoordinateSystem& coords = ds.GetCoordinateSystem();
+  const vtkm::cont::UnknownCellSet& cellSet = ds.GetCellSet();
 
   //Check for structred cellset.
   if (cellSet.IsType<vtkm::cont::CellSetStructured<1>>() ||
