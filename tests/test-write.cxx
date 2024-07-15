@@ -1015,12 +1015,14 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
         fides::io::DataSetReader reader(fname, fides::io::DataSetReader::DataModelInput::BPFile);
         std::unordered_map<std::string, std::string> paths;
         paths["source"] = fname;
-        auto metaData = reader.ReadMetaData(paths);
-        metaData.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
 
         for (std::size_t t = 0; t < nTime; t++)
         {
           fides::StepStatus status = reader.PrepareNextStep(paths);
+          // When using Begin/EndStep, metadata has to be read after BeginStep
+          // (PrepareNextStep in Fides) when using BP5
+          auto metaData = reader.ReadMetaData(paths);
+          metaData.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
           if (status == fides::StepStatus::EndOfStream)
           {
             retVal = 1;

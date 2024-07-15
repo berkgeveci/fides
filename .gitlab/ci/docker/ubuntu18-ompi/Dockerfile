@@ -1,23 +1,15 @@
 FROM ubuntu:18.04
 MAINTAINER Caitlin Ross <caitlin.ross@kitware.com>
 
-COPY install_deps.sh /root/install_deps.sh
+COPY ubuntu18-ompi/install_deps.sh /root/install_deps.sh
 RUN sh /root/install_deps.sh
 
 COPY cmake.sh /root/cmake.sh
 RUN sh /root/cmake.sh
 ENV PATH="${PATH}:/opt/cmake/bin"
 
-ARG ADIOS_HASH
-ENV ADIOS_HASH_ENV=$ADIOS_HASH
 COPY install_adios2.sh /root/install_adios2.sh
 RUN sh /root/install_adios2.sh
 
-ARG VTKM_HASH
-ENV VTKM_HASH_ENV=$VTKM_HASH
 COPY install_vtkm.sh /root/install_vtkm.sh
 RUN sh /root/install_vtkm.sh
-
-ENV PYTHONPATH=/usr/local/lib/python3.6/site-packages/:/opt/adios2/lib/python3.6/site-packages
-ENV PATH=/opt/adios2/bin:$PATH
-ENV LD_LIBRARY_PATH=/usr/local/lib:/opt/adios2/lib:/opt/vtkm/lib

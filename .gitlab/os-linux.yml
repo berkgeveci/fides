@@ -9,17 +9,17 @@
 
 .ubuntu18:
     extends: .linux
-    image: "kitware/vtk:ci-fides-vtkma057f62e-adios289fabbc-ompi-latest"
+    image: "kitware/vtk:fides-ci-ubuntu18-ompi-20240709"
 
 .ubuntu_compiler_gcc_mixin:
     variables:
         CC: gcc
         CXX: g++
 
-.ubuntu_compiler_clang8_mixin:
+.ubuntu_compiler_clang_mixin:
     variables:
-        CC: clang-8
-        CXX: clang++-8
+        CC: clang
+        CXX: clang++
 
 .ubuntu18_gcc: &ubuntu18_gcc
     extends:
@@ -31,14 +31,14 @@
 .ubuntu18_clang: &ubuntu18_clang
     extends:
         - .ubuntu18
-        - .ubuntu_compiler_clang8_mixin
+        - .ubuntu_compiler_clang_mixin
     variables:
         CMAKE_CONFIGURATION: ubuntu18_clang
 
 .ubuntu18_tidy: &ubuntu18_tidy
     extends:
         - .ubuntu18
-        - .ubuntu_compiler_clang8_mixin
+        - .ubuntu_compiler_clang_mixin
 
     variables:
         CMAKE_CONFIGURATION: ubuntu18_tidy
@@ -48,7 +48,7 @@
     extends:
         - .ubuntu18
         - .ubuntu_compiler_gcc_mixin
-    image: "kitware/vtk:ci-fides-vtkma057f62e-adios289fabbc-latest"
+    image: "kitware/vtk:fides-ci-ubuntu18-20240709"
 
     variables:
         CMAKE_BUILD_TYPE: RelWithDebInfo
@@ -100,14 +100,14 @@
     - export PATH=$PWD/.gitlab/:$PWD/.gitlab/cmake/bin/:$PATH
     - cmake --version
     - ninja --version
+    - export LSAN_OPTIONS="suppressions=$PWD/.gitlab/ci/asan-suppressions.txt"
 
 .cmake_build_linux:
     stage: build
+    extends: .warning_policy
 
     script:
         - *before_script_linux
-        # FIXME: Install into the container.
-        - '[ "$CMAKE_CONFIGURATION"  = "ubuntu18_tidy" ] && apt-get update && apt-get install -y clang clang-tidy'
         - .gitlab/ci/sccache.sh
         - export PATH=$PWD/.gitlab:$PATH
         - sccache --start-server
@@ -115,6 +115,7 @@
         - $LAUNCHER ctest -VV -S .gitlab/ci/ctest_configure.cmake
         - $LAUNCHER ctest -VV -S .gitlab/ci/ctest_build.cmake
         - sccache --show-stats
+        - exec .gitlab/ci/check_warnings.sh .
 
     interruptible: true
 
