@@ -1016,19 +1016,26 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
         std::unordered_map<std::string, std::string> paths;
         paths["source"] = fname;
 
-        for (std::size_t t = 0; t < nTime; t++)
+        auto metaData = reader.ReadMetaData(paths);
+        metaData.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
+        if (metaData.Has(fides::keys::NUMBER_OF_STEPS()))
         {
-          fides::StepStatus status = reader.PrepareNextStep(paths);
-          // When using Begin/EndStep, metadata has to be read after BeginStep
-          // (PrepareNextStep in Fides) when using BP5
-          auto metaData = reader.ReadMetaData(paths);
-          metaData.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
-          if (status == fides::StepStatus::EndOfStream)
+          auto nsteps =
+            metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS()).NumberOfItems;
+          if (nsteps != nTime)
           {
+            std::cerr << __FILE__ << " " << __LINE__ << " Error: number of steps does not match."
+                      << std::endl;
             retVal = 1;
             break;
           }
-          auto pds2 = reader.ReadDataSet(paths, metaData);
+        }
+
+        for (std::size_t t = 0; t < nTime; t++)
+        {
+          auto selections = metaData;
+          selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(t));
+          auto pds2 = reader.ReadDataSet(paths, selections);
           retVal = ValidateDataSets(allPDS1[t][i], pds2, wf);
           if (retVal)
             break;
