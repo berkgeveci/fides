@@ -203,7 +203,7 @@ int main(int argc, char** argv)
     sleep(2);
   }
 
-  //writer.Close();
+  writer.Close();
 
 #ifdef FIDES_USE_MPI
   MPI_Finalize();

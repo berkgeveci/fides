@@ -88,7 +88,16 @@ public:
                                  (appendMode ? adios2::Mode::Append : adios2::Mode::Write));
   }
 
-  virtual ~GenericWriter() { this->Engine.Close(); }
+  void Close()
+  {
+    this->Engine.Close();
+    this->CloseCalled = true;
+  }
+
+  virtual ~GenericWriter()
+  {
+    assert(this->CloseCalled && "Error: DataSetWriter::Close() not called.");
+  }
 
   void SetWriteFields(std::set<std::string>& writeFields)
   {
@@ -456,6 +465,7 @@ protected:
   std::size_t DataSetPointsOffset = 0;
   std::size_t DataSetCellsOffset = 0;
   bool VariablesDefined = false;
+  bool CloseCalled = false;
 };
 
 class DataSetWriter::UniformDataSetWriter : public DataSetWriter::GenericWriter
@@ -1220,6 +1230,7 @@ void DataSetWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets,
       writeImpl.SetWriteFields(this->FieldsToWrite);
 
     writeImpl.Write();
+    writeImpl.Close();
   }
   else if (this->DataSetType == DATASET_TYPE_RECTILINEAR)
   {
@@ -1227,6 +1238,7 @@ void DataSetWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets,
     if (this->WriteFieldSet)
       writeImpl.SetWriteFields(this->FieldsToWrite);
     writeImpl.Write();
+    writeImpl.Close();
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED_SINGLE)
   {
@@ -1234,6 +1246,7 @@ void DataSetWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets,
     if (this->WriteFieldSet)
       writeImpl.SetWriteFields(this->FieldsToWrite);
     writeImpl.Write();
+    writeImpl.Close();
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED)
   {
@@ -1241,6 +1254,7 @@ void DataSetWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets,
     if (this->WriteFieldSet)
       writeImpl.SetWriteFields(this->FieldsToWrite);
     writeImpl.Write();
+    writeImpl.Close();
   }
   else
   {
@@ -1278,6 +1292,7 @@ void DataSetAppendWriter::Write(const vtkm::cont::PartitionedDataSet& dataSets,
 void DataSetAppendWriter::Close()
 {
   this->IsInitialized = false;
+  this->Writer->Close();
   this->Writer.reset();
 }
 
