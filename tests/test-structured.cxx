@@ -30,12 +30,10 @@ int main(int argc, char** argv)
 
   int retVal = 0;
   fides::io::DataSetReader reader(argv[1]);
-  std::unordered_map<std::string, std::string> paths;
-  paths["source"] = std::string(argv[2]) + "/structured.bp";
 
-  auto metaData = reader.ReadMetaData(paths);
+  auto metaData = reader.ReadMetaData();
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, fides::metadata::MetaData());
+  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(fides::metadata::MetaData());
   if (output.GetNumberOfPartitions() != 2)
   {
     std::cerr << "Error: expected 2 output blocks, got " << output.GetNumberOfPartitions()

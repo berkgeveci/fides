@@ -79,7 +79,6 @@ target_link_libraries(test-cartesian PRIVATE fides adios2::adios2 ${MPI_LIBS})
 add_test(NAME test-cartesian
   COMMAND test-cartesian
     ${CMAKE_CURRENT_SOURCE_DIR}/cartesian.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
 add_executable(test-write test-write.cxx)
@@ -103,7 +102,6 @@ target_link_libraries(test-structured PRIVATE fides adios2::adios2 ${MPI_LIBS})
 add_test(NAME test-structured
   COMMAND test-structured
     ${CMAKE_CURRENT_SOURCE_DIR}/structured.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
 add_executable(test-rectilinear test-rectilinear.cxx)
@@ -192,7 +190,6 @@ target_link_libraries(test-gtc PRIVATE fides adios2::adios2 ${VTKM_LIBS} ${MPI_L
 add_test(NAME test-gtc
   COMMAND test-gtc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-gtc.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
 add_executable(test-composite test-composite.cxx)
@@ -205,7 +202,6 @@ target_link_libraries(test-composite PRIVATE fides adios2::adios2 ${MPI_LIBS})
 add_test(NAME test-composite
   COMMAND test-composite
     ${CMAKE_CURRENT_SOURCE_DIR}/test-composite-points.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
 add_executable(test-predefined-model test-predefined-models.cxx)

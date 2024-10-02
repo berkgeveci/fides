@@ -30,12 +30,10 @@ int main(int argc, char** argv)
 
   int retVal = 0;
   fides::io::DataSetReader reader(argv[1]);
-  std::unordered_map<std::string, std::string> paths;
-  paths["source"] = std::string(argv[2]) + "/cartesian.bp";
 
-  auto metaData = reader.ReadMetaData(paths);
+  auto metaData = reader.ReadMetaData();
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, metaData);
+  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(metaData);
   if (output.GetNumberOfPartitions() != 2)
   {
     std::cerr << "Error: expected 2 output blocks, got " << output.GetNumberOfPartitions()
