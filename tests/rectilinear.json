@@ -3,7 +3,8 @@
     "data_sources": [
       {
       "name": "source",
-      "filename_mode": "input"
+      "filename_mode": "relative",
+      "filename": "data/rectilinear.bp"
       }
     ],
     "coordinate_system" : {

@@ -28,9 +28,9 @@ int main(int argc, char** argv)
   MPI_Init(&argc, &argv);
 #endif
 
-  if (argc != 3)
+  if (argc != 2)
   {
-    std::cerr << "Usage: " << argv[0] << "/path/to.json /path/to/dataroot\n";
+    std::cerr << "Usage: " << argv[0] << "/path/to.json\n";
     return 1;
   }
 
@@ -38,16 +38,14 @@ int main(int argc, char** argv)
   // StreamSteps must be set to true when trying to read BP5 files in a streaming mode
   fides::io::DataSetReader reader(
     argv[1], fides::io::DataSetReader::DataModelInput::JSONFile, true /*stream steps*/);
-  std::unordered_map<std::string, std::string> paths;
-  paths["source"] = std::string(argv[2]) + "/composite-points.bp";
 
   // PrepareNextStep must be called before ReadMetaData otherwise ADIOS
   // cannot get any information at all with BP5.
   // Earlier BP versions you could get attributes or even information about
   // Arrays (e.g, dimensions of the variable) before calling BeginStep(),
   // but with BP5 you can't
-  reader.PrepareNextStep(paths);
-  auto metaData = reader.ReadMetaData(paths);
+  reader.PrepareNextStep();
+  auto metaData = reader.ReadMetaData();
   auto& nBlocks = metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
   if (nBlocks.NumberOfItems != 1)
   {
@@ -70,7 +68,7 @@ int main(int argc, char** argv)
     fides::metadata::FieldInformation("cell_data", vtkm::cont::Field::Association::Cells));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfPartitions()

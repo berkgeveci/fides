@@ -3,7 +3,8 @@
     "data_sources": [
       {
       "name": "source",
-      "filename_mode": "input"
+      "filename_mode": "relative",
+      "filename": "data/composite-points.bp"
       }
     ],
     "coordinate_system" : {

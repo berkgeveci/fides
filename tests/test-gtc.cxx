@@ -34,11 +34,8 @@ int main(int argc, char** argv)
 #endif
 
   bool writeVTK = false;
-  if (argc >= 4)
-    writeVTK = std::atoi(argv[3]) == 1;
-
-  std::unordered_map<std::string, std::string> paths;
-  paths["source"] = std::string(argv[2]) + "/gtc.bp";
+  if (argc >= 3)
+    writeVTK = std::atoi(argv[2]) == 1;
 
   int retVal = 0;
   std::vector<bool> boolVals = { true, false };
@@ -48,9 +45,9 @@ int main(int argc, char** argv)
     {
       fides::io::DataSetReader reader(argv[1]);
 
-      std::cout << "Reading: " << paths["source"] << std::endl;
+      std::cout << "Reading: " << argv[1] << std::endl;
       std::cout << "ap= " << addPlanes << " per= " << isPeriodic << std::endl;
-      auto metaData = reader.ReadMetaData(paths);
+      auto metaData = reader.ReadMetaData();
 
       fides::metadata::Bool periodic(isPeriodic);
       metaData.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), periodic);
@@ -77,13 +74,13 @@ int main(int argc, char** argv)
           break;
         }
 
-        fides::StepStatus status = reader.PrepareNextStep(paths);
+        fides::StepStatus status = reader.PrepareNextStep();
         if (status == fides::StepStatus::EndOfStream)
         {
           break;
         }
 
-        auto output = reader.ReadDataSet(paths, metaData);
+        auto output = reader.ReadDataSet(metaData);
         if (output.GetNumberOfPartitions() != 1)
         {
           std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()

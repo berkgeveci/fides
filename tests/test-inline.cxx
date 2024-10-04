@@ -32,11 +32,8 @@ static const int size = 5;
 
 void analysis(fides::io::DataSetReader& reader, int min, int max)
 {
-  std::unordered_map<std::string, std::string> paths;
-  paths["the_source"] = "DataReader";
-
-  reader.PrepareNextStep(paths);
-  auto metaData = reader.ReadMetaData(paths);
+  reader.PrepareNextStep();
+  auto metaData = reader.ReadMetaData();
   using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
   auto& fields = metaData.Get<FieldInfoType>(fides::keys::FIELDS());
   if (fields.Data.size() != 1)
@@ -56,7 +53,7 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
     fides::metadata::FieldInformation("testvar", vtkm::cont::Field::Association::Points));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::stringstream ss;

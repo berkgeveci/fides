@@ -175,6 +175,38 @@ std::map<std::string, adios2::Params>::iterator DataSource::FindAttribute(
   return this->AvailAtts.find(fullAttrName);
 }
 
+void DataSource::OpenSource(const std::unordered_map<std::string, std::string>& paths,
+                            const std::string& dataSourceName,
+                            bool useMPI /* = true */)
+{
+  if (this->Reader)
+  {
+    return;
+  }
+
+  auto itr = paths.find(dataSourceName);
+  std::string path;
+  if (itr != paths.end())
+  {
+    path = itr->second;
+  }
+  else
+  {
+    if (!this->RelativePath.empty())
+    {
+      path = this->RelativePath;
+    }
+    else
+    {
+      throw std::runtime_error("Could not find data_source with name " + dataSourceName +
+                               " among the input paths.");
+    }
+  }
+
+  path += this->FileName;
+  this->OpenSource(path, useMPI);
+}
+
 void DataSource::OpenSource(const std::string& fname, bool useMPI /* = true */)
 {
   //if the reader (ADIOS engine) is already been set, do nothing
