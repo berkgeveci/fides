@@ -26,22 +26,26 @@ If you write all of your data using one engine (e.g., single BP file or stream),
 Some simulations write the mesh to a different file from the field data, so in this case, you would set up two data sources.
 
 
-The following example shows a single data source being defined. The ``name`` is any name you want to give it and is the name
+The following example shows a single data source being defined.
+The ``name`` is any name you want to give it and is the name
 Fides uses to track the data source.
-In most cases ``filename_mode`` will be ``input``. In this case, the specific filename is not given, and you will need to give the name to Fides in your code.
+In most cases ``filename_mode`` will be ``relative``.
+In this case, a specific ``filename`` is given to the actual name of teh BP file/stream.
+The file path is assumed to be relative to the location of the JSON file unless an alternate location is provided in the paths provided to the Fides reader methods.
+In the following example, Fides will look for a file named ``simulation_data.bp`` in the same directory as the JSON file.
 
 .. code-block:: json
 
     "data_sources": [
       {
       "name": "source",
-      "filename_mode": "input"
+      "filename_mode": "relative",
+      "filename": "simulation_data.bp"
       }
     ]
 
 The following example shows two data sources being defined, one for the mesh and one for the fields.
-The ``filename_mode`` is set to ``relative``, which means that ``filename`` is now required.
-Filename is the actual name of the BP file/stream. The path is not necessary, as that will be passed at runtime to Fides.
+In this case, each data source will load a different file.
 
 .. code-block:: json
 
@@ -49,12 +53,25 @@ Filename is the actual name of the BP file/stream. The path is not necessary, as
       {
         "name": "mesh",
         "filename_mode": "relative",
-        "filename": "mesh.bp"
+        "filename": "data/mesh.bp"
       },
       {
         "name": "fields",
         "filename_mode": "relative",
-        "filename": "fields.bp"
+        "filename": "data/fields.bp"
+      }
+    ]
+
+The following example shows a single data source being defined without naming the file by setting the ``filename_mode`` to ``input``.
+In this case, the specific filename is not given, and you will need to give the name to Fides in your code.
+This is done by providing a paths map that references the given ``name`` to the full path of the BP file/stream.
+
+.. code-block:: json
+
+    "data_sources": [
+      {
+      "name": "source",
+      "filename_mode": "input"
       }
     ]
 
