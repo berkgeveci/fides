@@ -111,7 +111,13 @@ Reading Metadata
 ================
 
 The next step is to read the metadata, which will give you info such as number of steps, blocks, and available fields.
-In order to read metadata/data, you'll need to first set up the paths for the data source(s), then the metadata can be read as follows:
+
+.. code-block:: c++
+
+    auto metadata = reader.ReadMetaData();
+
+If any of the ``data_sources`` are set as ``input`` filename mode or the specified file is not relative to the JSON file, then you'll need to first set up the paths for the data source(s)
+In this case, the metadata can be read as follows:
 
 .. code-block:: c++
 
@@ -147,7 +153,8 @@ Reading Data
 ============
 
 Now we can read the actual data, in either random access mode or go step by step.
-In either case, we need the ``paths`` for the data source(s) we set up earlier before reading the metadata, as well as creating a new ``fides::metadata::MetaData`` object that we can use to give Fides some info on the selections we'd like to make.
+In either case, we need to create a new ``fides::metadata::MetaData`` object that we can use to give Fides some info on the selections we'd like to make.
+If a paths object was passed to the :func:`fides::io::DataSetReader::ReadMetaData` method, that also needs to be passed to the :func:`fides::io::DataSetReader::ReadDataSet` method.
 
 **Random access of data steps**
 
@@ -164,8 +171,13 @@ Now we can read the dataset:
 
 .. code-block:: c++
 
-    vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+    vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
 
+If you provided paths to :func:`fides::io::DataSetReader::ReadMetaData`, don't forget to also provide them here.
+
+.. code-block:: c++
+
+    vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
 
 Now you've got your data in VTK-m format, so you can use the VTK-m API to access the partitions, use filters, etc.
 
@@ -177,6 +189,23 @@ Before we can read the step though, we'll need to call ``reader.PrepareNextStep(
 If any data source is not ready, Fides will internally loop on that data source until it returns ``OK`` or ``EndOfStream``.
 In the case of multiple data sources, if some source hits ``EndOfStream`` before the others (e.g., mesh is stored in a different data source from the variable data and has only one step, while the variables have multiple steps), Fides caches the data from that data source and doesn't attempt to read steps that do not exist.
 When ``PrepareNextStep()`` returns ``EndOfStream`` that means all data sources have finished streaming.
+
+.. code-block:: c++
+
+    while (true)
+    {
+      fides::StepStatus status = reader.PrepareNextStep();
+      if (status == fides::StepStatus::EndOfStream)
+      {
+        // all
+        break;
+      }
+      // PrepareNextStep only returns EndOfStream or OK
+      vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
+      // perform what ever vis/analysis tasks you want on this step
+    }
+
+Once again, if you are using a paths object to find BP files/streams, they will also need to be provided to :func:`fides::io::DataSetReader::PrepareNextStep` and :func:`fides::io::DataSetReader::ReadDataSet`.
 
 .. code-block:: c++
 

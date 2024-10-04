@@ -72,6 +72,10 @@ templates_path = ['_templates']
 # This pattern also affects html_static_path and html_extra_path.
 exclude_patterns = []
 
+# Coding examples are primarily in C++.
+primary_domain = 'cpp'
+highlight_language = 'cpp'
+
 
 # -- Options for HTML output -------------------------------------------------
 
