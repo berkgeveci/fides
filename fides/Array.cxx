@@ -1569,35 +1569,6 @@ static void PrintJSONValue(const rapidjson::Value& value, int indent = 0)
   }
 }
 
-static std::vector<double> linspace(double start, double stop, int num, bool endpoint = true)
-{
-  std::vector<double> result;
-
-  if (num <= 0)
-    return result; // Return an empty vector if num is non-positive
-
-  if (num == 1)
-  {
-    result.push_back(start);
-    return result;
-  }
-
-  double step;
-  if (endpoint)
-    step = (stop - start) / (num - 1);
-  else
-    step = (stop - start) / num;
-
-  for (int i = 0; i < num; ++i)
-    result.push_back(start + step * i);
-
-  // If endpoint is True, ensure the last element is exactly stop
-  if (endpoint && num > 1)
-    result.back() = stop;
-
-  return result;
-}
-
 void ArrayGXCoordinates::ProcessJSONHelper(const rapidjson::Value& json,
                                            DataSourcesType& sources,
                                            const std::string& varName,
@@ -1625,9 +1596,13 @@ void ArrayGXCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesTy
   this->ProcessJSONHelper(json, sources, "phi", this->phi);
 
   if (json.HasMember("num_theta") && json["num_theta"].IsInt())
+  {
     this->NumTheta = json["num_theta"].GetInt();
+  }
   if (json.HasMember("num_zeta") && json["num_zeta"].IsInt())
+  {
     this->NumZeta = json["num_zeta"].GetInt();
+  }
   if (json.HasMember("surface_min_index") && json["surface_min_index"].IsInt())
   {
     this->SurfaceMinIdxSet = true;
@@ -1639,7 +1614,9 @@ void ArrayGXCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesTy
     this->SurfaceMaxIdx = json["surface_max_index"].GetInt();
   }
   if (json.HasMember("full_torus") && json["full_torus"].IsBool())
+  {
     this->FullTorus = json["full_torus"].GetBool();
+  }
 }
 
 std::vector<vtkm::cont::UnknownArrayHandle> ArrayGXCoordinates::Read(
@@ -1671,10 +1648,14 @@ void ArrayGXCoordinates::PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
                                   const fides::metadata::MetaData& fidesNotUsed(metaData))
 {
   if (!this->FullTorus)
+  {
     throw std::runtime_error("Error: Only full torus case supported.");
+  }
 
   if (dataSets.size() != 1)
+  {
     throw std::runtime_error("Error: ArrayGXCoordinates must have 1 dataset.");
+  }
 
   auto& dataSet = dataSets[0];
 
@@ -1700,13 +1681,19 @@ void ArrayGXCoordinates::PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
   vtkm::Id srfIdxMin = 0;
   vtkm::Id srfIdxMax = srfIdxMin + numSurfaces;
   if (this->SurfaceMinIdxSet)
+  {
     srfIdxMin = this->SurfaceMinIdx;
+  }
   if (this->SurfaceMaxIdxSet)
+  {
     srfIdxMax = this->SurfaceMaxIdx;
+  }
 
   if (srfIdxMax - srfIdxMin > numSurfaces)
+  {
     throw std::runtime_error("Error: Number of surfaces exceeds the number in the file: " +
                              std::to_string(numSurfaces));
+  }
 
   numSurfaces = srfIdxMax - srfIdxMin;
 
@@ -1740,17 +1727,26 @@ void ArrayGXCoordinates::PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
 
   vtkm::cont::ArrayHandleCounting<vtkm::Float64> tax, zax;
   if (this->ThetaZeroMid)
+  {
     tax = vtkm::cont::make_ArrayHandleCounting(
       -vtkm::Pi(), vtkm::Pi() / static_cast<double>(this->NumTheta - 1), this->NumTheta);
+  }
   else
+  {
     tax = vtkm::cont::make_ArrayHandleCounting(
       0.0, vtkm::TwoPi() / static_cast<double>(this->NumTheta - 1), this->NumTheta);
+  }
+
   if (this->ZetaZeroMid)
+  {
     zax = vtkm::cont::make_ArrayHandleCounting(
       -z0, z0 / static_cast<double>(this->NumZeta - 1), this->NumZeta);
+  }
   else
+  {
     zax = vtkm::cont::make_ArrayHandleCounting(
       0.0, 2 * z0 / static_cast<double>(this->NumZeta - 1), this->NumZeta);
+  }
 
   vtkm::Id numZeta = zax.GetNumberOfValues();
   vtkm::Id numTheta = tax.GetNumberOfValues();
@@ -1813,7 +1809,9 @@ void ArrayGXCoordinates::PostRead(std::vector<vtkm::cont::DataSet>& dataSets,
       invoker(convertToXYZWorklet, XYZArray, LambdaArray, Phi_n, RZL_n);
     }
     else
+    {
       throw std::runtime_error("Error: Only full torus case supported.");
+    }
   }
 
   dataSet.AddCoordinateSystem(vtkm::cont::CoordinateSystem("coordinates", XYZArrayGlobal));
