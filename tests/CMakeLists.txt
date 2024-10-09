@@ -192,6 +192,19 @@ add_test(NAME test-gtc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-gtc.json
 )
 
+add_executable(test-gx test-gx.cxx)
+vtkm_add_target_information(test-gx
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-gx.cxx)
+target_compile_definitions(test-gx PRIVATE ${MPI_DEFS})
+target_link_libraries(test-gx PRIVATE fides adios2::adios2 ${VTKM_LIBS} ${MPI_LIBS})
+add_test(NAME test-gx
+  COMMAND test-gx
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-gx.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+
 add_executable(test-composite test-composite.cxx)
 vtkm_add_target_information(test-composite
                             DROP_UNUSED_SYMBOLS

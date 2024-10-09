@@ -1,0 +1,70 @@
+{
+  "gx": {
+    "data_sources": [
+      {
+        "name": "source",
+        "filename_mode": "input"
+      }
+    ],
+  "coordinate_system" : {
+      "array" : {
+        "array_type" : "gx_coordinates",
+        "xm" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "xm"
+          },
+          "xn" : {
+            "array_type" : "basic",
+            "data_source": "source",
+            "variable" : "xn"
+           },
+          "rmnc" : {
+            "array_type" : "basic",
+            "data_source": "source",
+            "variable" : "rmnc"
+           },
+           "zmns" : {
+            "array_type" : "basic",
+            "data_source": "source",
+            "variable" : "zmns"
+           },
+           "lmns" : {
+            "array_type" : "basic",
+            "data_source": "source",
+            "variable" : "lmns"
+           },
+           "nfp" : {
+            "array_type" : "basic",
+            "data_source": "source",
+            "variable" : "nfp"
+           },
+           "phi" : {
+            "array_type" : "basic",
+            "data_source": "source",
+            "variable" : "phi"
+           },
+	  "num_theta" : 50,
+	  "num_zeta" : 20,
+    "surface_min_index" : 190,
+    "surface_max_index" : 200
+    }
+  },
+    "cell_set": {
+      "cell_set_type": "gx",
+      "periodic": true,
+      "source" : "source"
+    },
+    "fields": [
+      {
+        "name": "dummy",
+        "association": "points",
+        "array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "dummy"
+        }
+      }
+    ]
+  }
+}
