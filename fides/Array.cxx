@@ -801,16 +801,10 @@ size_t ArrayXGC::GetNumberOfBlocks(const std::unordered_map<std::string, std::st
   return this->CommonImpl->GetNumberOfBlocks();
 }
 
-void ArrayXGC::CheckEngineType(const std::unordered_map<std::string, std::string>& paths,
+void ArrayXGC::CheckEngineType(const std::unordered_map<std::string, std::string>&,
                                DataSourcesType& sources,
                                std::string& dataSourceName)
 {
-  auto itr = paths.find(dataSourceName);
-  if (itr == paths.end())
-  {
-    throw std::runtime_error("Could not find data_source with name " + dataSourceName +
-                             " among the input paths.");
-  }
   const auto& ds = sources[dataSourceName];
 
   if (ds->GetEngineType() == fides::io::EngineType::Inline)
