@@ -4,22 +4,22 @@
       {
         "name": "mesh",
         "filename_mode": "relative",
-        "filename": "xgc.mesh.bp"
+        "filename": "data/xgc.mesh.bp"
       },
       {
         "name": "3d",
         "filename_mode": "relative",
-        "filename": "xgc.3d.bp"
+        "filename": "data/xgc.3d.bp"
       },
       {
         "name": "diag",
         "filename_mode": "relative",
-        "filename": "xgc.oneddiag.bp"
+        "filename": "data/xgc.oneddiag.bp"
       },
       {
         "name": "units",
         "filename_mode": "relative",
-        "filename": "xgc.units.bp"
+        "filename": "data/xgc.units.bp"
       }
     ],
     "coordinate_system": {

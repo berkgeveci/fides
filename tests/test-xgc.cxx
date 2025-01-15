@@ -118,20 +118,19 @@ static void CheckField(const vtkm::cont::DataSet& ds, const std::string& vname)
 
 int main(int argc, char** argv)
 {
-  if (argc < 3)
-  {
-    std::cerr
-      << "./xgc <name of the json file> <path of data source folder> <optional write data>\n";
-    return 0;
-  }
-
-  bool writeVTK = false;
-  if (argc >= 4)
-    writeVTK = std::atoi(argv[3]) == 1;
-
 #ifdef FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
+
+  if (argc < 2)
+  {
+    std::cerr << argv[0] << " <name of the json file> <optional write data>\n";
+    return 1;
+  }
+
+  bool writeVTK = false;
+  if (argc >= 3)
+    writeVTK = std::atoi(argv[2]) == 1;
 
   std::vector<bool> boolVals = { true, false };
   for (const auto& isPeriodic : boolVals)
@@ -141,13 +140,7 @@ int main(int argc, char** argv)
       std::string dataModelFile = std::string(argv[1]);
       fides::io::DataSetReader reader(dataModelFile);
 
-      std::unordered_map<std::string, std::string> paths;
-      paths["mesh"] = std::string(argv[2]) + "/";
-      paths["3d"] = std::string(argv[2]) + "/";
-      paths["diag"] = std::string(argv[2]) + "/";
-      paths["units"] = std::string(argv[2]) + "/";
-
-      auto metaData = reader.ReadMetaData(paths);
+      auto metaData = reader.ReadMetaData();
 
       fides::metadata::MetaData selections;
       fides::metadata::Bool periodic(isPeriodic);
@@ -166,7 +159,7 @@ int main(int argc, char** argv)
       selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), addPhi);
       selections.Set(fides::keys::fusion::ADD_PSI_FIELD(), addPsi);
 
-      vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+      vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
       if (output.GetNumberOfPartitions() == 0)
       {
         throw std::runtime_error("No output from XGC reader");
@@ -206,13 +199,7 @@ int main(int argc, char** argv)
   std::string dataModelFile = std::string(argv[1]);
   fides::io::DataSetReader reader(dataModelFile);
 
-  std::unordered_map<std::string, std::string> paths;
-  paths["mesh"] = std::string(argv[2]) + "/";
-  paths["3d"] = std::string(argv[2]) + "/";
-  paths["diag"] = std::string(argv[2]) + "/";
-  paths["units"] = std::string(argv[2]) + "/";
-
-  auto metaData = reader.ReadMetaData(paths);
+  auto metaData = reader.ReadMetaData();
 
   bool val = true;
   fides::metadata::Bool addR(val), addPhi(val), addPsi(val);
@@ -224,13 +211,13 @@ int main(int argc, char** argv)
   while (true)
   {
     std::cout << "Step= " << stepCount << std::endl;
-    fides::StepStatus status = reader.PrepareNextStep(paths);
+    fides::StepStatus status = reader.PrepareNextStep();
     if (status == fides::StepStatus::EndOfStream)
     {
       break;
     }
 
-    auto output = reader.ReadDataSet(paths, metaData);
+    auto output = reader.ReadDataSet(metaData);
     if (output.GetNumberOfPartitions() != 1)
     {
       std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()

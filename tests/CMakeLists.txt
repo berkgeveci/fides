@@ -152,7 +152,6 @@ target_link_libraries(test-xgc PRIVATE fides adios2::adios2 ${VTKM_LIBS} ${MPI_L
 add_test(NAME test-xgc
   COMMAND test-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
 add_executable(test-gem test-gem.cxx)
