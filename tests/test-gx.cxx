@@ -12,7 +12,6 @@
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
 #endif
-#include <numeric>
 #include <string>
 #include <unordered_map>
 
@@ -111,9 +110,8 @@ int main(int argc, char** argv)
   retVal = (CheckField<vtkm::Float64>(ds, "surface_min_index", { 190, 190 }, 1e-5) ? retVal : 1);
   if (writeVTK)
   {
-    auto& outputData = output.GetPartition(0);
+    const auto& outputData = output.GetPartition(0);
     outputData.PrintSummary(std::cout);
-    vtkm::Id numcells = outputData.GetNumberOfCells();
     vtkm::io::VTKDataSetWriter writer("gx-output.vtk");
     writer.WriteDataSet(outputData);
   }
