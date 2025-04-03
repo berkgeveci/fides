@@ -48,7 +48,7 @@ endif()
 
 fides_generate_export_header(fides)
 
-target_compile_definitions(fides PRIVATE ${MPI_DEFS} ${ADIOS_DEFS})
+target_compile_definitions(fides PUBLIC ${MPI_DEFS} PRIVATE ${ADIOS_DEFS})
 set(VTKM_LIBS vtkm::cont vtkm::filter_clean_grid)
 target_link_libraries(fides PUBLIC ${VTKM_LIBS} adios2::adios2 PRIVATE
   fides_rapidjson)
