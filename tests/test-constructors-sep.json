@@ -1,0 +1,51 @@
+{
+  "VTK_Unstr_sep": {
+    "data_sources": [
+      {
+      "name": "mesh",
+      "filename_mode": "relative",
+      "filename": "data/tris-blocks-mesh-bp5-no-md.bp"
+      },
+      {
+      "name": "fields",
+      "filename_mode": "relative",
+      "filename": "data/tris-blocks-fields-bp5-no-md.bp"
+      }
+    ],
+    "coordinate_system" : {
+      "array" : {
+        "array_type" : "basic",
+        "data_source": "mesh",
+        "variable" : "points",
+        "static" : true
+      }
+    },
+    "cell_set": {
+      "cell_set_type" : "single_type",
+      "cell_type" : "triangle",
+      "data_source": "mesh",
+      "variable" : "connectivity",
+      "static" : true
+    },
+    "fields": [
+      {
+        "name": "dpot",
+        "association": "points",
+        "array" : {
+          "array_type" : "basic",
+          "data_source": "fields",
+          "variable" : "dpot"
+        }
+      },
+      {
+        "name": "dpot2",
+        "association": "points",
+        "array" : {
+          "array_type" : "basic",
+          "data_source": "fields",
+          "variable" : "dpot2"
+        }
+      }
+    ]
+  }
+}

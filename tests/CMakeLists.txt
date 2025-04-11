@@ -216,6 +216,19 @@ add_test(NAME test-composite
     ${CMAKE_CURRENT_SOURCE_DIR}/test-composite-points.json
 )
 
+add_executable(test-constructors test-constructors.cxx)
+viskores_add_target_information(test-constructors
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-constructors.cxx)
+target_compile_definitions(test-constructors PRIVATE ${MPI_DEFS})
+target_link_libraries(test-constructors PRIVATE fides adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-constructors
+  COMMAND test-constructors
+    ${CMAKE_CURRENT_SOURCE_DIR}/
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+
 add_executable(test-predefined-model test-predefined-models.cxx)
 viskores_add_target_information(test-predefined-model
                             DROP_UNUSED_SYMBOLS
