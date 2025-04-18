@@ -228,7 +228,10 @@ struct WriteExplicitCoordsFunctor
     adios2::Box<adios2::Dims> sel({ cOffset, 0 }, { numCoords, 3 });
 
     coordsVar.SetSelection(sel);
-    engine.template Put<T>(coordsVar, buff);
+    if (buff)
+    {
+      engine.template Put<T>(coordsVar, buff);
+    }
 
     cOffset += numCoords;
   }
@@ -593,6 +596,10 @@ public:
         {
           throw std::runtime_error("Variable " + varName + " not in datasset.");
         }
+        if (numPoints == 0)
+        {
+          continue;
+        }
         auto field = ds.GetField(varName).GetData();
         field.CastAndCallForTypes<viskores::TypeListCommon, VISKORES_DEFAULT_STORAGE_LIST>(
           WriteFieldFunctor{},
@@ -618,6 +625,11 @@ public:
         if (!ds.HasCellField(varName))
         {
           throw std::runtime_error("Variable " + varName + " not in datasset.");
+        }
+
+        if (numCells == 0)
+        {
+          continue;
         }
 
         auto field = ds.GetField(varName).GetData();
@@ -888,7 +900,6 @@ public:
     std::vector<std::size_t> shape = { 3 * this->TotalNumberOfDataSets };
     std::vector<std::size_t> offset = { 3 * this->DataSetOffset };
     std::vector<std::size_t> size = { 3 * this->NumberOfDataSets };
-
 
     this->DimsVar = this->IO.DefineVariable<std::size_t>("dims", shape, offset, size);
     this->OriginsVar = this->IO.DefineVariable<double>("origin", shape, offset, size);
@@ -1165,7 +1176,9 @@ public:
     offset = { this->CellConnOffset };
     size = { this->NumCells * this->NumPointsInCell };
     const auto& cells = this->DataSets.GetPartition(0).GetCellSet();
-    cells.template CastAndCallForTypes<CellSetSingleTypeList>(
+    // need full explicit type list because it's possible that an empty dataset will show up as
+    // CellSetExplicit instead of CellSetSingleType
+    cells.template CastAndCallForTypes<FullCellSetExplicitList>(
       DefineCellsVariableFunctor{}, shape, offset, size, this->IO, "connectivity");
   }
 
@@ -1189,6 +1202,10 @@ public:
     for (viskores::Id i = 0; i < this->DataSets.GetNumberOfPartitions(); i++)
     {
       const auto& ds = this->DataSets.GetPartition(i);
+      if (ds.GetNumberOfCells() == 0)
+      {
+        continue;
+      }
       ds.GetCellSet().template CastAndCallForTypes<CellSetSingleTypeList>(
         WriteSingleTypeCellsFunctor{}, this->IO, this->Engine, offset, this->TotalNumberOfConnIds);
     }
@@ -1216,6 +1233,10 @@ protected:
 
       const auto& cellSet = ds.GetCellSet();
       this->NumCells += cellSet.GetNumberOfCells();
+      if (this->NumCells == 0)
+      {
+        continue;
+      }
       if (i == 0)
       {
         this->NumPointsInCell = cellSet.GetNumberOfPointsInCell(0);
@@ -1264,6 +1285,12 @@ protected:
         {
           throw std::runtime_error("Cell shape for CellSetSingleType is not consistent.");
         }
+      }
+      else if (numCells[i] > 0 && this->NumCells == 0)
+      {
+        // this rank only has empty partitions, so we need to get some info from other ranks
+        this->NumPointsInCell = numPtsInCell[i];
+        this->CellShape = cellShape[i];
       }
     }
     this->TotalNumberOfConnIds = this->TotalNumberOfCells * this->NumPointsInCell;
@@ -1490,6 +1517,14 @@ unsigned char DataSetWriter::GetDataSetType(const viskores::cont::DataSet& ds)
     viskores::cont::ArrayHandle<viskores::FloatDefault>,
     viskores::cont::ArrayHandle<viskores::FloatDefault>,
     viskores::cont::ArrayHandle<viskores::FloatDefault>>;
+
+  // if no points, then make it DATASET_TYPE_NONE
+  // we may have a rank with no data, so this will let that rank
+  // continue. it just won't end up writing anything out.
+  if (ds.GetNumberOfPoints() == 0)
+  {
+    return DATASET_TYPE_NONE;
+  }
 
   const viskores::cont::CoordinateSystem& coords = ds.GetCoordinateSystem();
   const viskores::cont::UnknownCellSet& cellSet = ds.GetCellSet();
@@ -1740,7 +1775,6 @@ void DataSetAppendWriter::Initialize(const viskores::cont::PartitionedDataSet& d
 
   this->IsInitialized = true;
 }
-
 
 } // end namespace io
 } // end namespace fides
