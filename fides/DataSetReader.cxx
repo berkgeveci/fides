@@ -61,13 +61,39 @@ public:
                     bool streamSteps,
                     const Params& params,
                     bool createSharedPoints)
+    : StreamingMode(streamSteps)
   {
-    this->StreamingMode = streamSteps;
-    this->Cleanup();
+#ifdef FIDES_USE_MPI
+    this->Comm = MPI_COMM_WORLD;
+#endif
+    this->SetupReader(dataModel, inputType, params, createSharedPoints);
+  }
 
+#ifdef FIDES_USE_MPI
+  DataSetReaderImpl(const std::string& dataModel,
+                    DataModelInput inputType,
+                    bool streamSteps,
+                    MPI_Comm comm,
+                    const Params& params,
+                    bool createSharedPoints)
+    : StreamingMode(streamSteps)
+  {
+    this->Comm = comm;
+    this->SetupReader(dataModel, inputType, params, createSharedPoints);
+  }
+#endif
+
+  virtual ~DataSetReaderImpl() { this->Cleanup(); }
+
+  void SetupReader(const std::string& dataModel,
+                   DataModelInput inputType,
+                   const Params& params,
+                   bool createSharedPoints)
+  {
+    this->Cleanup();
     if (inputType == DataModelInput::BPFile)
     {
-      this->ADIOSStreamSetup(dataModel, streamSteps, params);
+      this->ADIOSStreamSetup(dataModel, params);
       // due to BP5 (also applies to SST), we have to make sure
       // that we call BeginStep on this source before we can try
       // to read the metadata from it. This only applies when
@@ -106,9 +132,7 @@ public:
     this->SetDataSourceParameters(params);
   }
 
-  virtual ~DataSetReaderImpl() { this->Cleanup(); }
-
-  void ADIOSStreamSetup(const std::string& filename, bool streamSteps, const Params& params)
+  void ADIOSStreamSetup(const std::string& filename, const Params& params)
   {
     // need to check here for which engine is being used
     // so we only need to know this right now if we are getting metdata from adios
@@ -133,10 +157,14 @@ public:
     // once we've processed the json, then we can set this source to the actual data source
     // and get rid of this temporary holder for it. Note that it will still be the same
     // DataSource object, because in cases like SST, we don't want to have to open another reader.
+#ifdef FIDES_USE_MPI
+    this->InternalSource = std::make_shared<DataSourceType>(this->Comm);
+#else
     this->InternalSource = std::make_shared<DataSourceType>();
+#endif
     this->InternalSource->Mode = fides::io::FileNameMode::Input;
     this->InternalSource->FileName = filename;
-    this->InternalSource->StreamingMode = streamSteps;
+    this->InternalSource->StreamingMode = this->StreamingMode;
     this->InternalSource->SetEngineType(engineType);
     this->InternalSource->OpenSource(filename);
   }
@@ -322,7 +350,11 @@ public:
       {
         throw std::runtime_error("data_source filename_mode must be a non-empty string.");
       }
+#ifdef FIDES_USE_MPI
+      auto source = std::make_shared<DataSourceType>(this->Comm);
+#else
       auto source = std::make_shared<DataSourceType>();
+#endif
       if (filename_mode == "input")
       {
         source->Mode = fides::io::FileNameMode::Input;
@@ -813,6 +845,10 @@ public:
     }
   }
 
+#ifdef FIDES_USE_MPI
+  MPI_Comm Comm;
+#endif
+
   DataSourcesType DataSources;
   std::shared_ptr<fides::predefined::InternalMetadataSource> MetadataSource = nullptr;
   std::shared_ptr<fides::datamodel::CoordinateSystem> CoordinateSystem = nullptr;
@@ -876,6 +912,19 @@ DataSetReader::DataSetReader(const std::string& dataModel,
   : Impl(new DataSetReaderImpl(dataModel, inputType, streamSteps, params, createSharedPoints))
 {
 }
+
+#ifdef FIDES_USE_MPI
+DataSetReader::DataSetReader(const std::string& dataModel,
+                             DataModelInput inputType,
+                             bool streamSteps,
+                             MPI_Comm comm,
+                             const Params& params,
+                             bool createSharedPoints /*=false*/)
+{
+  this->Impl.reset(
+    new DataSetReaderImpl(dataModel, inputType, streamSteps, comm, params, createSharedPoints));
+}
+#endif
 
 DataSetReader::~DataSetReader() = default;
 

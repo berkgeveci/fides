@@ -76,6 +76,20 @@ namespace fides
 namespace io
 {
 
+DataSource::DataSource()
+{
+#ifdef FIDES_USE_MPI
+  this->Comm = MPI_COMM_WORLD;
+#endif
+}
+
+#ifdef FIDES_USE_MPI
+DataSource::DataSource(MPI_Comm comm)
+{
+  this->Comm = comm;
+}
+#endif
+
 void DataSource::SetEngineType(const std::string engine_type)
 {
   if (engine_type == "BPFile")
@@ -242,7 +256,7 @@ void DataSource::OpenSource(const std::string& fname, bool useMPI /* = true */)
 #ifdef FIDES_USE_MPI
       if (useMPI)
       {
-        this->Adios.reset(new adios2::ADIOS(MPI_COMM_WORLD));
+        this->Adios.reset(new adios2::ADIOS(this->Comm));
       }
       else
       {

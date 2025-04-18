@@ -21,6 +21,10 @@
 #include <vector>
 #include <viskores/cont/UnknownArrayHandle.h>
 
+#ifdef FIDES_USE_MPI
+#include <mpi.h>
+#endif
+
 namespace fides
 {
 namespace io
@@ -80,7 +84,12 @@ struct DataSource
   /// we're using random access mode).
   bool DoNotCallNextBeginStep = false;
 
-  DataSource() = default;
+  DataSource();
+
+#ifdef FIDES_USE_MPI
+  DataSource(MPI_Comm comm);
+#endif
+
   DataSource& operator=(const DataSource& other)
   {
     if (this != &other)
@@ -238,6 +247,10 @@ struct DataSource
   void Close();
 
 private:
+#ifdef FIDES_USE_MPI
+  MPI_Comm Comm;
+#endif
+
   std::unique_ptr<adios2::ADIOS> Adios = nullptr;
   adios2::IO AdiosIO;
   adios2::Engine Reader;
