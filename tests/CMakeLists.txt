@@ -308,4 +308,15 @@ target_link_libraries(test-deprecated PRIVATE fides ${MPI_LIBS})
 add_test(NAME test-deprecated
   COMMAND test-deprecated)
 
+if(FIDES_USE_MPI)
+  add_test(NAME test-sst
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 4
+        $<TARGET_FILE:fides_examples_sstWriter>
+      :
+      ${MPIEXEC_NUMPROC_FLAG} 2
+        $<TARGET_FILE:fides_examples_sstReader> test
+  )
+endif()
+
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)

@@ -175,28 +175,44 @@ std::vector<viskores::cont::PartitionedDataSet> MakeUniformData(const std::vecto
 
 int main(int argc, char** argv)
 {
+  // If we launch the writer and reader together in MPMD mode with MPI
+  // (we do this when running the SST tests), then we need to split
+  // MPI_COMM_WORLD into two communicators, one for the writer and one for the reader.
+  // If they're launched separately, we can just use MPI_COMM_WORLD.
+  int globalRank = 0, totalRanks = 1;
+  int writerRank = 0, writerRanks = 1;
+  const unsigned int color = 1;
+
 #ifdef FIDES_USE_MPI
   MPI_Init(&argc, &argv);
+  MPI_Comm_rank(MPI_COMM_WORLD, &globalRank);
+  MPI_Comm_size(MPI_COMM_WORLD, &totalRanks);
+
+  MPI_Comm writerComm;
+  MPI_Comm_split(MPI_COMM_WORLD, color, globalRank, &writerComm);
+
+  MPI_Comm_rank(writerComm, &writerRank);
+  MPI_Comm_size(writerComm, &writerRanks);
 #endif
 
   int retVal = 0;
   RandomNumbers randomNumbers;
 
-  std::cout << __LINE__ << std::endl;
-  std::string fname = "out.bp";
+  std::string fname = "sst-test.bp";
+#ifdef FIDES_USE_MPI
+  fides::io::DataSetAppendWriter writer(fname, writerComm);
+#else
   fides::io::DataSetAppendWriter writer(fname);
-  std::cout << __LINE__ << std::endl;
+#endif
 
-  int step = 0;
-  while (true)
+  for (int step = 0; step < 4; step++)
   {
     auto pds = MakeUniformData({ 1 }, 0, randomNumbers);
-    std::cout << "Write step: " << step << std::endl;
-    //pds[0].PrintSummary(std::cout);
-    //writer.Write(pds[0], "BPFile");
+    if (writerRank == 0)
+    {
+      std::cout << "Write step: " << step << std::endl;
+    }
     writer.Write(pds[0], "SST");
-    step++;
-    sleep(2);
   }
 
   writer.Close();
