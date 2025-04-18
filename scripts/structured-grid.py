@@ -1,4 +1,4 @@
-import adios2
+import adios2.bindings as adios2
 from mpi4py import MPI
 import numpy
 
@@ -8,7 +8,6 @@ size = comm.Get_size()
 
 adios = adios2.ADIOS(MPI.COMM_WORLD)
 bpIO = adios.DeclareIO("BPFile")
-bpIO.SetEngine('bp3')
 
 import vtk
 
