@@ -40,6 +40,16 @@ namespace fides
 namespace io
 {
 
+namespace
+{
+
+std::string baseFileName(std::string const& path)
+{
+  return path.substr(path.find_last_of("/\\") + 1);
+}
+
+} // end anon namespace
+
 using DataSourceType = fides::io::DataSource;
 using DataSourcesType = std::unordered_map<std::string, std::shared_ptr<DataSourceType>>;
 
@@ -54,13 +64,19 @@ public:
   {
     this->StreamingMode = streamSteps;
     this->Cleanup();
+
     if (inputType == DataModelInput::BPFile)
     {
-      // in this case the bp file passed in becomes our MetadataSource
-      // which is used to select a predefined data model
-      this->MetadataSource.reset(new fides::predefined::InternalMetadataSource(dataModel));
-      auto dm = predefined::DataModelFactory::GetInstance().CreateDataModel(this->MetadataSource);
-      this->ReadJSON(dm->GetDOM());
+      this->ADIOSStreamSetup(dataModel, streamSteps, params);
+      // due to BP5 (also applies to SST), we have to make sure
+      // that we call BeginStep on this source before we can try
+      // to read the metadata from it. This only applies when
+      // we're using the streaming mode instead of random access.
+      if (this->StreamingMode)
+      {
+        this->InternalSourceBeginStep();
+      }
+      this->ParseDataModel();
     }
     else
     {
@@ -91,6 +107,116 @@ public:
   }
 
   virtual ~DataSetReaderImpl() { this->Cleanup(); }
+
+  void ADIOSStreamSetup(const std::string& filename, bool streamSteps, const Params& params)
+  {
+    // need to check here for which engine is being used
+    // so we only need to know this right now if we are getting metdata from adios
+    std::string engineType = "BPFile";
+    if (!params.empty())
+    {
+      for (const auto& source : params)
+      {
+        for (const auto& param : source.second)
+        {
+          if (param.first == "engine_type" && param.second == "SST")
+          {
+            engineType = "SST";
+          }
+        }
+      }
+    }
+
+    // when the filename is an ADIOS file/stream
+    // we need to create a temporary holder for this initial data source so we can open it
+    // and read the fides/schema attribute or other fides metadata from it.
+    // once we've processed the json, then we can set this source to the actual data source
+    // and get rid of this temporary holder for it. Note that it will still be the same
+    // DataSource object, because in cases like SST, we don't want to have to open another reader.
+    this->InternalSource = std::make_shared<DataSourceType>();
+    this->InternalSource->Mode = fides::io::FileNameMode::Input;
+    this->InternalSource->FileName = filename;
+    this->InternalSource->StreamingMode = streamSteps;
+    this->InternalSource->SetEngineType(engineType);
+    this->InternalSource->OpenSource(filename);
+  }
+
+  // Only used when we are loading JSON/metadata from an adios stream/file
+  void ParseDataModel()
+  {
+    // check first for fides/schema and use that if it exists
+    if (this->InternalSource->GetAttributeType("fides/schema") == "string")
+    {
+      auto schema = this->InternalSource->ReadAttribute<std::string>("fides/schema");
+      if (!schema.empty())
+      {
+        rapidjson::Document doc =
+          DataSetReaderImpl::GetJSONDocument(schema[0], DataModelInput::JSONString);
+        DataSetReaderImpl::ParsingChecks(doc, schema[0], DataModelInput::JSONString);
+        this->ReadJSON(doc);
+        this->UpdateDataSources();
+        return;
+      }
+    }
+
+    // fides/schema didn't exist, so see if we can find the fides metadata
+    // in this case the bp file passed in becomes our MetadataSource
+    // which is used to select a predefined data model
+    this->MetadataSource.reset(new fides::predefined::InternalMetadataSource(this->InternalSource));
+    auto dm = predefined::DataModelFactory::GetInstance().CreateDataModel(this->MetadataSource);
+    this->ReadJSON(dm->GetDOM());
+    this->UpdateDataSources();
+  }
+
+  void UpdateDataSources()
+  {
+    // we have InternalSource which is the source we opened to read the json, now we need to
+    // reconcile it with a source in DataSources. In the case of BP files, this isn't really that
+    // important, because we could open the file multiple times, but for other engines, we want to
+    // ensure we only open it once.
+    // Note: we have been supporting the case where the passed in BP file only contains the schema or
+    // metadata (for example, see the xgc test). So we may not necessarily match up InternalSource
+    // with one of the DataSources, but that's not an issue since we won't need to read any other data
+    // from that file.
+    if (!this->InternalSource)
+    {
+      return;
+    }
+
+    // the file that contains the json can use relative or input for filename_mode
+    int numInputFiles = 0;
+    std::string tmpName;
+    for (auto& ds : this->DataSources)
+    {
+      auto& source = ds.second;
+      if (source->Mode == FileNameMode::Input)
+      {
+        numInputFiles++;
+        if (numInputFiles > 1)
+        {
+          tmpName.clear();
+          continue;
+        }
+        tmpName = ds.first;
+      }
+      else
+      {
+        auto internalName = baseFileName(this->InternalSource->FileName);
+        auto sourceName = baseFileName(source->FileName);
+        if (internalName == sourceName)
+        {
+          this->DataSources[ds.first] = this->InternalSource;
+          this->InternalSource = nullptr;
+        }
+      }
+    }
+
+    if (!tmpName.empty() and this->InternalSource)
+    {
+      this->DataSources[tmpName] = this->InternalSource;
+      this->InternalSource = nullptr;
+    }
+  }
 
   void Cleanup()
   {
@@ -655,6 +781,30 @@ public:
     return retVal;
   }
 
+  StepStatus InternalSourceBeginStep()
+  {
+    // In the case of streaming mode (whether it's SST or BP5), we may only have the InternalSource
+    // at this point, so we need to BeginStep for it. This is separate so we can call it separately
+    // from other data sources. The DataSource has a flag for DoNotCallNextBeginStep, which we set to
+    // true in this case. Then when the user calls reader.PrepareNextStep(), BeginStep will only get
+    // called on the other DataSources, not the one that is the InternalSource.
+    StepStatus retVal = StepStatus::EndOfStream;
+    if (this->InternalSource)
+    {
+      auto rc = this->InternalSource->BeginStep();
+      while (rc == StepStatus::NotReady)
+      {
+        rc = this->InternalSource->BeginStep();
+      }
+      if (rc == StepStatus::OK)
+      {
+        retVal = StepStatus::OK;
+      }
+    }
+    this->InternalSource->DoNotCallNextBeginStep = true;
+    return retVal;
+  }
+
   void EndStep()
   {
     for (const auto& source : this->DataSources)
@@ -672,6 +822,8 @@ public:
   std::string StepSource;
   std::string TimeVariable;
   bool StreamingMode = false;
+
+  std::shared_ptr<DataSourceType> InternalSource = nullptr;
 };
 
 bool DataSetReader::CheckForDataModelAttribute(const std::string& filename,
@@ -721,54 +873,8 @@ DataSetReader::DataSetReader(const std::string& dataModel,
                              bool streamSteps,
                              const Params& params,
                              bool createSharedPoints /*=false*/)
-  : Impl(nullptr)
+  : Impl(new DataSetReaderImpl(dataModel, inputType, streamSteps, params, createSharedPoints))
 {
-  if (inputType != DataModelInput::BPFile)
-  {
-    this->Impl.reset(
-      new DataSetReaderImpl(dataModel, inputType, streamSteps, params, createSharedPoints));
-    return;
-  }
-
-  // we have a BPFile and we need to look for either Fides_Data_Model
-  // or fides/schema attributes
-  std::string fidesAttr = "Fides_Data_Model";
-  auto source = std::make_shared<DataSourceType>();
-  source->Mode = fides::io::FileNameMode::Relative;
-  source->FileName = dataModel; // in this case dataModel should be bp filename
-  // streaming mode should always be false in this case because
-  // we're simply reading an attribute
-  source->StreamingMode = false;
-  source->OpenSource(dataModel);
-  if (source->GetAttributeType(fidesAttr) == "string")
-  {
-    std::vector<std::string> result = source->ReadAttribute<std::string>(fidesAttr);
-    if (!result.empty())
-    {
-      if (predefined::DataModelSupported(result[0]))
-      {
-        this->Impl.reset(
-          new DataSetReaderImpl(dataModel, inputType, streamSteps, params, createSharedPoints));
-        return;
-      }
-    }
-  }
-
-  // Fides_Data_Model either not found or value was incorrect, now look for fides/schema
-  std::string schemaAttr = "fides/schema";
-  if (source->GetAttributeType(schemaAttr) == "string")
-  {
-    auto schema = source->ReadAttribute<std::string>(schemaAttr);
-    if (!schema.empty())
-    {
-      this->Impl.reset(new DataSetReaderImpl(
-        schema[0], DataModelInput::JSONString, streamSteps, params, createSharedPoints));
-      return;
-    }
-  }
-
-  throw std::runtime_error("InputType is a BP File, but valid 'Fides_Data_Model' or "
-                           "'fides/schema' attributes could not be found in the file.");
 }
 
 DataSetReader::~DataSetReader() = default;
@@ -929,6 +1035,14 @@ std::vector<std::string> DataSetReader::GetDataSourceNames()
     names.push_back(source.first);
   }
   return names;
+}
+
+void DataSetReader::Close()
+{
+  for (const auto& source : this->Impl->DataSources)
+  {
+    source.second->Close();
+  }
 }
 
 } // end namespace io

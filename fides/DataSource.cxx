@@ -76,6 +76,26 @@ namespace fides
 namespace io
 {
 
+void DataSource::SetEngineType(const std::string engine_type)
+{
+  if (engine_type == "BPFile")
+  {
+    this->AdiosEngineType = EngineType::BPFile;
+  }
+  else if (engine_type == "SST")
+  {
+    this->AdiosEngineType = EngineType::SST;
+  }
+  else if (engine_type == "Inline")
+  {
+    this->AdiosEngineType = EngineType::Inline;
+  }
+  else
+  {
+    throw std::runtime_error("parameter engine_type must be BPFile, SST or Inline.");
+  }
+}
+
 void DataSource::SetDataSourceParameters(const DataSourceParams& params)
 {
   this->SourceParams = params;
@@ -104,25 +124,22 @@ void DataSource::SetDataSourceIO(const std::string& ioAddress)
 void DataSource::SetupEngine()
 {
   auto it = this->SourceParams.find("engine_type");
-  std::string engine = "BPFile";
   if (it != this->SourceParams.end())
   {
-    engine = it->second;
+    std::string engine = it->second;
+    this->SetEngineType(engine);
   }
 
-  if (engine == "BPFile")
+  if (this->AdiosEngineType == EngineType::BPFile)
   {
-    this->AdiosEngineType = EngineType::BPFile;
     this->AdiosIO.SetEngine("BPFile");
   }
-  else if (engine == "SST")
+  else if (this->AdiosEngineType == EngineType::SST)
   {
-    this->AdiosEngineType = EngineType::SST;
     this->AdiosIO.SetEngine("SST");
   }
-  else if (engine == "Inline")
+  else if (this->AdiosEngineType == EngineType::Inline)
   {
-    this->AdiosEngineType = EngineType::Inline;
     if (!this->AdiosIO)
     {
       throw std::runtime_error("Inline engine requires passing (to DataSetReader) "
@@ -253,6 +270,14 @@ void DataSource::OpenSource(const std::string& fname, bool useMPI /* = true */)
 
   this->Reader = this->AdiosIO.Open(fname, mode);
   this->Refresh();
+}
+
+void DataSource::Close()
+{
+  if (this->Reader)
+  {
+    this->Reader.Close();
+  }
 }
 
 void DataSource::Refresh()
@@ -1098,6 +1123,18 @@ StepStatus DataSource::BeginStep()
 
   if (this->MostRecentStepStatus != StepStatus::EndOfStream)
   {
+    if (this->DoNotCallNextBeginStep)
+    {
+      // this is necessary so we can appropriately handle BP5/SST when streaming and
+      // the json info is in the adios file. if streaming, we have to call BeginStep
+      // before we can read the json info. We'll handle this internally to try not to
+      // complicate things for the user, so we need to make sure that when the user
+      // calls PrepareNextStep that we don't call it on that source again or we'll
+      // get an error about BeginStep being called twice.
+      this->DoNotCallNextBeginStep = false;
+      return this->MostRecentStepStatus;
+    }
+
     auto retVal = this->Reader.BeginStep();
     switch (retVal)
     {
