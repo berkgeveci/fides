@@ -794,12 +794,22 @@ public:
   // DataSources are at the end of their Streams.
   StepStatus BeginStep(const std::unordered_map<std::string, std::string>& paths)
   {
-    StepStatus retVal = StepStatus::EndOfStream;
+    // We can't have OpenSource and BeginStep in the same loop because if we have multiple
+    // sources and they are SST, we may get a hang depending on the settings of SST.
+    // Note that if the SST writer settings has RendezvousReaderCount >= 1, then we may
+    // still hang anyway.
     for (const auto& source : this->DataSources)
     {
       auto& ds = *(source.second);
       std::string name = source.first;
       ds.OpenSource(paths, name);
+    }
+
+    StepStatus retVal = StepStatus::EndOfStream;
+    for (const auto& source : this->DataSources)
+    {
+      auto& ds = *(source.second);
+      std::string name = source.first;
       auto rc = ds.BeginStep();
       while (rc == StepStatus::NotReady)
       {
