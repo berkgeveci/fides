@@ -1163,7 +1163,7 @@ StepStatus DataSource::BeginStep()
         this->MostRecentStepStatus = StepStatus::EndOfStream;
         break;
       case adios2::StepStatus::OtherError:
-        this->MostRecentStepStatus = StepStatus::NotReady;
+        this->MostRecentStepStatus = StepStatus::OtherError;
         break;
       default:
         throw std::runtime_error("DataSource::BeginStep received unknown StepStatus from ADIOS");

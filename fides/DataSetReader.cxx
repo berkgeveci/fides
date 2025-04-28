@@ -819,6 +819,16 @@ public:
       {
         retVal = StepStatus::OK;
       }
+      else if (rc == StepStatus::OtherError)
+      {
+        // Before we were changing StepStatus to NotReady in this case, but it causes an infinite loop.
+        // The only time I've seen OtherError is in SST when the writer crashed or was interrupted by me.
+        // I think we should just warn the user that there was an OtherError but change it to EndOfStream
+        // and try to process other sources.
+        std::cerr << "WARNING: BeginStep for source '" << name << "' returned OtherError"
+                  << std::endl;
+        retVal = StepStatus::EndOfStream;
+      }
     }
     return retVal;
   }
