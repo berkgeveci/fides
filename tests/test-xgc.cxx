@@ -10,10 +10,10 @@
 
 #include <fides/DataSetReader.h>
 
-#include <vtkm/cont/ArrayHandleXGCCoordinates.h>
-#include <vtkm/cont/CellSetExtrude.h>
+#include <viskores/cont/ArrayHandleXGCCoordinates.h>
+#include <viskores/cont/CellSetExtrude.h>
 
-#include <vtkm/io/VTKDataSetWriter.h>
+#include <viskores/io/VTKDataSetWriter.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
@@ -24,20 +24,20 @@
 #include <unordered_map>
 #include <vector>
 
-static void CheckDataSet(const vtkm::cont::DataSet& ds, int addPlanes = 0)
+static void CheckDataSet(const viskores::cont::DataSet& ds, int addPlanes = 0)
 {
   auto& cellSet = ds.GetCellSet();
-  if (!cellSet.IsType<vtkm::cont::CellSetExtrude>())
+  if (!cellSet.IsType<viskores::cont::CellSetExtrude>())
   {
     throw std::runtime_error("CellSet for XGC should be type CellSetExtrude");
   }
-  auto csXGC = cellSet.AsCellSet<vtkm::cont::CellSetExtrude>();
+  auto csXGC = cellSet.AsCellSet<viskores::cont::CellSetExtrude>();
   if (!csXGC.GetIsPeriodic())
   {
     throw std::runtime_error("The json file specifies that this dataset should be periodic.");
   }
 
-  vtkm::Id numExpectedPlanes = 4 * (1 + addPlanes);
+  viskores::Id numExpectedPlanes = 4 * (1 + addPlanes);
 
   auto numPlanes = csXGC.GetNumberOfPlanes();
   if (numPlanes != numExpectedPlanes)
@@ -66,9 +66,9 @@ static void CheckDataSet(const vtkm::cont::DataSet& ds, int addPlanes = 0)
     throw std::runtime_error("The total number of points in the coordinate system is incorrect");
   }
   const auto& coords =
-    coordSys.GetData().AsArrayHandle<vtkm::cont::ArrayHandleXGCCoordinates<double>>();
+    coordSys.GetData().AsArrayHandle<viskores::cont::ArrayHandleXGCCoordinates<double>>();
   const auto coordsPortal = coords.ReadPortal();
-  for (vtkm::Id i = 0; i < coordsPortal.GetNumberOfValues(); ++i)
+  for (viskores::Id i = 0; i < coordsPortal.GetNumberOfValues(); ++i)
   {
     auto v = coordsPortal.Get(i);
 
@@ -77,7 +77,7 @@ static void CheckDataSet(const vtkm::cont::DataSet& ds, int addPlanes = 0)
       throw std::runtime_error(
         "z-coordinate out of bounds specified by the rz field in xgc.mesh.bp");
     }
-    for (vtkm::Id j = 0; j < 2; ++j)
+    for (viskores::Id j = 0; j < 2; ++j)
     {
       if (!std::isfinite(v[j]))
       {
@@ -90,17 +90,17 @@ static void CheckDataSet(const vtkm::cont::DataSet& ds, int addPlanes = 0)
 }
 
 template <typename T>
-static void CheckField(const vtkm::cont::DataSet& ds,
+static void CheckField(const viskores::cont::DataSet& ds,
                        const std::string& vname,
-                       const vtkm::Range& minRange,
-                       const vtkm::Range& maxRange)
+                       const viskores::Range& minRange,
+                       const viskores::Range& maxRange)
 {
   if (!ds.HasField(vname))
   {
     throw std::runtime_error("Field not found: " + vname);
   }
 
-  vtkm::cont::ArrayHandle<vtkm::Range> rangeArray = ds.GetField(vname).GetRange();
+  viskores::cont::ArrayHandle<viskores::Range> rangeArray = ds.GetField(vname).GetRange();
   auto vRange = rangeArray.ReadPortal().Get(0);
   if (!minRange.Contains(vRange.Min) || !maxRange.Contains(vRange.Max))
   {
@@ -109,9 +109,9 @@ static void CheckField(const vtkm::cont::DataSet& ds,
 }
 
 template <typename T>
-static void CheckField(const vtkm::cont::DataSet& ds, const std::string& vname)
+static void CheckField(const viskores::cont::DataSet& ds, const std::string& vname)
 {
-  vtkm::Range r(-1e20, 1e20);
+  viskores::Range r(-1e20, 1e20);
   CheckField<T>(ds, vname, r, r);
 }
 
@@ -159,7 +159,7 @@ int main(int argc, char** argv)
       selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), addPhi);
       selections.Set(fides::keys::fusion::ADD_PSI_FIELD(), addPsi);
 
-      vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
+      viskores::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
       if (output.GetNumberOfPartitions() == 0)
       {
         throw std::runtime_error("No output from XGC reader");
@@ -169,19 +169,20 @@ int main(int argc, char** argv)
 
       CheckDataSet(ds, addPlanes);
 
-      CheckField<vtkm::Float64>(
-        ds, "pot0", vtkm::Range(1.67863, 1.67865), vtkm::Range(90.7623, 90.7625));
-      CheckField<vtkm::Float64>(
-        ds, "dpot", vtkm::Range(-15.1787, -15.1785), vtkm::Range(15.5977, 15.5979));
+      CheckField<viskores::Float64>(
+        ds, "pot0", viskores::Range(1.67863, 1.67865), viskores::Range(90.7623, 90.7625));
+      CheckField<viskores::Float64>(
+        ds, "dpot", viskores::Range(-15.1787, -15.1785), viskores::Range(15.5977, 15.5979));
 
-      CheckField<vtkm::Float64>(ds, "R", vtkm::Range(1.060, 1.061), vtkm::Range(2.339, 2.34));
-      CheckField<vtkm::Float64>(
-        ds, "Psi", vtkm::Range(-.001, 0.001), vtkm::Range(0.02463, 0.02464));
+      CheckField<viskores::Float64>(
+        ds, "R", viskores::Range(1.060, 1.061), viskores::Range(2.339, 2.34));
+      CheckField<viskores::Float64>(
+        ds, "Psi", viskores::Range(-.001, 0.001), viskores::Range(0.02463, 0.02464));
 
-      vtkm::Float64 N = static_cast<vtkm::Float64>((4 * (1 + addPlanes)));
-      vtkm::Float64 phiMax = vtkm::TwoPi() * (N - 1) / N;
-      CheckField<vtkm::Float64>(
-        ds, "Phi", vtkm::Range(-.001, 0.001), vtkm::Range(phiMax - 0.01, phiMax + 0.01));
+      viskores::Float64 N = static_cast<viskores::Float64>((4 * (1 + addPlanes)));
+      viskores::Float64 phiMax = viskores::TwoPi() * (N - 1) / N;
+      CheckField<viskores::Float64>(
+        ds, "Phi", viskores::Range(-.001, 0.001), viskores::Range(phiMax - 0.01, phiMax + 0.01));
 
       if (writeVTK)
       {
@@ -189,7 +190,7 @@ int main(int argc, char** argv)
         if (addPlanes > 0)
           fname = "xgc-output-" + std::to_string(addPlanes) + ".vtk";
         std::cout << "writing output in vtk format to " << fname << std::endl;
-        vtkm::io::VTKDataSetWriter writer(fname);
+        viskores::io::VTKDataSetWriter writer(fname);
         writer.WriteDataSet(ds);
       }
     }
@@ -226,15 +227,17 @@ int main(int argc, char** argv)
     const auto& ds = output.GetPartition(0);
     CheckDataSet(ds);
 
-    CheckField<vtkm::Float64>(ds, "pot0");
-    CheckField<vtkm::Float64>(ds, "dpot");
+    CheckField<viskores::Float64>(ds, "pot0");
+    CheckField<viskores::Float64>(ds, "dpot");
 
-    CheckField<vtkm::Float64>(ds, "R", vtkm::Range(1.060, 1.061), vtkm::Range(2.339, 2.34));
-    CheckField<vtkm::Float64>(ds, "Psi", vtkm::Range(-.001, 0.001), vtkm::Range(0.02463, 0.02464));
+    CheckField<viskores::Float64>(
+      ds, "R", viskores::Range(1.060, 1.061), viskores::Range(2.339, 2.34));
+    CheckField<viskores::Float64>(
+      ds, "Psi", viskores::Range(-.001, 0.001), viskores::Range(0.02463, 0.02464));
 
-    vtkm::Float64 phiMax = vtkm::TwoPi() * 0.75;
-    CheckField<vtkm::Float64>(
-      ds, "Phi", vtkm::Range(-.001, 0.001), vtkm::Range(phiMax - 0.01, phiMax + 0.01));
+    viskores::Float64 phiMax = viskores::TwoPi() * 0.75;
+    CheckField<viskores::Float64>(
+      ds, "Phi", viskores::Range(-.001, 0.001), viskores::Range(phiMax - 0.01, phiMax + 0.01));
 
     stepCount++;
   }

@@ -79,7 +79,7 @@ This is done by providing a paths map that references the given ``name`` to the 
 Coordinate System
 =================
 
-The ``coordinate_system`` object will map your ADIOS Variable(s) to the appropriate VTK-m coordinate system.
+The ``coordinate_system`` object will map your ADIOS Variable(s) to the appropriate Viskores coordinate system.
 For any coordinate system, there is an ``array`` object that specifies the ``array_type``.
 Possible values are ``basic``, ``uniform_point_coordinates``, ``cartesian_product``, or ``composite``.
 
@@ -163,7 +163,7 @@ This is useful for an unstructured grid, where your points are all explicitly wr
 Cell Set
 ========
 
-The ``cell_set`` object will map your ADIOS Variable(s) to the appropriate VTK-m cell set.
+The ``cell_set`` object will map your ADIOS Variable(s) to the appropriate Viskores cell set.
 You must specify the ``cell_set_type``, which can be one of the following values:
 ``structured``, ``single_type``, or ``explicit``.
 

@@ -15,9 +15,9 @@
 #include <string>
 #include <unordered_map>
 
-#include <vtkm/cont/ArrayHandleBasic.h>
-#include <vtkm/cont/ArrayRangeCompute.h>
-#include <vtkm/io/VTKDataSetWriter.h>
+#include <viskores/cont/ArrayHandleBasic.h>
+#include <viskores/cont/ArrayRangeCompute.h>
+#include <viskores/io/VTKDataSetWriter.h>
 
 int main(int argc, char** argv)
 {
@@ -46,16 +46,17 @@ int main(int argc, char** argv)
 
   auto metaData = reader.ReadMetaData(paths);
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, metaData);
+  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, metaData);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()
               << std::endl;
     retVal = 1;
   }
-  vtkm::cont::DataSet ds = output.GetPartition(0);
-  vtkm::cont::UnknownCellSet cellSet = ds.GetCellSet();
-  vtkm::cont::CellSetStructured<3> css = cellSet.AsCellSet<vtkm::cont::CellSetStructured<3>>();
+  viskores::cont::DataSet ds = output.GetPartition(0);
+  viskores::cont::UnknownCellSet cellSet = ds.GetCellSet();
+  viskores::cont::CellSetStructured<3> css =
+    cellSet.AsCellSet<viskores::cont::CellSetStructured<3>>();
   auto dims = css.GetPointDimensions();
   std::cout << dims[0] << " " << dims[1] << " " << dims[2] << std::endl;
   if (dims[0] != 259 || dims[1] != 129 || dims[2] != 9)
@@ -65,8 +66,8 @@ int main(int argc, char** argv)
   }
 
   const auto& den = ds.GetField("gem_density");
-  const auto& denHandle = den.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<double>>();
-  auto rangeArray = vtkm::cont::ArrayRangeCompute(denHandle);
+  const auto& denHandle = den.GetData().AsArrayHandle<viskores::cont::ArrayHandle<double>>();
+  auto rangeArray = viskores::cont::ArrayRangeCompute(denHandle);
   auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min > -45243071.45613 || rangePortal.Get(0).Min < -45243071.45614)
   {
@@ -83,7 +84,7 @@ int main(int argc, char** argv)
   {
     auto& outputData = output.GetPartition(0);
     std::cout << "writing output in vtk format...\n";
-    vtkm::io::VTKDataSetWriter writer("gem-output.vtk");
+    viskores::io::VTKDataSetWriter writer("gem-output.vtk");
     writer.WriteDataSet(outputData);
   }
 #ifdef FIDES_USE_MPI

@@ -11,14 +11,14 @@
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
 
-#include <vtkm/VectorAnalysis.h>
-#include <vtkm/cont/ArrayHandleCartesianProduct.h>
-#include <vtkm/cont/ArrayHandleUniformPointCoordinates.h>
-#include <vtkm/cont/ArrayPortalToIterators.h>
-#include <vtkm/cont/CellSetStructured.h>
-#include <vtkm/cont/DataSetBuilderExplicit.h>
-#include <vtkm/cont/DataSetBuilderRectilinear.h>
-#include <vtkm/cont/DataSetBuilderUniform.h>
+#include <viskores/VectorAnalysis.h>
+#include <viskores/cont/ArrayHandleCartesianProduct.h>
+#include <viskores/cont/ArrayHandleUniformPointCoordinates.h>
+#include <viskores/cont/ArrayPortalToIterators.h>
+#include <viskores/cont/CellSetStructured.h>
+#include <viskores/cont/DataSetBuilderExplicit.h>
+#include <viskores/cont/DataSetBuilderRectilinear.h>
+#include <viskores/cont/DataSetBuilderUniform.h>
 
 #include <numeric>
 #include <random>
@@ -30,12 +30,17 @@
 #endif
 
 //vector of cell shape info. Pair is: <cellType, numVertices>
-static const std::vector<std::pair<vtkm::UInt8, vtkm::IdComponent>> CellInfo = {
-  std::make_pair(vtkm::CELL_SHAPE_VERTEX, 1),    std::make_pair(vtkm::CELL_SHAPE_LINE, 2),
-  std::make_pair(vtkm::CELL_SHAPE_TRIANGLE, 3),  std::make_pair(vtkm::CELL_SHAPE_QUAD, 4),
-  std::make_pair(vtkm::CELL_SHAPE_TETRA, 4),     std::make_pair(vtkm::CELL_SHAPE_HEXAHEDRON, 8),
-  std::make_pair(vtkm::CELL_SHAPE_WEDGE, 6),     std::make_pair(vtkm::CELL_SHAPE_PYRAMID, 5),
-  std::make_pair(vtkm::CELL_SHAPE_POLY_LINE, 2), std::make_pair(vtkm::CELL_SHAPE_POLYGON, 3)
+static const std::vector<std::pair<viskores::UInt8, viskores::IdComponent>> CellInfo = {
+  std::make_pair(viskores::CELL_SHAPE_VERTEX, 1),
+  std::make_pair(viskores::CELL_SHAPE_LINE, 2),
+  std::make_pair(viskores::CELL_SHAPE_TRIANGLE, 3),
+  std::make_pair(viskores::CELL_SHAPE_QUAD, 4),
+  std::make_pair(viskores::CELL_SHAPE_TETRA, 4),
+  std::make_pair(viskores::CELL_SHAPE_HEXAHEDRON, 8),
+  std::make_pair(viskores::CELL_SHAPE_WEDGE, 6),
+  std::make_pair(viskores::CELL_SHAPE_PYRAMID, 5),
+  std::make_pair(viskores::CELL_SHAPE_POLY_LINE, 2),
+  std::make_pair(viskores::CELL_SHAPE_POLYGON, 3)
 };
 
 class RandomNumbers
@@ -47,7 +52,7 @@ public:
   {
   }
 
-  vtkm::FloatDefault RandomFloat(vtkm::FloatDefault v0, vtkm::FloatDefault v1)
+  viskores::FloatDefault RandomFloat(viskores::FloatDefault v0, viskores::FloatDefault v1)
   {
     auto r = this->Dist(this->Gen);
     return v0 + (v1 - v0) * r;
@@ -56,8 +61,8 @@ public:
   template <typename T>
   T RandomVal(T v0, T v1)
   {
-    vtkm::FloatDefault t = this->Dist(this->Gen);
-    vtkm::FloatDefault dV = static_cast<vtkm::FloatDefault>(v1 - v0);
+    viskores::FloatDefault t = this->Dist(this->Gen);
+    viskores::FloatDefault dV = static_cast<viskores::FloatDefault>(v1 - v0);
 
     return v0 + static_cast<T>(t * dV);
   }
@@ -80,13 +85,13 @@ public:
 
 private:
   std::default_random_engine Gen;
-  std::uniform_real_distribution<vtkm::FloatDefault> Dist;
+  std::uniform_real_distribution<viskores::FloatDefault> Dist;
 };
 
-vtkm::cont::ArrayHandle<vtkm::FloatDefault> MakeArray(std::size_t numValues,
-                                                      RandomNumbers& randomNumbers)
+viskores::cont::ArrayHandle<viskores::FloatDefault> MakeArray(std::size_t numValues,
+                                                              RandomNumbers& randomNumbers)
 {
-  std::vector<vtkm::FloatDefault> arr;
+  std::vector<viskores::FloatDefault> arr;
 
   arr.resize(numValues);
   for (auto& v : arr)
@@ -94,15 +99,15 @@ vtkm::cont::ArrayHandle<vtkm::FloatDefault> MakeArray(std::size_t numValues,
     v = randomNumbers.RandomFloat(-100, 100);
   }
 
-  return vtkm::cont::make_ArrayHandle(arr, vtkm::CopyFlag::On);
+  return viskores::cont::make_ArrayHandle(arr, viskores::CopyFlag::On);
 }
 
-std::vector<vtkm::Vec3f> MakeVecVector(std::size_t numValues,
-                                       vtkm::FloatDefault minVal,
-                                       vtkm::FloatDefault maxVal,
-                                       RandomNumbers& randomNumbers)
+std::vector<viskores::Vec3f> MakeVecVector(std::size_t numValues,
+                                           viskores::FloatDefault minVal,
+                                           viskores::FloatDefault maxVal,
+                                           RandomNumbers& randomNumbers)
 {
-  std::vector<vtkm::Vec3f> arr;
+  std::vector<viskores::Vec3f> arr;
   arr.resize(numValues);
   for (auto& v : arr)
   {
@@ -113,11 +118,11 @@ std::vector<vtkm::Vec3f> MakeVecVector(std::size_t numValues,
   return arr;
 }
 
-vtkm::cont::ArrayHandle<vtkm::Vec3f> MakeVecArray(std::size_t numValues,
-                                                  RandomNumbers& randomNumbers)
+viskores::cont::ArrayHandle<viskores::Vec3f> MakeVecArray(std::size_t numValues,
+                                                          RandomNumbers& randomNumbers)
 {
   auto arr = MakeVecVector(numValues, -100, 100, randomNumbers);
-  return vtkm::cont::make_ArrayHandle(arr, vtkm::CopyFlag::On);
+  return viskores::cont::make_ArrayHandle(arr, viskores::CopyFlag::On);
 }
 
 fides::metadata::Vector<std::size_t> CreateBlockSelection(int rank,
@@ -139,9 +144,10 @@ fides::metadata::Vector<std::size_t> CreateBlockSelection(int rank,
   return blockSelection;
 }
 
-vtkm::cont::PartitionedDataSet DataSetsByRank(const std::vector<vtkm::cont::DataSet>& dataSets,
-                                              int rank,
-                                              const std::vector<int>& blocksPerRank)
+viskores::cont::PartitionedDataSet DataSetsByRank(
+  const std::vector<viskores::cont::DataSet>& dataSets,
+  int rank,
+  const std::vector<int>& blocksPerRank)
 {
   int offset = 0;
   for (std::size_t i = 0; i < static_cast<size_t>(rank); i++)
@@ -149,7 +155,7 @@ vtkm::cont::PartitionedDataSet DataSetsByRank(const std::vector<vtkm::cont::Data
     offset += blocksPerRank[i];
   }
 
-  vtkm::cont::PartitionedDataSet pds;
+  viskores::cont::PartitionedDataSet pds;
   for (int i = 0; i < blocksPerRank[rank]; i++)
   {
     pds.AppendPartition(dataSets[offset + i]);
@@ -157,7 +163,7 @@ vtkm::cont::PartitionedDataSet DataSetsByRank(const std::vector<vtkm::cont::Data
   return pds;
 }
 
-void AddFields(vtkm::cont::DataSet& ds, RandomNumbers& randomNumbers)
+void AddFields(viskores::cont::DataSet& ds, RandomNumbers& randomNumbers)
 {
   std::size_t numPoints = static_cast<std::size_t>(ds.GetNumberOfPoints());
   std::size_t numCells = static_cast<std::size_t>(ds.GetNumberOfCells());
@@ -171,17 +177,17 @@ void AddFields(vtkm::cont::DataSet& ds, RandomNumbers& randomNumbers)
   ds.AddCellField("vecCell", MakeVecArray(numCells, randomNumbers));
 }
 
-std::vector<vtkm::cont::PartitionedDataSet> MakeUniformData(const std::vector<int>& numBlocks,
-                                                            int rank,
-                                                            RandomNumbers& randomNumbers)
+std::vector<viskores::cont::PartitionedDataSet> MakeUniformData(const std::vector<int>& numBlocks,
+                                                                int rank,
+                                                                RandomNumbers& randomNumbers)
 {
   int totalNumBlocks = std::accumulate(numBlocks.begin(), numBlocks.end(), 0);
 
-  std::vector<vtkm::cont::DataSet> dataSets;
+  std::vector<viskores::cont::DataSet> dataSets;
   for (int i = 0; i < totalNumBlocks; i++)
   {
-    vtkm::Vec3f spacing, origin;
-    vtkm::Id3 dim;
+    viskores::Vec3f spacing, origin;
+    viskores::Id3 dim;
 
     for (int j = 0; j < 3; j++)
     {
@@ -190,25 +196,24 @@ std::vector<vtkm::cont::PartitionedDataSet> MakeUniformData(const std::vector<in
       dim[j] = randomNumbers.RandomVal<int>(2, 10);
     }
 
-    auto ds = vtkm::cont::DataSetBuilderUniform::Create(dim, origin, spacing);
+    auto ds = viskores::cont::DataSetBuilderUniform::Create(dim, origin, spacing);
     AddFields(ds, randomNumbers);
     dataSets.push_back(ds);
   }
 
-  std::vector<vtkm::cont::PartitionedDataSet> ret;
+  std::vector<viskores::cont::PartitionedDataSet> ret;
   ret.push_back(DataSetsByRank(dataSets, rank, numBlocks));
   return ret;
 }
 
-std::vector<vtkm::cont::PartitionedDataSet> MakeRectilinearData(const std::vector<int>& numBlocks,
-                                                                int rank,
-                                                                RandomNumbers& randomNumbers)
+std::vector<viskores::cont::PartitionedDataSet>
+MakeRectilinearData(const std::vector<int>& numBlocks, int rank, RandomNumbers& randomNumbers)
 {
   int totalNumBlocks = std::accumulate(numBlocks.begin(), numBlocks.end(), 0);
-  std::vector<vtkm::cont::DataSet> dataSets;
+  std::vector<viskores::cont::DataSet> dataSets;
   for (int i = 0; i < totalNumBlocks; i++)
   {
-    std::vector<vtkm::FloatDefault> coords[3];
+    std::vector<viskores::FloatDefault> coords[3];
 
     for (int j = 0; j < 3; j++)
     {
@@ -220,63 +225,63 @@ std::vector<vtkm::cont::PartitionedDataSet> MakeRectilinearData(const std::vecto
       }
     }
 
-    auto ds = vtkm::cont::DataSetBuilderRectilinear::Create(coords[0], coords[1], coords[2]);
+    auto ds = viskores::cont::DataSetBuilderRectilinear::Create(coords[0], coords[1], coords[2]);
     AddFields(ds, randomNumbers);
     dataSets.push_back(ds);
   }
 
-  std::vector<vtkm::cont::PartitionedDataSet> ret;
+  std::vector<viskores::cont::PartitionedDataSet> ret;
   ret.push_back(DataSetsByRank(dataSets, rank, numBlocks));
   return ret;
 }
 
-vtkm::cont::ArrayHandle<vtkm::Id> MakeConnectivity(size_t numCoords,
-                                                   size_t numPtsPerCell,
-                                                   RandomNumbers& randomNumbers)
+viskores::cont::ArrayHandle<viskores::Id> MakeConnectivity(size_t numCoords,
+                                                           size_t numPtsPerCell,
+                                                           RandomNumbers& randomNumbers)
 {
   size_t numCells = randomNumbers.RandomVal<size_t>(numCoords, 3 * numCoords);
   size_t totalNum = numCells * numPtsPerCell;
-  std::vector<vtkm::Id> connectivity(totalNum, 0);
+  std::vector<viskores::Id> connectivity(totalNum, 0);
 
   for (auto& c : connectivity)
   {
-    c = randomNumbers.RandomVal<vtkm::Id>(0, numCoords - 1);
+    c = randomNumbers.RandomVal<viskores::Id>(0, numCoords - 1);
   }
 
-  return vtkm::cont::make_ArrayHandle(connectivity, vtkm::CopyFlag::On);
+  return viskores::cont::make_ArrayHandle(connectivity, viskores::CopyFlag::On);
 }
 
-std::vector<vtkm::cont::PartitionedDataSet> MakeUnstructuredSingleData(
+std::vector<viskores::cont::PartitionedDataSet> MakeUnstructuredSingleData(
   const std::vector<int>& numBlocks,
   int rank,
   RandomNumbers& randomNumbers)
 {
-  std::vector<vtkm::cont::PartitionedDataSet> ret;
+  std::vector<viskores::cont::PartitionedDataSet> ret;
   int totalNumBlocks = std::accumulate(numBlocks.begin(), numBlocks.end(), 0);
 
   constexpr int numShapes = 8;
 
   for (int shapeIdx = 0; shapeIdx < numShapes; shapeIdx++)
   {
-    std::vector<vtkm::cont::DataSet> dataSets;
+    std::vector<viskores::cont::DataSet> dataSets;
     for (int i = 0; i < totalNumBlocks; i++)
     {
       size_t numCoords = randomNumbers.RandomVal<size_t>(10, 100);
       auto coords = MakeVecArray(numCoords, randomNumbers);
 
-      vtkm::cont::DataSet ds;
+      viskores::cont::DataSet ds;
       auto shape = CellInfo[shapeIdx].first;
       auto numVerts = CellInfo[shapeIdx].second;
       //Variable vert cells MUST have the same number of verts for all datasets.
-      if (shape == vtkm::CELL_SHAPE_POLY_LINE || shape == vtkm::CELL_SHAPE_POLYGON)
+      if (shape == viskores::CELL_SHAPE_POLY_LINE || shape == viskores::CELL_SHAPE_POLYGON)
       {
         numVerts = numVerts * 3;
       }
 
       auto connArray = MakeConnectivity(numCoords, numVerts, randomNumbers);
-      vtkm::CellShapeTagGeneric shapeTag(shape);
+      viskores::CellShapeTagGeneric shapeTag(shape);
 
-      ds = vtkm::cont::DataSetBuilderExplicit::Create(coords, shapeTag, numVerts, connArray);
+      ds = viskores::cont::DataSetBuilderExplicit::Create(coords, shapeTag, numVerts, connArray);
       AddFields(ds, randomNumbers);
       dataSets.push_back(ds);
     }
@@ -286,15 +291,15 @@ std::vector<vtkm::cont::PartitionedDataSet> MakeUnstructuredSingleData(
   return ret;
 }
 
-std::vector<vtkm::cont::PartitionedDataSet> MakeExplicitData(const std::vector<int>& numBlocks,
-                                                             int rank,
-                                                             RandomNumbers& randomNumbers)
+std::vector<viskores::cont::PartitionedDataSet> MakeExplicitData(const std::vector<int>& numBlocks,
+                                                                 int rank,
+                                                                 RandomNumbers& randomNumbers)
 {
-  std::vector<vtkm::cont::PartitionedDataSet> ret;
+  std::vector<viskores::cont::PartitionedDataSet> ret;
 
   int totalNumBlocks = std::accumulate(numBlocks.begin(), numBlocks.end(), 0);
 
-  std::vector<vtkm::cont::DataSet> dataSets;
+  std::vector<viskores::cont::DataSet> dataSets;
   for (int i = 0; i < totalNumBlocks; i++)
   {
     size_t numCoords = randomNumbers.RandomVal<size_t>(10, 100);
@@ -303,30 +308,31 @@ std::vector<vtkm::cont::PartitionedDataSet> MakeExplicitData(const std::vector<i
 
     int numCells = randomNumbers.RandomVal<int>(1, 100);
 
-    vtkm::cont::DataSetBuilderExplicit dsb;
-    std::vector<vtkm::Id> connectivity;
-    std::vector<vtkm::IdComponent> numIndices;
-    std::vector<vtkm::UInt8> shapes;
+    viskores::cont::DataSetBuilderExplicit dsb;
+    std::vector<viskores::Id> connectivity;
+    std::vector<viskores::IdComponent> numIndices;
+    std::vector<viskores::UInt8> shapes;
     for (int j = 0; j < numCells; j++)
     {
       std::size_t cellIdx = randomNumbers.RandomVal<size_t>(0, CellInfo.size());
 
       auto shape = CellInfo[cellIdx].first;
       auto numVerts = CellInfo[cellIdx].second;
-      if (shape == vtkm::CELL_SHAPE_POLY_LINE || shape == vtkm::CELL_SHAPE_POLYGON)
+      if (shape == viskores::CELL_SHAPE_POLY_LINE || shape == viskores::CELL_SHAPE_POLYGON)
       {
-        numVerts = randomNumbers.RandomVal<vtkm::IdComponent>(numVerts, 3 * numVerts);
+        numVerts = randomNumbers.RandomVal<viskores::IdComponent>(numVerts, 3 * numVerts);
       }
 
       numIndices.push_back(numVerts);
       shapes.push_back(shape);
-      for (vtkm::Id k = 0; k < numVerts; k++)
+      for (viskores::Id k = 0; k < numVerts; k++)
       {
         connectivity.push_back(
-          randomNumbers.RandomVal<vtkm::Id>(0, static_cast<vtkm::Id>(numCoords)));
+          randomNumbers.RandomVal<viskores::Id>(0, static_cast<viskores::Id>(numCoords)));
       }
     }
-    auto ds = vtkm::cont::DataSetBuilderExplicit::Create(coords, shapes, numIndices, connectivity);
+    auto ds =
+      viskores::cont::DataSetBuilderExplicit::Create(coords, shapes, numIndices, connectivity);
 
     AddFields(ds, randomNumbers);
     dataSets.push_back(ds);
@@ -336,9 +342,9 @@ std::vector<vtkm::cont::PartitionedDataSet> MakeExplicitData(const std::vector<i
   return ret;
 }
 
-vtkm::cont::PartitionedDataSet ReadData(const std::vector<int>& numBlocks,
-                                        int rank,
-                                        const std::string& fname)
+viskores::cont::PartitionedDataSet ReadData(const std::vector<int>& numBlocks,
+                                            int rank,
+                                            const std::string& fname)
 {
   auto blockSelection = CreateBlockSelection(rank, numBlocks);
   fides::io::DataSetReader reader(fname, fides::io::DataSetReader::DataModelInput::BPFile);
@@ -351,26 +357,26 @@ vtkm::cont::PartitionedDataSet ReadData(const std::vector<int>& numBlocks,
   return output;
 }
 
-int ValidateScalarArray(const vtkm::cont::ArrayHandle<vtkm::FloatDefault>& arr1,
-                        const vtkm::cont::ArrayHandle<vtkm::FloatDefault>& arr2)
+int ValidateScalarArray(const viskores::cont::ArrayHandle<viskores::FloatDefault>& arr1,
+                        const viskores::cont::ArrayHandle<viskores::FloatDefault>& arr2)
 {
-  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> basicArr1(arr1);
-  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> basicArr2(arr2);
+  viskores::cont::ArrayHandleBasic<viskores::FloatDefault> basicArr1(arr1);
+  viskores::cont::ArrayHandleBasic<viskores::FloatDefault> basicArr2(arr2);
 
-  vtkm::Id numVals = arr1.GetNumberOfValues();
+  viskores::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
   {
     std::cerr << "Wrong number of values in array" << std::endl;
     return 1;
   }
 
-  const vtkm::FloatDefault* buff1 = basicArr1.GetReadPointer();
-  const vtkm::FloatDefault* buff2 = basicArr2.GetReadPointer();
-  const auto eps = std::numeric_limits<vtkm::FloatDefault>::epsilon();
+  const viskores::FloatDefault* buff1 = basicArr1.GetReadPointer();
+  const viskores::FloatDefault* buff2 = basicArr2.GetReadPointer();
+  const auto eps = std::numeric_limits<viskores::FloatDefault>::epsilon();
 
-  for (vtkm::Id i = 0; i < numVals; i++)
+  for (viskores::Id i = 0; i < numVals; i++)
   {
-    if (vtkm::Abs(buff1[i] - buff2[i]) > eps)
+    if (viskores::Abs(buff1[i] - buff2[i]) > eps)
     {
       std::cerr << "Wrong array value at index " << i << ": " << buff1[i] << " " << buff2[i]
                 << std::endl;
@@ -381,13 +387,13 @@ int ValidateScalarArray(const vtkm::cont::ArrayHandle<vtkm::FloatDefault>& arr1,
   return 0;
 }
 
-int ValidateVectorArray(const vtkm::cont::ArrayHandle<vtkm::Vec3f>& arr1,
-                        const vtkm::cont::ArrayHandle<vtkm::Vec3f>& arr2)
+int ValidateVectorArray(const viskores::cont::ArrayHandle<viskores::Vec3f>& arr1,
+                        const viskores::cont::ArrayHandle<viskores::Vec3f>& arr2)
 {
-  vtkm::cont::ArrayHandleBasic<vtkm::Vec3f> basicArr1(arr1);
-  vtkm::cont::ArrayHandleBasic<vtkm::Vec3f> basicArr2(arr2);
+  viskores::cont::ArrayHandleBasic<viskores::Vec3f> basicArr1(arr1);
+  viskores::cont::ArrayHandleBasic<viskores::Vec3f> basicArr2(arr2);
 
-  vtkm::Id numVals = arr1.GetNumberOfValues();
+  viskores::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
   {
     std::cerr << __FILE__ << ":" << __LINE__ << " Wrong number of values in vector array"
@@ -395,13 +401,13 @@ int ValidateVectorArray(const vtkm::cont::ArrayHandle<vtkm::Vec3f>& arr1,
     return 1;
   }
 
-  const vtkm::Vec3f* buff1 = basicArr1.GetReadPointer();
-  const vtkm::Vec3f* buff2 = basicArr2.GetReadPointer();
-  const auto eps = std::numeric_limits<vtkm::FloatDefault>::epsilon();
+  const viskores::Vec3f* buff1 = basicArr1.GetReadPointer();
+  const viskores::Vec3f* buff2 = basicArr2.GetReadPointer();
+  const auto eps = std::numeric_limits<viskores::FloatDefault>::epsilon();
 
-  for (vtkm::Id i = 0; i < numVals; i++)
+  for (viskores::Id i = 0; i < numVals; i++)
   {
-    if (vtkm::Magnitude(buff1[i] - buff2[i]) > eps)
+    if (viskores::Magnitude(buff1[i] - buff2[i]) > eps)
     {
       std::cerr << __FILE__ << ":" << __LINE__ << " Wrong array value at index " << i << ": "
                 << buff1[i] << " " << buff2[i] << std::endl;
@@ -412,24 +418,26 @@ int ValidateVectorArray(const vtkm::cont::ArrayHandle<vtkm::Vec3f>& arr1,
   return 0;
 }
 
-int ValidateScalar(const vtkm::cont::Field& field1, const vtkm::cont::Field& field2)
+int ValidateScalar(const viskores::cont::Field& field1, const viskores::cont::Field& field2)
 {
-  auto arr1 = field1.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>();
-  auto arr2 = field2.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>();
-  vtkm::Id numVals = arr1.GetNumberOfValues();
+  auto arr1 =
+    field1.GetData().AsArrayHandle<viskores::cont::ArrayHandleBasic<viskores::FloatDefault>>();
+  auto arr2 =
+    field2.GetData().AsArrayHandle<viskores::cont::ArrayHandleBasic<viskores::FloatDefault>>();
+  viskores::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
   {
     std::cerr << __FILE__ << ":" << __LINE__ << " Wrong number of values in field "
               << field1.GetName() << std::endl;
     return 1;
   }
-  const vtkm::FloatDefault* buff1 = arr1.GetReadPointer();
-  const vtkm::FloatDefault* buff2 = arr2.GetReadPointer();
-  const auto eps = std::numeric_limits<vtkm::FloatDefault>::epsilon();
+  const viskores::FloatDefault* buff1 = arr1.GetReadPointer();
+  const viskores::FloatDefault* buff2 = arr2.GetReadPointer();
+  const auto eps = std::numeric_limits<viskores::FloatDefault>::epsilon();
 
-  for (vtkm::Id k = 0; k < numVals; k++)
+  for (viskores::Id k = 0; k < numVals; k++)
   {
-    if (vtkm::Abs(buff1[k] - buff2[k]) > eps)
+    if (viskores::Abs(buff1[k] - buff2[k]) > eps)
     {
       std::cerr << __FILE__ << ":" << __LINE__ << " Wrong field value: " << field1.GetName()
                 << " at " << k << ": " << buff1[k] << " " << buff2[k] << std::endl;
@@ -439,25 +447,25 @@ int ValidateScalar(const vtkm::cont::Field& field1, const vtkm::cont::Field& fie
   return 0;
 }
 
-int ValidateVector(const vtkm::cont::Field& field1, const vtkm::cont::Field& field2)
+int ValidateVector(const viskores::cont::Field& field1, const viskores::cont::Field& field2)
 {
-  auto arr1 = field1.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>();
-  auto arr2 = field2.GetData().AsArrayHandle<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>();
+  auto arr1 = field1.GetData().AsArrayHandle<viskores::cont::ArrayHandleBasic<viskores::Vec3f>>();
+  auto arr2 = field2.GetData().AsArrayHandle<viskores::cont::ArrayHandleBasic<viskores::Vec3f>>();
 
-  vtkm::Id numVals = arr1.GetNumberOfValues();
+  viskores::Id numVals = arr1.GetNumberOfValues();
   if (numVals != arr2.GetNumberOfValues())
   {
     std::cerr << __FILE__ << ":" << __LINE__ << " Wrong number of values in field "
               << field1.GetName() << std::endl;
     return 1;
   }
-  const vtkm::Vec3f* buff1 = arr1.GetReadPointer();
-  const vtkm::Vec3f* buff2 = arr2.GetReadPointer();
-  const auto eps = std::numeric_limits<vtkm::FloatDefault>::epsilon();
+  const viskores::Vec3f* buff1 = arr1.GetReadPointer();
+  const viskores::Vec3f* buff2 = arr2.GetReadPointer();
+  const auto eps = std::numeric_limits<viskores::FloatDefault>::epsilon();
 
-  for (vtkm::Id k = 0; k < numVals; k++)
+  for (viskores::Id k = 0; k < numVals; k++)
   {
-    if (vtkm::Magnitude(buff1[k] - buff2[k]) > eps)
+    if (viskores::Magnitude(buff1[k] - buff2[k]) > eps)
     {
       std::cerr << __FILE__ << ":" << __LINE__ << " Wrong field value: " << field1.GetName()
                 << " at " << k << ": " << buff1[k] << " " << buff2[k] << std::endl;
@@ -467,13 +475,13 @@ int ValidateVector(const vtkm::cont::Field& field1, const vtkm::cont::Field& fie
   return 0;
 }
 
-int ValidateFields(const vtkm::cont::DataSet& ds1,
-                   const vtkm::cont::DataSet& ds2,
+int ValidateFields(const viskores::cont::DataSet& ds1,
+                   const viskores::cont::DataSet& ds2,
                    const std::vector<std::string>& writeVars)
 {
   bool writeAll = (writeVars.size() == 1 && writeVars[0] == "ALL");
 
-  vtkm::IdComponent numFields = ds1.GetNumberOfFields();
+  viskores::IdComponent numFields = ds1.GetNumberOfFields();
   //ds2 should always have <= than ds1.
   if (numFields < ds2.GetNumberOfFields())
   {
@@ -481,7 +489,7 @@ int ValidateFields(const vtkm::cont::DataSet& ds1,
     return 1;
   }
 
-  for (vtkm::IdComponent j = 0; j < numFields; j++)
+  for (viskores::IdComponent j = 0; j < numFields; j++)
   {
     auto field1 = ds1.GetField(j);
     auto fieldName = field1.GetName();
@@ -525,16 +533,16 @@ int ValidateFields(const vtkm::cont::DataSet& ds1,
       return 1;
     }
 
-    if (field1.GetData().CanConvert<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>() &&
-        field2.GetData().CanConvert<vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault>>())
+    if (field1.GetData().CanConvert<viskores::cont::ArrayHandleBasic<viskores::FloatDefault>>() &&
+        field2.GetData().CanConvert<viskores::cont::ArrayHandleBasic<viskores::FloatDefault>>())
     {
       if (ValidateScalar(field1, field2) != 0)
       {
         return 1;
       }
     }
-    else if (field1.GetData().CanConvert<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>() &&
-             field2.GetData().CanConvert<vtkm::cont::ArrayHandleBasic<vtkm::Vec3f>>())
+    else if (field1.GetData().CanConvert<viskores::cont::ArrayHandleBasic<viskores::Vec3f>>() &&
+             field2.GetData().CanConvert<viskores::cont::ArrayHandleBasic<viskores::Vec3f>>())
     {
       if (ValidateVector(field1, field2) != 0)
       {
@@ -552,10 +560,10 @@ int ValidateFields(const vtkm::cont::DataSet& ds1,
   return 0;
 }
 
-int ValidateUniformDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::DataSet& ds2)
+int ValidateUniformDataSet(const viskores::cont::DataSet& ds1, const viskores::cont::DataSet& ds2)
 {
-  using UniformCoordType = vtkm::cont::ArrayHandleUniformPointCoordinates;
-  using UniformCellType = vtkm::cont::CellSetStructured<3>;
+  using UniformCoordType = viskores::cont::ArrayHandleUniformPointCoordinates;
+  using UniformCellType = viskores::cont::CellSetStructured<3>;
 
   if (!ds2.GetCoordinateSystem().GetData().CanConvert<UniformCoordType>())
   {
@@ -575,18 +583,18 @@ int ValidateUniformDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Dat
   auto cellSet2 = ds2.GetCellSet().AsCellSet<UniformCellType>();
   auto dim2 = cellSet2.GetPointDimensions();
 
-  const auto eps = std::numeric_limits<vtkm::FloatDefault>::epsilon();
+  const auto eps = std::numeric_limits<viskores::FloatDefault>::epsilon();
   if (dim1 != dim2)
   {
     std::cerr << "Uniform dataset dimensions do not match: " << dim1 << " " << dim2 << std::endl;
     return 1;
   }
-  if (vtkm::MagnitudeSquared(origin1 - origin2) > eps)
+  if (viskores::MagnitudeSquared(origin1 - origin2) > eps)
   {
     std::cerr << "Uniform dataset origins do not match: " << origin1 << " " << origin2 << std::endl;
     return 1;
   }
-  if (vtkm::MagnitudeSquared(spacing1 - spacing2) > eps)
+  if (viskores::MagnitudeSquared(spacing1 - spacing2) > eps)
   {
     std::cerr << "Uniform dataset spacings do not match: " << spacing1 << " " << spacing2
               << std::endl;
@@ -596,13 +604,14 @@ int ValidateUniformDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Dat
   return 0;
 }
 
-int ValidateRectilinearDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::DataSet& ds2)
+int ValidateRectilinearDataSet(const viskores::cont::DataSet& ds1,
+                               const viskores::cont::DataSet& ds2)
 {
-  using RectilinearCoordType =
-    vtkm::cont::ArrayHandleCartesianProduct<vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
-                                            vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
-                                            vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
-  using StructuredCellType = vtkm::cont::CellSetStructured<3>;
+  using RectilinearCoordType = viskores::cont::ArrayHandleCartesianProduct<
+    viskores::cont::ArrayHandle<viskores::FloatDefault>,
+    viskores::cont::ArrayHandle<viskores::FloatDefault>,
+    viskores::cont::ArrayHandle<viskores::FloatDefault>>;
+  using StructuredCellType = viskores::cont::CellSetStructured<3>;
 
   if (!ds2.GetCoordinateSystem().GetData().CanConvert<RectilinearCoordType>())
   {
@@ -611,16 +620,16 @@ int ValidateRectilinearDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont:
   }
 
   const auto& coords1 = ds1.GetCoordinateSystem().GetData().AsArrayHandle<RectilinearCoordType>();
-  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1x(coords1.GetFirstArray());
-  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1y(coords1.GetSecondArray());
-  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords1z(coords1.GetThirdArray());
+  viskores::cont::ArrayHandleBasic<viskores::FloatDefault> coords1x(coords1.GetFirstArray());
+  viskores::cont::ArrayHandleBasic<viskores::FloatDefault> coords1y(coords1.GetSecondArray());
+  viskores::cont::ArrayHandleBasic<viskores::FloatDefault> coords1z(coords1.GetThirdArray());
   auto cellSet1 = ds1.GetCellSet().AsCellSet<StructuredCellType>();
   auto dim1 = cellSet1.GetPointDimensions();
 
   const auto& coords2 = ds2.GetCoordinateSystem().GetData().AsArrayHandle<RectilinearCoordType>();
-  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2x(coords2.GetFirstArray());
-  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2y(coords2.GetSecondArray());
-  vtkm::cont::ArrayHandleBasic<vtkm::FloatDefault> coords2z(coords2.GetThirdArray());
+  viskores::cont::ArrayHandleBasic<viskores::FloatDefault> coords2x(coords2.GetFirstArray());
+  viskores::cont::ArrayHandleBasic<viskores::FloatDefault> coords2y(coords2.GetSecondArray());
+  viskores::cont::ArrayHandleBasic<viskores::FloatDefault> coords2z(coords2.GetThirdArray());
   auto cellSet2 = ds2.GetCellSet().AsCellSet<StructuredCellType>();
   auto dim2 = cellSet2.GetPointDimensions();
 
@@ -641,11 +650,11 @@ int ValidateRectilinearDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont:
   return 0;
 }
 
-int ValidateUnstructuredSingleTypeDataSet(const vtkm::cont::DataSet& ds1,
-                                          const vtkm::cont::DataSet& ds2)
+int ValidateUnstructuredSingleTypeDataSet(const viskores::cont::DataSet& ds1,
+                                          const viskores::cont::DataSet& ds2)
 {
-  using UnstructuredSingleType = vtkm::cont::CellSetSingleType<>;
-  using UnstructuredCoordsType = vtkm::cont::ArrayHandle<vtkm::Vec3f>;
+  using UnstructuredSingleType = viskores::cont::CellSetSingleType<>;
+  using UnstructuredCoordsType = viskores::cont::ArrayHandle<viskores::Vec3f>;
 
   if (!ds1.GetCoordinateSystem().GetData().CanConvert<UnstructuredCoordsType>() ||
       !ds2.GetCoordinateSystem().GetData().CanConvert<UnstructuredCoordsType>() ||
@@ -667,7 +676,7 @@ int ValidateUnstructuredSingleTypeDataSet(const vtkm::cont::DataSet& ds1,
 
   const auto& cellSet1 = ds1.GetCellSet().AsCellSet<UnstructuredSingleType>();
   const auto& cellSet2 = ds2.GetCellSet().AsCellSet<UnstructuredSingleType>();
-  vtkm::Id numCells1 = cellSet1.GetNumberOfCells();
+  viskores::Id numCells1 = cellSet1.GetNumberOfCells();
   if (numCells1 != cellSet2.GetNumberOfCells())
   {
     std::cerr << "UnstructuredSingleType has wrong number of cells" << std::endl;
@@ -680,11 +689,11 @@ int ValidateUnstructuredSingleTypeDataSet(const vtkm::cont::DataSet& ds1,
     return 1;
   }
 
-  for (vtkm::Id i = 0; i < numCells1; i++)
+  for (viskores::Id i = 0; i < numCells1; i++)
   {
-    vtkm::cont::ArrayHandle<vtkm::Id> ids1, ids2;
+    viskores::cont::ArrayHandle<viskores::Id> ids1, ids2;
 
-    vtkm::Id nids1 = cellSet1.GetNumberOfPointsInCell(i);
+    viskores::Id nids1 = cellSet1.GetNumberOfPointsInCell(i);
     if (nids1 != cellSet2.GetNumberOfPointsInCell(i))
     {
       std::cerr << "Wrong number of points in cell at cell index " << i << std::endl;
@@ -696,7 +705,7 @@ int ValidateUnstructuredSingleTypeDataSet(const vtkm::cont::DataSet& ds1,
 
     auto ids1ReadPortal = ids1.ReadPortal();
     auto ids2ReadPortal = ids2.ReadPortal();
-    for (vtkm::Id j = 0; j < nids1; j++)
+    for (viskores::Id j = 0; j < nids1; j++)
     {
       if (ids1ReadPortal.Get(j) != ids2ReadPortal.Get(j))
       {
@@ -710,10 +719,10 @@ int ValidateUnstructuredSingleTypeDataSet(const vtkm::cont::DataSet& ds1,
   return 0;
 }
 
-int ValidateExplicitDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::DataSet& ds2)
+int ValidateExplicitDataSet(const viskores::cont::DataSet& ds1, const viskores::cont::DataSet& ds2)
 {
-  using Explicit = vtkm::cont::CellSetExplicit<>;
-  using UnstructuredCoordsType = vtkm::cont::ArrayHandle<vtkm::Vec3f>;
+  using Explicit = viskores::cont::CellSetExplicit<>;
+  using UnstructuredCoordsType = viskores::cont::ArrayHandle<viskores::Vec3f>;
 
   const auto& coords1 = ds1.GetCoordinateSystem().GetData().AsArrayHandle<UnstructuredCoordsType>();
   const auto& coords2 = ds2.GetCoordinateSystem().GetData().AsArrayHandle<UnstructuredCoordsType>();
@@ -725,10 +734,10 @@ int ValidateExplicitDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Da
     retVal = 1;
   }
 
-  const vtkm::cont::CellSetExplicit<>& cellSet1 = ds1.GetCellSet().AsCellSet<Explicit>();
+  const viskores::cont::CellSetExplicit<>& cellSet1 = ds1.GetCellSet().AsCellSet<Explicit>();
   const auto& cellSet2 = ds2.GetCellSet().AsCellSet<Explicit>();
-  vtkm::Id numCells1 = cellSet1.GetNumberOfCells();
-  vtkm::Id numCells2 = cellSet2.GetNumberOfCells();
+  viskores::Id numCells1 = cellSet1.GetNumberOfCells();
+  viskores::Id numCells2 = cellSet2.GetNumberOfCells();
 
   if (numCells1 != numCells2)
   {
@@ -737,9 +746,9 @@ int ValidateExplicitDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Da
     retVal = 1;
   }
 
-  for (vtkm::Id i = 0; i < numCells1; ++i)
+  for (viskores::Id i = 0; i < numCells1; ++i)
   {
-    vtkm::Id nids1 = cellSet1.GetNumberOfPointsInCell(i);
+    viskores::Id nids1 = cellSet1.GetNumberOfPointsInCell(i);
     if (nids1 != cellSet2.GetNumberOfPointsInCell(i))
     {
       std::cerr << __FILE__ << ":" << __LINE__ << " Wrong number of points in cell at cell index "
@@ -756,11 +765,11 @@ int ValidateExplicitDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Da
     }
   }
 
-  auto conn1 =
-    cellSet1.GetConnectivityArray(vtkm::TopologyElementTagCell(), vtkm::TopologyElementTagPoint());
+  auto conn1 = cellSet1.GetConnectivityArray(viskores::TopologyElementTagCell(),
+                                             viskores::TopologyElementTagPoint());
   ;
-  auto conn2 =
-    cellSet2.GetConnectivityArray(vtkm::TopologyElementTagCell(), vtkm::TopologyElementTagPoint());
+  auto conn2 = cellSet2.GetConnectivityArray(viskores::TopologyElementTagCell(),
+                                             viskores::TopologyElementTagPoint());
   ;
   auto rp1 = conn1.ReadPortal();
   auto rp2 = conn2.ReadPortal();
@@ -770,7 +779,7 @@ int ValidateExplicitDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Da
               << " Wrong number of values in the recovered connectivity array.\n";
     retVal = 1;
   }
-  for (vtkm::Id i = 0; i < rp1.GetNumberOfValues(); ++i)
+  for (viskores::Id i = 0; i < rp1.GetNumberOfValues(); ++i)
   {
     if (rp1.Get(i) != rp2.Get(i))
     {
@@ -781,17 +790,17 @@ int ValidateExplicitDataSet(const vtkm::cont::DataSet& ds1, const vtkm::cont::Da
   return retVal;
 }
 
-int ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1,
-                     const vtkm::cont::PartitionedDataSet& pds2,
+int ValidateDataSets(const viskores::cont::PartitionedDataSet& pds1,
+                     const viskores::cont::PartitionedDataSet& pds2,
                      const std::vector<std::string>& writeVars)
 {
-  using UniformCoordType = vtkm::cont::ArrayHandleUniformPointCoordinates;
-  using RectilinearCoordType =
-    vtkm::cont::ArrayHandleCartesianProduct<vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
-                                            vtkm::cont::ArrayHandle<vtkm::FloatDefault>,
-                                            vtkm::cont::ArrayHandle<vtkm::FloatDefault>>;
-  using UnstructuredSingleType = vtkm::cont::CellSetSingleType<>;
-  using Explicit = vtkm::cont::CellSetExplicit<>;
+  using UniformCoordType = viskores::cont::ArrayHandleUniformPointCoordinates;
+  using RectilinearCoordType = viskores::cont::ArrayHandleCartesianProduct<
+    viskores::cont::ArrayHandle<viskores::FloatDefault>,
+    viskores::cont::ArrayHandle<viskores::FloatDefault>,
+    viskores::cont::ArrayHandle<viskores::FloatDefault>>;
+  using UnstructuredSingleType = viskores::cont::CellSetSingleType<>;
+  using Explicit = viskores::cont::CellSetExplicit<>;
 
   if (pds1.GetNumberOfPartitions() != pds2.GetNumberOfPartitions())
   {
@@ -802,8 +811,8 @@ int ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1,
   }
 
   // Validate the field data for each data set.
-  vtkm::Id numDataSets = pds1.GetNumberOfPartitions();
-  for (vtkm::Id i = 0; i < numDataSets; i++)
+  viskores::Id numDataSets = pds1.GetNumberOfPartitions();
+  for (viskores::Id i = 0; i < numDataSets; i++)
   {
     const auto& ds1 = pds1.GetPartition(i);
     const auto& ds2 = pds2.GetPartition(i);
@@ -857,12 +866,13 @@ int ValidateDataSets(const vtkm::cont::PartitionedDataSet& pds1,
   return 0;
 }
 
-std::vector<vtkm::cont::PartitionedDataSet> GenerateTestDataSets(const std::string& dataSetType,
-                                                                 const std::vector<int>& numBlocks,
-                                                                 int rank,
-                                                                 RandomNumbers& randomNumbers)
+std::vector<viskores::cont::PartitionedDataSet> GenerateTestDataSets(
+  const std::string& dataSetType,
+  const std::vector<int>& numBlocks,
+  int rank,
+  RandomNumbers& randomNumbers)
 {
-  std::vector<vtkm::cont::PartitionedDataSet> vecPDS;
+  std::vector<viskores::cont::PartitionedDataSet> vecPDS;
 
   if (dataSetType == "uniform")
   {
@@ -962,7 +972,7 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
     if (static_cast<int>(numBlocks.size()) != numRanks)
       throw std::domain_error("Wrong number of blocks in numBlocksArray");
 
-    std::vector<std::vector<vtkm::cont::PartitionedDataSet>> allPDS1;
+    std::vector<std::vector<viskores::cont::PartitionedDataSet>> allPDS1;
 
     static const std::size_t nTime = 5;
     for (std::size_t i = 0; i < nTime; i++)

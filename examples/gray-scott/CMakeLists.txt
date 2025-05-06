@@ -8,13 +8,13 @@ if (FIDES_USE_MPI)
   target_link_libraries(gray-scott adios2::adios2 MPI::MPI_C MPI::MPI_CXX fides)
 
   add_executable(fides-sst-reader simulation/fides-sst-reader.cpp)
-  vtkm_add_target_information(fides-sst-reader
+  viskores_add_target_information(fides-sst-reader
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES simulation/fides-sst-reader.cpp)
-  set(VTKM_LIBS vtkm::cont vtkm::rendering vtkm::filter)
+  set(VISKORES_LIBS viskores::cont viskores::rendering viskores::filter)
   target_link_libraries(fides-sst-reader PUBLIC
-    adios2::adios2 ${VTKM_LIBS} MPI::MPI_C MPI::MPI_CXX fides)
+    adios2::adios2 ${VISKORES_LIBS} MPI::MPI_C MPI::MPI_CXX fides)
 
   # copy the files necessary for running example to the build dir
   # sst config files

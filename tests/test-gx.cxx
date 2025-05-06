@@ -15,25 +15,25 @@
 #include <string>
 #include <unordered_map>
 
-#include <vtkm/cont/ArrayCopy.h>
-#include <vtkm/cont/ArrayHandleBasic.h>
-#include <vtkm/cont/ArrayRangeCompute.h>
-#include <vtkm/io/VTKDataSetWriter.h>
+#include <viskores/cont/ArrayCopy.h>
+#include <viskores/cont/ArrayHandleBasic.h>
+#include <viskores/cont/ArrayRangeCompute.h>
+#include <viskores/io/VTKDataSetWriter.h>
 
 template <typename T>
-static bool CheckField(const vtkm::cont::DataSet& ds,
+static bool CheckField(const viskores::cont::DataSet& ds,
                        const std::string& vname,
-                       const vtkm::Range& range,
-                       const vtkm::Float64& tolerance)
+                       const viskores::Range& range,
+                       const viskores::Float64& tolerance)
 {
   if (!ds.HasField(vname))
   {
     std::cerr << "Error: Field not found: " << vname << std::endl;
     return false;
   }
-  vtkm::Range rangeWithTol(range.Min - tolerance, range.Max + tolerance);
+  viskores::Range rangeWithTol(range.Min - tolerance, range.Max + tolerance);
 
-  vtkm::cont::ArrayHandle<vtkm::Range> rangeArray = ds.GetField(vname).GetRange();
+  viskores::cont::ArrayHandle<viskores::Range> rangeArray = ds.GetField(vname).GetRange();
   auto vRange = rangeArray.ReadPortal().Get(0);
 
   if (!rangeWithTol.Contains(vRange.Min) || !rangeWithTol.Contains(vRange.Max))
@@ -77,14 +77,14 @@ int main(int argc, char** argv)
   fides::metadata::Index step(0); // we want to read step 2
   metaData.Set(fides::keys::STEP_SELECTION(), step);
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, metaData);
+  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, metaData);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()
               << std::endl;
     retVal = 1;
   }
-  const vtkm::cont::DataSet& ds = output.GetPartition(0);
+  const viskores::cont::DataSet& ds = output.GetPartition(0);
 
   if (ds.GetNumberOfCells() != 46109)
   {
@@ -101,18 +101,20 @@ int main(int argc, char** argv)
     std::cerr << "Error: Expected 8 fields, got: " << ds.GetNumberOfFields() << std::endl;
     retVal = 1;
   }
-  retVal = (CheckField<vtkm::Float64>(ds, "Lambda", { -0.321798, 0.321798 }, 1e-5) ? retVal : 1);
-  retVal = (CheckField<vtkm::Float64>(ds, "nfp", { 5, 5 }, 1e-5) ? retVal : 1);
-  retVal = (CheckField<vtkm::Float64>(ds, "num_surfaces", { 10, 10 }, 1e-5) ? retVal : 1);
-  retVal = (CheckField<vtkm::Float64>(ds, "num_theta", { 50, 50 }, 1e-5) ? retVal : 1);
-  retVal = (CheckField<vtkm::Float64>(ds, "num_zeta", { 20, 20 }, 1e-5) ? retVal : 1);
-  retVal = (CheckField<vtkm::Float64>(ds, "SurfaceIndex", { 190, 199 }, 1e-5) ? retVal : 1);
-  retVal = (CheckField<vtkm::Float64>(ds, "surface_min_index", { 190, 190 }, 1e-5) ? retVal : 1);
+  retVal =
+    (CheckField<viskores::Float64>(ds, "Lambda", { -0.321798, 0.321798 }, 1e-5) ? retVal : 1);
+  retVal = (CheckField<viskores::Float64>(ds, "nfp", { 5, 5 }, 1e-5) ? retVal : 1);
+  retVal = (CheckField<viskores::Float64>(ds, "num_surfaces", { 10, 10 }, 1e-5) ? retVal : 1);
+  retVal = (CheckField<viskores::Float64>(ds, "num_theta", { 50, 50 }, 1e-5) ? retVal : 1);
+  retVal = (CheckField<viskores::Float64>(ds, "num_zeta", { 20, 20 }, 1e-5) ? retVal : 1);
+  retVal = (CheckField<viskores::Float64>(ds, "SurfaceIndex", { 190, 199 }, 1e-5) ? retVal : 1);
+  retVal =
+    (CheckField<viskores::Float64>(ds, "surface_min_index", { 190, 190 }, 1e-5) ? retVal : 1);
   if (writeVTK)
   {
     const auto& outputData = output.GetPartition(0);
     outputData.PrintSummary(std::cout);
-    vtkm::io::VTKDataSetWriter writer("gx-output.vtk");
+    viskores::io::VTKDataSetWriter writer("gx-output.vtk");
     writer.WriteDataSet(outputData);
   }
 #ifdef FIDES_USE_MPI

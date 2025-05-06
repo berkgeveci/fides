@@ -9,18 +9,18 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
-#include <vtkm/cont/CellSetExtrude.h>
-#include <vtkm/cont/ColorTable.h>
-#include <vtkm/filter/clean_grid/CleanGrid.h>
+#include <viskores/cont/CellSetExtrude.h>
+#include <viskores/cont/ColorTable.h>
+#include <viskores/filter/clean_grid/CleanGrid.h>
 
-#ifdef USE_VTKM_RENDERING
-#include <vtkm/rendering/Camera.h>
-#include <vtkm/rendering/CanvasRayTracer.h>
-#include <vtkm/rendering/MapperPoint.h>
-#include <vtkm/rendering/Scene.h>
-#include <vtkm/rendering/View3D.h>
+#ifdef USE_VISKORES_RENDERING
+#include <viskores/rendering/Camera.h>
+#include <viskores/rendering/CanvasRayTracer.h>
+#include <viskores/rendering/MapperPoint.h>
+#include <viskores/rendering/Scene.h>
+#include <viskores/rendering/View3D.h>
 #endif
-#include <vtkm/io/VTKDataSetWriter.h>
+#include <viskores/io/VTKDataSetWriter.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>

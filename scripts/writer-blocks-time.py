@@ -41,8 +41,8 @@ if attrOutput:
 
 tris = dsa.vtkDataArrayToVTKArray(triIds)
 ntris = int(tris.shape[0] / 4)
-vtkm_conn = tris.reshape([ntris,4])[:,1:4].flatten()
-conVar = bpIO.DefineVariable("connectivity", vtkm_conn, [], [], [ntris*3], adios2.ConstantDims)
+viskores_conn = tris.reshape([ntris,4])[:,1:4].flatten()
+conVar = bpIO.DefineVariable("connectivity", viskores_conn, [], [], [ntris*3], adios2.ConstantDims)
 
 pts = dsa.vtkDataArrayToVTKArray(pd.GetPoints().GetData())
 sp = pts.shape
@@ -70,7 +70,7 @@ for i in range(5):
     #     print(numpy.min(dpot), numpy.max(dpot))
     bpFileWriter.BeginStep()
     if i == 0:
-        bpFileWriter.Put(conVar, vtkm_conn, adios2.Mode.Sync)
+        bpFileWriter.Put(conVar, viskores_conn, adios2.Mode.Sync)
         bpFileWriter.Put(ptsVar, pts, adios2.Mode.Sync)
     bpFileWriter.Put(timeVar, time, adios2.Mode.Sync)
     bpFileWriter.Put(dpotVar, dpot, adios2.Mode.Sync)

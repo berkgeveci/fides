@@ -9,7 +9,7 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
-#include <vtkm/Version.h>
+#include <viskores/Version.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
@@ -54,7 +54,7 @@ int main(int argc, char** argv)
       fides::metadata::MetaData selections = metaData;
       selections.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(group));
       selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(i));
-      vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+      viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
       // output.PrintSummary(std::cout);
       const auto& ds = output.GetPartition(0);
       const auto nPartitions = output.GetNumberOfPartitions();
@@ -84,52 +84,52 @@ int main(int argc, char** argv)
         std::cerr << "Error: expected 11 output arrays, got " << nFields << std::endl;
         retVal |= 1;
       }
-      if (!ds.HasField("accel", vtkm::cont::Field::Association::Points))
+      if (!ds.HasField("accel", viskores::cont::Field::Association::Points))
       {
         std::cerr << "Error: expected a accel array. Did not get it." << std::endl;
         retVal |= 1;
       }
-      if (!ds.HasField("disp", vtkm::cont::Field::Association::Points))
+      if (!ds.HasField("disp", viskores::cont::Field::Association::Points))
       {
         std::cerr << "Error: expected a disp array. Did not get it." << std::endl;
         retVal |= 1;
       }
-      if (!ds.HasField("force", vtkm::cont::Field::Association::Points))
+      if (!ds.HasField("force", viskores::cont::Field::Association::Points))
       {
         std::cerr << "Error: expected a force array. Did not get it." << std::endl;
         retVal |= 1;
       }
-      if (!ds.HasField("ids", vtkm::cont::Field::Association::Points))
+      if (!ds.HasField("ids", viskores::cont::Field::Association::Points))
       {
         std::cerr << "Error: expected a ids array. Did not get it." << std::endl;
         retVal |= 1;
       }
-      if (!ds.HasField("vel", vtkm::cont::Field::Association::Points))
+      if (!ds.HasField("vel", viskores::cont::Field::Association::Points))
       {
         std::cerr << "Error: expected a vel array. Did not get it." << std::endl;
         retVal |= 1;
       }
-      if (!ds.HasField("cell_set_ids", vtkm::cont::Field::Association::Cells))
+      if (!ds.HasField("cell_set_ids", viskores::cont::Field::Association::Cells))
       {
         std::cerr << "Error: expected a cell_set_ids array. Did not get it." << std::endl;
         retVal |= 1;
       }
-      if (!ds.HasField("eqps", vtkm::cont::Field::Association::Cells))
+      if (!ds.HasField("eqps", viskores::cont::Field::Association::Cells))
       {
         std::cerr << "Error: expected a eqps array. Did not get it." << std::endl;
         retVal |= 1;
       }
-      if (!ds.HasField("pressure", vtkm::cont::Field::Association::Cells))
+      if (!ds.HasField("pressure", viskores::cont::Field::Association::Cells))
       {
         std::cerr << "Error: expected a pressure array. Did not get it." << std::endl;
         retVal |= 1;
       }
-      if (!ds.HasField("mises", vtkm::cont::Field::Association::Cells))
+      if (!ds.HasField("mises", viskores::cont::Field::Association::Cells))
       {
         std::cerr << "Error: expected a mises array. Did not get it." << std::endl;
         retVal |= 1;
       }
-      if (!ds.HasField("object_id", vtkm::cont::Field::Association::Cells))
+      if (!ds.HasField("object_id", viskores::cont::Field::Association::Cells))
       {
         std::cerr << "Error: expected a object_id array. Did not get it." << std::endl;
         retVal |= 1;

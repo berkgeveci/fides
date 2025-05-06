@@ -15,8 +15,8 @@
 #include <string>
 #include <unordered_map>
 
-#include <vtkm/cont/ArrayRangeCompute.h>
-#include <vtkm/io/VTKDataSetWriter.h>
+#include <viskores/cont/ArrayRangeCompute.h>
+#include <viskores/io/VTKDataSetWriter.h>
 
 int main(int argc, char** argv)
 {
@@ -87,23 +87,24 @@ int main(int argc, char** argv)
                     << std::endl;
           retVal = 1;
         }
-        vtkm::cont::DataSet ds = output.GetPartition(0);
-        vtkm::cont::UnknownCellSet cellSet = ds.GetCellSet();
+        viskores::cont::DataSet ds = output.GetPartition(0);
+        viskores::cont::UnknownCellSet cellSet = ds.GetCellSet();
 
-        if (!cellSet.IsType<vtkm::cont::CellSetSingleType<>>())
+        if (!cellSet.IsType<viskores::cont::CellSetSingleType<>>())
         {
           std::cerr << "Wrong cell type. Expected CellSetSingleType." << std::endl;
           retVal = 1;
         }
 
-        vtkm::cont::CellSetSingleType<> css = cellSet.AsCellSet<vtkm::cont::CellSetSingleType<>>();
-        static constexpr vtkm::Id numTrisPerPlane = 3868;
-        static constexpr vtkm::Id numPlanes = 8;
-        vtkm::Id totNumPlanes = numPlanes * (1 + addPlanes);
+        viskores::cont::CellSetSingleType<> css =
+          cellSet.AsCellSet<viskores::cont::CellSetSingleType<>>();
+        static constexpr viskores::Id numTrisPerPlane = 3868;
+        static constexpr viskores::Id numPlanes = 8;
+        viskores::Id totNumPlanes = numPlanes * (1 + addPlanes);
         //If *not* periodic, we don't add an extra set of cells.
         if (!isPeriodic)
           totNumPlanes--;
-        vtkm::Id numExpectedCells = numTrisPerPlane * totNumPlanes;
+        viskores::Id numExpectedCells = numTrisPerPlane * totNumPlanes;
 
         if (css.GetNumberOfCells() != numExpectedCells)
         {
@@ -112,14 +113,14 @@ int main(int argc, char** argv)
           std::cerr << numExpectedCells << std::endl;
           retVal = 1;
         }
-        if (css.GetCellShapeAsId() != vtkm::CellShapeTagWedge::Id)
+        if (css.GetCellShapeAsId() != viskores::CellShapeTagWedge::Id)
         {
           std::cerr << "Wrong cell type." << std::endl;
           retVal = 1;
         }
 
-        vtkm::Id nPts = ds.GetNumberOfPoints();
-        vtkm::Id numExpectedPoints = 17160 * (1 + addPlanes);
+        viskores::Id nPts = ds.GetNumberOfPoints();
+        viskores::Id numExpectedPoints = 17160 * (1 + addPlanes);
         if (nPts != numExpectedPoints)
         {
           std::cerr << "Wrong number of points: " << nPts << " expected: " << numExpectedPoints
@@ -139,7 +140,7 @@ int main(int argc, char** argv)
         }
 
         //Check that all fields are the right size.
-        for (vtkm::Id i = 0; i < ds.GetNumberOfFields(); i++)
+        for (viskores::Id i = 0; i < ds.GetNumberOfFields(); i++)
         {
           const auto& field = ds.GetField(i);
           if (field.IsPointField())
@@ -161,8 +162,9 @@ int main(int argc, char** argv)
 
           if (field.GetName() == "phi")
           {
-            const auto& phiHandle = field.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<float>>();
-            auto rangeArray = vtkm::cont::ArrayRangeCompute(phiHandle);
+            const auto& phiHandle =
+              field.GetData().AsArrayHandle<viskores::cont::ArrayHandle<float>>();
+            auto rangeArray = viskores::cont::ArrayRangeCompute(phiHandle);
             auto rangePortal = rangeArray.ReadPortal();
 
             if (!(rangePortal.Get(0).Min > -2.0e-11 || rangePortal.Get(0).Max < 1.59e-11))
@@ -173,8 +175,9 @@ int main(int argc, char** argv)
           }
           else if (field.GetName() == "b")
           {
-            const auto& bHandle = field.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<float>>();
-            auto rangeArray = vtkm::cont::ArrayRangeCompute(bHandle);
+            const auto& bHandle =
+              field.GetData().AsArrayHandle<viskores::cont::ArrayHandle<float>>();
+            auto rangeArray = viskores::cont::ArrayRangeCompute(bHandle);
             auto rangePortal = rangeArray.ReadPortal();
 
             if (!(rangePortal.Get(0).Min > 0.762 || rangePortal.Get(0).Max < 1.485))
@@ -193,7 +196,7 @@ int main(int argc, char** argv)
               std::to_string(stepCount) + ".vtk";
 
           std::cout << "writing output in vtk format to " << fname << std::endl;
-          vtkm::io::VTKDataSetWriter writer(fname);
+          viskores::io::VTKDataSetWriter writer(fname);
           writer.WriteDataSet(ds);
         }
         stepCount++;

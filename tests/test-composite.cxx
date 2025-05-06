@@ -14,9 +14,9 @@
 #include <unordered_map>
 #include <vector>
 
-#include <vtkm/Version.h>
-#include <vtkm/cont/Algorithm.h>
-#include <vtkm/cont/ArrayRangeCompute.h>
+#include <viskores/Version.h>
+#include <viskores/cont/Algorithm.h>
+#include <viskores/cont/ArrayRangeCompute.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
@@ -63,20 +63,20 @@ int main(int argc, char** argv)
   fides::metadata::MetaData selections;
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation("point_data", vtkm::cont::Field::Association::Points));
+    fides::metadata::FieldInformation("point_data", viskores::cont::Field::Association::Points));
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation("cell_data", vtkm::cont::Field::Association::Cells));
+    fides::metadata::FieldInformation("cell_data", viskores::cont::Field::Association::Cells));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
+  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfPartitions()
               << std::endl;
     retVal = 1;
   }
-  vtkm::cont::DataSet ds = output.GetPartition(0);
-  vtkm::IdComponent nFields = ds.GetNumberOfFields();
+  viskores::cont::DataSet ds = output.GetPartition(0);
+  viskores::IdComponent nFields = ds.GetNumberOfFields();
 
   // Three fields: two for the variables; another one for the coordinates.
   if (nFields != 3)
@@ -84,20 +84,22 @@ int main(int argc, char** argv)
     std::cerr << "Error: expected 3 output array, got " << nFields << std::endl;
     retVal = 1;
   }
-  if (!ds.HasField("point_data", vtkm::cont::Field::Association::Points))
+  if (!ds.HasField("point_data", viskores::cont::Field::Association::Points))
   {
     std::cerr << "Error: expected a point_data array. Did not get it." << std::endl;
     retVal = 1;
   }
-  if (!ds.HasField("cell_data", vtkm::cont::Field::Association::Cells))
+  if (!ds.HasField("cell_data", viskores::cont::Field::Association::Cells))
   {
     std::cerr << "Error: expected a cell_data array. Did not get it." << std::endl;
     retVal = 1;
   }
 
   const auto& pointField = ds.GetField("point_data");
-  const auto& pointHandle = pointField.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<double>>();
-  vtkm::cont::ArrayHandle<vtkm::Range> rangeArray = vtkm::cont::ArrayRangeCompute(pointHandle);
+  const auto& pointHandle =
+    pointField.GetData().AsArrayHandle<viskores::cont::ArrayHandle<double>>();
+  viskores::cont::ArrayHandle<viskores::Range> rangeArray =
+    viskores::cont::ArrayRangeCompute(pointHandle);
   auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min != 0.1)
   {
@@ -111,8 +113,8 @@ int main(int argc, char** argv)
   }
 
   const auto& cellField = ds.GetField("cell_data");
-  const auto& cellHandle = cellField.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<double>>();
-  rangeArray = vtkm::cont::ArrayRangeCompute(cellHandle);
+  const auto& cellHandle = cellField.GetData().AsArrayHandle<viskores::cont::ArrayHandle<double>>();
+  rangeArray = viskores::cont::ArrayRangeCompute(cellHandle);
   rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min != 0.1)
   {

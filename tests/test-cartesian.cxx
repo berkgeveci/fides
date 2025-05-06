@@ -16,11 +16,11 @@
 #include <unordered_map>
 #include <vector>
 
-#include <vtkm/cont/Algorithm.h>
-#include <vtkm/cont/ArrayRangeCompute.h>
-#include <vtkm/worklet/DispatcherMapTopology.h>
-#include <vtkm/worklet/ScatterPermutation.h>
-#include <vtkm/worklet/WorkletMapTopology.h>
+#include <viskores/cont/Algorithm.h>
+#include <viskores/cont/ArrayRangeCompute.h>
+#include <viskores/worklet/DispatcherMapTopology.h>
+#include <viskores/worklet/ScatterPermutation.h>
+#include <viskores/worklet/WorkletMapTopology.h>
 
 int main(int argc, char** argv)
 {
@@ -33,16 +33,17 @@ int main(int argc, char** argv)
 
   auto metaData = reader.ReadMetaData();
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(metaData);
+  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(metaData);
   if (output.GetNumberOfPartitions() != 2)
   {
     std::cerr << "Error: expected 2 output blocks, got " << output.GetNumberOfPartitions()
               << std::endl;
     retVal = 1;
   }
-  vtkm::cont::DataSet ds = output.GetPartition(0);
-  vtkm::cont::UnknownCellSet cellSet = ds.GetCellSet();
-  vtkm::cont::CellSetStructured<3> css = cellSet.AsCellSet<vtkm::cont::CellSetStructured<3>>();
+  viskores::cont::DataSet ds = output.GetPartition(0);
+  viskores::cont::UnknownCellSet cellSet = ds.GetCellSet();
+  viskores::cont::CellSetStructured<3> css =
+    cellSet.AsCellSet<viskores::cont::CellSetStructured<3>>();
   auto dims = css.GetPointDimensions();
   std::cout << dims[0] << " " << dims[1] << " " << dims[2] << std::endl;
   if (dims[0] != 6 || dims[1] != 6 || dims[2] != 9)
@@ -52,8 +53,9 @@ int main(int argc, char** argv)
   }
 
   const auto& denField = ds.GetField("density");
-  const auto& denHandle = denField.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<float>>();
-  vtkm::cont::ArrayHandle<vtkm::Range> rangeArray = vtkm::cont::ArrayRangeCompute(denHandle);
+  const auto& denHandle = denField.GetData().AsArrayHandle<viskores::cont::ArrayHandle<float>>();
+  viskores::cont::ArrayHandle<viskores::Range> rangeArray =
+    viskores::cont::ArrayRangeCompute(denHandle);
   auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min > 0.20301 || rangePortal.Get(0).Min < 0.2029)
   {

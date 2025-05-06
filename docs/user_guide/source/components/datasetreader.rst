@@ -171,15 +171,15 @@ Now we can read the dataset:
 
 .. code-block:: c++
 
-    vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
+    viskores::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
 
 If you provided paths to :func:`fides::io::DataSetReader::ReadMetaData`, don't forget to also provide them here.
 
 .. code-block:: c++
 
-    vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+    viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
 
-Now you've got your data in VTK-m format, so you can use the VTK-m API to access the partitions, use filters, etc.
+Now you've got your data in Viskores format, so you can use the Viskores API to access the partitions, use filters, etc.
 
 **Step streaming**
 
@@ -201,7 +201,7 @@ When ``PrepareNextStep()`` returns ``EndOfStream`` that means all data sources h
         break;
       }
       // PrepareNextStep only returns EndOfStream or OK
-      vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
+      viskores::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
       // perform what ever vis/analysis tasks you want on this step
     }
 
@@ -218,7 +218,7 @@ Once again, if you are using a paths object to find BP files/streams, they will 
         break;
       }
       // PrepareNextStep only returns EndOfStream or OK
-      vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+      viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
       // perform what ever vis/analysis tasks you want on this step
     }
 
@@ -242,5 +242,5 @@ If no field selection is made, then Fides will read all fields by default.
 
     fides::metadata::Vector<fides::metadata::FieldInformation> fieldSelection;
     fieldSelection.Data.push_back(
-      fides::metadata::FieldInformation("dpot", vtkm::cont::Field::Association::Points));
+      fides::metadata::FieldInformation("dpot", viskores::cont::Field::Association::Points));
     selections.Set(fides::keys::FIELDS(), fieldSelection);
