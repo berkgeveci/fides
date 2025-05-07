@@ -11,5 +11,5 @@ ENV PATH="${PATH}:/opt/cmake/bin"
 COPY install_adios2.sh /root/install_adios2.sh
 RUN sh /root/install_adios2.sh "asan"
 
-COPY install_vtkm.sh /root/install_vtkm.sh
-RUN sh /root/install_vtkm.sh
+COPY install_viskores.sh /root/install_viskores.sh
+RUN sh /root/install_viskores.sh
