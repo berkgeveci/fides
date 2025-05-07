@@ -27,11 +27,11 @@ if (ADIOS2_VERSION VERSION_GREATER_EQUAL "2.8.0")
   set(ADIOS_DEFS FIDES_ADIOS_HAS_RANDOM_ACCESS)
 endif()
 
-# Minimum VTK-m version is 2.1. Future versions of VTK-m should maintain
+# Minimum Viskores version is 1.0. Future versions of Viskores should maintain
 # backward compatibility.
-find_package(VTKm 2.1 REQUIRED)
+find_package(Viskores 1.0 REQUIRED)
 
-if (VTKm_ENABLE_CUDA)
+if (Viskores_ENABLE_CUDA)
   enable_language(CUDA)
 endif()
 

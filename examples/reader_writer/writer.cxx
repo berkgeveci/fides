@@ -11,14 +11,14 @@
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
 
-#include <vtkm/VectorAnalysis.h>
-#include <vtkm/cont/ArrayHandleCartesianProduct.h>
-#include <vtkm/cont/ArrayHandleUniformPointCoordinates.h>
-#include <vtkm/cont/ArrayPortalToIterators.h>
-#include <vtkm/cont/CellSetStructured.h>
-#include <vtkm/cont/DataSetBuilderExplicit.h>
-#include <vtkm/cont/DataSetBuilderRectilinear.h>
-#include <vtkm/cont/DataSetBuilderUniform.h>
+#include <viskores/VectorAnalysis.h>
+#include <viskores/cont/ArrayHandleCartesianProduct.h>
+#include <viskores/cont/ArrayHandleUniformPointCoordinates.h>
+#include <viskores/cont/ArrayPortalToIterators.h>
+#include <viskores/cont/CellSetStructured.h>
+#include <viskores/cont/DataSetBuilderExplicit.h>
+#include <viskores/cont/DataSetBuilderRectilinear.h>
+#include <viskores/cont/DataSetBuilderUniform.h>
 
 #include <numeric>
 #include <random>
@@ -43,7 +43,7 @@ public:
   {
   }
 
-  vtkm::FloatDefault RandomFloat(vtkm::FloatDefault v0, vtkm::FloatDefault v1)
+  viskores::FloatDefault RandomFloat(viskores::FloatDefault v0, viskores::FloatDefault v1)
   {
     auto r = this->Dist(this->Gen);
     return v0 + (v1 - v0) * r;
@@ -52,8 +52,8 @@ public:
   template <typename T>
   T RandomVal(T v0, T v1)
   {
-    vtkm::FloatDefault t = this->Dist(this->Gen);
-    vtkm::FloatDefault dV = static_cast<vtkm::FloatDefault>(v1 - v0);
+    viskores::FloatDefault t = this->Dist(this->Gen);
+    viskores::FloatDefault dV = static_cast<viskores::FloatDefault>(v1 - v0);
 
     return v0 + static_cast<T>(t * dV);
   }
@@ -76,13 +76,13 @@ public:
 
 private:
   std::default_random_engine Gen;
-  std::uniform_real_distribution<vtkm::FloatDefault> Dist;
+  std::uniform_real_distribution<viskores::FloatDefault> Dist;
 };
 
-vtkm::cont::ArrayHandle<vtkm::FloatDefault> MakeArray(std::size_t numValues,
-                                                      RandomNumbers& randomNumbers)
+viskores::cont::ArrayHandle<viskores::FloatDefault> MakeArray(std::size_t numValues,
+                                                              RandomNumbers& randomNumbers)
 {
-  std::vector<vtkm::FloatDefault> arr;
+  std::vector<viskores::FloatDefault> arr;
 
   arr.resize(numValues);
   for (auto& v : arr)
@@ -90,15 +90,15 @@ vtkm::cont::ArrayHandle<vtkm::FloatDefault> MakeArray(std::size_t numValues,
     v = randomNumbers.RandomFloat(-100, 100);
   }
 
-  return vtkm::cont::make_ArrayHandle(arr, vtkm::CopyFlag::On);
+  return viskores::cont::make_ArrayHandle(arr, viskores::CopyFlag::On);
 }
 
-std::vector<vtkm::Vec3f> MakeVecVector(std::size_t numValues,
-                                       vtkm::FloatDefault minVal,
-                                       vtkm::FloatDefault maxVal,
-                                       RandomNumbers& randomNumbers)
+std::vector<viskores::Vec3f> MakeVecVector(std::size_t numValues,
+                                           viskores::FloatDefault minVal,
+                                           viskores::FloatDefault maxVal,
+                                           RandomNumbers& randomNumbers)
 {
-  std::vector<vtkm::Vec3f> arr;
+  std::vector<viskores::Vec3f> arr;
   arr.resize(numValues);
   for (auto& v : arr)
   {
@@ -109,16 +109,17 @@ std::vector<vtkm::Vec3f> MakeVecVector(std::size_t numValues,
   return arr;
 }
 
-vtkm::cont::ArrayHandle<vtkm::Vec3f> MakeVecArray(std::size_t numValues,
-                                                  RandomNumbers& randomNumbers)
+viskores::cont::ArrayHandle<viskores::Vec3f> MakeVecArray(std::size_t numValues,
+                                                          RandomNumbers& randomNumbers)
 {
   auto arr = MakeVecVector(numValues, -100, 100, randomNumbers);
-  return vtkm::cont::make_ArrayHandle(arr, vtkm::CopyFlag::On);
+  return viskores::cont::make_ArrayHandle(arr, viskores::CopyFlag::On);
 }
 
-vtkm::cont::PartitionedDataSet DataSetsByRank(const std::vector<vtkm::cont::DataSet>& dataSets,
-                                              int rank,
-                                              const std::vector<int>& blocksPerRank)
+viskores::cont::PartitionedDataSet DataSetsByRank(
+  const std::vector<viskores::cont::DataSet>& dataSets,
+  int rank,
+  const std::vector<int>& blocksPerRank)
 {
   int offset = 0;
   for (std::size_t i = 0; i < static_cast<size_t>(rank); i++)
@@ -126,7 +127,7 @@ vtkm::cont::PartitionedDataSet DataSetsByRank(const std::vector<vtkm::cont::Data
     offset += blocksPerRank[i];
   }
 
-  vtkm::cont::PartitionedDataSet pds;
+  viskores::cont::PartitionedDataSet pds;
   for (int i = 0; i < blocksPerRank[rank]; i++)
   {
     pds.AppendPartition(dataSets[offset + i]);
@@ -134,7 +135,7 @@ vtkm::cont::PartitionedDataSet DataSetsByRank(const std::vector<vtkm::cont::Data
   return pds;
 }
 
-void AddFields(vtkm::cont::DataSet& ds, RandomNumbers& randomNumbers)
+void AddFields(viskores::cont::DataSet& ds, RandomNumbers& randomNumbers)
 {
   std::size_t numPoints = static_cast<std::size_t>(ds.GetNumberOfPoints());
   std::size_t numCells = static_cast<std::size_t>(ds.GetNumberOfCells());
@@ -148,17 +149,17 @@ void AddFields(vtkm::cont::DataSet& ds, RandomNumbers& randomNumbers)
   ds.AddCellField("vecCell", MakeVecArray(numCells, randomNumbers));
 }
 
-std::vector<vtkm::cont::PartitionedDataSet> MakeUniformData(const std::vector<int>& numBlocks,
-                                                            int rank,
-                                                            RandomNumbers& randomNumbers)
+std::vector<viskores::cont::PartitionedDataSet> MakeUniformData(const std::vector<int>& numBlocks,
+                                                                int rank,
+                                                                RandomNumbers& randomNumbers)
 {
   int totalNumBlocks = std::accumulate(numBlocks.begin(), numBlocks.end(), 0);
 
-  std::vector<vtkm::cont::DataSet> dataSets;
+  std::vector<viskores::cont::DataSet> dataSets;
   for (int i = 0; i < totalNumBlocks; i++)
   {
-    vtkm::Vec3f spacing, origin;
-    vtkm::Id3 dim;
+    viskores::Vec3f spacing, origin;
+    viskores::Id3 dim;
 
     for (int j = 0; j < 3; j++)
     {
@@ -167,12 +168,12 @@ std::vector<vtkm::cont::PartitionedDataSet> MakeUniformData(const std::vector<in
       dim[j] = randomNumbers.RandomVal<int>(2, 10);
     }
 
-    auto ds = vtkm::cont::DataSetBuilderUniform::Create(dim, origin, spacing);
+    auto ds = viskores::cont::DataSetBuilderUniform::Create(dim, origin, spacing);
     AddFields(ds, randomNumbers);
     dataSets.push_back(ds);
   }
 
-  std::vector<vtkm::cont::PartitionedDataSet> ret;
+  std::vector<viskores::cont::PartitionedDataSet> ret;
   ret.push_back(DataSetsByRank(dataSets, rank, numBlocks));
   return ret;
 }

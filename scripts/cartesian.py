@@ -90,10 +90,10 @@ bpFileWriter.Close()
 # ug = tr.GetOutput()
 # cells = ug.GetCells().GetData()
 # cells = dsa.vtkDataArrayToVTKArray(cells)
-# vtkm_conn = cells[1:9]
-# print(vtkm_conn)
+# viskores_conn = cells[1:9]
+# print(viskores_conn)
 
-# conVar = bpIO.DefineVariable("connectivity", vtkm_conn, [8], [0], [8], adios2.ConstantDims)
+# conVar = bpIO.DefineVariable("connectivity", viskores_conn, [8], [0], [8], adios2.ConstantDims)
 
 # pts = dsa.vtkDataArrayToVTKArray(ug.GetPoints().GetData())
 # sp = pts.shape
@@ -102,7 +102,7 @@ bpFileWriter.Close()
 # dimsVar = bpIO.DefineVariable("dimensions", dims, [3], [0], [3], adios2.ConstantDims)
 
 # bpFileWriter = bpIO.Open("uns-uniform-pts.bp", adios2.Mode.Write)
-# bpFileWriter.Put(conVar, vtkm_conn, adios2.Mode.Sync)
+# bpFileWriter.Put(conVar, viskores_conn, adios2.Mode.Sync)
 # bpFileWriter.Put(ptsVar, pts, adios2.Mode.Sync)
 # bpFileWriter.Put(dimsVar, dims, adios2.Mode.Sync)
 # bpFileWriter.Close()

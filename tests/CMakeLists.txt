@@ -1,7 +1,7 @@
-set(VTKM_LIBS vtkm::io)
+set(VISKORES_LIBS viskores::io)
 
 add_executable(test-basic test-basic.cxx)
-vtkm_add_target_information(test-basic
+viskores_add_target_information(test-basic
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-basic.cxx)
@@ -14,7 +14,7 @@ add_test(NAME test-basic
 )
 
 add_executable(test-explicit test-explicit.cxx)
-vtkm_add_target_information(test-explicit
+viskores_add_target_information(test-explicit
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-explicit.cxx)
@@ -27,7 +27,7 @@ add_test(NAME test-explicit
 )
 
 add_executable(test-streaming test-streaming.cxx)
-vtkm_add_target_information(test-streaming
+viskores_add_target_information(test-streaming
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-streaming.cxx)
@@ -42,7 +42,7 @@ add_test(NAME test-streaming
 add_executable(test-streaming-separate-sources
   test-streaming-separate-sources.cxx
 )
-vtkm_add_target_information(test-streaming-separate-sources
+viskores_add_target_information(test-streaming-separate-sources
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-streaming-separate-sources.cxx)
@@ -57,7 +57,7 @@ add_test(NAME test-streaming-separate-sources
 )
 
 add_executable(test-time test-time.cxx)
-vtkm_add_target_information(test-time
+viskores_add_target_information(test-time
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-time.cxx)
@@ -70,7 +70,7 @@ add_test(NAME test-time
 )
 
 add_executable(test-cartesian test-cartesian.cxx)
-vtkm_add_target_information(test-cartesian
+viskores_add_target_information(test-cartesian
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-cartesian.cxx)
@@ -82,7 +82,7 @@ add_test(NAME test-cartesian
 )
 
 add_executable(test-write test-write.cxx)
-vtkm_add_target_information(test-write
+viskores_add_target_information(test-write
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-write.cxx)
@@ -93,7 +93,7 @@ add_test(NAME test-write
 )
 
 add_executable(test-structured test-structured.cxx)
-vtkm_add_target_information(test-structured
+viskores_add_target_information(test-structured
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-structured.cxx)
@@ -105,7 +105,7 @@ add_test(NAME test-structured
 )
 
 add_executable(test-rectilinear test-rectilinear.cxx)
-vtkm_add_target_information(test-rectilinear
+viskores_add_target_information(test-rectilinear
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-rectilinear.cxx)
@@ -118,7 +118,7 @@ add_test(NAME test-rectilinear
 )
 
 add_executable(test-static-mesh test-static-mesh.cxx)
-vtkm_add_target_information(test-static-mesh
+viskores_add_target_information(test-static-mesh
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-static-mesh.cxx)
@@ -131,7 +131,7 @@ add_test(NAME test-static-mesh
 )
 
 add_executable(test-inline test-inline.cxx)
-vtkm_add_target_information(test-inline
+viskores_add_target_information(test-inline
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-inline.cxx)
@@ -143,24 +143,24 @@ add_test(NAME test-inline
 )
 
 add_executable(test-xgc test-xgc.cxx)
-vtkm_add_target_information(test-xgc
+viskores_add_target_information(test-xgc
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-xgc.cxx)
 target_compile_definitions(test-xgc PRIVATE ${MPI_DEFS})
-target_link_libraries(test-xgc PRIVATE fides adios2::adios2 ${VTKM_LIBS} ${MPI_LIBS})
+target_link_libraries(test-xgc PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS})
 add_test(NAME test-xgc
   COMMAND test-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json
 )
 
 add_executable(test-gem test-gem.cxx)
-vtkm_add_target_information(test-gem
+viskores_add_target_information(test-gem
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-gem.cxx)
 target_compile_definitions(test-gem PRIVATE ${MPI_DEFS})
-target_link_libraries(test-gem PRIVATE fides adios2::adios2 ${VTKM_LIBS} ${MPI_LIBS})
+target_link_libraries(test-gem PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS})
 add_test(NAME test-gem
   COMMAND test-gem
     ${CMAKE_CURRENT_SOURCE_DIR}/test-gem.json
@@ -168,36 +168,36 @@ add_test(NAME test-gem
 )
 
 add_executable(test-groups test-groups.cxx)
-vtkm_add_target_information(test-groups
+viskores_add_target_information(test-groups
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-groups.cxx)
 target_compile_definitions(test-groups PRIVATE ${MPI_DEFS})
-target_link_libraries(test-groups PRIVATE fides adios2::adios2 ${VTKM_LIBS} ${MPI_LIBS})
+target_link_libraries(test-groups PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS})
 add_test(NAME test-groups
   COMMAND test-groups
     ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
 add_executable(test-gtc test-gtc.cxx)
-vtkm_add_target_information(test-gtc
+viskores_add_target_information(test-gtc
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-gtc.cxx)
 target_compile_definitions(test-gtc PRIVATE ${MPI_DEFS})
-target_link_libraries(test-gtc PRIVATE fides adios2::adios2 ${VTKM_LIBS} ${MPI_LIBS})
+target_link_libraries(test-gtc PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS})
 add_test(NAME test-gtc
   COMMAND test-gtc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-gtc.json
 )
 
 add_executable(test-gx test-gx.cxx)
-vtkm_add_target_information(test-gx
+viskores_add_target_information(test-gx
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-gx.cxx)
 target_compile_definitions(test-gx PRIVATE ${MPI_DEFS})
-target_link_libraries(test-gx PRIVATE fides adios2::adios2 ${VTKM_LIBS} ${MPI_LIBS})
+target_link_libraries(test-gx PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS})
 add_test(NAME test-gx
   COMMAND test-gx
     ${CMAKE_CURRENT_SOURCE_DIR}/test-gx.json
@@ -205,7 +205,7 @@ add_test(NAME test-gx
 )
 
 add_executable(test-composite test-composite.cxx)
-vtkm_add_target_information(test-composite
+viskores_add_target_information(test-composite
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-composite.cxx)
@@ -217,7 +217,7 @@ add_test(NAME test-composite
 )
 
 add_executable(test-predefined-model test-predefined-models.cxx)
-vtkm_add_target_information(test-predefined-model
+viskores_add_target_information(test-predefined-model
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-predefined-models.cxx)

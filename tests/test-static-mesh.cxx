@@ -14,7 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include <vtkm/Version.h>
+#include <viskores/Version.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
@@ -50,7 +50,7 @@ int main(int argc, char** argv)
     std::cout << "\n=== Step " << step << '/' << nSteps << " ===" << std::endl;
     reader.PrepareNextStep(paths); // puts dataset reader into streaming mode.
 
-    vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+    viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
     if (output.GetNumberOfPartitions() != 1)
     {
       std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfPartitions()
@@ -61,7 +61,7 @@ int main(int argc, char** argv)
     const auto& ds = output.GetPartition(0);
     auto coords = ds.GetCoordinateSystem();
     auto coordsHandle =
-      coords.GetData().AsArrayHandle<vtkm::cont::ArrayHandle<vtkm::Vec<float, 3>>>();
+      coords.GetData().AsArrayHandle<viskores::cont::ArrayHandle<viskores::Vec<float, 3>>>();
     // Don't verify range with ArrayRangeCompute, because that computes range with arrays from execution environment.
     // Instead, sync and compute range of array in control.
     coordsHandle.SyncControlArray();
@@ -69,7 +69,8 @@ int main(int argc, char** argv)
     auto bufferInfo = coordsHandle.GetBuffers()[0].GetHostBufferInfo();
     auto transfer = bufferInfo.TransferOwnership();
     std::vector<float> xs, ys, zs;
-    for (vtkm::BufferSizeType i = 0; i < transfer.Size / vtkm::BufferSizeType(sizeof(float));)
+    for (viskores::BufferSizeType i = 0;
+         i < transfer.Size / viskores::BufferSizeType(sizeof(float));)
     {
       float x = reinterpret_cast<float*>(transfer.Memory)[i++];
       xs.emplace_back(x);

@@ -18,8 +18,8 @@ triIds = tris.GetData()
 from vtk.numpy_interface import dataset_adapter as dsa
 
 tris = dsa.vtkDataArrayToVTKArray(triIds)
-vtkm_conn = tris.reshape([96,4])[:,1:4].flatten()
-conVar = bpIO.DefineVariable("connectivity", vtkm_conn, [288], [0], [288], adios2.ConstantDims)
+viskores_conn = tris.reshape([96,4])[:,1:4].flatten()
+conVar = bpIO.DefineVariable("connectivity", viskores_conn, [288], [0], [288], adios2.ConstantDims)
 
 pts = dsa.vtkDataArrayToVTKArray(pd.GetPoints().GetData())
 sp = pts.shape
@@ -27,6 +27,6 @@ print(pts)
 ptsVar = bpIO.DefineVariable("points", pts, list(sp), [0, 0], list(sp), adios2.ConstantDims)
 
 bpFileWriter = bpIO.Open("tris.bp", adios2.Mode.Write)
-bpFileWriter.Put(conVar, vtkm_conn, adios2.Mode.Sync)
+bpFileWriter.Put(conVar, viskores_conn, adios2.Mode.Sync)
 bpFileWriter.Put(ptsVar, pts, adios2.Mode.Sync)
 bpFileWriter.Close()

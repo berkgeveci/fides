@@ -3,15 +3,15 @@ import numpy
 import sys
 
 from contextlib import contextmanager
-from vtkmodules.vtkIOIOSS import vtkIOSSReader
-from vtkmodules.vtkCommonDataModel import (
+from viskoresodules.vtkIOIOSS import vtkIOSSReader
+from viskoresodules.vtkCommonDataModel import (
     vtkCompositeDataSet,
     vtkPartitionedDataSetCollection,
     vtkUnstructuredGrid,
 )
-from vtkmodules.vtkIOParallelXML import vtkXMLPartitionedDataSetCollectionWriter
-from vtkmodules.vtkCommonExecutionModel import vtkStreamingDemandDrivenPipeline
-from vtkmodules.numpy_interface import dataset_adapter as dsa
+from viskoresodules.vtkIOParallelXML import vtkXMLPartitionedDataSetCollectionWriter
+from viskoresodules.vtkCommonExecutionModel import vtkStreamingDemandDrivenPipeline
+from viskoresodules.numpy_interface import dataset_adapter as dsa
 
 
 @contextmanager
@@ -49,8 +49,8 @@ def write_vtk_ugrid_to_bp_file(
     offsets = dsa.vtkDataArrayToVTKArray(cells.GetOffsetsArray())
     # cellCounts can't be int64_t because vtkFidesReader tries to cast from long long to int.
     # ParaView Error -
-    #   terminate called after throwing an instance of 'vtkm::cont::ErrorBadType'
-    #   what():  Cast failed: vtkm::cont::ArrayHandle<long long, vtkm::cont::StorageTagBasic> --> vtkm::cont::ArrayHandle<int, vtkm::cont::StorageTagBasic>
+    #   terminate called after throwing an instance of 'viskores::cont::ErrorBadType'
+    #   what():  Cast failed: viskores::cont::ArrayHandle<long long, viskores::cont::StorageTagBasic> --> viskores::cont::ArrayHandle<int, viskores::cont::StorageTagBasic>
     cellCounts = numpy.array(offsets[1:] - offsets[:-1], dtype=numpy.int32)
     cellTypes = dsa.vtkDataArrayToVTKArray(mesh.GetCellTypesArray())
     points = dsa.vtkDataArrayToVTKArray(mesh.GetPoints().GetData())

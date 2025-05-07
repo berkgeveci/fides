@@ -10,18 +10,18 @@
 
 #include <fides/DataSetReader.h>
 
-#include <vtkm/cont/CellSetExtrude.h>
-#include <vtkm/cont/ColorTable.h>
-#include <vtkm/cont/Initialize.h>
-#include <vtkm/filter/clean_grid/CleanGrid.h>
-#ifdef USE_VTKM_RENDERING
-#include <vtkm/rendering/Camera.h>
-#include <vtkm/rendering/CanvasRayTracer.h>
-#include <vtkm/rendering/MapperPoint.h>
-#include <vtkm/rendering/Scene.h>
-#include <vtkm/rendering/View3D.h>
+#include <viskores/cont/CellSetExtrude.h>
+#include <viskores/cont/ColorTable.h>
+#include <viskores/cont/Initialize.h>
+#include <viskores/filter/clean_grid/CleanGrid.h>
+#ifdef USE_VISKORES_RENDERING
+#include <viskores/rendering/Camera.h>
+#include <viskores/rendering/CanvasRayTracer.h>
+#include <viskores/rendering/MapperPoint.h>
+#include <viskores/rendering/Scene.h>
+#include <viskores/rendering/View3D.h>
 #endif
-#include <vtkm/io/VTKDataSetWriter.h>
+#include <viskores/io/VTKDataSetWriter.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
@@ -35,11 +35,11 @@ int main(int argc, char** argv)
 {
   if (argc < 3)
   {
-    // output method is 1 for writing VTK files (default), 0 to use VTK-m rendering
+    // output method is 1 for writing VTK files (default), 0 to use Viskores rendering
     std::cerr << "Usage ./xgc <name of the json file> <path of data source folder> "
                  "<optional output method>\n";
     std::cerr << "Example 1: ./xgc ~/fides/examples/xgc/xgc-reader.json ~/fides/tests/data 0\n"
-                 "\tThis outputs the data in .png format using VTK-m rendering.\n";
+                 "\tThis outputs the data in .png format using Viskores rendering.\n";
     std::cerr << "Example 2: ./xgc ~/fides/examples/xgc/xgc-reader.json ~/fides/tests/data 1\n"
                  "\tThis outputs the data in .vtk format.\n";
     return 1;
@@ -81,7 +81,7 @@ int main(int argc, char** argv)
   fides::metadata::Index idx(2);
   selections.Set(fides::keys::STEP_SELECTION(), idx);
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
 
   if (output.GetNumberOfPartitions() == 0)
   {
@@ -91,42 +91,42 @@ int main(int argc, char** argv)
     return 0;
   }
 
-  vtkm::filter::clean_grid::CleanGrid clean;
+  viskores::filter::clean_grid::CleanGrid clean;
   auto outputDataPDS = clean.Execute(output);
   if (outputVTK)
   {
     auto& outputData = outputDataPDS.GetPartition(0);
     std::cout << "writing output in vtk format...\n";
-    vtkm::io::VTKDataSetWriter writer("xgc-output.vtk");
+    viskores::io::VTKDataSetWriter writer("xgc-output.vtk");
     writer.WriteDataSet(outputData);
   }
-#ifdef USE_VTKM_RENDERING
+#ifdef USE_VISKORES_RENDERING
   else
   {
-    std::cout << "rendering image using vtk-m...\n";
+    std::cout << "rendering image using viskores...\n";
     // Create a mapper, canvas and view that will be used to render the scene
-    vtkm::rendering::Scene scene;
-    vtkm::rendering::MapperPoint mapper;
-    vtkm::rendering::CanvasRayTracer canvas(1024, 1024);
-    vtkm::rendering::Color bg(0.2f, 0.2f, 0.2f, 1.0f);
-    vtkm::cont::ColorTable colorTable(vtkm::cont::ColorTable::Preset::CoolToWarm);
+    viskores::rendering::Scene scene;
+    viskores::rendering::MapperPoint mapper;
+    viskores::rendering::CanvasRayTracer canvas(1024, 1024);
+    viskores::rendering::Color bg(0.2f, 0.2f, 0.2f, 1.0f);
+    viskores::cont::ColorTable colorTable(viskores::cont::ColorTable::Preset::CoolToWarm);
 
     // Render an image of the output
     std::cout << "Rendering image\n";
-    for (vtkm::Id i = 0; i < outputDataPDS.GetNumberOfPartitions(); ++i)
+    for (viskores::Id i = 0; i < outputDataPDS.GetNumberOfPartitions(); ++i)
     {
       auto& outputData = outputDataPDS.GetPartition(i);
       std::cout << "Adding partition " << i << std::endl;
-      scene.AddActor(vtkm::rendering::Actor(outputData.GetCellSet(),
-                                            outputData.GetCoordinateSystem(),
-                                            outputData.GetField("dpot"),
-                                            colorTable));
+      scene.AddActor(viskores::rendering::Actor(outputData.GetCellSet(),
+                                                outputData.GetCoordinateSystem(),
+                                                outputData.GetField("dpot"),
+                                                colorTable));
     }
-    vtkm::rendering::View3D view(scene, mapper, canvas);
+    viskores::rendering::View3D view(scene, mapper, canvas);
     auto& camera = view.GetCamera();
-    camera.SetViewUp(vtkm::Vec3f_64{ 0.5, -0.2, 0.8 });
-    camera.SetPosition(vtkm::Vec3f_32{ -9, 5, 7 });
-    vtkm::Float32 zoom = 0.5;
+    camera.SetViewUp(viskores::Vec3f_64{ 0.5, -0.2, 0.8 });
+    camera.SetPosition(viskores::Vec3f_32{ -9, 5, 7 });
+    viskores::Float32 zoom = 0.5;
     camera.Zoom(zoom);
     view.Paint();
     std::string filename = "xgc.png";

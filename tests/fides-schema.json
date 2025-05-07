@@ -133,7 +133,7 @@
       ]
     },
     "cellset_structured": {
-      "description": "The cell set in vtkm",
+      "description": "The cell set in viskores",
       "type": "object",
       "properties": {
         "cell_set_type": {
@@ -151,7 +151,7 @@
       ]
     },
     "cellset_single": {
-      "description": "The cell set in vtkm",
+      "description": "The cell set in viskores",
       "type": "object",
       "properties": {
         "cell_set_type": {
@@ -186,7 +186,7 @@
       ]
     },
     "cellset_explicit": {
-      "description": "The cell set in vtkm",
+      "description": "The cell set in viskores",
       "type": "object",
       "properties": {
         "cell_set_type": {
@@ -215,7 +215,7 @@
       ]
     },
     "cellset_xgc": {
-      "description": "The cell set in vtkm",
+      "description": "The cell set in viskores",
       "type": "object",
       "properties": {
         "cell_set_type": {

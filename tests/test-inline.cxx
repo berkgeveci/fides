@@ -20,12 +20,12 @@
 #include <unordered_map>
 #include <vector>
 
-#include <vtkm/Version.h>
-#include <vtkm/cont/Algorithm.h>
-#include <vtkm/cont/ArrayRangeCompute.h>
-#include <vtkm/worklet/DispatcherMapTopology.h>
-#include <vtkm/worklet/ScatterPermutation.h>
-#include <vtkm/worklet/WorkletMapTopology.h>
+#include <viskores/Version.h>
+#include <viskores/cont/Algorithm.h>
+#include <viskores/cont/ArrayRangeCompute.h>
+#include <viskores/worklet/DispatcherMapTopology.h>
+#include <viskores/worklet/ScatterPermutation.h>
+#include <viskores/worklet/WorkletMapTopology.h>
 
 static const int num_steps = 10;
 static const int size = 5;
@@ -50,10 +50,10 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
 
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation("testvar", vtkm::cont::Field::Association::Points));
+    fides::metadata::FieldInformation("testvar", viskores::cont::Field::Association::Points));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
-  vtkm::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
+  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::stringstream ss;
@@ -61,8 +61,8 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
     throw std::runtime_error(ss.str());
   }
 
-  vtkm::cont::DataSet ds = output.GetPartition(0);
-  vtkm::IdComponent nFields = ds.GetNumberOfFields();
+  viskores::cont::DataSet ds = output.GetPartition(0);
+  viskores::IdComponent nFields = ds.GetNumberOfFields();
 
   // Two fields: One for the output; another one for the coordinates.
   if (nFields != 2)
@@ -72,14 +72,15 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
     throw std::runtime_error(ss.str());
   }
 
-  if (!ds.HasField("testvar", vtkm::cont::Field::Association::Points))
+  if (!ds.HasField("testvar", viskores::cont::Field::Association::Points))
   {
     throw std::runtime_error("Error: expected testvar array, but not found");
   }
 
   const auto& arrHandle =
-    ds.GetField("testvar").GetData().AsArrayHandle<vtkm::cont::ArrayHandle<int>>();
-  vtkm::cont::ArrayHandle<vtkm::Range> rangeArray = vtkm::cont::ArrayRangeCompute(arrHandle);
+    ds.GetField("testvar").GetData().AsArrayHandle<viskores::cont::ArrayHandle<int>>();
+  viskores::cont::ArrayHandle<viskores::Range> rangeArray =
+    viskores::cont::ArrayRangeCompute(arrHandle);
   auto rangePortal = rangeArray.ReadPortal();
   if (rangePortal.Get(0).Min != min)
   {
