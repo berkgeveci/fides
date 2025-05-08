@@ -94,7 +94,8 @@ void DataSource::SetDataSourceIO(void* io)
 
 void DataSource::SetDataSourceIO(const std::string& ioAddress)
 {
-  long long hexAddress = std::stoll(ioAddress, nullptr, 16);
+  uintptr_t hexAddress = static_cast<uintptr_t>(std::stoull(ioAddress, nullptr, 16));
+  // NOLINTNEXTLINE(performance-no-int-to-ptr)
   this->AdiosIO = *(reinterpret_cast<adios2::IO*>(hexAddress));
   this->SetupEngine();
   this->OpenSource(this->ReaderID);
