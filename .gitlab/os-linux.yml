@@ -7,9 +7,9 @@
         GIT_CLONE_PATH: $CI_BUILDS_DIR/gitlab-kitware-sciviz-ci
         GIT_SUBMODULE_STRATEGY: none
 
-.ubuntu18:
+.ubuntu22:
     extends: .linux
-    image: "kitware/vtk:fides-ci-ubuntu18-ompi-20250506"
+    image: "kitware/vtk:fides-ci-ubuntu22-ompi-20250508"
 
 .ubuntu_compiler_gcc_mixin:
     variables:
@@ -21,60 +21,60 @@
         CC: clang
         CXX: clang++
 
-.ubuntu18_gcc: &ubuntu18_gcc
+.ubuntu22_gcc: &ubuntu22_gcc
     extends:
-        - .ubuntu18
+        - .ubuntu22
         - .ubuntu_compiler_gcc_mixin
     variables:
-        CMAKE_CONFIGURATION: ubuntu18_gcc
+        CMAKE_CONFIGURATION: ubuntu22_gcc
 
-.ubuntu18_clang: &ubuntu18_clang
+.ubuntu22_clang: &ubuntu22_clang
     extends:
-        - .ubuntu18
+        - .ubuntu22
         - .ubuntu_compiler_clang_mixin
     variables:
-        CMAKE_CONFIGURATION: ubuntu18_clang
+        CMAKE_CONFIGURATION: ubuntu22_clang
 
-.ubuntu18_tidy: &ubuntu18_tidy
+.ubuntu22_tidy: &ubuntu22_tidy
     extends:
-        - .ubuntu18
+        - .ubuntu22
         - .ubuntu_compiler_clang_mixin
 
     variables:
-        CMAKE_CONFIGURATION: ubuntu18_tidy
+        CMAKE_CONFIGURATION: ubuntu22_tidy
         CTEST_NO_WARNINGS_ALLOWED: 1
 
-.ubuntu18_memcheck: &ubuntu18_memcheck
+.ubuntu22_memcheck: &ubuntu22_memcheck
     extends:
-        - .ubuntu18
+        - .ubuntu22
         - .ubuntu_compiler_gcc_mixin
-    image: "kitware/vtk:fides-ci-ubuntu18-20250506"
+    image: "kitware/vtk:fides-ci-ubuntu22-20250508"
 
     variables:
         CMAKE_BUILD_TYPE: RelWithDebInfo
 
-.ubuntu18_asan: &ubuntu18_asan
-    extends: .ubuntu18_memcheck
+.ubuntu22_asan: &ubuntu22_asan
+    extends: .ubuntu22_memcheck
 
     variables:
-        CMAKE_CONFIGURATION: ubuntu18_asan
+        CMAKE_CONFIGURATION: ubuntu22_asan
         CTEST_MEMORYCHECK_TYPE: AddressSanitizer
 
-.ubuntu18_ubsan: &ubuntu18_ubsan
-    extends: .ubuntu18_memcheck
+.ubuntu22_ubsan: &ubuntu22_ubsan
+    extends: .ubuntu22_memcheck
 
     variables:
-        CMAKE_CONFIGURATION: ubuntu18_ubsan
+        CMAKE_CONFIGURATION: ubuntu22_ubsan
         CTEST_MEMORYCHECK_TYPE: UndefinedBehaviorSanitizer
 
-.ubuntu18_coverage: &ubuntu18_coverage
+.ubuntu22_coverage: &ubuntu22_coverage
     extends:
-        - .ubuntu18
+        - .ubuntu22
         - .ubuntu_compiler_gcc_mixin
 
     variables:
         CMAKE_BUILD_TYPE: Debug
-        CMAKE_CONFIGURATION: ubuntu18_coverage
+        CMAKE_CONFIGURATION: ubuntu22_coverage
         CTEST_COVERAGE: 1
         CMAKE_GENERATOR: Unix Makefiles
 
