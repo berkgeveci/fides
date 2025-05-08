@@ -81,7 +81,7 @@ public:
         relativePath = "./";
       }
     }
-    for (auto it : this->DataSources)
+    for (const auto& it : this->DataSources)
     {
       it.second->CreateSharedPoints = createSharedPoints;
       it.second->RelativePath = relativePath;
@@ -255,7 +255,7 @@ public:
       throw std::runtime_error("fields is not an array.");
     }
     auto fieldsArray = fields.GetArray();
-    for (auto& field : fieldsArray)
+    for (const auto& field : fieldsArray)
     {
       auto fieldPtr = this->ProcessField(field);
       this->Fields[std::make_pair(fieldPtr->Name, fieldPtr->Association)] = fieldPtr;
@@ -366,14 +366,14 @@ public:
     {
       throw std::runtime_error("Missing coordinate_system member.");
     }
-    auto& cs = this->FindAndReturnObject(obj, "coordinate_system");
+    const auto& cs = this->FindAndReturnObject(obj, "coordinate_system");
     this->ProcessCoordinateSystem(cs);
 
     if (!obj.HasMember("cell_set"))
     {
       throw std::runtime_error("Missing cell_set member.");
     }
-    auto& cells = this->FindAndReturnObject(obj, "cell_set");
+    const auto& cells = this->FindAndReturnObject(obj, "cell_set");
     this->ProcessCellSet(cells);
 
     if (obj.HasMember("fields"))
@@ -860,8 +860,8 @@ std::vector<viskores::cont::DataSet> DataSetReader::ReadDataSetInternal(
   if (selections.Has(fides::keys::FIELDS()))
   {
     using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
-    auto& fields = selections.Get<FieldInfoType>(fides::keys::FIELDS());
-    for (auto& field : fields.Data)
+    const auto& fields = selections.Get<FieldInfoType>(fides::keys::FIELDS());
+    for (const auto& field : fields.Data)
     {
       auto itr = this->Impl->Fields.find(std::make_pair(field.Name, field.Association));
       if (itr != this->Impl->Fields.end())

@@ -111,7 +111,7 @@ int main(int argc, char** argv)
     auto outputDataPDS = clean.Execute(output);
     if (outputVTK)
     {
-      auto& outputData = outputDataPDS.GetPartition(0);
+      const auto& outputData = outputDataPDS.GetPartition(0);
       std::string filename = "xgc-step-" + std::to_string(step) + ".vtk";
       std::cout << "writing output in vtk format to " << filename << std::endl;
       viskores::io::VTKDataSetWriter writer(filename);
@@ -131,7 +131,7 @@ int main(int argc, char** argv)
       std::cout << "Rendering image\n";
       for (viskores::Id i = 0; i < outputDataPDS.GetNumberOfPartitions(); ++i)
       {
-        auto& outputData = outputDataPDS.GetPartition(i);
+        const auto& outputData = outputDataPDS.GetPartition(i);
         scene.AddActor(viskores::rendering::Actor(outputData.GetCellSet(),
                                                   outputData.GetCoordinateSystem(),
                                                   outputData.GetField("dpot"),

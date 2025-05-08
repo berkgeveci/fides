@@ -65,7 +65,7 @@ int main(int argc, char** argv)
   std::unordered_map<std::string, std::string> paths;
   paths["source"] = std::string(argv[2]) + "/tris-explicit.bp";
   auto metaData = reader.ReadMetaData(paths);
-  auto& nBlocks = metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
+  const auto& nBlocks = metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
   if (nBlocks.NumberOfItems != 1)
   {
     std::cerr << "Error: expected 1 blocks, got " << nBlocks.NumberOfItems << std::endl;

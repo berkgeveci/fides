@@ -74,7 +74,7 @@ int main(int argc, char** argv)
   paths["diag"] = data_dir;
 
   auto metaData = reader.ReadMetaData(paths);
-  auto& nBlocks = metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
+  const auto& nBlocks = metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
   std::cout << "num blocks " << nBlocks.NumberOfItems << std::endl;
 
   fides::metadata::MetaData selections;
@@ -95,7 +95,7 @@ int main(int argc, char** argv)
   auto outputDataPDS = clean.Execute(output);
   if (outputVTK)
   {
-    auto& outputData = outputDataPDS.GetPartition(0);
+    const auto& outputData = outputDataPDS.GetPartition(0);
     std::cout << "writing output in vtk format...\n";
     viskores::io::VTKDataSetWriter writer("xgc-output.vtk");
     writer.WriteDataSet(outputData);
@@ -115,7 +115,7 @@ int main(int argc, char** argv)
     std::cout << "Rendering image\n";
     for (viskores::Id i = 0; i < outputDataPDS.GetNumberOfPartitions(); ++i)
     {
-      auto& outputData = outputDataPDS.GetPartition(i);
+      const auto& outputData = outputDataPDS.GetPartition(i);
       std::cout << "Adding partition " << i << std::endl;
       scene.AddActor(viskores::rendering::Actor(outputData.GetCellSet(),
                                                 outputData.GetCoordinateSystem(),

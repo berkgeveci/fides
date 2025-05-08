@@ -35,7 +35,7 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
   reader.PrepareNextStep();
   auto metaData = reader.ReadMetaData();
   using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
-  auto& fields = metaData.Get<FieldInfoType>(fides::keys::FIELDS());
+  const auto& fields = metaData.Get<FieldInfoType>(fides::keys::FIELDS());
   if (fields.Data.size() != 1)
   {
     std::stringstream ss;

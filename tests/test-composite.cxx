@@ -46,14 +46,14 @@ int main(int argc, char** argv)
   // but with BP5 you can't
   reader.PrepareNextStep();
   auto metaData = reader.ReadMetaData();
-  auto& nBlocks = metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
+  const auto& nBlocks = metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
   if (nBlocks.NumberOfItems != 1)
   {
     std::cerr << "Error: expected 1 block, got " << nBlocks.NumberOfItems << std::endl;
     retVal = 1;
   }
   using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
-  auto& fields = metaData.Get<FieldInfoType>(fides::keys::FIELDS());
+  const auto& fields = metaData.Get<FieldInfoType>(fides::keys::FIELDS());
   if (fields.Data.size() != 2)
   {
     std::cerr << "Error: expected 2 arrays, got " << fields.Data.size() << std::endl;

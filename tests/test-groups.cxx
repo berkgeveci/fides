@@ -30,10 +30,10 @@ int main(int argc, char** argv)
   paths["source"] = filename;
 
   auto groups = reader.GetGroupNames(paths);
-  for (auto& group : { "IOSS/assemblies/Conglomerate/Top/Prime/mesh_2",
-                       "IOSS/assemblies/Conglomerate/Top/Prime/mesh_3",
-                       "IOSS/assemblies/Conglomerate/Top/Prime/mesh_5",
-                       "IOSS/assemblies/Conglomerate/Top/Prime/mesh_7" })
+  for (const auto& group : { "IOSS/assemblies/Conglomerate/Top/Prime/mesh_2",
+                             "IOSS/assemblies/Conglomerate/Top/Prime/mesh_3",
+                             "IOSS/assemblies/Conglomerate/Top/Prime/mesh_5",
+                             "IOSS/assemblies/Conglomerate/Top/Prime/mesh_7" })
   {
     if (!groups.count(group))
     {

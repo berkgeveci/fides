@@ -83,7 +83,7 @@ int main(int argc, char** argv)
     auto yminmax = std::minmax_element(ys.begin(), ys.end());
     auto zminmax = std::minmax_element(zs.begin(), zs.end());
     // log the ranges
-    for (auto& minmax : { xminmax, yminmax, zminmax })
+    for (const auto& minmax : { xminmax, yminmax, zminmax })
     {
       std::cout << '[' << *minmax.first << ',' << *minmax.second << ']' << std::endl;
     }

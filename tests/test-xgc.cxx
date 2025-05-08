@@ -26,7 +26,7 @@
 
 static void CheckDataSet(const viskores::cont::DataSet& ds, int addPlanes = 0)
 {
-  auto& cellSet = ds.GetCellSet();
+  const auto& cellSet = ds.GetCellSet();
   if (!cellSet.IsType<viskores::cont::CellSetExtrude>())
   {
     throw std::runtime_error("CellSet for XGC should be type CellSetExtrude");
