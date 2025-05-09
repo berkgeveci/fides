@@ -67,14 +67,14 @@ int main(int argc, char** argv)
   std::unordered_map<std::string, std::string> paths;
   paths["source"] = std::string(argv[2]) + "/tris-blocks-time.bp";
   auto metaData = reader.ReadMetaData(paths);
-  auto& nBlocks = metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
+  const auto& nBlocks = metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
   if (nBlocks.NumberOfItems != 4)
   {
     std::cerr << "Error: expected 4 blocks, got " << nBlocks.NumberOfItems << std::endl;
     retVal = 1;
   }
   using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
-  auto& fields = metaData.Get<FieldInfoType>(fides::keys::FIELDS());
+  const auto& fields = metaData.Get<FieldInfoType>(fides::keys::FIELDS());
   if (fields.Data.size() != 2)
   {
     std::cerr << "Error: expected 2 arrays, got " << fields.Data.size() << std::endl;

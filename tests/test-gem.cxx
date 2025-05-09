@@ -82,7 +82,7 @@ int main(int argc, char** argv)
 
   if (writeVTK)
   {
-    auto& outputData = output.GetPartition(0);
+    const auto& outputData = output.GetPartition(0);
     std::cout << "writing output in vtk format...\n";
     viskores::io::VTKDataSetWriter writer("gem-output.vtk");
     writer.WriteDataSet(outputData);

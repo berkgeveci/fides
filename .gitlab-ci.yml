@@ -28,109 +28,109 @@ stages:
 #   - needs jobs for required jobs
 ################################################################################
 
-ubuntu18-gcc:build:
+ubuntu22-gcc:build:
     extends:
-        - .ubuntu18_gcc
+        - .ubuntu22_gcc
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
         - .run_automatically
 
-ubuntu18-gcc:test:
+ubuntu22-gcc:test:
     extends:
-        - .ubuntu18_gcc
+        - .ubuntu22_gcc
         - .cmake_test_linux
         - .linux_builder_tags
         - .run_automatically
     needs:
-        - ubuntu18-gcc:build
+        - ubuntu22-gcc:build
 
-ubuntu18-clang:build:
+ubuntu22-clang:build:
     extends:
-        - .ubuntu18_clang
+        - .ubuntu22_clang
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
         - .run_automatically
 
-ubuntu18-clang:test:
+ubuntu22-clang:test:
     extends:
-        - .ubuntu18_clang
+        - .ubuntu22_clang
         - .cmake_test_linux
         - .linux_builder_tags
         - .cmake_test_artifacts
         - .run_automatically
     needs:
-        - ubuntu18-clang:build
+        - ubuntu22-clang:build
 
-ubuntu18-asan:build:
+ubuntu22-asan:build:
     extends:
-        - .ubuntu18_asan
+        - .ubuntu22_asan
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
         - .run_automatically
 
-ubuntu18-asan:test:
+ubuntu22-asan:test:
     extends:
-        - .ubuntu18_asan
+        - .ubuntu22_asan
         - .cmake_memcheck_linux
         - .linux_tester_priv_tags
         - .cmake_test_artifacts
         - .run_automatically
     needs:
-        - ubuntu18-asan:build
+        - ubuntu22-asan:build
 
-ubuntu18-ubsan:build:
+ubuntu22-ubsan:build:
     extends:
-        - .ubuntu18_ubsan
+        - .ubuntu22_ubsan
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
         - .run_automatically
 
-ubuntu18-ubsan:test:
+ubuntu22-ubsan:test:
     extends:
-        - .ubuntu18_ubsan
+        - .ubuntu22_ubsan
         - .cmake_memcheck_linux
         - .linux_tester_priv_tags
         - .cmake_test_artifacts
         - .run_automatically
     needs:
-        - ubuntu18-ubsan:build
+        - ubuntu22-ubsan:build
 
-ubuntu18-tidy:build:
+ubuntu22-tidy:build:
     extends:
-        - .ubuntu18_tidy
+        - .ubuntu22_tidy
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
         - .run_automatically
 
-ubuntu18-coverage:build:
+ubuntu22-coverage:build:
     extends:
-        - .ubuntu18_coverage
+        - .ubuntu22_coverage
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
         - .run_automatically
 
-ubuntu18-coverage:test:
+ubuntu22-coverage:test:
     extends:
-        - .ubuntu18_coverage
+        - .ubuntu22_coverage
         - .cmake_test_linux
         - .linux_builder_tags
         - .cmake_coverage_artifacts
         - .run_automatically
     needs:
-        - ubuntu18-coverage:build
+        - ubuntu22-coverage:build
 
-ubuntu18-coverage:analyze:
+ubuntu22-coverage:analyze:
     extends:
-        - .ubuntu18_coverage
+        - .ubuntu22_coverage
         - .cmake_coverage_linux
         - .linux_builder_tags
         - .cmake_coverage_artifacts
         - .run_automatically
     needs:
-        - ubuntu18-coverage:test
+        - ubuntu22-coverage:test

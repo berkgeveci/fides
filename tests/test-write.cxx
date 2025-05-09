@@ -908,7 +908,7 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
   std::stringstream ss;
   ss << "rm -rf ./" << fname;
 
-  for (auto& numBlocks : numBlocksArray)
+  for (const auto& numBlocks : numBlocksArray)
   {
     if (static_cast<int>(numBlocks.size()) != numRanks)
       throw std::domain_error("Wrong number of blocks in numBlocksArray");
@@ -967,7 +967,7 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
   std::stringstream ss;
   ss << "rm -rf ./" << fname;
 
-  for (auto& numBlocks : numBlocksArray)
+  for (const auto& numBlocks : numBlocksArray)
   {
     if (static_cast<int>(numBlocks.size()) != numRanks)
       throw std::domain_error("Wrong number of blocks in numBlocksArray");

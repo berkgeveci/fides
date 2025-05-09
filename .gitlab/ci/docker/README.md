@@ -20,7 +20,7 @@ used, the `--format docker` flag is needed to create compatible images.
 For Fides, since we have `install_*` scripts that are used with all images, instead of maintaining multiple versions of the files, we build the the docker images from the `.gitlab/ci/docker` directory with the following command:
 
 ```
-$ docker image build -t $image_name -f ubuntu18/Dockerfile .
+$ docker image build -t $image_name -f ubuntu22/Dockerfile .
 ```
 
 This lets docker grab those install scripts, without them needing to be in the different build directories.
