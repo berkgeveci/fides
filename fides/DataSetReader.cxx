@@ -134,20 +134,42 @@ public:
 
   void ADIOSStreamSetup(const std::string& filename, const Params& params)
   {
-    // need to check here for which engine is being used
-    // so we only need to know this right now if we are getting metdata from adios
+    // need to check here for which engine is being used, but at this point we don't
+    // actually know which source name maps to the adios file we're opening (unless there's
+    // only one source).
+    // Because of this, we need to set some conditions. At least for now, we need to limit
+    // to a single SST source (but there can be a BP source with it as well).
+    // Also in the case of multiple sources where one is SST, we require that the JSON be provided
+    // in the BP file.
     std::string engineType = "BPFile";
-    if (!params.empty())
+    if (params.size() == 1)
     {
+      const auto& source = params.begin()->second;
+      for (const auto& param : source)
+      {
+        if (param.first == "engine_type" && param.second == "SST")
+        {
+          engineType = "SST";
+        }
+      }
+    }
+    else if (params.size() > 1)
+    {
+      int numSST = 0;
       for (const auto& source : params)
       {
         for (const auto& param : source.second)
         {
           if (param.first == "engine_type" && param.second == "SST")
           {
-            engineType = "SST";
+            numSST++;
           }
         }
+      }
+
+      if (numSST > 1)
+      {
+        throw std::runtime_error("Currently only one SST source is allowed.");
       }
     }
 
