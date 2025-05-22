@@ -1,4 +1,4 @@
-import adios2
+import adios2.bindings as adios2
 import numpy
 import sys
 

@@ -38,14 +38,35 @@ In this case, the string passed to the ``DataSetReader`` contains the JSON data 
 
 **Option 3: Passing a path to a BP file**
 
-It is also possible to get Fides to automatically generate a data model (see Predefined Data Models).
-In this case, the string passed to the ``DataSetReader`` constructor is a path to a BP file that contains the attribute information that Fides will use to generate the data model.
+It is also possible to pass an ADIOS filename (whether that is an actual BP file, or the name of an SST stream) to Fides.
+In this case, you must have an ADIOS Attribute called "fides/schema" containing the data model JSON, or you need to have certain attributes that Fides recognizes to automatically generate a data model (see :ref:`data-model-generation`).
+In this case, the string passed to the ``DataSetReader`` constructor is a path to an ADIOS file/stream that contains the attribute information that Fides will use to read/generate the data model.
 
 .. code-block:: c++
 
     std::string bpFilePath = "/path/to/bp/file";
     fides::io::DataSetReader reader(bpFilePath,
       fides::io::DataSetReader::DataModelInput::BPFile);
+
+If you are using multiple ADIOS sources, there are some restrictions when providing the data model through an ADIOS attribute.
+Currently, only one SST source can be used at a time. You can combine the use of BP files with an SST source. For instance, you may have a static mesh which is written to a BP file, while using the SST engine for the array data. In this case, Fides requires that the JSON is in the BP file and not the SST stream.
+
+In the case of a single source which uses the SST engine, then the JSON can be in the SST stream, however, you must write that attribute on every timestep. This is because it's possible for the reader to connect at a later time, or to disconnect and reconnect later. Writing the JSON attribute(s) on every timestep ensures that Fides can access this.
+
+One final note when using SST engine and the data model is contained in the stream or a BP file, you must set the engines in the Params and pass that to the ``DataSetReader`` constructor. It is not possible to set later using ``reader.SetDataSourceParameters()`` discussed below.
+
+.. code-block:: c++
+
+    fides::DataSourceParams meshParams, fieldParams;
+    meshParams["engine_type"] = "BPFile";
+    fieldParams["engine_type"] = "SST";
+    fides::Params params;
+    params["mesh"] = meshParams;
+    params["fields"] = fieldParams;
+
+    std::string bpFilePath = "/path/to/bp/file";
+    fides::io::DataSetReader reader(bpFilePath,
+      fides::io::DataSetReader::DataModelInput::BPFile, true /*streaming mode*/, params);
 
 
 **Optional Step: Setting ADIOS data source parameters**

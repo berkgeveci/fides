@@ -1,4 +1,4 @@
-import adios2
+import adios2.bindings as adios2
 from mpi4py import MPI
 import numpy
 
@@ -11,7 +11,6 @@ adios = adios2.ADIOS(MPI.COMM_WORLD)
 # read in only gem_den_3d and gem_field_3d
 # xgc type data is really large and we don't really care about it for testing
 readIO = adios.DeclareIO("reader")
-readIO.SetEngine('bp4')
 reader = readIO.Open("gem_xgc.3d.bp", adios2.Mode.Read)
 
 denVar = readIO.InquireVariable("gem_den_3d")

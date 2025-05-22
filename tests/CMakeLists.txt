@@ -216,6 +216,19 @@ add_test(NAME test-composite
     ${CMAKE_CURRENT_SOURCE_DIR}/test-composite-points.json
 )
 
+add_executable(test-constructors test-constructors.cxx)
+viskores_add_target_information(test-constructors
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-constructors.cxx)
+target_compile_definitions(test-constructors PRIVATE ${MPI_DEFS})
+target_link_libraries(test-constructors PRIVATE fides adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-constructors
+  COMMAND test-constructors
+    ${CMAKE_CURRENT_SOURCE_DIR}/
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+
 add_executable(test-predefined-model test-predefined-models.cxx)
 viskores_add_target_information(test-predefined-model
                             DROP_UNUSED_SYMBOLS
@@ -294,5 +307,16 @@ add_executable(test-deprecated test-deprecated.cxx)
 target_link_libraries(test-deprecated PRIVATE fides ${MPI_LIBS})
 add_test(NAME test-deprecated
   COMMAND test-deprecated)
+
+if(FIDES_USE_MPI)
+  add_test(NAME test-sst
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 4
+        $<TARGET_FILE:fides_examples_sstWriter>
+      :
+      ${MPIEXEC_NUMPROC_FLAG} 2
+        $<TARGET_FILE:fides_examples_sstReader> test
+  )
+endif()
 
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)
