@@ -488,15 +488,16 @@ public:
   GenericWriter(const viskores::cont::PartitionedDataSet& dataSets,
                 const std::string& fname,
                 const std::string& outputMode,
+                const std::string& adiosConfig,
                 const bool& appendMode = false)
     : DataSets(dataSets)
     , OutputFileName(fname)
 #ifdef FIDES_USE_MPI
     // leaving in this FIDES_USE_MPI check, as you could still use this ctor even if building with MPI
     , Comm(MPI_COMM_WORLD)
-    , Adios(Comm)
+    , Adios(adiosConfig, Comm)
 #else
-    , Adios()
+    , Adios(adiosConfig)
 #endif
     , FieldsToWriteSet(false)
   {
@@ -515,12 +516,13 @@ public:
   GenericWriter(const viskores::cont::PartitionedDataSet& dataSets,
                 const std::string& fname,
                 const std::string& outputMode,
+                const std::string& adiosConfig,
                 MPI_Comm comm,
                 const bool& appendMode = false)
     : DataSets(dataSets)
     , OutputFileName(fname)
     , Comm(comm)
-    , Adios(comm)
+    , Adios(adiosConfig, comm)
     , FieldsToWriteSet(false)
   {
     MPI_Comm_rank(this->Comm, &this->Rank);
@@ -879,8 +881,9 @@ public:
   UniformDataSetWriter(const viskores::cont::PartitionedDataSet& dataSets,
                        const std::string& fname,
                        const std::string& outputMode,
+                       const std::string& adiosConfig,
                        const bool& appendMode = false)
-    : GenericWriter(dataSets, fname, outputMode, appendMode)
+    : GenericWriter(dataSets, fname, outputMode, adiosConfig, appendMode)
   {
   }
 
@@ -888,9 +891,10 @@ public:
   UniformDataSetWriter(const viskores::cont::PartitionedDataSet& dataSets,
                        const std::string& fname,
                        const std::string& outputMode,
+                       const std::string& adiosConfig,
                        MPI_Comm comm,
                        const bool& appendMode = false)
-    : GenericWriter(dataSets, fname, outputMode, comm, appendMode)
+    : GenericWriter(dataSets, fname, outputMode, adiosConfig, comm, appendMode)
   {
   }
 #endif
@@ -972,8 +976,9 @@ public:
   RectilinearDataSetWriter(const viskores::cont::PartitionedDataSet& dataSets,
                            const std::string& fname,
                            const std::string& outputMode,
+                           const std::string& adiosConfig,
                            const bool& appendMode = false)
-    : GenericWriter(dataSets, fname, outputMode, appendMode)
+    : GenericWriter(dataSets, fname, outputMode, adiosConfig, appendMode)
   {
   }
 
@@ -981,9 +986,10 @@ public:
   RectilinearDataSetWriter(const viskores::cont::PartitionedDataSet& dataSets,
                            const std::string& fname,
                            const std::string& outputMode,
+                           const std::string& adiosConfig,
                            MPI_Comm comm,
                            const bool& appendMode = false)
-    : GenericWriter(dataSets, fname, outputMode, comm, appendMode)
+    : GenericWriter(dataSets, fname, outputMode, adiosConfig, comm, appendMode)
   {
   }
 #endif
@@ -1144,8 +1150,9 @@ public:
   UnstructuredSingleTypeDataSetWriter(const viskores::cont::PartitionedDataSet& dataSets,
                                       const std::string& fname,
                                       const std::string& outputMode,
+                                      const std::string& adiosConfig,
                                       const bool& appendMode = false)
-    : GenericWriter(dataSets, fname, outputMode, appendMode)
+    : GenericWriter(dataSets, fname, outputMode, adiosConfig, appendMode)
   {
   }
 
@@ -1153,9 +1160,10 @@ public:
   UnstructuredSingleTypeDataSetWriter(const viskores::cont::PartitionedDataSet& dataSets,
                                       const std::string& fname,
                                       const std::string& outputMode,
+                                      const std::string& adiosConfig,
                                       MPI_Comm comm,
                                       const bool& appendMode = false)
-    : GenericWriter(dataSets, fname, outputMode, comm, appendMode)
+    : GenericWriter(dataSets, fname, outputMode, adiosConfig, comm, appendMode)
   {
   }
 #endif
@@ -1322,8 +1330,9 @@ public:
   UnstructuredExplicitDataSetWriter(const viskores::cont::PartitionedDataSet& dataSets,
                                     const std::string& fname,
                                     const std::string& outputMode,
+                                    const std::string& adiosConfig,
                                     const bool& appendMode = false)
-    : GenericWriter(dataSets, fname, outputMode, appendMode)
+    : GenericWriter(dataSets, fname, outputMode, adiosConfig, appendMode)
   {
     this->ValidatePartitionTypes(dataSets);
   }
@@ -1332,9 +1341,10 @@ public:
   UnstructuredExplicitDataSetWriter(const viskores::cont::PartitionedDataSet& dataSets,
                                     const std::string& fname,
                                     const std::string& outputMode,
+                                    const std::string& adiosConfig,
                                     MPI_Comm comm,
                                     const bool& appendMode = false)
-    : GenericWriter(dataSets, fname, outputMode, comm, appendMode)
+    : GenericWriter(dataSets, fname, outputMode, adiosConfig, comm, appendMode)
   {
     this->ValidatePartitionTypes(dataSets);
   }
@@ -1615,6 +1625,13 @@ void DataSetWriter::SetDataSetType(const viskores::cont::PartitionedDataSet& dat
 void DataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets,
                           const std::string& outputMode)
 {
+  this->Write(dataSets, outputMode, "");
+}
+
+void DataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets,
+                          const std::string& outputMode,
+                          const std::string& adiosConfig)
+{
   this->SetDataSetType(dataSets);
 
   if (this->DataSetType == DATASET_TYPE_NONE)
@@ -1625,9 +1642,9 @@ void DataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets,
   else if (this->DataSetType == DATASET_TYPE_UNIFORM)
   {
 #ifdef FIDES_USE_MPI
-    UniformDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode, this->Comm);
+    UniformDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode, adiosConfig, this->Comm);
 #else
-    UniformDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
+    UniformDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode, adiosConfig);
 #endif
     if (this->WriteFieldSet)
       writeImpl.SetWriteFields(this->FieldsToWrite);
@@ -1638,9 +1655,10 @@ void DataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets,
   else if (this->DataSetType == DATASET_TYPE_RECTILINEAR)
   {
 #ifdef FIDES_USE_MPI
-    RectilinearDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode, this->Comm);
+    RectilinearDataSetWriter writeImpl(
+      dataSets, this->OutputFile, outputMode, adiosConfig, this->Comm);
 #else
-    RectilinearDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
+    RectilinearDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode, adiosConfig);
 #endif
     if (this->WriteFieldSet)
       writeImpl.SetWriteFields(this->FieldsToWrite);
@@ -1651,9 +1669,10 @@ void DataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets,
   {
 #ifdef FIDES_USE_MPI
     UnstructuredSingleTypeDataSetWriter writeImpl(
-      dataSets, this->OutputFile, outputMode, this->Comm);
+      dataSets, this->OutputFile, outputMode, adiosConfig, this->Comm);
 #else
-    UnstructuredSingleTypeDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
+    UnstructuredSingleTypeDataSetWriter writeImpl(
+      dataSets, this->OutputFile, outputMode, adiosConfig);
 #endif
     if (this->WriteFieldSet)
       writeImpl.SetWriteFields(this->FieldsToWrite);
@@ -1663,9 +1682,11 @@ void DataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets,
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED)
   {
 #ifdef FIDES_USE_MPI
-    UnstructuredExplicitDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode, this->Comm);
+    UnstructuredExplicitDataSetWriter writeImpl(
+      dataSets, this->OutputFile, outputMode, adiosConfig, this->Comm);
 #else
-    UnstructuredExplicitDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode);
+    UnstructuredExplicitDataSetWriter writeImpl(
+      dataSets, this->OutputFile, outputMode, adiosConfig);
 #endif
     if (this->WriteFieldSet)
       writeImpl.SetWriteFields(this->FieldsToWrite);
@@ -1729,40 +1750,40 @@ void DataSetAppendWriter::Initialize(const viskores::cont::PartitionedDataSet& d
   {
 #ifdef FIDES_USE_MPI
     this->Writer.reset(new DataSetWriter::UniformDataSetWriter(
-      dataSets, this->OutputFile, outputMode, this->Comm, true));
+      dataSets, this->OutputFile, outputMode, "", this->Comm, true));
 #else
     this->Writer.reset(
-      new DataSetWriter::UniformDataSetWriter(dataSets, this->OutputFile, outputMode, true));
+      new DataSetWriter::UniformDataSetWriter(dataSets, this->OutputFile, outputMode, "", true));
 #endif
   }
   else if (this->DataSetType == DATASET_TYPE_RECTILINEAR)
   {
 #ifdef FIDES_USE_MPI
     this->Writer.reset(new DataSetWriter::RectilinearDataSetWriter(
-      dataSets, this->OutputFile, outputMode, this->Comm, true));
+      dataSets, this->OutputFile, outputMode, "", this->Comm, true));
 #else
-    this->Writer.reset(
-      new DataSetWriter::RectilinearDataSetWriter(dataSets, this->OutputFile, outputMode, true));
+    this->Writer.reset(new DataSetWriter::RectilinearDataSetWriter(
+      dataSets, this->OutputFile, outputMode, "", true));
 #endif
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED_SINGLE)
   {
 #ifdef FIDES_USE_MPI
     this->Writer.reset(new UnstructuredSingleTypeDataSetWriter(
-      dataSets, this->OutputFile, outputMode, this->Comm, true));
+      dataSets, this->OutputFile, outputMode, "", this->Comm, true));
 #else
     this->Writer.reset(
-      new UnstructuredSingleTypeDataSetWriter(dataSets, this->OutputFile, outputMode, true));
+      new UnstructuredSingleTypeDataSetWriter(dataSets, this->OutputFile, outputMode, "", true));
 #endif
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED)
   {
 #ifdef FIDES_USE_MPI
     this->Writer.reset(new UnstructuredExplicitDataSetWriter(
-      dataSets, this->OutputFile, outputMode, this->Comm, true));
+      dataSets, this->OutputFile, outputMode, "", this->Comm, true));
 #else
     this->Writer.reset(
-      new UnstructuredExplicitDataSetWriter(dataSets, this->OutputFile, outputMode, true));
+      new UnstructuredExplicitDataSetWriter(dataSets, this->OutputFile, outputMode, "", true));
 #endif
   }
   else

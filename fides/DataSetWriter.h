@@ -48,6 +48,9 @@ public:
   ~DataSetWriter() = default;
 
   void Write(const viskores::cont::PartitionedDataSet& dataSets, const std::string& outputMode);
+  void Write(const viskores::cont::PartitionedDataSet& dataSets,
+             const std::string& outputMode,
+             const std::string& adiosConfig);
 
   void SetWriteFields(const std::vector<std::string>& writeFields)
   {
