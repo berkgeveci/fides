@@ -9,7 +9,7 @@
 
 .ubuntu22:
     extends: .linux
-    image: "kitware/vtk:fides-ci-ubuntu22-ompi-20250508"
+    image: "kitware/vtk:fides-ci-ubuntu22-ompi-20250606"
 
 .ubuntu_compiler_gcc_mixin:
     variables:
@@ -56,7 +56,7 @@
     extends:
         - .ubuntu22
         - .ubuntu_compiler_gcc_mixin
-    image: "kitware/vtk:fides-ci-ubuntu22-20250508"
+    image: "kitware/vtk:fides-ci-ubuntu22-20250606"
 
     variables:
         CMAKE_BUILD_TYPE: RelWithDebInfo

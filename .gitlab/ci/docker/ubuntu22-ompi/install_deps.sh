@@ -9,5 +9,6 @@ apt-get install build-essential sudo curl \
                 ninja-build \
                 git git-lfs vim \
                 clang clang-tidy \
+                libbz2-dev \
                 -y
 git lfs install
