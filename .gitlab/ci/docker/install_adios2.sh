@@ -30,7 +30,7 @@ adios_build () {
         -DADIOS2_USE_Python=OFF \
         -DADIOS2_USE_Fortran=OFF \
         -DADIOS2_USE_SST=ON \
-        -DADIOS2_USE_BZip2=OFF \
+        -DADIOS2_USE_BZip2=ON \
         -DADIOS2_USE_ZFP=OFF \
         -DADIOS2_USE_SZ=OFF \
         -DADIOS2_USE_MGARD=OFF \
