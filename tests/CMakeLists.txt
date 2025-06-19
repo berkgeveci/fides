@@ -92,6 +92,18 @@ add_test(NAME test-write
   COMMAND test-write
 )
 
+add_executable(test-write-with-config test-write-with-config.cxx)
+viskores_add_target_information(test-write-with-config
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-write-with-config.cxx)
+target_compile_definitions(test-write-with-config PRIVATE ${MPI_DEFS})
+target_link_libraries(test-write-with-config PRIVATE fides adios2::adios2 viskores::source viskores::filter fides_rapidjson ${MPI_LIBS})
+add_test(NAME test-write-with-config
+  COMMAND test-write-with-config
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-write-with-config.xml
+)
+
 add_executable(test-structured test-structured.cxx)
 viskores_add_target_information(test-structured
                             DROP_UNUSED_SYMBOLS
