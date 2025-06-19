@@ -47,10 +47,10 @@ public:
 #endif
   ~DataSetWriter() = default;
 
+  void SetAdiosConfigFile(const std::string& adiosConfig) { this->AdiosConfigFile = adiosConfig; }
+
   void Write(const viskores::cont::PartitionedDataSet& dataSets, const std::string& outputMode);
-  void Write(const viskores::cont::PartitionedDataSet& dataSets,
-             const std::string& outputMode,
-             const std::string& adiosConfig);
+  void Write(const viskores::cont::PartitionedDataSet& dataSets);
 
   void SetWriteFields(const std::vector<std::string>& writeFields)
   {
@@ -77,6 +77,7 @@ protected:
 
   void SetDataSetType(const viskores::cont::PartitionedDataSet& dataSets);
   unsigned char GetDataSetType(const viskores::cont::DataSet& ds);
+  void WriteImpl(const viskores::cont::PartitionedDataSet& dataSets, const std::string& outputMode);
 
   std::string OutputFile;
   unsigned char DataSetType;
@@ -85,6 +86,7 @@ protected:
 #ifdef FIDES_USE_MPI
   MPI_Comm Comm = MPI_COMM_WORLD;
 #endif
+  std::string AdiosConfigFile;
 };
 
 class FIDES_EXPORT DataSetAppendWriter : public DataSetWriter
@@ -97,6 +99,7 @@ public:
   ~DataSetAppendWriter() = default;
 
   void Write(const viskores::cont::PartitionedDataSet& dataSets, const std::string& outputMode);
+  void Write(const viskores::cont::PartitionedDataSet& dataSets);
   void Close();
 
 private:

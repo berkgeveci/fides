@@ -3,7 +3,7 @@
 <adios-config>
   <!-- The name here must match the name declared by the Fides writer, which is the
   same as the "outputMode" passed to the Write() function, which can only be "BPFile" -->
-  <io name="BPFile">
+  <io name="fides-write-io">
     <variable name="RTData">
       <operation type="bzip2">
         <parameter key="blockSize100k" value="5"/>

@@ -22,45 +22,25 @@
 
 namespace
 {
-std::tuple<double, double> ComputeRTDataRange(const viskores::cont::DataSet& ds)
+std::tuple<viskores::FloatDefault, viskores::FloatDefault> ComputeRTDataRange(
+  const viskores::cont::DataSet& ds)
 {
   const auto& rtField = ds.GetField("RTData");
-  const auto& rtHandle = rtField.GetData().AsArrayHandle<viskores::cont::ArrayHandle<double>>();
+  const auto& rtHandle =
+    rtField.GetData().AsArrayHandle<viskores::cont::ArrayHandle<viskores::FloatDefault>>();
   viskores::cont::ArrayHandle<viskores::Range> rangeArray =
     viskores::cont::ArrayRangeCompute(rtHandle);
   auto rangePortal = rangeArray.ReadPortal();
 
-  return std::tuple<double, double>{ rangePortal.Get(0).Min, rangePortal.Get(0).Max };
+  return std::tuple<viskores::FloatDefault, viskores::FloatDefault>{ rangePortal.Get(0).Min,
+                                                                     rangePortal.Get(0).Max };
 }
-} // end anonymous namespace
 
-
-int main(int argc, char** argv)
+int CheckWrittenData(const std::string& fname,
+                     viskores::FloatDefault originalMin,
+                     viskores::FloatDefault originalMax)
 {
-#ifdef FIDES_USE_MPI
-  MPI_Init(&argc, &argv);
-#endif
   int retVal = 0;
-
-  if (argc < 2)
-  {
-    std::cout << "Path to ADIOS2 config file required" << std::endl;
-    return 1;
-  }
-
-  // Create a wavelet
-  viskores::source::Wavelet wavelet;
-  wavelet.SetExtent(viskores::Id3(-10), viskores::Id3(10));
-  viskores::cont::DataSet originalDataSet = wavelet.Execute();
-
-  // Get the original range of the RTData array
-  double originalMin, originalMax;
-  std::tie(originalMin, originalMax) = ComputeRTDataRange(originalDataSet);
-
-  // Write the wavelet dataset to disk, the config file specifies the RTData compression
-  const std::string fname = "wavelet.bp";
-  fides::io::DataSetWriter writer(fname);
-  writer.Write(originalDataSet, "BPFile", argv[1]);
 
   // Read the wavelet dataset back in, ADIOS should decompress appropriately
   fides::io::DataSetReader reader(fname, fides::io::DataSetReader::DataModelInput::BPFile);
@@ -87,6 +67,48 @@ int main(int argc, char** argv)
               << std::endl;
     retVal = 1;
   }
+  return retVal;
+}
+
+} // end anonymous namespace
+
+
+int main(int argc, char** argv)
+{
+#ifdef FIDES_USE_MPI
+  MPI_Init(&argc, &argv);
+#endif
+  int retVal = 0;
+
+  if (argc < 2)
+  {
+    std::cout << "Path to ADIOS2 config file required" << std::endl;
+    return 1;
+  }
+
+  // Create a wavelet
+  viskores::source::Wavelet wavelet;
+  wavelet.SetExtent(viskores::Id3(-10), viskores::Id3(10));
+  viskores::cont::DataSet originalDataSet = wavelet.Execute();
+
+  // Get the original range of the RTData array
+  viskores::FloatDefault originalMin, originalMax;
+  std::tie(originalMin, originalMax) = ComputeRTDataRange(originalDataSet);
+
+  // Write the wavelet dataset to disk, the config file specifies the RTData compression
+  std::string fname = "wavelet.bp";
+  fides::io::DataSetWriter writer(fname);
+  writer.SetAdiosConfigFile(argv[1]);
+  writer.Write(originalDataSet);
+  CheckWrittenData(fname, originalMin, originalMax);
+
+  fname = "wavelet2.bp";
+  fides::io::DataSetAppendWriter appendWriter(fname);
+  appendWriter.SetAdiosConfigFile(argv[1]);
+  appendWriter.Write(originalDataSet);
+  appendWriter.Close();
+
+  CheckWrittenData(fname, originalMin, originalMax);
 
 #ifdef FIDES_USE_MPI
   MPI_Finalize();

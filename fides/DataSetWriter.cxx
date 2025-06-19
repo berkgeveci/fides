@@ -506,10 +506,7 @@ public:
     MPI_Comm_size(this->Comm, &this->NumRanks);
 #endif
 
-    this->IO = this->Adios.DeclareIO(outputMode);
-    this->IO.SetEngine(outputMode);
-    this->Engine = this->IO.Open(this->OutputFileName,
-                                 (appendMode ? adios2::Mode::Append : adios2::Mode::Write));
+    this->SetupAdios(outputMode, adiosConfig, appendMode);
   }
 
 #ifdef FIDES_USE_MPI
@@ -528,12 +525,37 @@ public:
     MPI_Comm_rank(this->Comm, &this->Rank);
     MPI_Comm_size(this->Comm, &this->NumRanks);
 
-    this->IO = this->Adios.DeclareIO(outputMode);
-    this->IO.SetEngine(outputMode);
-    this->Engine = this->IO.Open(this->OutputFileName,
-                                 (appendMode ? adios2::Mode::Append : adios2::Mode::Write));
+    this->SetupAdios(outputMode, adiosConfig, appendMode);
   }
 #endif
+
+  void SetupAdios(const std::string& outputMode,
+                  const std::string& adiosConfig,
+                  const bool& appendMode = false)
+  {
+    // if adiosConfig file is provided, we will ignore outputMode
+    // if adiosConfig is not provided, we will use outputMode
+    if (!adiosConfig.empty())
+    {
+      // so we have to make sure to declare the IO with the same name in the adiosConfig file.
+      // we don't want to add parsing of the xml, so lets just require that the io is always named
+      // the same thing
+      this->IO = this->Adios.DeclareIO("fides-write-io");
+      this->Engine = this->IO.Open(this->OutputFileName,
+                                   (appendMode ? adios2::Mode::Append : adios2::Mode::Write));
+    }
+    else if (!outputMode.empty())
+    {
+      this->IO = this->Adios.DeclareIO(outputMode);
+      this->IO.SetEngine(outputMode);
+      this->Engine = this->IO.Open(this->OutputFileName,
+                                   (appendMode ? adios2::Mode::Append : adios2::Mode::Write));
+    }
+    else
+    {
+      throw std::runtime_error("Error: No output mode or adios config file provided.");
+    }
+  }
 
   void Close()
   {
@@ -1625,12 +1647,16 @@ void DataSetWriter::SetDataSetType(const viskores::cont::PartitionedDataSet& dat
 void DataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets,
                           const std::string& outputMode)
 {
-  this->Write(dataSets, outputMode, "");
+  this->WriteImpl(dataSets, outputMode);
 }
 
-void DataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets,
-                          const std::string& outputMode,
-                          const std::string& adiosConfig)
+void DataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets)
+{
+  this->WriteImpl(dataSets, "");
+}
+
+void DataSetWriter::WriteImpl(const viskores::cont::PartitionedDataSet& dataSets,
+                              const std::string& outputMode)
 {
   this->SetDataSetType(dataSets);
 
@@ -1642,9 +1668,10 @@ void DataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets,
   else if (this->DataSetType == DATASET_TYPE_UNIFORM)
   {
 #ifdef FIDES_USE_MPI
-    UniformDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode, adiosConfig, this->Comm);
+    UniformDataSetWriter writeImpl(
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm);
 #else
-    UniformDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode, adiosConfig);
+    UniformDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode, this->AdiosConfigFile);
 #endif
     if (this->WriteFieldSet)
       writeImpl.SetWriteFields(this->FieldsToWrite);
@@ -1656,9 +1683,10 @@ void DataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets,
   {
 #ifdef FIDES_USE_MPI
     RectilinearDataSetWriter writeImpl(
-      dataSets, this->OutputFile, outputMode, adiosConfig, this->Comm);
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm);
 #else
-    RectilinearDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode, adiosConfig);
+    RectilinearDataSetWriter writeImpl(
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile);
 #endif
     if (this->WriteFieldSet)
       writeImpl.SetWriteFields(this->FieldsToWrite);
@@ -1669,10 +1697,10 @@ void DataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets,
   {
 #ifdef FIDES_USE_MPI
     UnstructuredSingleTypeDataSetWriter writeImpl(
-      dataSets, this->OutputFile, outputMode, adiosConfig, this->Comm);
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm);
 #else
     UnstructuredSingleTypeDataSetWriter writeImpl(
-      dataSets, this->OutputFile, outputMode, adiosConfig);
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile);
 #endif
     if (this->WriteFieldSet)
       writeImpl.SetWriteFields(this->FieldsToWrite);
@@ -1683,10 +1711,10 @@ void DataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets,
   {
 #ifdef FIDES_USE_MPI
     UnstructuredExplicitDataSetWriter writeImpl(
-      dataSets, this->OutputFile, outputMode, adiosConfig, this->Comm);
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm);
 #else
     UnstructuredExplicitDataSetWriter writeImpl(
-      dataSets, this->OutputFile, outputMode, adiosConfig);
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile);
 #endif
     if (this->WriteFieldSet)
       writeImpl.SetWriteFields(this->FieldsToWrite);
@@ -1735,6 +1763,11 @@ void DataSetAppendWriter::Write(const viskores::cont::PartitionedDataSet& dataSe
   this->Writer->Write();
 }
 
+void DataSetAppendWriter::Write(const viskores::cont::PartitionedDataSet& dataSets)
+{
+  this->Write(dataSets, "");
+}
+
 void DataSetAppendWriter::Close()
 {
   this->IsInitialized = false;
@@ -1750,40 +1783,40 @@ void DataSetAppendWriter::Initialize(const viskores::cont::PartitionedDataSet& d
   {
 #ifdef FIDES_USE_MPI
     this->Writer.reset(new DataSetWriter::UniformDataSetWriter(
-      dataSets, this->OutputFile, outputMode, "", this->Comm, true));
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm, true));
 #else
-    this->Writer.reset(
-      new DataSetWriter::UniformDataSetWriter(dataSets, this->OutputFile, outputMode, "", true));
+    this->Writer.reset(new DataSetWriter::UniformDataSetWriter(
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, true));
 #endif
   }
   else if (this->DataSetType == DATASET_TYPE_RECTILINEAR)
   {
 #ifdef FIDES_USE_MPI
     this->Writer.reset(new DataSetWriter::RectilinearDataSetWriter(
-      dataSets, this->OutputFile, outputMode, "", this->Comm, true));
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm, true));
 #else
     this->Writer.reset(new DataSetWriter::RectilinearDataSetWriter(
-      dataSets, this->OutputFile, outputMode, "", true));
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, true));
 #endif
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED_SINGLE)
   {
 #ifdef FIDES_USE_MPI
     this->Writer.reset(new UnstructuredSingleTypeDataSetWriter(
-      dataSets, this->OutputFile, outputMode, "", this->Comm, true));
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm, true));
 #else
-    this->Writer.reset(
-      new UnstructuredSingleTypeDataSetWriter(dataSets, this->OutputFile, outputMode, "", true));
+    this->Writer.reset(new UnstructuredSingleTypeDataSetWriter(
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, true));
 #endif
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED)
   {
 #ifdef FIDES_USE_MPI
     this->Writer.reset(new UnstructuredExplicitDataSetWriter(
-      dataSets, this->OutputFile, outputMode, "", this->Comm, true));
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm, true));
 #else
-    this->Writer.reset(
-      new UnstructuredExplicitDataSetWriter(dataSets, this->OutputFile, outputMode, "", true));
+    this->Writer.reset(new UnstructuredExplicitDataSetWriter(
+      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, true));
 #endif
   }
   else
