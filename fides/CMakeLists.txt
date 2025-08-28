@@ -13,6 +13,12 @@ set(srcs
   Keys.cxx
   MetaData.cxx
   Value.cxx
+  predefined/DataModelHelperFunctions.cxx
+  predefined/DataModelFactory.cxx
+  predefined/InternalMetadataSource.cxx
+  predefined/PredefinedDataModel.cxx
+  predefined/SupportedDataModels.cxx
+  xgc/XGCCommon.cxx
 )
 
 set(headers
@@ -32,6 +38,18 @@ set(headers
   Keys.h
   MetaData.h
   Value.h
+)
+
+set(headers_predefined
+  predefined/DataModelHelperFunctions.h
+  predefined/DataModelFactory.h
+  predefined/InternalMetadataSource.h
+  predefined/PredefinedDataModel.h
+  predefined/SupportedDataModels.h
+)
+
+set(headers_xgc
+  xgc/XGCCommon.h
 )
 
 include(${FIDES_SOURCE_DIR}/cmake/fides_generate_export_header.cmake)
@@ -55,12 +73,11 @@ target_link_libraries(fides PUBLIC ${VISKORES_LIBS} adios2::adios2 PRIVATE
 
 target_include_directories(fides PUBLIC
   $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}>
+  $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}>/predefined
+  $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}>/xgc
   $<BUILD_INTERFACE:${FIDES_BINARY_DIR}/fides>
   $<INSTALL_INTERFACE:include>
   )
-
-add_subdirectory(xgc)
-add_subdirectory(predefined)
 
 #-------------------------------------------------------------------------------
 # generate the config file that includes the exports
@@ -85,3 +102,7 @@ export(EXPORT ${FIDES_EXPORT_NAME}
 
 install(FILES ${headers} ${CMAKE_CURRENT_BINARY_DIR}/fides_export.h
   DESTINATION ${FIDES_INSTALL_INCLUDE_DIR})
+install(FILES ${headers_predefined}
+  DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}/predefined)
+install(FILES ${headers_xgc}
+  DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}/xgc)
