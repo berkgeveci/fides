@@ -73,8 +73,8 @@ target_link_libraries(fides PUBLIC ${VISKORES_LIBS} adios2::adios2 PRIVATE
 
 target_include_directories(fides PUBLIC
   $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}>
-  $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}>/predefined
-  $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}>/xgc
+  $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}/predefined>
+  $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}/xgc>
   $<BUILD_INTERFACE:${FIDES_BINARY_DIR}/fides>
   $<INSTALL_INTERFACE:include>
   )
