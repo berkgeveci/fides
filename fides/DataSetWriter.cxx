@@ -1251,6 +1251,7 @@ protected:
     std::vector<int> cellShape(this->NumRanks, 0);
 
     this->NumCoords = 0;
+    this->NumCells = 0;
     this->NumPointsInCell = 0;
     this->CellShape = -1;
     this->TotalNumberOfCoords = 0;
