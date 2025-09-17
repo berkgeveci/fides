@@ -13,6 +13,8 @@
 #include <fides/predefined/DataModelHelperFunctions.h>
 #include <fides/predefined/InternalMetadataSource.h>
 
+#include <climits>
+#include <cstdint>
 #include <ios>
 #include <numeric>
 #include <stdexcept>
@@ -43,6 +45,21 @@
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
+#endif
+
+#if SIZE_MAX == UCHAR_MAX
+#define FIDES_MPI_SIZE_T MPI_UNSIGNED_CHAR
+#elif SIZE_MAX == USHRT_MAX
+#define FIDES_MPI_SIZE_T MPI_UNSIGNED_SHORT
+#elif SIZE_MAX == UINT_MAX
+#define FIDES_MPI_SIZE_T MPI_UNSIGNED
+#elif SIZE_MAX == ULONG_MAX
+#define FIDES_MPI_SIZE_T MPI_UNSIGNED_LONG
+#elif SIZE_MAX == ULLONG_MAX
+#define FIDES_MPI_SIZE_T MPI_UNSIGNED_LONG_LONG
+#else
+// Pick a "safe" default
+#define FIDES_MPI_SIZE_T MPI_UNSIGNED_LONG
 #endif
 
 template <typename T>
@@ -814,16 +831,19 @@ protected:
 
     this->DataSetsPerRank.clear();
     this->DataSetsPerRank.resize(static_cast<size_t>(this->NumRanks), 0);
-    this->DataSetsPerRank[static_cast<size_t>(this->Rank)] =
-      static_cast<int>(this->NumberOfDataSets);
+    this->DataSetsPerRank[static_cast<size_t>(this->Rank)] = this->NumberOfDataSets;
 
 #ifdef FIDES_USE_MPI
-    MPI_Allreduce(
-      MPI_IN_PLACE, this->DataSetsPerRank.data(), this->NumRanks, MPI_INT, MPI_SUM, this->Comm);
+    MPI_Allreduce(MPI_IN_PLACE,
+                  this->DataSetsPerRank.data(),
+                  this->NumRanks,
+                  FIDES_MPI_SIZE_T,
+                  MPI_SUM,
+                  this->Comm);
 #endif
 
-    int tot = std::accumulate(this->DataSetsPerRank.begin(), this->DataSetsPerRank.end(), 0);
-    this->TotalNumberOfDataSets = static_cast<std::size_t>(tot);
+    this->TotalNumberOfDataSets =
+      std::accumulate(this->DataSetsPerRank.begin(), this->DataSetsPerRank.end(), std::size_t{ 0 });
 
     this->DataSetOffset = 0;
     for (size_t i = 0; i < static_cast<size_t>(this->Rank); i++)
@@ -832,8 +852,8 @@ protected:
     }
 
     // Need to determine the point and cell offsets for each block.
-    std::vector<int> numPoints(static_cast<size_t>(this->NumRanks), 0);
-    std::vector<int> numCells(static_cast<size_t>(this->NumRanks), 0);
+    std::vector<std::size_t> numPoints(static_cast<size_t>(this->NumRanks), 0);
+    std::vector<std::size_t> numCells(static_cast<size_t>(this->NumRanks), 0);
 
     for (std::size_t i = 0; i < this->NumberOfDataSets; i++)
     {
@@ -843,14 +863,15 @@ protected:
     }
 
 #ifdef FIDES_USE_MPI
-    MPI_Allreduce(MPI_IN_PLACE, numPoints.data(), this->NumRanks, MPI_INT, MPI_SUM, this->Comm);
-    MPI_Allreduce(MPI_IN_PLACE, numCells.data(), this->NumRanks, MPI_INT, MPI_SUM, this->Comm);
+    MPI_Allreduce(
+      MPI_IN_PLACE, numPoints.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+    MPI_Allreduce(
+      MPI_IN_PLACE, numCells.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
 #endif
 
-    tot = std::accumulate(numPoints.begin(), numPoints.end(), 0);
-    this->TotalNumberOfPoints = static_cast<std::size_t>(tot);
-    tot = std::accumulate(numCells.begin(), numCells.end(), 0);
-    this->TotalNumberOfCells = static_cast<std::size_t>(tot);
+    this->TotalNumberOfPoints =
+      std::accumulate(numPoints.begin(), numPoints.end(), std::size_t{ 0 });
+    this->TotalNumberOfCells = std::accumulate(numCells.begin(), numCells.end(), std::size_t{ 0 });
 
     this->DataSetPointsOffset = 0;
     this->DataSetCellsOffset = 0;
@@ -882,7 +903,7 @@ protected:
 
   int Rank = 0;
   int NumRanks = 1;
-  std::vector<int> DataSetsPerRank;
+  std::vector<std::size_t> DataSetsPerRank;
   std::size_t TotalNumberOfDataSets = 0;
   std::size_t TotalNumberOfPoints = 0;
   std::size_t TotalNumberOfCells = 0;
@@ -1108,7 +1129,7 @@ protected:
   {
     std::size_t numDS = static_cast<std::size_t>(this->DataSets.GetNumberOfPartitions());
 
-    std::vector<int> numCoordinates(this->NumRanks * 3, 0);
+    std::vector<size_t> numCoordinates(this->NumRanks * 3, 0);
 
     this->NumXCoords = 0;
     this->NumYCoords = 0;
@@ -1128,8 +1149,12 @@ protected:
     numCoordinates[this->Rank * 3 + 2] = this->NumZCoords;
 
 #ifdef FIDES_USE_MPI
-    MPI_Allreduce(
-      MPI_IN_PLACE, numCoordinates.data(), this->NumRanks * 3, MPI_INT, MPI_SUM, this->Comm);
+    MPI_Allreduce(MPI_IN_PLACE,
+                  numCoordinates.data(),
+                  this->NumRanks * 3,
+                  FIDES_MPI_SIZE_T,
+                  MPI_SUM,
+                  this->Comm);
 #endif
     this->TotalNumberOfXCoords = 0;
     this->TotalNumberOfYCoords = 0;
@@ -1245,10 +1270,10 @@ protected:
   void ComputeDataModelSpecificGlobalBlockInfo() override
   {
     std::size_t numDS = static_cast<std::size_t>(this->DataSets.GetNumberOfPartitions());
-    std::vector<int> numCoordinates(this->NumRanks, 0);
-    std::vector<int> numCells(this->NumRanks, 0);
-    std::vector<int> numPtsInCell(this->NumRanks, 0);
-    std::vector<int> cellShape(this->NumRanks, 0);
+    std::vector<std::size_t> numCoordinates(this->NumRanks, 0);
+    std::vector<std::size_t> numCells(this->NumRanks, 0);
+    std::vector<std::size_t> numPtsInCell(this->NumRanks, 0);
+    std::vector<std::size_t> cellShape(this->NumRanks, 0);
 
     this->NumCoords = 0;
     this->NumCells = 0;
@@ -1294,10 +1319,13 @@ protected:
 
 #ifdef FIDES_USE_MPI
     MPI_Allreduce(
-      MPI_IN_PLACE, numCoordinates.data(), this->NumRanks, MPI_INT, MPI_SUM, this->Comm);
-    MPI_Allreduce(MPI_IN_PLACE, numCells.data(), this->NumRanks, MPI_INT, MPI_SUM, this->Comm);
-    MPI_Allreduce(MPI_IN_PLACE, numPtsInCell.data(), this->NumRanks, MPI_INT, MPI_SUM, this->Comm);
-    MPI_Allreduce(MPI_IN_PLACE, cellShape.data(), this->NumRanks, MPI_INT, MPI_SUM, this->Comm);
+      MPI_IN_PLACE, numCoordinates.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+    MPI_Allreduce(
+      MPI_IN_PLACE, numCells.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+    MPI_Allreduce(
+      MPI_IN_PLACE, numPtsInCell.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+    MPI_Allreduce(
+      MPI_IN_PLACE, cellShape.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
 #endif
 
     for (int i = 0; i < this->NumRanks; i++)
@@ -1460,10 +1488,9 @@ public:
 protected:
   void ComputeDataModelSpecificGlobalBlockInfo() override
   {
-    std::vector<int> numCoordinates(this->NumRanks, 0);
-    std::vector<int> numCells(this->NumRanks, 0);
-    std::vector<int> cellShape(this->NumRanks, 0);
-    std::vector<int> numConns(this->NumRanks, 0);
+    std::vector<size_t> numCoordinates(this->NumRanks, 0);
+    std::vector<size_t> numCells(this->NumRanks, 0);
+    std::vector<size_t> numConns(this->NumRanks, 0);
 
     this->NumCoords = 0;
     this->NumCells = 0;
@@ -1491,9 +1518,11 @@ protected:
     numConns[this->Rank] = this->NumConns;
 #ifdef FIDES_USE_MPI
     MPI_Allreduce(
-      MPI_IN_PLACE, numCoordinates.data(), this->NumRanks, MPI_INT, MPI_SUM, this->Comm);
-    MPI_Allreduce(MPI_IN_PLACE, numCells.data(), this->NumRanks, MPI_INT, MPI_SUM, this->Comm);
-    MPI_Allreduce(MPI_IN_PLACE, numConns.data(), this->NumRanks, MPI_INT, MPI_SUM, this->Comm);
+      MPI_IN_PLACE, numCoordinates.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+    MPI_Allreduce(
+      MPI_IN_PLACE, numCells.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+    MPI_Allreduce(
+      MPI_IN_PLACE, numConns.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
 #endif
 
     for (int i = 0; i < this->NumRanks; i++)
