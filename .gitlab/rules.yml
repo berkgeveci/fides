@@ -7,11 +7,3 @@
         - if: '$CI_PROJECT_PATH == "vtk/fides"'
           when: on_success
         - when: never
-
-.run_manually:
-    rules:
-        - if: '$CI_MERGE_REQUEST_ID'
-          when: manual
-        - if: '$CI_PROJECT_PATH == "vtk/fides"'
-          when: manual
-        - when: never
