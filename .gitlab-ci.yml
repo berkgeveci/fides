@@ -20,7 +20,9 @@ stages:
 #   - a "base image"
 #   - a build script
 #   - tags for the jobs
-#   - rules for when to run the job
+#   - the `.rules` block
+#     - see `.gitlab/rules.yml` for variables jobs may set to control when the
+#       job is executed
 #
 # Additionally, jobs may also contain:
 #
@@ -34,14 +36,14 @@ ubuntu22-gcc:build:
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
-        - .run_automatically
+        - .rules
 
 ubuntu22-gcc:test:
     extends:
         - .ubuntu22_gcc
         - .cmake_test_linux
         - .linux_builder_tags
-        - .run_automatically
+        - .rules
     needs:
         - ubuntu22-gcc:build
 
@@ -51,7 +53,7 @@ ubuntu22-clang:build:
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
-        - .run_automatically
+        - .rules
 
 ubuntu22-clang:test:
     extends:
@@ -59,7 +61,7 @@ ubuntu22-clang:test:
         - .cmake_test_linux
         - .linux_builder_tags
         - .cmake_test_artifacts
-        - .run_automatically
+        - .rules
     needs:
         - ubuntu22-clang:build
 
@@ -69,7 +71,7 @@ ubuntu22-asan:build:
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
-        - .run_automatically
+        - .rules
 
 ubuntu22-asan:test:
     extends:
@@ -77,7 +79,7 @@ ubuntu22-asan:test:
         - .cmake_memcheck_linux
         - .linux_tester_priv_tags
         - .cmake_test_artifacts
-        - .run_automatically
+        - .rules
     needs:
         - ubuntu22-asan:build
 
@@ -87,7 +89,7 @@ ubuntu22-ubsan:build:
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
-        - .run_automatically
+        - .rules
 
 ubuntu22-ubsan:test:
     extends:
@@ -95,7 +97,7 @@ ubuntu22-ubsan:test:
         - .cmake_memcheck_linux
         - .linux_tester_priv_tags
         - .cmake_test_artifacts
-        - .run_automatically
+        - .rules
     needs:
         - ubuntu22-ubsan:build
 
@@ -105,7 +107,7 @@ ubuntu22-tidy:build:
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
-        - .run_automatically
+        - .rules
 
 ubuntu22-coverage:build:
     extends:
@@ -113,7 +115,7 @@ ubuntu22-coverage:build:
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
-        - .run_automatically
+        - .rules
 
 ubuntu22-coverage:test:
     extends:
@@ -121,7 +123,7 @@ ubuntu22-coverage:test:
         - .cmake_test_linux
         - .linux_builder_tags
         - .cmake_coverage_artifacts
-        - .run_automatically
+        - .rules
     needs:
         - ubuntu22-coverage:build
 
@@ -131,6 +133,6 @@ ubuntu22-coverage:analyze:
         - .cmake_coverage_linux
         - .linux_builder_tags
         - .cmake_coverage_artifacts
-        - .run_automatically
+        - .rules
     needs:
         - ubuntu22-coverage:test
