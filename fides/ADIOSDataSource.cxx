@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <fides/DataSource.h>
+#include <fides/ADIOSDataSource.h>
 
 #if FIDES_USE_MPI
 #include <fides/fides_mpi.h>
@@ -73,7 +73,7 @@ namespace fides
 namespace io
 {
 
-DataSource::DataSource()
+ADIOSDataSource::ADIOSDataSource()
 {
 #if FIDES_USE_MPI
   this->Comm = MPI_COMM_WORLD;
@@ -81,13 +81,15 @@ DataSource::DataSource()
 }
 
 #if FIDES_USE_MPI
-DataSource::DataSource(MPI_Comm comm)
+ADIOSDataSource::ADIOSDataSource(MPI_Comm comm)
 {
   this->Comm = comm;
 }
 #endif
 
-void DataSource::SetEngineType(const std::string engine_type)
+ADIOSDataSource::~ADIOSDataSource() {}
+
+void ADIOSDataSource::SetEngineType(const std::string engine_type)
 {
   if (engine_type == "BPFile")
   {
@@ -107,12 +109,12 @@ void DataSource::SetEngineType(const std::string engine_type)
   }
 }
 
-void DataSource::SetDataSourceParameters(const DataSourceParams& params)
+void ADIOSDataSource::SetDataSourceParameters(const DataSourceParams& params)
 {
   this->SourceParams = params;
 }
 
-void DataSource::SetDataSourceIO(void* io)
+void ADIOSDataSource::SetDataSourceIO(void* io)
 {
   if (!io)
   {
@@ -123,7 +125,7 @@ void DataSource::SetDataSourceIO(void* io)
   this->OpenSource(this->ReaderID);
 }
 
-void DataSource::SetDataSourceIO(const std::string& ioAddress)
+void ADIOSDataSource::SetDataSourceIO(const std::string& ioAddress)
 {
   uintptr_t hexAddress = static_cast<uintptr_t>(std::stoull(ioAddress, nullptr, 16));
   // NOLINTNEXTLINE(performance-no-int-to-ptr)
@@ -132,7 +134,7 @@ void DataSource::SetDataSourceIO(const std::string& ioAddress)
   this->OpenSource(this->ReaderID);
 }
 
-void DataSource::SetupEngine()
+void ADIOSDataSource::SetupEngine()
 {
   auto it = this->SourceParams.find("engine_type");
   if (it != this->SourceParams.end())
@@ -170,7 +172,7 @@ void DataSource::SetupEngine()
   }
 }
 
-std::map<std::string, adios2::Params>::iterator DataSource::FindVariable(
+std::map<std::string, adios2::Params>::iterator ADIOSDataSource::FindVariable(
   const std::string& name,
   const fides::metadata::MetaData& selections)
 {
@@ -187,7 +189,7 @@ std::map<std::string, adios2::Params>::iterator DataSource::FindVariable(
   return this->AvailVars.find(fullVarName);
 }
 
-std::map<std::string, adios2::Params>::iterator DataSource::FindAttribute(
+std::map<std::string, adios2::Params>::iterator ADIOSDataSource::FindAttribute(
   const std::string& name,
   const fides::metadata::MetaData& selections)
 {
@@ -204,9 +206,9 @@ std::map<std::string, adios2::Params>::iterator DataSource::FindAttribute(
   return this->AvailAtts.find(fullAttrName);
 }
 
-void DataSource::OpenSource(const std::unordered_map<std::string, std::string>& paths,
-                            const std::string& dataSourceName,
-                            bool useMPI /* = true */)
+void ADIOSDataSource::OpenSource(const std::unordered_map<std::string, std::string>& paths,
+                                 const std::string& dataSourceName,
+                                 bool useMPI /* = true */)
 {
   if (this->Reader)
   {
@@ -236,7 +238,7 @@ void DataSource::OpenSource(const std::unordered_map<std::string, std::string>& 
   this->OpenSource(path, useMPI);
 }
 
-void DataSource::OpenSource(const std::string& fname, bool useMPI /* = true */)
+void ADIOSDataSource::OpenSource(const std::string& fname, bool useMPI /* = true */)
 {
   //if the reader (ADIOS engine) is already been set, do nothing
   if (this->Reader)
@@ -284,7 +286,7 @@ void DataSource::OpenSource(const std::string& fname, bool useMPI /* = true */)
   this->Refresh();
 }
 
-void DataSource::Close()
+void ADIOSDataSource::Close()
 {
   if (this->Reader)
   {
@@ -292,7 +294,7 @@ void DataSource::Close()
   }
 }
 
-void DataSource::Refresh()
+void ADIOSDataSource::Refresh()
 {
   this->AvailVars = this->AdiosIO.AvailableVariables();
   this->AvailAtts = this->AdiosIO.AvailableAttributes();
@@ -313,6 +315,22 @@ void DataSource::Refresh()
       this->AvailGroups[lastPiece].insert(JoinString(pieces, '/'));
     }
   }
+}
+
+std::vector<std::string> ADIOSDataSource::ReadAttribute(const std::string& attrName)
+{
+  if (!this->AdiosIO)
+  {
+    throw std::runtime_error("Cannot read attribute without setting the adios engine.");
+  }
+  auto attr = this->AdiosIO.InquireAttribute<std::string>(attrName);
+  if (!attr)
+  {
+    // just return empty vector here, since attributes
+    // aren't always required for Fides to run correctly
+    return std::vector<std::string>();
+  }
+  return attr.Data();
 }
 
 struct FidesArrayMemoryRequirements
@@ -865,7 +883,7 @@ std::vector<fides::RawArray> GetTimeArrayInternal(
       break;                                     \
   }
 
-std::vector<fides::RawArray> DataSource::GetVariableDimensions(
+std::vector<fides::RawArray> ADIOSDataSource::GetVariableDimensions(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
@@ -901,7 +919,7 @@ std::vector<fides::RawArray> DataSource::GetVariableDimensions(
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::vector<fides::RawArray> DataSource::GetScalarVariable(
+std::vector<fides::RawArray> ADIOSDataSource::GetScalarVariable(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
@@ -929,8 +947,9 @@ std::vector<fides::RawArray> DataSource::GetScalarVariable(
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::vector<fides::RawArray> DataSource::GetTimeArray(const std::string& varName,
-                                                      const fides::metadata::MetaData& selections)
+std::vector<fides::RawArray> ADIOSDataSource::GetTimeArray(
+  const std::string& varName,
+  const fides::metadata::MetaData& selections)
 {
   if (!this->Reader)
   {
@@ -962,9 +981,10 @@ std::vector<fides::RawArray> DataSource::GetTimeArray(const std::string& varName
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::vector<fides::RawArray> DataSource::ReadVariable(const std::string& varName,
-                                                      const fides::metadata::MetaData& selections,
-                                                      IsVector isit)
+std::vector<fides::RawArray> ADIOSDataSource::ReadVariable(
+  const std::string& varName,
+  const fides::metadata::MetaData& selections,
+  IsVector isit)
 {
   if (!this->Reader)
   {
@@ -1003,7 +1023,7 @@ std::vector<fides::RawArray> DataSource::ReadVariable(const std::string& varName
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::vector<fides::RawArray> DataSource::ReadMultiBlockVariable(
+std::vector<fides::RawArray> ADIOSDataSource::ReadMultiBlockVariable(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
@@ -1035,12 +1055,12 @@ std::vector<fides::RawArray> DataSource::ReadMultiBlockVariable(
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-size_t DataSource::GetNumberOfBlocks(const std::string& varName)
+size_t ADIOSDataSource::GetNumberOfBlocks(const std::string& varName)
 {
   return this->GetNumberOfBlocks(varName, "");
 }
 
-size_t DataSource::GetNumberOfBlocks(const std::string& varName, const std::string& group)
+size_t ADIOSDataSource::GetNumberOfBlocks(const std::string& varName, const std::string& group)
 {
   if (!this->Reader)
   {
@@ -1060,7 +1080,7 @@ size_t DataSource::GetNumberOfBlocks(const std::string& varName, const std::stri
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::set<std::string> DataSource::GetGroupNames(const std::string& name) const
+std::set<std::string> ADIOSDataSource::GetGroupNames(const std::string& name) const
 {
   if (!this->Reader)
   {
@@ -1077,7 +1097,7 @@ std::set<std::string> DataSource::GetGroupNames(const std::string& name) const
   }
 }
 
-size_t DataSource::GetNumberOfSteps()
+size_t ADIOSDataSource::GetNumberOfSteps()
 {
   if (!this->Reader)
   {
@@ -1097,7 +1117,7 @@ size_t DataSource::GetNumberOfSteps()
   return nSteps;
 }
 
-void DataSource::DoAllReads()
+void ADIOSDataSource::DoAllReads()
 {
   // It's possible for a data source to exist, but not have the adios reader
   // be opened, so don't throw an error here.
@@ -1107,7 +1127,7 @@ void DataSource::DoAllReads()
   }
 }
 
-StepStatus DataSource::BeginStep()
+StepStatus ADIOSDataSource::BeginStep()
 {
   if (!this->Reader)
   {
@@ -1151,7 +1171,7 @@ StepStatus DataSource::BeginStep()
   return this->MostRecentStepStatus;
 }
 
-size_t DataSource::CurrentStep()
+size_t ADIOSDataSource::CurrentStep()
 {
   if (!this->Reader)
   {
@@ -1161,7 +1181,7 @@ size_t DataSource::CurrentStep()
   return this->Reader->CurrentStep();
 }
 
-void DataSource::EndStep()
+void ADIOSDataSource::EndStep()
 {
   if (!this->Reader)
   {
@@ -1174,12 +1194,13 @@ void DataSource::EndStep()
   }
 }
 
-std::vector<size_t> DataSource::GetVariableShape(std::string& varName)
+std::vector<size_t> ADIOSDataSource::GetVariableShape(std::string& varName)
 {
   return this->GetVariableShape(varName, "");
 }
 
-std::vector<size_t> DataSource::GetVariableShape(std::string& varName, const std::string& group)
+std::vector<size_t> ADIOSDataSource::GetVariableShape(std::string& varName,
+                                                      const std::string& group)
 {
   if (!this->Reader)
   {
@@ -1199,12 +1220,12 @@ std::vector<size_t> DataSource::GetVariableShape(std::string& varName, const std
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::string DataSource::GetAttributeType(const std::string& attrName)
+std::string ADIOSDataSource::GetAttributeType(const std::string& attrName)
 {
   return this->GetAttributeType(attrName, "");
 }
 
-std::string DataSource::GetAttributeType(const std::string& attrName, const std::string& group)
+std::string ADIOSDataSource::GetAttributeType(const std::string& attrName, const std::string& group)
 {
   fides::metadata::MetaData selections;
   selections.Set<fides::metadata::String>(fides::keys::GROUP_SELECTION(), group);

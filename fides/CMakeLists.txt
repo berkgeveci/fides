@@ -1,3 +1,4 @@
+
 # Base Fides sources
 set(fides_srcs
   internal/Array.cxx
@@ -13,8 +14,10 @@ set(fides_srcs
   internal/predefined/InternalMetadataSource.cxx
   internal/predefined/PredefinedDataModel.cxx
   internal/predefined/SupportedDataModels.cxx
+  ADIOSDataSource.cxx
   DataSetReader.cxx
   DataSource.cxx
+  DataSourceFactory.cxx
   FidesTypes.cxx
   FidesWriter.cxx
   Keys.cxx
@@ -49,11 +52,13 @@ if(FIDES_USE_VTK)
 endif()
 
 set(headers
+  ADIOSDataSource.h
   Configure.h
   DataContainer.h
   DataSetReader.h
   DataSetWriter.h
   DataSource.h
+  DataSourceFactory.h
   Deprecated.h
   FidesTypes.h
   FidesWriter.h
