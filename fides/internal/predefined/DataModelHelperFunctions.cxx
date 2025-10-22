@@ -29,13 +29,14 @@ namespace predefined
 
 namespace detail
 {
+template <typename ValueType>
 void SetValueArray(std::shared_ptr<InternalMetadataSource> source,
                    rapidjson::Document::AllocatorType& allocator,
                    rapidjson::Value& parent,
                    const std::string& attrName,
                    const std::string& memberName)
 {
-  auto vec = source->GetAttribute(attrName);
+  auto vec = source->GetAttribute<ValueType>(attrName);
   if (vec.empty())
   {
     throw std::runtime_error(memberName + " vector should not be empty. Check " + attrName +
@@ -91,7 +92,7 @@ void CreateArrayCartesianProduct(rapidjson::Document::AllocatorType& allocator,
   parent.AddMember("array_type", "cartesian_product", allocator);
 
   std::string xName = "x";
-  auto vec = source->GetAttribute("Fides_X_Variable");
+  auto vec = source->GetAttribute<std::string>("Fides_X_Variable");
   if (!vec.empty())
   {
     xName = vec[0];
@@ -101,7 +102,7 @@ void CreateArrayCartesianProduct(rapidjson::Document::AllocatorType& allocator,
   parent.AddMember("x_array", xArr, allocator);
 
   std::string yName = "y";
-  vec = source->GetAttribute("Fides_Y_Variable");
+  vec = source->GetAttribute<std::string>("Fides_Y_Variable");
   if (!vec.empty())
   {
     yName = vec[0];
@@ -111,7 +112,7 @@ void CreateArrayCartesianProduct(rapidjson::Document::AllocatorType& allocator,
   parent.AddMember("y_array", yArr, allocator);
 
   std::string zName = "z";
-  vec = source->GetAttribute("Fides_Z_Variable");
+  vec = source->GetAttribute<std::string>("Fides_Z_Variable");
   if (!vec.empty())
   {
     zName = vec[0];
@@ -197,7 +198,7 @@ void CreateValueArray(rapidjson::Document::AllocatorType& allocator,
   }
   if (typeStr == GetType<std::string>())
   {
-    auto varName = source->GetAttribute(attrName);
+    auto varName = source->GetAttribute<std::string>(attrName);
     if (varName.size() != 1)
     {
       throw std::runtime_error(memberName + " should have a single value. Check " + attrName +

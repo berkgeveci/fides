@@ -58,10 +58,6 @@ class DataSource
 public:
   virtual ~DataSource() = 0;
 
-  /// @brief Return a description
-  /// @return Return a string containing a short description of this DataSource
-  virtual std::string GetDescription() = 0;
-
   /// Set parameters needed by ADIOS. The \c params argument is a map of
   /// ADIOS engine parameters to be used. Currently, only the inline
   /// engine requires this to be called, which must happen before attempting
@@ -158,18 +154,6 @@ public:
 
   /// Update the available variables for current time step
   virtual void Refresh() = 0;
-
-  /// Returns the attribute type in a string. If attribute isn't found,
-  /// returns an empty string.
-  virtual std::string GetAttributeType(const std::string& attrName) = 0;
-
-  /// Returns the type of attribute inside the given group as a string.
-  /// If attribute isn't found, returns an empty string.
-  virtual std::string GetAttributeType(const std::string& attrName, const std::string& group) = 0;
-
-  /// Reads an attribute from ADIOS and returns in an std::vector.
-  /// If an attribute is not found, returns an empty std::vector<AttributeType>.
-  virtual std::vector<std::string> ReadAttribute(const std::string& attrName) = 0;
 
   /// Closes the engine.
   virtual void Close() = 0;

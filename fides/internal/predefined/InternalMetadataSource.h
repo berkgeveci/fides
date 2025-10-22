@@ -11,7 +11,7 @@
 #ifndef fides_datamodel_InternalMetadataSource_H
 #define fides_datamodel_InternalMetadataSource_H
 
-#include <fides/DataSource.h>
+#include <fides/ADIOSDataSource.h>
 #include <fides/internal/predefined/SupportedDataModels.h>
 
 #include <memory>
@@ -48,18 +48,20 @@ public:
   std::string GetDataModelCellType(const std::string& attrName = "Fides_Cell_Type");
 
   /// Reads the attribute specified by attrName
-  std::vector<std::string> GetAttribute(const std::string& attrName);
+  template <typename AttributeType>
+  std::vector<AttributeType> GetAttribute(const std::string& attrName);
 
   /// Gets the type of the attribute specified by attrName
   std::string GetAttributeType(const std::string& attrName);
 
 private:
-  std::shared_ptr<fides::io::DataSource> Source = nullptr;
+  std::shared_ptr<fides::io::ADIOSDataSource> Source = nullptr;
 };
 
-std::vector<std::string> InternalMetadataSource::GetAttribute(const std::string& attrName)
+template <typename AttributeType>
+std::vector<AttributeType> InternalMetadataSource::GetAttribute(const std::string& attrName)
 {
-  auto attr = this->Source->ReadAttribute(attrName);
+  auto attr = this->Source->ReadAttribute<AttributeType>(attrName);
   return attr;
 }
 

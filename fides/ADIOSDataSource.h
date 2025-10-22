@@ -55,8 +55,6 @@ public:
 
   ~ADIOSDataSource() override;
 
-  std::string GetDescription() override;
-
   void SetDataSourceParameters(const DataSourceParams& params) override;
 
   void OpenSource(const std::unordered_map<std::string, std::string>& paths,
@@ -116,7 +114,19 @@ public:
 
   void Close() override;
 
-private:
+  /// Returns the attribute type in a string. If attribute isn't found,
+  /// returns an empty string.
+  std::string GetAttributeType(const std::string& attrName);
+
+  /// Returns the type of attribute inside the given group as a string.
+  /// If attribute isn't found, returns an empty string.
+  std::string GetAttributeType(const std::string& attrName, const std::string& group);
+
+  /// Reads an attribute from ADIOS and returns in an std::vector.
+  /// If an attribute is not found, returns an empty std::vector<AttributeType>.
+  template <typename AttributeType>
+  std::vector<AttributeType> ReadAttribute(const std::string& attrName);
+
   /// \c FileNameMode determines how full file paths are formed
   /// when loading data. When the \c FileNameMode is set to \c Input,
   /// the argument to \c OpenSource() is used directly and the FileName
@@ -146,6 +156,7 @@ private:
 
   bool StreamingMode = true;
 
+private:
 #ifdef FIDES_USE_MPI
   MPI_Comm Comm;
 #endif
@@ -187,6 +198,23 @@ private:
   EngineType GetEngineType() { return this->AdiosEngineType; }
   void SetEngineType(const std::string engine_type);
 };
+
+template <typename AttributeType>
+std::vector<AttributeType> ADIOSDataSource::ReadAttribute(const std::string& attrName)
+{
+  if (!this->AdiosIO)
+  {
+    throw std::runtime_error("Cannot read attribute without setting the adios engine.");
+  }
+  auto attr = this->AdiosIO.InquireAttribute<AttributeType>(attrName);
+  if (!attr)
+  {
+    // just return empty vector here, since attributes
+    // aren't always required for Fides to run correctly
+    return std::vector<AttributeType>();
+  }
+  return attr.Data();
+}
 
 }
 }
