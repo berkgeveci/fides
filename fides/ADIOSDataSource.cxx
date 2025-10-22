@@ -89,6 +89,11 @@ ADIOSDataSource::ADIOSDataSource(MPI_Comm comm)
 
 ADIOSDataSource::~ADIOSDataSource() {}
 
+std::string ADIOSDataSource::GetDescription()
+{
+  return this->FileName;
+}
+
 void ADIOSDataSource::SetEngineType(const std::string engine_type)
 {
   if (engine_type == "BPFile")

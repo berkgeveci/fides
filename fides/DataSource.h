@@ -55,8 +55,12 @@ enum class IsVector
 /// RawArray objects. Only ADIOS2 is currently supported.
 class DataSource
 {
-
+public:
   virtual ~DataSource() = 0;
+
+  /// @brief Return a description
+  /// @return Return a string containing a short description of this DataSource
+  virtual std::string GetDescription() = 0;
 
   /// Set parameters needed by ADIOS. The \c params argument is a map of
   /// ADIOS engine parameters to be used. Currently, only the inline

@@ -20,7 +20,20 @@ namespace fides
 {
 namespace io
 {
-static DataSource* MakeDataSource(const std::string& dsType = std::string(""));
+
+/// @brief Factory method to create a DataSource subtype
+/// @param dsType String indicating what subtype of DataSource to create
+/// @return unique ptr to newly created object
+static std::unique_ptr<DataSource> CreateDataSource(const std::string& dsType);
+
+#ifdef FIDES_USE_MPI
+/// @brief Factory method to create a DataSource subtype, given a specific communicator
+/// @param dsType String indicating what subtype of DataSource to create
+/// @param comm MPI communicator to pass to subtype constructor
+/// @return unique ptr to newly created object
+static std::unique_ptr<DataSource> CreateDataSource(const std::string& dsType, MPI_Comm comm);
+#endif
+
 }
 }
 

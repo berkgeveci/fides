@@ -11,21 +11,25 @@
 #include "fides/DataSourceFactory.h"
 #include "fides/ADIOSDataSource.h"
 
+#ifdef FIDES_USE_CONDUIT
+#include "fides/ConduitDataSource.h"
+#endif
+
 namespace fides
 {
 namespace io
 {
-DataSource* MakeDataSource(const std::string& dsType);
+
+std::unique_ptr<DataSource> CreateDataSource(const std::string& dsType);
 {
-  if (dsType.compare("adios") == 0 || dsType.compare("") == 0)
+  if (dsType.compare("adios") == 0)
   {
-    return new ADIOSDataSource();
+    return std::make_unique<ADIOSDataSource>();
   }
 #ifdef FIDES_USE_CONDUIT
   else if (dsType.compare("conduit") == 0)
   {
-    // TODO: Create ConduitDataSource and return it
-    return nullptr;
+    return std::make_unique<ConduitDataSource>();
   }
 #endif
   else
@@ -33,5 +37,26 @@ DataSource* MakeDataSource(const std::string& dsType);
     throw std::runtime_error("Unrecognized data source type: ");
   }
 }
+
+#ifdef FIDES_USE_MPI
+std::unique_ptr<DataSource> CreateDataSource(const std::string& dsType, MPI_Comm comm)
+{
+  if (dsType.compare("adios") == 0)
+  {
+    return std::make_unique<ADIOSDataSource>(comm);
+  }
+#ifdef FIDES_USE_CONDUIT
+  else if (dsType.compare("conduit") == 0)
+  {
+    return std::make_unique<ConduitDataSource>(comm);
+  }
+#endif
+  else
+  {
+    throw std::runtime_error("Unrecognized data source type: ");
+  }
+}
+#endif
+
 }
 }

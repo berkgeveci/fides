@@ -55,6 +55,8 @@ public:
 
   ~ADIOSDataSource() override;
 
+  std::string GetDescription() override;
+
   void SetDataSourceParameters(const DataSourceParams& params) override;
 
   void OpenSource(const std::unordered_map<std::string, std::string>& paths,

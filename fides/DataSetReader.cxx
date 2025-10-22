@@ -9,6 +9,7 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
+#include <fides/DataSourceFactory.h>
 #include <fides/internal/OutputBuilder.h>
 #include <fides/internal/predefined/DataModelFactory.h>
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
@@ -411,6 +412,11 @@ public:
       {
         throw std::runtime_error("data_source objects must have name.");
       }
+      std::string type = "adios";
+      if (dataSource.GetObject().HasMember("type"))
+      {
+        type = dataSource.GetObject()["type"].GetString();
+      }
       std::string name = dataSource.GetObject()["name"].GetString();
       if (name.empty())
       {
@@ -426,9 +432,9 @@ public:
         throw std::runtime_error("data_source filename_mode must be a non-empty string.");
       }
 #if FIDES_USE_MPI
-      auto source = std::make_shared<DataSourceType>(this->Comm);
+      std::shared_ptr<DataSourceType> source = fides::io::CreateDataSource(type, this->Comm);
 #else
-      auto source = std::make_shared<DataSourceType>();
+      std::shared_ptr<DatatSourceType> source = fides::io::CreateDataSource(type);
 #endif
       if (filename_mode == "input")
       {

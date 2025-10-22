@@ -8,8 +8,10 @@
 //
 //============================================================================
 
+#include <fides/DataSourceFactory.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
-
+// WSW TODO: Should not need to include DataSource subtypes
+#include <fides/ADIOSDataSource.h>
 namespace fides
 {
 namespace predefined
@@ -25,11 +27,11 @@ std::string ReadSingleValue(std::shared_ptr<fides::io::DataSource> source,
   {
     throw std::runtime_error("Attribute " + attrName + " should have type string");
   }
-  auto attr = source->ReadAttribute<std::string>(attrName);
+  auto attr = source->ReadAttribute(attrName);
   if (attr.size() != 1)
   {
-    throw std::runtime_error("Fides was not able to read " + attrName + " from file " +
-                             source->FileName);
+    throw std::runtime_error("Fides was not able to read " + attrName + " from " +
+                             source->GetDescription());
   }
   return attr[0];
 }
@@ -38,11 +40,16 @@ std::string ReadSingleValue(std::shared_ptr<fides::io::DataSource> source,
 
 InternalMetadataSource::InternalMetadataSource(const std::string& filename)
 {
-  this->Source.reset(new fides::io::DataSource());
-  this->Source->Mode = fides::io::FileNameMode::Relative;
-  this->Source->FileName = filename;
-  this->Source->StreamingMode = false;
-  this->Source->OpenSource(filename);
+  // WSW TODO: More refactoring needed to support other data source types here
+  this->Source = fides::io::CreateDataSource("adios");
+  ADIOSDataSource* src = dynamic_cast<ADIOSDataSource*>(this->Source.get());
+  if (src)
+  {
+    src->Mode = fides::io::FileNameMode::Relative;
+    src->FileName = filename;
+    src->StreamingMode = false;
+    src->OpenSource(filename);
+  }
 }
 
 InternalMetadataSource::InternalMetadataSource(std::shared_ptr<fides::io::DataSource> source)
