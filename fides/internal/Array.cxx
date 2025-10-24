@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/ADIOSDataSource.h>
 #include <fides/internal/Array.h>
 #include <fides/internal/DataWrapHelper.h>
 
@@ -850,10 +851,14 @@ void ArrayXGC::CheckEngineType(const std::unordered_map<std::string, std::string
 {
   const auto& ds = sources[dataSourceName];
 
-  if (ds->GetEngineType() == fides::io::EngineType::Inline)
+  fides::io::ADIOSDataSource* adiosSource = dynamic_cast<fides::io::ADIOSDataSource*>(ds.get());
+  if (adiosSource)
   {
-    throw std::runtime_error("Inline engine not supported for XGC."
-                             "Must use BP files and/or SST.");
+    if (adiosSource->GetEngineType() == fides::io::EngineType::Inline)
+    {
+      throw std::runtime_error("Inline engine not supported for XGC."
+                               "Must use BP files and/or SST.");
+    }
   }
   this->EngineChecked = true;
 }

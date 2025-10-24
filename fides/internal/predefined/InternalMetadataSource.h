@@ -33,8 +33,8 @@ public:
   /// information
   InternalMetadataSource(const std::string& filename);
 
-  /// Setup this instance with an already created DataSource
-  InternalMetadataSource(std::shared_ptr<fides::io::DataSource> source);
+  /// Setup this instance with an already created ADIOSDataSource
+  InternalMetadataSource(std::shared_ptr<fides::io::ADIOSDataSource> source);
 
   ~InternalMetadataSource();
 

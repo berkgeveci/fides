@@ -48,7 +48,7 @@ InternalMetadataSource::InternalMetadataSource(const std::string& filename)
   this->Source->OpenSource(filename);
 }
 
-InternalMetadataSource::InternalMetadataSource(std::shared_ptr<fides::io::DataSource> source)
+InternalMetadataSource::InternalMetadataSource(std::shared_ptr<fides::io::ADIOSDataSource> source)
   : Source(source)
 {
 }

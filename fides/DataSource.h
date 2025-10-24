@@ -28,17 +28,10 @@ namespace fides
 namespace io
 {
 
-enum class FileNameMode
+enum class DataSourceBackend
 {
-  Input,
-  Relative
-};
-
-enum class EngineType
-{
-  BPFile,
-  SST,
-  Inline
+  ADIOS,
+  Conduit
 };
 
 enum class IsVector
@@ -56,7 +49,9 @@ enum class IsVector
 class DataSource
 {
 public:
-  virtual ~DataSource() = 0;
+  virtual ~DataSource() = default;
+
+  virtual DataSourceBackend GetBackendType() = 0;
 
   /// Set parameters needed by ADIOS. The \c params argument is a map of
   /// ADIOS engine parameters to be used. Currently, only the inline

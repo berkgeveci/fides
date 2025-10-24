@@ -55,7 +55,15 @@ public:
 
   ~ADIOSDataSource() override;
 
+  DataSourceBackend GetBackendType() override { return DataSourceBackend::ADIOS; }
+
   void SetDataSourceParameters(const DataSourceParams& params) override;
+
+  void SetDataSourceIO(void* io);
+  void SetDataSourceIO(const std::string& ioAddress);
+
+  EngineType GetEngineType() { return this->AdiosEngineType; }
+  void SetEngineType(const std::string engine_type);
 
   void OpenSource(const std::unordered_map<std::string, std::string>& paths,
                   const std::string& dataSourceName,
@@ -105,12 +113,6 @@ public:
   void EndStep() override;
 
   void Refresh() override;
-
-  std::string GetAttributeType(const std::string& attrName) override;
-
-  std::string GetAttributeType(const std::string& attrName, const std::string& group) override;
-
-  std::vector<std::string> ReadAttribute(const std::string& attrName) override;
 
   void Close() override;
 
@@ -194,9 +196,6 @@ private:
   std::map<std::string, adios2::Params>::iterator FindAttribute(
     const std::string& name,
     const fides::metadata::MetaData& groupSelection);
-
-  EngineType GetEngineType() { return this->AdiosEngineType; }
-  void SetEngineType(const std::string engine_type);
 };
 
 template <typename AttributeType>

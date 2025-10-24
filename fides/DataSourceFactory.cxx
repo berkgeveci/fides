@@ -20,7 +20,7 @@ namespace fides
 namespace io
 {
 
-std::unique_ptr<DataSource> CreateDataSource(const std::string& dsType);
+std::unique_ptr<DataSource> MakeDataSource(const std::string& dsType)
 {
   if (dsType.compare("adios") == 0)
   {
@@ -39,7 +39,7 @@ std::unique_ptr<DataSource> CreateDataSource(const std::string& dsType);
 }
 
 #ifdef FIDES_USE_MPI
-std::unique_ptr<DataSource> CreateDataSource(const std::string& dsType, MPI_Comm comm)
+std::unique_ptr<DataSource> MakeDataSource(const std::string& dsType, MPI_Comm comm)
 {
   if (dsType.compare("adios") == 0)
   {

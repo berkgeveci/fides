@@ -179,8 +179,13 @@ public:
     }
     for (const auto& it : this->DataSources)
     {
-      it.second->CreateSharedPoints = createSharedPoints;
-      it.second->RelativePath = relativePath;
+      ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(it.second.get());
+      if (adiosSrc)
+      {
+        // TODO: Probably ConduitDataSource should support CreateSharedPoints as well?
+        adiosSrc->CreateSharedPoints = createSharedPoints;
+        adiosSrc->RelativePath = relativePath;
+      }
     }
 
     this->SetDataSourceParameters(params);
@@ -234,9 +239,9 @@ public:
     // and get rid of this temporary holder for it. Note that it will still be the same
     // DataSource object, because in cases like SST, we don't want to have to open another reader.
 #if FIDES_USE_MPI
-    this->InternalSource = std::make_shared<DataSourceType>(this->Comm);
+    this->InternalSource = std::make_shared<fides::io::ADIOSDataSource>(this->Comm);
 #else
-    this->InternalSource = std::make_shared<DataSourceType>();
+    this->InternalSource = std::make_shared<fides::io::ADIOSDataSource>();
 #endif
     this->InternalSource->Mode = fides::io::FileNameMode::Input;
     this->InternalSource->FileName = filename;
@@ -292,7 +297,9 @@ public:
     std::string tmpName;
     for (auto& ds : this->DataSources)
     {
-      auto& source = ds.second;
+      ADIOSDataSource* source = dynamic_cast<ADIOSDataSource*>(ds.second.get());
+      assert(source != nullptr && "Error: metadata can only be provided by an ADIOS data source");
+
       if (source->Mode == FileNameMode::Input)
       {
         numInputFiles++;
@@ -384,8 +391,14 @@ public:
     {
       throw std::runtime_error("Source name was not found in DataSources.");
     }
-    auto& ds = *(it->second);
-    ds.SetDataSourceIO(io);
+    ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(it->second.get());
+    if (!adiosSrc)
+    {
+      std::cerr << "Ignoring SetDataSourceIO() call for non-ADIOS data source " << it->first
+                << std::endl;
+      return;
+    }
+    adiosSrc->SetDataSourceIO(io);
   }
 
   void SetDataSourceIO(const std::string& source, const std::string& io)
@@ -395,8 +408,14 @@ public:
     {
       throw std::runtime_error("Source name was not found in DataSources.");
     }
-    auto& ds = *(it->second);
-    ds.SetDataSourceIO(io);
+    ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(it->second.get());
+    if (!adiosSrc)
+    {
+      std::cerr << "Ignoring SetDataSourceIO() call for non-ADIOS data source " << it->first
+                << std::endl;
+      return;
+    }
+    adiosSrc->SetDataSourceIO(io);
   }
 
   template <typename ValueType>
@@ -412,46 +431,51 @@ public:
       {
         throw std::runtime_error("data_source objects must have name.");
       }
-      std::string type = "adios";
-      if (dataSource.GetObject().HasMember("type"))
-      {
-        type = dataSource.GetObject()["type"].GetString();
-      }
       std::string name = dataSource.GetObject()["name"].GetString();
       if (name.empty())
       {
         throw std::runtime_error("data_source name must be a non-empty string.");
       }
-      if (!dataSource.GetObject().HasMember("filename_mode"))
+      std::string type = "adios";
+      if (dataSource.GetObject().HasMember("type"))
       {
-        throw std::runtime_error("data_source objects must have filename_mode.");
-      }
-      std::string filename_mode = dataSource.GetObject()["filename_mode"].GetString();
-      if (filename_mode.empty())
-      {
-        throw std::runtime_error("data_source filename_mode must be a non-empty string.");
+        type = dataSource.GetObject()["type"].GetString();
       }
 #if FIDES_USE_MPI
-      std::shared_ptr<DataSourceType> source = fides::io::CreateDataSource(type, this->Comm);
+      std::shared_ptr<DataSourceType> source = fides::io::MakeDataSource(type, this->Comm);
 #else
-      std::shared_ptr<DatatSourceType> source = fides::io::CreateDataSource(type);
+      std::shared_ptr<DataSourceType> source = fides::io::MakeDataSource(type);
 #endif
-      if (filename_mode == "input")
+      if (type == "adios")
       {
-        source->Mode = fides::io::FileNameMode::Input;
-      }
-      else if (filename_mode == "relative")
-      {
-        source->Mode = fides::io::FileNameMode::Relative;
-        if (!dataSource.GetObject().HasMember("filename"))
+        ADIOSDataSource* ads = dynamic_cast<ADIOSDataSource*>(source.get());
+        assert(ads != nullptr);
+        if (!dataSource.GetObject().HasMember("filename_mode"))
         {
-          throw std::runtime_error("data_source objects must have filename.");
+          throw std::runtime_error("ADIOS data_source objects must have filename_mode.");
         }
-        source->FileName = dataSource.GetObject()["filename"].GetString();
-      }
-      else
-      {
-        throw std::runtime_error("data_source filename_mode must be input or relative.");
+        std::string filename_mode = dataSource.GetObject()["filename_mode"].GetString();
+        if (filename_mode.empty())
+        {
+          throw std::runtime_error("ADIOS data_source objects must have non-empty filename_mode.");
+        }
+        if (filename_mode == "input")
+        {
+          ads->Mode = fides::io::FileNameMode::Input;
+        }
+        else if (filename_mode == "relative")
+        {
+          ads->Mode = fides::io::FileNameMode::Relative;
+          if (!dataSource.GetObject().HasMember("filename"))
+          {
+            throw std::runtime_error("data_source objects must have filename.");
+          }
+          ads->FileName = dataSource.GetObject()["filename"].GetString();
+        }
+        else
+        {
+          throw std::runtime_error("data_source filename_mode must be input or relative.");
+        }
       }
 
       this->DataSources[name] = source;
@@ -701,7 +725,11 @@ public:
       // otherwise we won't be able to read any variables or attributes
       for (const auto& source : this->DataSources)
       {
-        source.second->StreamingMode = false;
+        ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(source.second.get());
+        if (adiosSrc)
+        {
+          adiosSrc->StreamingMode = false;
+        }
       }
     }
     if (!this->CoordinateSystem)
@@ -786,7 +814,11 @@ public:
       // otherwise we won't be able to read any variables or attributes
       for (const auto& source : this->DataSources)
       {
-        source.second->StreamingMode = false;
+        ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(source.second.get());
+        if (adiosSrc)
+        {
+          adiosSrc->StreamingMode = false;
+        }
       }
     }
     if (!this->CoordinateSystem)
@@ -1045,7 +1077,7 @@ public:
   std::string TimeVariable;
   bool StreamingMode = false;
 
-  std::shared_ptr<DataSourceType> InternalSource = nullptr;
+  std::shared_ptr<fides::io::ADIOSDataSource> InternalSource = nullptr;
 };
 
 DataSetReader::DataSetReader() = default;
@@ -1054,7 +1086,7 @@ bool DataSetReader::CheckForDataModelAttribute(const std::string& filename,
                                                const std::string& attrName /*="Fides_Data_Model"*/)
 {
   bool found = false;
-  auto source = std::make_shared<DataSourceType>();
+  auto source = std::make_shared<ADIOSDataSource>();
   source->Mode = fides::io::FileNameMode::Relative;
   source->FileName = filename;
 

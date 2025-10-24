@@ -15,10 +15,10 @@
 #endif
 
 #include <algorithm>
+#include <iostream>
 #include <iterator>
 #include <numeric>
 
-#include <iostream>
 
 template <typename T>
 std::ostream& operator<<(std::ostream& out, const std::vector<T>& v)
@@ -315,22 +315,6 @@ void ADIOSDataSource::Refresh()
       this->AvailGroups[lastPiece].insert(JoinString(pieces, '/'));
     }
   }
-}
-
-std::vector<std::string> ADIOSDataSource::ReadAttribute(const std::string& attrName)
-{
-  if (!this->AdiosIO)
-  {
-    throw std::runtime_error("Cannot read attribute without setting the adios engine.");
-  }
-  auto attr = this->AdiosIO.InquireAttribute<std::string>(attrName);
-  if (!attr)
-  {
-    // just return empty vector here, since attributes
-    // aren't always required for Fides to run correctly
-    return std::vector<std::string>();
-  }
-  return attr.Data();
 }
 
 struct FidesArrayMemoryRequirements
