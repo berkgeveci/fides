@@ -74,6 +74,11 @@ configure_file(
   @ONLY
 )
 
+if (FIDES_HAS_CONDUIT)
+  list(APPEND headers ConduitDataSource.h)
+  list(APPEND fides_srcs ConduitDataSource.cxx)
+endif()
+
 # The sole target
 add_library(fides ${fides_srcs} ${private_headers})
 
@@ -89,6 +94,15 @@ if(FIDES_USE_MPI)
   # Fides directly includes <mpi.h>, so we need to explicitly link MPI to make sure
   # include directories are always available
   target_link_libraries(fides PUBLIC ${MPI_LIBS})
+endif()
+
+if (FIDES_HAS_CONDUIT)
+  target_compile_definitions(fides PUBLIC ${CONDUIT_DEFS})
+  set(CONDUIT_LIBS conduit::conduit)
+  if (FIDES_USE_MPI)
+    list(APPEND CONDUIT_LIBS conduit::conduit_mpi)
+  endif()
+  target_link_libraries(fides PUBLIC ${CONDUIT_LIBS})
 endif()
 
 # Set up include dirs with appropriate visibility
