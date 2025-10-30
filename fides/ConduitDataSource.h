@@ -17,6 +17,7 @@
 #include <fides/MetaData.h>
 
 #include <map>
+#include <memory>
 #include <set>
 #include <vector>
 #include <viskores/cont/UnknownArrayHandle.h>
@@ -45,11 +46,11 @@ public:
 
   void SetDataSourceParameters(const DataSourceParams& params) override;
 
-  void OpenSource(const std::unordered_map<std::string, std::string>& paths,
+  void OpenSource(const std::unordered_map<std::string, std::string>& tokens,
                   const std::string& dataSourceName,
                   bool useMPI = true) override;
 
-  void OpenSource(const std::string& fname, bool useMPI = true) override;
+  void OpenSource(const std::string& token, bool useMPI = true) override;
 
   size_t GetNumberOfBlocks(const std::string& varName) override;
 
@@ -100,6 +101,9 @@ private:
 #ifdef FIDES_USE_MPI
   MPI_Comm Comm;
 #endif
+
+  class InternalImpl;
+  std::unique_ptr<InternalImpl> Internals;
 };
 
 }

@@ -75,8 +75,14 @@ configure_file(
 )
 
 if (FIDES_HAS_CONDUIT)
-  list(APPEND headers ConduitDataSource.h)
-  list(APPEND fides_srcs ConduitDataSource.cxx)
+  list(APPEND headers
+    ConduitDataSource.h
+    ConduitNodeRegistry.h
+  )
+  list(APPEND fides_srcs
+    ConduitDataSource.cxx
+    ConduitNodeRegistry.cxx
+  )
 endif()
 
 # The sole target

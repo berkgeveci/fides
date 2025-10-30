@@ -9,6 +9,7 @@
 //============================================================================
 
 #include <fides/ConduitDataSource.h>
+#include <fides/ConduitNodeRegistry.h>
 
 #include <viskores/cont/ArrayHandle.h>
 #include <viskores/cont/ArrayHandleRuntimeVec.h>
@@ -29,7 +30,15 @@ namespace fides
 namespace io
 {
 
+class ConduitDataSource::InternalImpl
+{
+public:
+  std::shared_ptr<conduit::Node> Node;
+  std::string token;
+};
+
 ConduitDataSource::ConduitDataSource()
+  : Internals(std::make_unique<InternalImpl>())
 {
 #ifdef FIDES_USE_MPI
   this->Comm = MPI_COMM_WORLD;
@@ -38,6 +47,7 @@ ConduitDataSource::ConduitDataSource()
 
 #ifdef FIDES_USE_MPI
 ConduitDataSource::ConduitDataSource(MPI_Comm comm)
+  : Internals(std::make_unique<InternalImpl>())
 {
   this->Comm = comm;
 }
@@ -50,26 +60,39 @@ void ConduitDataSource::SetDataSourceParameters(const DataSourceParams& params)
   // TODO
 }
 
-void ConduitDataSource::OpenSource(const std::unordered_map<std::string, std::string>& paths,
+void ConduitDataSource::OpenSource(const std::unordered_map<std::string, std::string>& tokens,
                                    const std::string& dataSourceName,
                                    bool useMPI /* = true */)
 {
-  // TODO
+  this->OpenSource(tokens.at(dataSourceName), useMPI);
 }
 
-void ConduitDataSource::OpenSource(const std::string& fname, bool useMPI /* = true */)
+void ConduitDataSource::OpenSource(const std::string& token, bool useMPI /* = true */)
 {
-  // TODO
+  // This gets called by everyone, but the results should never change, so just do it once
+  if (this->Internals->Node == nullptr)
+  {
+    std::cout << "OpenSource(token=" << token << ")" << std::endl;
+
+    this->Internals->token = token;
+
+    // Retrieve the conduit node from the registry and store for other methods
+    this->Internals->Node = fides::io::ConduitNodeRegistry::Instance().Get(token);
+
+    std::cout << "ConduitDataSource got the node:" << std::endl;
+    this->Internals->Node->print();
+    std::cout << std::endl;
+  }
 }
 
 void ConduitDataSource::Close()
 {
-  // TODO
+  // Probably nothing TODO?
 }
 
 void ConduitDataSource::Refresh()
 {
-  // TODO
+  // Probably nothing TODO?
 }
 
 std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDimensions(

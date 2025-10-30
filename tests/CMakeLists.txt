@@ -93,4 +93,15 @@ add_test(NAME test-fides-install
     -P ${CMAKE_CURRENT_BINARY_DIR}/FidesInstallTest.cmake
 )
 
+if(FIDES_HAS_CONDUIT)
+  add_executable(test-conduit test-conduit.cxx)
+  set(CONDUIT_LIBS conduit::conduit)
+  if (FIDES_USE_MPI)
+    list(APPEND CONDUIT_LIBS conduit::conduit_mpi)
+  endif()
+  target_link_libraries(test-conduit PRIVATE fides ${CONDUIT_LIBS})
+  add_test(NAME test-conduit-basic
+    COMMAND test-conduit)
+endif()
+
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)
