@@ -37,29 +37,31 @@ int main(int argc, char** argv)
   MPI_Init(&argc, &argv);
 #endif
 
-  //   if (argc != 3)
-  //   {
-  //     std::cerr << "Usage: " << argv[0] << "/path/to.json /path/to/dataroot\n";
-  //     return 1;
-  //   }
+  conduit::Node n;
+  std::string yamlContents("{my: 'data', a: { b: { c: 'd', e: 64.0 }}}");
+
+  if (argc >= 2)
+  {
+    std::cout << "Parsing yaml file: " << argv[1] << std::endl;
+    const std::string yamlPath = argv[1];
+    std::ifstream in(yamlPath);
+    std::ostringstream sstr;
+    sstr << in.rdbuf();
+    yamlContents = sstr.str();
+  }
 
   int retVal = 0;
 
-  conduit::Node n;
-  n["my"] = "data";
-  n["a/b/c"] = "d";
-  n["a"]["b"]["e"] = 64.0;
-  n.print();
+  n.parse(yamlContents);
 
   std::string token = fides::io::ConduitNodeRegistry::Instance().RegisterExternal(&n);
 
   std::cout << "Got a token: " << token << std::endl;
 
-  //   std::shared_ptr<conduit::Node> nodePtr = fides::io::ConduitNodeRegistry::Instance().Get(token);
-
-  //   std::cout << "Got the conduit object back: " << std::endl;
-  //   nodePtr->print();
-  //   std::cout << std::endl;
+  // std::shared_ptr<conduit::Node> nodePtr = fides::io::ConduitNodeRegistry::Instance().Get(token);
+  // std::cout << "Got the conduit object back: " << std::endl;
+  // nodePtr->print();
+  // std::cout << std::endl;
 
   std::string jsonString = R"(
 {
