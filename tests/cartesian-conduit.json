@@ -1,0 +1,47 @@
+{
+  "VTK_Cartesian_grid": {
+    "data_sources": [
+      {
+      "name": "source",
+      "type": "conduit"
+      }
+    ],
+    "coordinate_system" : {
+      "array" : {
+        "array_type" : "uniform_point_coordinates",
+        "dimensions" : {
+          "source" : "variable_dimensions",
+          "data_source": "source",
+          "variable" : "density"
+          },
+        "origin" : {
+          "source" : "array",
+          "values" : [0.0, 0.0, 0.0]
+        },
+        "spacing" : {
+          "source" : "array",
+          "values" : [0.1, 0.1, 0.1]
+        }
+      }
+    },
+    "cell_set": {
+      "cell_set_type" : "structured",
+        "dimensions" : {
+          "source" : "variable_dimensions",
+          "data_source": "source",
+          "variable" : "density"
+          }
+    },
+    "fields": [
+      {
+        "name": "density",
+        "association": "points",
+        "array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "density"
+        }
+      }
+    ]
+  }
+}

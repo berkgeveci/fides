@@ -94,14 +94,22 @@ add_test(NAME test-fides-install
 )
 
 if(FIDES_HAS_CONDUIT)
-  add_executable(test-conduit test-conduit.cxx)
   set(CONDUIT_LIBS conduit::conduit)
   if (FIDES_USE_MPI)
     list(APPEND CONDUIT_LIBS conduit::conduit_mpi)
   endif()
+
+  add_executable(test-conduit test-conduit.cxx)
   target_link_libraries(test-conduit PRIVATE fides ${CONDUIT_LIBS})
   add_test(NAME test-conduit-basic
     COMMAND test-conduit)
+
+  add_executable(test-conduit-cartesian test-conduit-cartesian.cxx)
+  target_link_libraries(test-conduit-cartesian PRIVATE fides ${CONDUIT_LIBS})
+  add_test(NAME test-conduit-cartesian
+    COMMAND test-conduit-cartesian
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/cartesian-conduit.yaml
+      ${CMAKE_CURRENT_SOURCE_DIR}/cartesian-conduit.json)
 endif()
 
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)
