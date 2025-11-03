@@ -15,12 +15,11 @@
 #include <fides/ConduitNodeRegistry.h>
 #include <fides/DataSetReader.h>
 
-// #include <viskores/Version.h>
-// #include <viskores/cont/Algorithm.h>
-// #include <viskores/cont/ArrayRangeCompute.h>
-// #include <viskores/worklet/DispatcherMapTopology.h>
-// #include <viskores/worklet/ScatterPermutation.h>
-// #include <viskores/worklet/WorkletMapTopology.h>
+#include <viskores/cont/Algorithm.h>
+#include <viskores/cont/ArrayRangeCompute.h>
+#include <viskores/worklet/DispatcherMapTopology.h>
+#include <viskores/worklet/ScatterPermutation.h>
+#include <viskores/worklet/WorkletMapTopology.h>
 
 #include <memory>
 #include <string>
@@ -66,10 +65,48 @@ int main(int argc, char** argv)
 
   const std::unordered_map<std::string, std::string> tokens{ { "source", token } };
 
-  reader.ReadMetaData(tokens);
+  auto metaData = reader.ReadMetaData(tokens);
 
-  fides::metadata::MetaData selections;
-  reader.ReadDataSet(tokens, selections);
+  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(tokens, metaData);
+  if (output.GetNumberOfPartitions() != 1)
+  {
+    std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()
+              << std::endl;
+    retVal = 1;
+  }
+
+  viskores::cont::DataSet ds = output.GetPartition(0);
+  viskores::cont::UnknownCellSet cellSet = ds.GetCellSet();
+  viskores::cont::CellSetStructured<3> css =
+    cellSet.AsCellSet<viskores::cont::CellSetStructured<3>>();
+  auto dims = css.GetPointDimensions();
+  std::cout << dims[0] << " " << dims[1] << " " << dims[2] << std::endl;
+
+  // TODO: it seems like the variables are transposed. conduit says (9, 12, 6), adios block0 says (6, 6, 9)
+  //       I tested for partition 1 (block1), and adios said (6, 7, 9)
+  if (dims[0] != 9 || dims[1] != 12 || dims[2] != 6)
+  {
+    std::cerr << "Dimensions do not match for partition 0. Expected 9 12 6" << std::endl;
+    retVal = 1;
+  }
+
+  // TODO: debug why this fails
+  const auto& denField = ds.GetField("density");
+  const auto& denHandle = denField.GetData().AsArrayHandle<viskores::cont::ArrayHandle<double>>();
+  viskores::cont::ArrayHandle<viskores::Range> rangeArray =
+    viskores::cont::ArrayRangeCompute(denHandle);
+  auto rangePortal = rangeArray.ReadPortal();
+  if (rangePortal.Get(0).Min > 0.20301 || rangePortal.Get(0).Min < 0.2029)
+  {
+    std::cerr << "Unexpected density min range. Got " << rangePortal.Get(0).Min << std::endl;
+    retVal = 1;
+  }
+  if (rangePortal.Get(0).Max > 0.71042 || rangePortal.Get(0).Max < 0.7104)
+  {
+    std::cerr << "Unexpected density max range. Got " << rangePortal.Get(0).Max << std::endl;
+    retVal = 1;
+  }
+
 
   std::cout << "Unregistering the token I got: " << token << std::endl;
 

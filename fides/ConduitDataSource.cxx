@@ -57,7 +57,8 @@ ConduitDataSource::~ConduitDataSource() {}
 
 void ConduitDataSource::SetDataSourceParameters(const DataSourceParams& params)
 {
-  // TODO
+  // TODO SetDataSourceParameters
+  throw std::runtime_error("SetDataSourceParameters not implemented");
 }
 
 void ConduitDataSource::OpenSource(const std::unordered_map<std::string, std::string>& tokens,
@@ -99,16 +100,33 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDi
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
-  // TODO
-  std::vector<viskores::cont::UnknownArrayHandle> v;
-  return std::move(v);
+  // TODO: Check variable exists
+  // TODO: use selections
+
+  std::vector<size_t> dimensions; // expects [dim0, dim1, ..., start0, start1, ...]
+
+  conduit::Node shape = (*this->Internals->Node)["variables/" + varName + "/shape"];
+  conduit::int64* my_vals = shape.value();
+  for (int i = 0; i < shape.dtype().number_of_elements(); ++i)
+  {
+    dimensions.push_back(static_cast<size_t>(my_vals[i]));
+  }
+  for (int i = 0; i < shape.dtype().number_of_elements(); ++i)
+  {
+    dimensions.push_back(0); // start is always 0 for conduit
+  }
+
+  std::vector<viskores::cont::UnknownArrayHandle> arrays;
+  arrays.push_back(viskores::cont::make_ArrayHandle(dimensions, viskores::CopyFlag::On));
+  return std::move(arrays);
 }
 
 std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetScalarVariable(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
-  // TODO
+  // TODO GetScalarVariable
+  throw std::runtime_error("GetScalarVariable not implemented");
   std::vector<viskores::cont::UnknownArrayHandle> v;
   return std::move(v);
 }
@@ -117,7 +135,8 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetTimeArray(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
-  // TODO
+  // TODO GetTimeArray
+  throw std::runtime_error("GetTimeArray not implemented");
   std::vector<viskores::cont::UnknownArrayHandle> v;
   return std::move(v);
 }
@@ -127,16 +146,62 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
   const fides::metadata::MetaData& selections,
   IsVector isit)
 {
-  // TODO
-  std::vector<viskores::cont::UnknownArrayHandle> v;
-  return std::move(v);
+  // TODO ReadVariable
+  // TODO: check variable exists
+  // TODO: use selections
+
+  conduit::Node nodeShape = (*this->Internals->Node)["variables/" + varName + "/shape"];
+  conduit::int64* shapeVal = nodeShape.value();
+  std::vector<size_t> shape;
+  shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
+
+
+  conduit::Node nodeData = (*this->Internals->Node)["variables/" + varName + "/data"];
+  viskores::cont::ArrayHandleBasic<double> basicArray;
+  // TODO: factor out double assumption
+  const double* vecData = nodeData.value();
+  basicArray = viskores::cont::make_ArrayHandle(
+    vecData, nodeData.dtype().number_of_elements(), viskores::CopyFlag::Off);
+
+  bool isVector;
+  if (isit == IsVector::Auto)
+  {
+    // If we are in auto mode, assume all 2D variables are
+    // vectors. This is the default.
+    isVector = shape.size() == 2;
+  }
+  else
+  {
+    // Otherwise, use what the data model says.
+    isVector = isit == IsVector::Yes;
+  }
+
+  std::vector<viskores::cont::UnknownArrayHandle> arrays;
+
+  if (!isVector)
+  {
+    // Scalar: can be returned as the basic array.
+    arrays.push_back(basicArray);
+    return std::move(arrays);
+  }
+  else
+  {
+    // Vector: the last dimension is assumed to be the vector
+    // components. Previous dimensions are collapsed together.
+    // Need to wrap the data in a runtime vec.
+    const size_t nDims = shape.size();
+    const viskores::IdComponent nComponents = shape[nDims - 1];
+    arrays.push_back(viskores::cont::make_ArrayHandleRuntimeVec(nComponents, basicArray));
+    return std::move(arrays);
+  }
 }
 
 std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadMultiBlockVariable(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
-  // TODO
+  // TODO ReadMultiBlockVariable
+  throw std::runtime_error("ReadMultiBlockVariable not implemented");
   std::vector<viskores::cont::UnknownArrayHandle> v;
   return std::move(v);
 }
@@ -148,43 +213,48 @@ size_t ConduitDataSource::GetNumberOfBlocks(const std::string& varName)
 
 size_t ConduitDataSource::GetNumberOfBlocks(const std::string& varName, const std::string& group)
 {
-  // TODO
-  return 0;
+  // TODO GetNumberOfBlocks
+  return 1;
 }
 
 std::set<std::string> ConduitDataSource::GetGroupNames(const std::string& name) const
 {
-  // TODO
+  // TODO GetGroupNames
+  throw std::runtime_error("GetGroupNames not implemented");
   std::set<std::string> s;
   return std::move(s);
 }
 
 size_t ConduitDataSource::GetNumberOfSteps()
 {
-  // TODO
-  return 0;
+  // TODO GetNumberOfSteps
+  throw std::runtime_error("GetNumberOfSteps not implemented");
+  return 1;
 }
 
 void ConduitDataSource::DoAllReads()
 {
-  // TODO
+  // TODO DoAllReads
 }
 
 StepStatus ConduitDataSource::BeginStep()
 {
-  // TODO
+  // TODO BeginStep
+  throw std::runtime_error("BeginStep not implemented");
   return StepStatus::OK;
 }
 
 size_t ConduitDataSource::CurrentStep()
 {
-  // TODO
+  // TODO CurrentStep
+  throw std::runtime_error("CurrentStep not implemented");
   return 0;
 }
 
 void ConduitDataSource::EndStep()
 {
-  // TODO
+  // TODO EndStep
+  throw std::runtime_error("EndStep not implemented");
 }
 
 std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName)
@@ -195,7 +265,8 @@ std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName)
 std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName,
                                                         const std::string& group)
 {
-  // TODO
+  // TODO GetVariableShape
+  throw std::runtime_error("GetVariableShape not implemented");
   std::vector<size_t> v;
   return std::move(v);
 }
