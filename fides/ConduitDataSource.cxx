@@ -100,12 +100,20 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDi
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
-  // TODO: Check variable exists
+  // TODO GetVariableDimensions
   // TODO: use selections
+  conduit::Node vars = (*this->Internals->Node)["variables/"];
+  if (!vars.has_child(varName))
+  {
+    // TODO: handle error properly
+    std::cerr << "Variable \"/variables/" << varName << "/\" not found in conduit node."
+              << std::endl;
+    return std::vector<viskores::cont::UnknownArrayHandle>();
+  }
 
   std::vector<size_t> dimensions; // expects [dim0, dim1, ..., start0, start1, ...]
 
-  conduit::Node shape = (*this->Internals->Node)["variables/" + varName + "/shape"];
+  conduit::Node shape = vars[varName + "/shape"];
   conduit::int64* my_vals = shape.value();
   for (int i = 0; i < shape.dtype().number_of_elements(); ++i)
   {
@@ -147,16 +155,23 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
   IsVector isit)
 {
   // TODO ReadVariable
-  // TODO: check variable exists
   // TODO: use selections
+  conduit::Node vars = (*this->Internals->Node)["variables/"];
+  if (!vars.has_child(varName))
+  {
+    // TODO: handle error properly
+    std::cerr << "Variable \"/variables/" << varName << "/\" not found in conduit node."
+              << std::endl;
+    return std::vector<viskores::cont::UnknownArrayHandle>();
+  }
 
-  conduit::Node nodeShape = (*this->Internals->Node)["variables/" + varName + "/shape"];
+  conduit::Node nodeShape = vars[varName + "/shape"];
   conduit::int64* shapeVal = nodeShape.value();
   std::vector<size_t> shape;
   shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
 
 
-  conduit::Node nodeData = (*this->Internals->Node)["variables/" + varName + "/data"];
+  conduit::Node nodeData = vars[varName + "/data"];
   viskores::cont::ArrayHandleBasic<double> basicArray;
   // TODO: factor out double assumption
   const double* vecData = nodeData.value();
