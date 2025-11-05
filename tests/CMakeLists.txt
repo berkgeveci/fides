@@ -110,6 +110,14 @@ if(FIDES_HAS_CONDUIT)
     COMMAND test-conduit-cartesian
       ${CMAKE_CURRENT_SOURCE_DIR}/data/cartesian-conduit.yaml
       ${CMAKE_CURRENT_SOURCE_DIR}/cartesian-conduit.json)
+
+  add_executable(test-adios-to-conduit test-adios-to-conduit.cxx)
+  target_link_libraries(test-adios-to-conduit PRIVATE fides ${CONDUIT_LIBS})
+  add_test(NAME test-adios-to-conduit
+    COMMAND test-adios-to-conduit
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/cartesian.bp
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/cartesian-conduit.yaml)
+
 endif()
 
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)
