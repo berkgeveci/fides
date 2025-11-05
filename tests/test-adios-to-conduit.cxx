@@ -15,14 +15,16 @@
 #include <adios2.h>
 #include <conduit.hpp>
 
+#include <filesystem>
 #include <iostream>
-#include <memory>
 #include <string>
 #include <vector>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
 #endif
+
+namespace fs = std::filesystem;
 
 template <typename T>
 void ConvertVariableToConduit(adios2::IO& io,
@@ -31,44 +33,64 @@ void ConvertVariableToConduit(adios2::IO& io,
                               conduit::Node& node)
 {
   adios2::Variable<T> var = io.InquireVariable<T>(varName);
-  if (var)
+  if (!var)
   {
-    std::vector<T> varData;
-    auto shape = var.Shape();
+    return;
+  }
 
-    // Calculate total size
+  const std::vector<size_t> shape = var.Shape();
+  auto blocksInfo = reader.BlocksInfo(var, reader.CurrentStep());
+
+  std::vector<T> varData;
+
+  if (blocksInfo.empty())
+  {
     size_t totalSize = 1;
     for (const auto& dim : shape)
     {
       totalSize *= dim;
     }
-    varData.resize(totalSize);
-
-    reader.Get(var, varData.data());
-    reader.PerformGets();
-
-    // Store in conduit node
-    conduit::Node& varNode = node["variables"][varName];
-    varNode["data"].set(varData);
-
-    // Store shape
-    std::vector<int64_t> shapeVec(shape.begin(), shape.end());
-    varNode["shape"].set(shapeVec);
-
-    varNode["dtype"] = conduit::DataType::id_to_name(varNode["data"].dtype().id());
-
-    // Print data for debugging
-    std::cout << "data for variable " << varName << ":" << std::endl;
-    std::cout << "  shape: [";
-    for (size_t i = 0; i < shapeVec.size(); ++i)
-    {
-      std::cout << shapeVec[i];
-      if (i < shapeVec.size() - 1)
-        std::cout << ", ";
-    }
-    std::cout << "]" << std::endl;
-    std::cout << "  dtype: " << varNode["dtype"].as_string() << std::endl;
+    varData.resize(totalSize, T{});
+    std::cout << "  Warning: No blocks found, using zero-initialized data" << std::endl;
   }
+  else
+  {
+    // Read all blocks and concatenate them
+    for (size_t blockIdx = 0; blockIdx < blocksInfo.size(); ++blockIdx)
+    {
+      var.SetBlockSelection(blockIdx);
+
+      size_t blockSize = 1;
+      for (const auto& dim : blocksInfo[blockIdx].Count)
+      {
+        blockSize *= dim;
+      }
+
+      std::vector<T> blockData(blockSize);
+      reader.Get(var, blockData.data(), adios2::Mode::Sync);
+      varData.insert(varData.end(), blockData.begin(), blockData.end());
+    }
+  }
+
+  // Store in conduit node
+  conduit::Node& varNode = node["variables"][varName];
+  varNode["data"].set(varData);
+
+  std::vector<int64_t> shapeVec(shape.begin(), shape.end());
+  varNode["shape"].set(shapeVec);
+  varNode["dtype"] = conduit::DataType::id_to_name(varNode["data"].dtype().id());
+
+  // Print summary
+  std::cout << "  shape: [";
+  for (size_t i = 0; i < shapeVec.size(); ++i)
+  {
+    std::cout << shapeVec[i];
+    if (i < shapeVec.size() - 1)
+    {
+      std::cout << ", ";
+    }
+  }
+  std::cout << "], dtype: " << varNode["dtype"].as_string();
 }
 
 void ProcessVariable(adios2::IO& io,
@@ -76,10 +98,8 @@ void ProcessVariable(adios2::IO& io,
                      const std::string& varName,
                      conduit::Node& node)
 {
-  // Get variable type and dispatch to appropriate template function
-  std::string type = io.VariableType(varName);
-
-  std::cout << "variable_name: " << varName << "\tType: " << type << std::endl;
+  const std::string type = io.VariableType(varName);
+  std::cout << varName << " (" << type << "): ";
 
   if (type == "double")
   {
@@ -107,38 +127,12 @@ void ProcessVariable(adios2::IO& io,
   }
   else
   {
-    std::cerr << "Warning: Unsupported type " << type << " for variable " << varName << std::endl;
+    std::cout << "Skipped (unsupported type)" << std::endl;
   }
 }
 
-int main(int argc, char** argv)
+int convert(const std::string& inputBpFile, const std::string& outputYamlFile)
 {
-#ifdef FIDES_USE_MPI
-  MPI_Init(&argc, &argv);
-#endif
-
-  int retVal = 0;
-
-  // Default paths
-  std::string inputBpFile = "data/cartesian.bp";
-  std::string outputYamlFile = "data/cartesian-conduit.yaml";
-
-  // Parse command line arguments
-  if (argc >= 2)
-  {
-    inputBpFile = argv[1];
-  }
-  if (argc >= 3)
-  {
-    outputYamlFile = argv[2];
-  }
-
-  if (argc >= 2)
-  {
-    std::cout << "Reading from: " << inputBpFile << std::endl;
-    std::cout << "Writing to: " << outputYamlFile << std::endl;
-  }
-
   try
   {
     conduit::Node node;
@@ -154,25 +148,15 @@ int main(int argc, char** argv)
 
     while (reader.BeginStep() == adios2::StepStatus::OK)
     {
-      size_t currentStep = reader.CurrentStep();
-      std::cout << "Current step is " << currentStep << std::endl;
+      const size_t currentStep = reader.CurrentStep();
+      std::cout << "\nStep " << currentStep << ":" << std::endl;
 
-      // Get all available variables
-      auto availableVariables = io.AvailableVariables();
+      const auto availableVariables = io.AvailableVariables();
+      std::cout << "Found " << availableVariables.size() << " variables" << std::endl;
 
       for (const auto& varPair : availableVariables)
       {
-        const std::string& varName = varPair.first;
-        const auto& varInfo = varPair.second;
-
-        std::cout << "variable_name: " << varName;
-        for (const auto& infoPair : varInfo)
-        {
-          std::cout << "\t" << infoPair.first << ": " << infoPair.second;
-        }
-        std::cout << std::endl;
-
-        ProcessVariable(io, reader, varName, node);
+        ProcessVariable(io, reader, varPair.first, node);
       }
 
       reader.EndStep();
@@ -180,15 +164,69 @@ int main(int argc, char** argv)
 
     reader.Close();
 
-    // Save the conduit node to YAML
     node.save(outputYamlFile, "yaml");
-    std::cout << "Saved conduit node to " << outputYamlFile << std::endl;
+    std::cout << "\nSaved to: " << outputYamlFile << std::endl;
+
+    return 0;
   }
   catch (std::exception& e)
   {
     std::cerr << "Error: " << e.what() << std::endl;
-    retVal = 1;
+    return 1;
   }
+}
+
+int main(int argc, char** argv)
+{
+#ifdef FIDES_USE_MPI
+  MPI_Init(&argc, &argv);
+#endif
+
+  int retVal = 0;
+
+  if (argc == 3)
+  {
+    std::string inputBpFile = argv[1];
+    std::string outputYamlFile = argv[2];
+
+    std::cout << "Reading from: " << inputBpFile << std::endl;
+    std::cout << "Writing to: " << outputYamlFile << std::endl;
+
+    retVal = convert(inputBpFile, outputYamlFile);
+  }
+  else if (argc == 2)
+  {
+    // No arguments - convert every BP file in data/ to data/conduit/
+    std::string inputDir = argv[1];
+    std::string outputDir = inputDir + "/conduit";
+
+    std::cout << "Converting all BP files from " << inputDir << "/ to " << outputDir << "/"
+              << std::endl;
+    fs::create_directories(outputDir);
+
+    // Find all .bp files in data/
+    for (const auto& entry : fs::directory_iterator(inputDir))
+    {
+      if (entry.is_regular_file() && entry.path().extension() == ".bp")
+      {
+        std::string inputBpFile = entry.path().string();
+        std::string baseName = entry.path().stem().string(); // filename without .bp
+        std::string outputYamlFile = outputDir + "/" + baseName + "-conduit.yaml";
+
+        std::cout << "\nConverting: " << inputBpFile << " -> " << outputYamlFile << std::endl;
+
+        int result = convert(inputBpFile, outputYamlFile);
+        if (result != 0)
+        {
+          std::cerr << "Failed to convert " << inputBpFile << std::endl;
+          retVal = result;
+        }
+      }
+    }
+
+    std::cout << "\nConversion complete!" << std::endl;
+  }
+
 
 #ifdef FIDES_USE_MPI
   MPI_Finalize();
