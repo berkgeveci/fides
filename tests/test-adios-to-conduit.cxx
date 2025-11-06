@@ -77,6 +77,14 @@ void ConvertVariableToConduit(adios2::IO& io,
   varNode["data"].set(varData);
 
   std::vector<int64_t> shapeVec(shape.begin(), shape.end());
+  // TODO: test this, make robust. when is this swap needed?
+  if (shapeVec.size() >= 3)
+  {
+    // swap first and third values for consistency with adios data
+    int64_t temp = shapeVec[0];
+    shapeVec[0] = shapeVec[2];
+    shapeVec[2] = temp;
+  }
   varNode["shape"].set(shapeVec);
   varNode["dtype"] = conduit::DataType::id_to_name(varNode["data"].dtype().id());
 

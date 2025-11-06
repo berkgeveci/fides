@@ -118,8 +118,15 @@ if(FIDES_HAS_CONDUIT)
   target_link_libraries(test-conduit-cartesian PRIVATE fides ${CONDUIT_LIBS})
   add_test(NAME test-conduit-cartesian
     COMMAND test-conduit-cartesian
-      ${CMAKE_CURRENT_SOURCE_DIR}/data/cartesian-conduit.yaml
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/cartesian-conduit.yaml
       ${CMAKE_CURRENT_SOURCE_DIR}/cartesian-conduit.json)
+
+  add_executable(test-conduit-structured test-conduit-structured.cxx)
+  target_link_libraries(test-conduit-structured PRIVATE fides ${CONDUIT_LIBS})
+  add_test(NAME test-conduit-structured
+    COMMAND test-conduit-structured
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/structured-conduit.yaml
+      ${CMAKE_CURRENT_SOURCE_DIR}/structured-conduit.json)
 
 endif()
 

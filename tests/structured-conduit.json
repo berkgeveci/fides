@@ -1,0 +1,38 @@
+{
+  "VTK_Structured_Grid": {
+    "data_sources": [
+      {
+      "name": "source",
+      "type": "conduit"
+      }
+    ],
+    "coordinate_system" : {
+      "array" : {
+        "array_type" : "basic",
+        "data_source": "source",
+        "variable" : "points",
+        "is_vector" : "true",
+        "static" : true
+      }
+    },
+    "cell_set": {
+      "cell_set_type" : "structured",
+        "dimensions" : {
+          "source" : "variable_dimensions",
+          "data_source": "source",
+          "variable" : "density"
+          }
+    },
+    "fields": [
+      {
+        "name": "density",
+        "association": "points",
+        "array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "density"
+        }
+      }
+    ]
+  }
+}

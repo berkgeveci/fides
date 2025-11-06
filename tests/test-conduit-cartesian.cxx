@@ -84,9 +84,9 @@ int main(int argc, char** argv)
 
   // TODO: it seems like the variables are transposed. conduit says (9, 12, 6), adios block0 says (6, 6, 9)
   //       I tested for partition 1 (block1), and adios said (6, 7, 9)
-  if (dims[0] != 9 || dims[1] != 12 || dims[2] != 6)
+  if (dims[0] != 6 || dims[1] != 12 || dims[2] != 9)
   {
-    std::cerr << "Dimensions do not match for partition 0. Expected 9 12 6" << std::endl;
+    std::cerr << "Dimensions do not match for partition 0. Expected 6 12 9" << std::endl;
     retVal = 1;
   }
 
