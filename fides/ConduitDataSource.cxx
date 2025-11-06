@@ -126,7 +126,7 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDi
 
   std::vector<viskores::cont::UnknownArrayHandle> arrays;
   arrays.push_back(viskores::cont::make_ArrayHandle(dimensions, viskores::CopyFlag::On));
-  return std::move(arrays);
+  return arrays;
 }
 
 std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetScalarVariable(
@@ -176,7 +176,7 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
   // TODO: factor out double assumption
   const double* vecData = nodeData.value();
   basicArray = viskores::cont::make_ArrayHandle(
-    vecData, nodeData.dtype().number_of_elements(), viskores::CopyFlag::Off);
+    vecData, nodeData.dtype().number_of_elements(), viskores::CopyFlag::On);
 
   bool isVector;
   if (isit == IsVector::Auto)
@@ -197,7 +197,7 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
   {
     // Scalar: can be returned as the basic array.
     arrays.push_back(basicArray);
-    return std::move(arrays);
+    return arrays;
   }
   else
   {
@@ -207,7 +207,7 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
     const size_t nDims = shape.size();
     const viskores::IdComponent nComponents = shape[nDims - 1];
     arrays.push_back(viskores::cont::make_ArrayHandleRuntimeVec(nComponents, basicArray));
-    return std::move(arrays);
+    return arrays;
   }
 }
 
@@ -250,6 +250,7 @@ size_t ConduitDataSource::GetNumberOfSteps()
 void ConduitDataSource::DoAllReads()
 {
   // TODO DoAllReads
+  // Probably nothing to do?
 }
 
 StepStatus ConduitDataSource::BeginStep()
@@ -262,6 +263,7 @@ StepStatus ConduitDataSource::BeginStep()
 size_t ConduitDataSource::CurrentStep()
 {
   // TODO CurrentStep
+  // Probably not needed
   throw std::runtime_error("CurrentStep not implemented");
   return 0;
 }
@@ -269,6 +271,7 @@ size_t ConduitDataSource::CurrentStep()
 void ConduitDataSource::EndStep()
 {
   // TODO EndStep
+  // Probably not needed
   throw std::runtime_error("EndStep not implemented");
 }
 
@@ -282,8 +285,24 @@ std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName,
 {
   // TODO GetVariableShape
   throw std::runtime_error("GetVariableShape not implemented");
-  std::vector<size_t> v;
-  return std::move(v);
+
+  // TODO: handle group properly
+  // TODO: test this method
+  conduit::Node vars = (*this->Internals->Node)["variables/"];
+  if (!vars.has_child(varName))
+  {
+    // TODO: handle error properly
+    std::cerr << "Variable \"/variables/" << varName << "/\" not found in conduit node."
+              << std::endl;
+    return std::vector<size_t>();
+  }
+
+  conduit::Node nodeShape = vars[varName + "/shape"];
+  conduit::int64* shapeVal = nodeShape.value();
+  std::vector<size_t> shape;
+  shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
+
+  return shape;
 }
 
 }
