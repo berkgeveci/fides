@@ -88,7 +88,6 @@ int main(int argc, char** argv)
     retVal = 1;
   }
 
-  // TODO: debug why this fails
   const auto& denField = ds.GetField("density");
   const auto& denHandle = denField.GetData().AsArrayHandle<viskores::cont::ArrayHandle<double>>();
   viskores::cont::ArrayHandle<viskores::Range> rangeArray =

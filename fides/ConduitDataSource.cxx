@@ -102,7 +102,7 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDi
 {
   // TODO GetVariableDimensions
   // TODO: use selections
-  conduit::Node vars = (*this->Internals->Node)["variables/"];
+  conduit::Node& vars = (*this->Internals->Node)["variables/"];
   if (!vars.has_child(varName))
   {
     // TODO: handle error properly
@@ -113,7 +113,7 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDi
 
   std::vector<size_t> dimensions; // expects [dim0, dim1, ..., start0, start1, ...]
 
-  conduit::Node shape = vars[varName + "/shape"];
+  conduit::Node& shape = vars[varName + "/shape"];
   conduit::int64* my_vals = shape.value();
   for (int i = 0; i < shape.dtype().number_of_elements(); ++i)
   {
@@ -156,7 +156,7 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
 {
   // TODO ReadVariable
   // TODO: use selections
-  conduit::Node vars = (*this->Internals->Node)["variables/"];
+  conduit::Node& vars = (*this->Internals->Node)["variables/"];
   if (!vars.has_child(varName))
   {
     // TODO: handle error properly
@@ -165,18 +165,18 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
     return std::vector<viskores::cont::UnknownArrayHandle>();
   }
 
-  conduit::Node nodeShape = vars[varName + "/shape"];
+  conduit::Node& nodeShape = vars[varName + "/shape"];
   conduit::int64* shapeVal = nodeShape.value();
   std::vector<size_t> shape;
   shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
 
 
-  conduit::Node nodeData = vars[varName + "/data"];
+  conduit::Node& nodeData = vars[varName + "/data"];
   viskores::cont::ArrayHandleBasic<double> basicArray;
   // TODO: factor out double assumption
   const double* vecData = nodeData.value();
   basicArray = viskores::cont::make_ArrayHandle(
-    vecData, nodeData.dtype().number_of_elements(), viskores::CopyFlag::On);
+    vecData, nodeData.dtype().number_of_elements(), viskores::CopyFlag::Off);
 
   bool isVector;
   if (isit == IsVector::Auto)
@@ -288,7 +288,7 @@ std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName,
 
   // TODO: handle group properly
   // TODO: test this method
-  conduit::Node vars = (*this->Internals->Node)["variables/"];
+  conduit::Node& vars = (*this->Internals->Node)["variables/"];
   if (!vars.has_child(varName))
   {
     // TODO: handle error properly
@@ -297,7 +297,7 @@ std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName,
     return std::vector<size_t>();
   }
 
-  conduit::Node nodeShape = vars[varName + "/shape"];
+  conduit::Node& nodeShape = vars[varName + "/shape"];
   conduit::int64* shapeVal = nodeShape.value();
   std::vector<size_t> shape;
   shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
