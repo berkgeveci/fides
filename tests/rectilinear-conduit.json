@@ -1,0 +1,49 @@
+{
+  "VTK_Rectilinear_Grid": {
+    "data_sources": [
+      {
+      "name": "source",
+      "type": "conduit"
+      }
+    ],
+    "coordinate_system" : {
+      "array" : {
+        "array_type" : "cartesian_product",
+        "x_array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "x"
+          },
+        "y_array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "y"
+          },
+        "z_array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "z"
+          }
+      }
+    },
+    "cell_set": {
+      "cell_set_type" : "structured",
+        "dimensions" : {
+          "source" : "variable_dimensions",
+          "data_source": "source",
+          "variable" : "scalars"
+          }
+    },
+    "fields": [
+      {
+        "name": "scalars",
+        "association": "points",
+        "array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "scalars"
+        }
+      }
+    ]
+  }
+}

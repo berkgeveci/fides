@@ -128,6 +128,13 @@ if(FIDES_HAS_CONDUIT)
       ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/structured-conduit.yaml
       ${CMAKE_CURRENT_SOURCE_DIR}/structured-conduit.json)
 
+  add_executable(test-conduit-rectilinear test-conduit-rectilinear.cxx)
+  target_link_libraries(test-conduit-rectilinear PRIVATE fides ${CONDUIT_LIBS})
+  add_test(NAME test-conduit-rectilinear
+    COMMAND test-conduit-rectilinear
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/rectilinear-conduit.yaml
+      ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-conduit.json)
+
 endif()
 
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)

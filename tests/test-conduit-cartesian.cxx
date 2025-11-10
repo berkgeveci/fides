@@ -82,8 +82,6 @@ int main(int argc, char** argv)
   auto dims = css.GetPointDimensions();
   std::cout << dims[0] << " " << dims[1] << " " << dims[2] << std::endl;
 
-  // TODO: it seems like the variables are transposed. conduit says (9, 12, 6), adios block0 says (6, 6, 9)
-  //       I tested for partition 1 (block1), and adios said (6, 7, 9)
   if (dims[0] != 6 || dims[1] != 12 || dims[2] != 9)
   {
     std::cerr << "Dimensions do not match for partition 0. Expected 6 12 9" << std::endl;
