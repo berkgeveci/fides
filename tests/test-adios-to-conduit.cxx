@@ -86,7 +86,6 @@ void ConvertVariableToConduit(adios2::IO& io,
     shapeVec[2] = temp;
   }
   varNode["shape"].set(shapeVec);
-  varNode["dtype"] = conduit::DataType::id_to_name(varNode["data"].dtype().id());
 
   // Print summary
   std::cout << "  shape: [";
@@ -98,7 +97,7 @@ void ConvertVariableToConduit(adios2::IO& io,
       std::cout << ", ";
     }
   }
-  std::cout << "], dtype: " << varNode["dtype"].as_string();
+  std::cout << "]" << std::endl;
 }
 
 void ProcessVariable(adios2::IO& io,
@@ -109,6 +108,7 @@ void ProcessVariable(adios2::IO& io,
   const std::string type = io.VariableType(varName);
   std::cout << varName << " (" << type << "): ";
 
+  // TODO: handle more types as needed
   if (type == "double")
   {
     ConvertVariableToConduit<double>(io, reader, varName, node);

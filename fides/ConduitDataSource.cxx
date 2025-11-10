@@ -149,32 +149,148 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetTimeArray(
   return std::move(v);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
+// TODO: this macro is copy pasted from ADIOSDataSource, some type names in the macro
+//   may mismatch with Conduit names (which are stored in `type`)
+#define fidesTemplateMacro(call)                 \
+  switch (type[0])                               \
+  {                                              \
+    case 'c':                                    \
+    {                                            \
+      using fides_TT = char;                     \
+      return call;                               \
+      break;                                     \
+    }                                            \
+    case 'f':                                    \
+    {                                            \
+      if (type == "float32")                     \
+      {                                          \
+        using fides_TT = float;                  \
+        return call;                             \
+        break;                                   \
+      }                                          \
+      else if (type == "float64")                \
+      {                                          \
+        using fides_TT = double;                 \
+        return call;                             \
+        break;                                   \
+      }                                          \
+    }                                            \
+    case 'd':                                    \
+    {                                            \
+      using fides_TT = double;                   \
+      return call;                               \
+      break;                                     \
+    }                                            \
+    case 'i':                                    \
+      if (type == "int")                         \
+      {                                          \
+        using fides_TT = int;                    \
+        return call;                             \
+      }                                          \
+      else if (type == "int8_t")                 \
+      {                                          \
+        using fides_TT = int8_t;                 \
+        return call;                             \
+      }                                          \
+      else if (type == "int16_t")                \
+      {                                          \
+        using fides_TT = int16_t;                \
+        return call;                             \
+      }                                          \
+      else if (type == "int32_t")                \
+      {                                          \
+        using fides_TT = int32_t;                \
+        return call;                             \
+      }                                          \
+      else if (type == "int64_t")                \
+      {                                          \
+        using fides_TT = int64_t;                \
+        return call;                             \
+      }                                          \
+      break;                                     \
+    case 'l':                                    \
+      if (type == "long long int")               \
+      {                                          \
+        using fides_TT = long long int;          \
+        return call;                             \
+      }                                          \
+      else if (type == "long int")               \
+      {                                          \
+        using fides_TT = long int;               \
+        return call;                             \
+      }                                          \
+      break;                                     \
+    case 's':                                    \
+      if (type == "short")                       \
+      {                                          \
+        using fides_TT = short;                  \
+        return call;                             \
+      }                                          \
+      else if (type == "signed char")            \
+      {                                          \
+        using fides_TT = signed char;            \
+        return call;                             \
+      }                                          \
+      break;                                     \
+    case 'u':                                    \
+      if (type == "unsigned char")               \
+      {                                          \
+        using fides_TT = unsigned char;          \
+        return call;                             \
+      }                                          \
+      else if (type == "unsigned int")           \
+      {                                          \
+        using fides_TT = unsigned int;           \
+        return call;                             \
+      }                                          \
+      else if (type == "unsigned long int")      \
+      {                                          \
+        using fides_TT = unsigned long int;      \
+        return call;                             \
+      }                                          \
+      else if (type == "unsigned long long int") \
+      {                                          \
+        using fides_TT = unsigned long long int; \
+        return call;                             \
+      }                                          \
+      else if (type == "uint8_t")                \
+      {                                          \
+        using fides_TT = uint8_t;                \
+        return call;                             \
+      }                                          \
+      else if (type == "uint16_t")               \
+      {                                          \
+        using fides_TT = uint16_t;               \
+        return call;                             \
+      }                                          \
+      else if (type == "uint32_t")               \
+      {                                          \
+        using fides_TT = uint32_t;               \
+        return call;                             \
+      }                                          \
+      else if (type == "uint64_t")               \
+      {                                          \
+        using fides_TT = uint64_t;               \
+        return call;                             \
+      }                                          \
+      break;                                     \
+  }
+
+template <typename VariableType>
+std::vector<viskores::cont::UnknownArrayHandle> ReadVariableInternal(
   const std::string& varName,
+  conduit::Node& vars,
   const fides::metadata::MetaData& selections,
   IsVector isit)
 {
-  // TODO ReadVariable
-  // TODO: use selections
-  conduit::Node& vars = (*this->Internals->Node)["variables/"];
-  if (!vars.has_child(varName))
-  {
-    // TODO: handle error properly
-    std::cerr << "Variable \"/variables/" << varName << "/\" not found in conduit node."
-              << std::endl;
-    return std::vector<viskores::cont::UnknownArrayHandle>();
-  }
-
   conduit::Node& nodeShape = vars[varName + "/shape"];
   conduit::int64* shapeVal = nodeShape.value();
   std::vector<size_t> shape;
   shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
 
-
   conduit::Node& nodeData = vars[varName + "/data"];
-  viskores::cont::ArrayHandleBasic<double> basicArray;
-  // TODO: factor out double assumption
-  const double* vecData = nodeData.value();
+  viskores::cont::ArrayHandleBasic<VariableType> basicArray;
+  const VariableType* vecData = nodeData.value();
   basicArray = viskores::cont::make_ArrayHandle(
     vecData, nodeData.dtype().number_of_elements(), viskores::CopyFlag::Off);
 
@@ -209,6 +325,34 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
     arrays.push_back(viskores::cont::make_ArrayHandleRuntimeVec(nComponents, basicArray));
     return arrays;
   }
+}
+
+std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
+  const std::string& varName,
+  const fides::metadata::MetaData& selections,
+  IsVector isit)
+{
+  // TODO ReadVariable
+  // TODO: use selections
+  conduit::Node& vars = (*this->Internals->Node)["variables/"];
+  if (!vars.has_child(varName))
+  {
+    std::cerr << "Variable \"/variables/" << varName << "/\" not found in conduit node."
+              << std::endl;
+    return std::vector<viskores::cont::UnknownArrayHandle>();
+  }
+
+  conduit::Node& nodeData = vars[varName + "/data"];
+  // TODO: look into type logic
+  //   Ex: For rectilinear data source the (adios) type is float, but conduit internally
+  //   stores float64. Conduit throws an exception if we try to read a float32.
+  //   TODO: look into how Conduit stores data internally, if this is configurable when
+  //   saving/reading from yaml.
+  const std::string& type = nodeData.dtype().name();
+
+  fidesTemplateMacro(ReadVariableInternal<fides_TT>(varName, vars, selections, isit));
+
+  throw std::runtime_error("Unsupported variable type " + type);
 }
 
 std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadMultiBlockVariable(
