@@ -20,8 +20,14 @@
 #include <fides/MetaData.h>
 
 #include <map>
+#include <memory>
 #include <set>
 #include <vector>
+
+#include <fides_rapidjson.h>
+// clang-format off
+#include FIDES_RAPIDJSON(rapidjson/document.h)
+// clang-format on
 
 namespace fides
 {
@@ -152,6 +158,14 @@ public:
 
   /// Closes the engine.
   virtual void Close() = 0;
+
+  void SetSchemaDocument(const std::shared_ptr<rapidjson::Document>& docptr)
+  {
+    this->SchemaDocument = docptr;
+  }
+
+protected:
+  std::shared_ptr<rapidjson::Document> SchemaDocument;
 };
 
 }

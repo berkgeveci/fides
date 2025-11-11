@@ -24,6 +24,72 @@
 #include <mpi.h>
 #endif
 
+namespace
+{
+enum class ConduitNodeType
+{
+  Shape,
+  Data,
+  DataType,
+  Dimensions,
+  Attributes,
+};
+
+std::string GetConduitPath(ConduitNodeType nodeType,
+                           const std::string& varName,
+                           const std::shared_ptr<rapidjson::Document> doc)
+{
+  std::string key;
+  std::string defaultPath;
+
+  switch (nodeType)
+  {
+    case ConduitNodeType::Shape:
+      key = "shape_path";
+      defaultPath = "variables/" + varName + "/shape";
+      break;
+    case ConduitNodeType::Data:
+      key = "data_path";
+      defaultPath = "variables/" + varName + "/data";
+      break;
+    case ConduitNodeType::DataType:
+      key = "data_path";
+      defaultPath = "variables/" + varName + "/dtype";
+      break;
+    case ConduitNodeType::Dimensions:
+      key = "data_path";
+      defaultPath = "variables/" + varName + "/dimensions";
+      break;
+    case ConduitNodeType::Attributes:
+      key = "data_path";
+      defaultPath = "variables/" + varName + "/attributes";
+      break;
+    default:
+      throw std::runtime_error("Unrecognized conduit node type");
+      break;
+  }
+
+  auto m = doc->GetObject().begin();
+  const auto root = m->value.GetObject();
+
+  if (root.HasMember("variables"))
+  {
+    auto& val = root["variables"];
+    if (val.IsObject() && val.HasMember(varName.c_str()))
+    {
+      auto& vargroup = val[varName.c_str()];
+      if (vargroup.IsObject() && vargroup.HasMember(key.c_str()) &&
+          vargroup[key.c_str()].IsString())
+      {
+        return vargroup[key.c_str()].GetString();
+      }
+    }
+  }
+
+  return defaultPath;
+}
+}
+
 
 namespace fides
 {
@@ -100,20 +166,20 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDi
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
-  // TODO GetVariableDimensions
   // TODO: use selections
-  conduit::Node& vars = (*this->Internals->Node)["variables/"];
-  if (!vars.has_child(varName))
+  std::string shapePath = GetConduitPath(ConduitNodeType::Shape, varName, this->SchemaDocument);
+
+  conduit::Node& n = *this->Internals->Node;
+
+  if (!n.has_path(shapePath))
   {
-    // TODO: handle error properly
-    std::cerr << "Variable \"/variables/" << varName << "/\" not found in conduit node."
-              << std::endl;
-    return std::vector<viskores::cont::UnknownArrayHandle>();
+    throw std::runtime_error("Missing expected shape node " + shapePath + " for variable " +
+                             varName);
   }
 
   std::vector<size_t> dimensions; // expects [dim0, dim1, ..., start0, start1, ...]
 
-  conduit::Node& shape = vars[varName + "/shape"];
+  conduit::Node& shape = n[shapePath];
   conduit::int64* my_vals = shape.value();
   for (int i = 0; i < shape.dtype().number_of_elements(); ++i)
   {
@@ -279,16 +345,18 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetTimeArray(
 template <typename VariableType>
 std::vector<viskores::cont::UnknownArrayHandle> ReadVariableInternal(
   const std::string& varName,
-  conduit::Node& vars,
+  conduit::Node& root,
+  const std::string& shapePath,
+  const std::string& dataPath,
   const fides::metadata::MetaData& selections,
   IsVector isit)
 {
-  conduit::Node& nodeShape = vars[varName + "/shape"];
+  conduit::Node& nodeShape = root[shapePath];
   conduit::int64* shapeVal = nodeShape.value();
   std::vector<size_t> shape;
   shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
 
-  conduit::Node& nodeData = vars[varName + "/data"];
+  conduit::Node& nodeData = root[dataPath];
   viskores::cont::ArrayHandleBasic<VariableType> basicArray;
   const VariableType* vecData = nodeData.value();
   basicArray = viskores::cont::make_ArrayHandle(
@@ -334,15 +402,23 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
 {
   // TODO ReadVariable
   // TODO: use selections
-  conduit::Node& vars = (*this->Internals->Node)["variables/"];
-  if (!vars.has_child(varName))
+  std::string shapePath = GetConduitPath(ConduitNodeType::Shape, varName, this->SchemaDocument);
+  std::string dataPath = GetConduitPath(ConduitNodeType::Data, varName, this->SchemaDocument);
+
+  conduit::Node& n = (*this->Internals->Node);
+
+  if (!n.has_path(shapePath))
   {
-    std::cerr << "Variable \"/variables/" << varName << "/\" not found in conduit node."
-              << std::endl;
-    return std::vector<viskores::cont::UnknownArrayHandle>();
+    throw std::runtime_error("Missing expected shape node " + shapePath + " for variable " +
+                             varName);
   }
 
-  conduit::Node& nodeData = vars[varName + "/data"];
+  if (!n.has_path(dataPath))
+  {
+    throw std::runtime_error("Missing expected data node " + dataPath + " for variable " + varName);
+  }
+
+  conduit::Node& nodeData = n[dataPath];
   // TODO: look into type logic
   //   Ex: For rectilinear data source the (adios) type is float, but conduit internally
   //   stores float64. Conduit throws an exception if we try to read a float32.
@@ -350,7 +426,8 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
   //   saving/reading from yaml.
   const std::string& type = nodeData.dtype().name();
 
-  fidesTemplateMacro(ReadVariableInternal<fides_TT>(varName, vars, selections, isit));
+  fidesTemplateMacro(
+    ReadVariableInternal<fides_TT>(varName, n, shapePath, dataPath, selections, isit));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }

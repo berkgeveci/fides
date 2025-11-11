@@ -33,6 +33,16 @@
           "variable" : "density"
         }
       }
-    ]
+    ],
+    "variables": {
+      "density": {
+        "shape_path": "variables/density/shape",
+        "data_path": "variables/density/data"
+      },
+      "points": {
+        "shape_path": "variables/points/shape",
+        "data_path": "variables/points/data"
+      }
+    }
   }
 }

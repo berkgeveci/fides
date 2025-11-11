@@ -44,6 +44,24 @@
           "variable" : "scalars"
         }
       }
-    ]
+    ],
+    "variables": {
+      "scalars": {
+        "shape_path": "variables/scalars/shape",
+        "data_path": "variables/scalars/data"
+      },
+      "x": {
+        "shape_path": "variables/x/shape",
+        "data_path": "variables/x/data"
+      },
+      "y": {
+        "shape_path": "variables/y/shape",
+        "data_path": "variables/y/data"
+      },
+      "z": {
+        "shape_path": "variables/z/shape",
+        "data_path": "variables/z/data"
+      }
+    }
   }
 }

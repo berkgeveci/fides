@@ -160,9 +160,10 @@ public:
     }
     else
     {
-      rapidjson::Document doc = DataSetReaderImpl::GetJSONDocument(dataModel, inputType);
-      DataSetReaderImpl::ParsingChecks(doc, dataModel, inputType);
-      this->ReadJSON(doc);
+      this->DataModelDocument = std::make_shared<rapidjson::Document>(
+        DataSetReaderImpl::GetJSONDocument(dataModel, inputType));
+      DataSetReaderImpl::ParsingChecks(*this->DataModelDocument, dataModel, inputType);
+      this->ReadJSON(*this->DataModelDocument);
     }
     std::string relativePath;
     if (inputType != DataModelInput::JSONString)
@@ -259,10 +260,11 @@ public:
       auto schema = this->InternalSource->ReadAttribute<std::string>("fides/schema");
       if (!schema.empty())
       {
-        rapidjson::Document doc =
-          DataSetReaderImpl::GetJSONDocument(schema[0], DataModelInput::JSONString);
-        DataSetReaderImpl::ParsingChecks(doc, schema[0], DataModelInput::JSONString);
-        this->ReadJSON(doc);
+        this->DataModelDocument = std::make_shared<rapidjson::Document>(
+          DataSetReaderImpl::GetJSONDocument(schema[0], DataModelInput::JSONString));
+        DataSetReaderImpl::ParsingChecks(
+          *this->DataModelDocument, schema[0], DataModelInput::JSONString);
+        this->ReadJSON(*this->DataModelDocument);
         this->UpdateDataSources();
         return;
       }
@@ -446,6 +448,7 @@ public:
 #else
       std::shared_ptr<DataSourceType> source = fides::io::MakeDataSource(type);
 #endif
+      source->SetSchemaDocument(this->DataModelDocument);
       if (type == "adios")
       {
         ADIOSDataSource* ads = dynamic_cast<ADIOSDataSource*>(source.get());
@@ -1067,6 +1070,7 @@ public:
   MPI_Comm Comm;
 #endif
 
+  std::shared_ptr<rapidjson::Document> DataModelDocument;
   DataSourcesType DataSources;
   std::shared_ptr<fides::predefined::InternalMetadataSource> MetadataSource = nullptr;
   std::shared_ptr<fides::datamodel::CoordinateSystem> CoordinateSystem = nullptr;

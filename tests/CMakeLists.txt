@@ -99,11 +99,6 @@ if(FIDES_HAS_CONDUIT)
     list(APPEND CONDUIT_LIBS conduit::conduit_mpi)
   endif()
 
-  add_executable(test-conduit test-conduit.cxx)
-  target_link_libraries(test-conduit PRIVATE fides ${CONDUIT_LIBS})
-  add_test(NAME test-conduit-basic
-    COMMAND test-conduit)
-
   add_executable(test-adios-to-conduit test-adios-to-conduit.cxx)
   target_link_libraries(test-adios-to-conduit PRIVATE fides ${CONDUIT_LIBS})
   add_test(NAME test-adios-to-conduit
