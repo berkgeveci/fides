@@ -30,7 +30,8 @@ template <typename T>
 void ConvertVariableToConduit(adios2::IO& io,
                               adios2::Engine& reader,
                               const std::string& varName,
-                              conduit::Node& node)
+                              conduit::Node& node,
+                              const std::string& type)
 {
   adios2::Variable<T> var = io.InquireVariable<T>(varName);
   if (!var)
@@ -87,6 +88,8 @@ void ConvertVariableToConduit(adios2::IO& io,
   }
   varNode["shape"].set(shapeVec);
 
+  varNode["dtype"].set(type);
+
   // Print summary
   std::cout << "  shape: [";
   for (size_t i = 0; i < shapeVec.size(); ++i)
@@ -111,31 +114,47 @@ void ProcessVariable(adios2::IO& io,
   // TODO: handle more types as needed
   if (type == "double")
   {
-    ConvertVariableToConduit<double>(io, reader, varName, node);
+    ConvertVariableToConduit<double>(io, reader, varName, node, type);
   }
   else if (type == "float")
   {
-    ConvertVariableToConduit<float>(io, reader, varName, node);
+    ConvertVariableToConduit<float>(io, reader, varName, node, type);
+  }
+  else if (type == "int8_t")
+  {
+    ConvertVariableToConduit<int8_t>(io, reader, varName, node, type);
+  }
+  else if (type == "int16_t")
+  {
+    ConvertVariableToConduit<int16_t>(io, reader, varName, node, type);
   }
   else if (type == "int32_t")
   {
-    ConvertVariableToConduit<int32_t>(io, reader, varName, node);
+    ConvertVariableToConduit<int32_t>(io, reader, varName, node, type);
   }
   else if (type == "int64_t")
   {
-    ConvertVariableToConduit<int64_t>(io, reader, varName, node);
+    ConvertVariableToConduit<int64_t>(io, reader, varName, node, type);
+  }
+  else if (type == "uint8_t")
+  {
+    ConvertVariableToConduit<uint8_t>(io, reader, varName, node, type);
+  }
+  else if (type == "uint16_t")
+  {
+    ConvertVariableToConduit<uint16_t>(io, reader, varName, node, type);
   }
   else if (type == "uint32_t")
   {
-    ConvertVariableToConduit<uint32_t>(io, reader, varName, node);
+    ConvertVariableToConduit<uint32_t>(io, reader, varName, node, type);
   }
   else if (type == "uint64_t")
   {
-    ConvertVariableToConduit<uint64_t>(io, reader, varName, node);
+    ConvertVariableToConduit<uint64_t>(io, reader, varName, node, type);
   }
   else
   {
-    std::cout << "Skipped (unsupported type)" << std::endl;
+    throw std::runtime_error("Unsupported variable type: " + type);
   }
 }
 

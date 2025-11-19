@@ -53,15 +53,15 @@ std::string GetConduitPath(ConduitNodeType nodeType,
       defaultPath = "variables/" + varName + "/data";
       break;
     case ConduitNodeType::DataType:
-      key = "data_path";
+      key = "dtype_path";
       defaultPath = "variables/" + varName + "/dtype";
       break;
     case ConduitNodeType::Dimensions:
-      key = "data_path";
+      key = "dimensions_path";
       defaultPath = "variables/" + varName + "/dimensions";
       break;
     case ConduitNodeType::Attributes:
-      key = "data_path";
+      key = "attributes_path";
       defaultPath = "variables/" + varName + "/attributes";
       break;
     default:
@@ -229,6 +229,18 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDi
     }                                            \
     case 'f':                                    \
     {                                            \
+      if (type == "float32")                     \
+      {                                          \
+        using fides_TT = float;                  \
+        conduitTemplateMacro(call);              \
+        break;                                   \
+      }                                          \
+      if (type == "float64")                     \
+      {                                          \
+        using fides_TT = double;                 \
+        conduitTemplateMacro(call);              \
+        break;                                   \
+      }                                          \
       using fides_TT = float;                    \
       conduitTemplateMacro(call);                \
       break;                                     \
@@ -261,6 +273,26 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDi
         conduitTemplateMacro(call);              \
       }                                          \
       else if (type == "int64_t")                \
+      {                                          \
+        using fides_TT = int64_t;                \
+        conduitTemplateMacro(call);              \
+      }                                          \
+      else if (type == "int8")                   \
+      {                                          \
+        using fides_TT = int8_t;                 \
+        conduitTemplateMacro(call);              \
+      }                                          \
+      else if (type == "int16")                  \
+      {                                          \
+        using fides_TT = int16_t;                \
+        conduitTemplateMacro(call);              \
+      }                                          \
+      else if (type == "int32")                  \
+      {                                          \
+        using fides_TT = int32_t;                \
+        conduitTemplateMacro(call);              \
+      }                                          \
+      else if (type == "int64")                  \
       {                                          \
         using fides_TT = int64_t;                \
         conduitTemplateMacro(call);              \
@@ -331,6 +363,26 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDi
         using fides_TT = uint64_t;               \
         conduitTemplateMacro(call);              \
       }                                          \
+      else if (type == "uint8")                  \
+      {                                          \
+        using fides_TT = uint8_t;                \
+        conduitTemplateMacro(call);              \
+      }                                          \
+      else if (type == "uint16")                 \
+      {                                          \
+        using fides_TT = uint16_t;               \
+        conduitTemplateMacro(call);              \
+      }                                          \
+      else if (type == "uint32")                 \
+      {                                          \
+        using fides_TT = uint32_t;               \
+        conduitTemplateMacro(call);              \
+      }                                          \
+      else if (type == "uint64")                 \
+      {                                          \
+        using fides_TT = uint64_t;               \
+        conduitTemplateMacro(call);              \
+      }                                          \
       break;                                     \
   }
 
@@ -358,13 +410,27 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetScalarVari
   const fides::metadata::MetaData& selections)
 {
   // TODO GetScalarVariable
-  std::string dataPath = GetConduitPath(ConduitNodeType::Data, varName, this->SchemaDocument);
-
   conduit::Node& n = (*this->Internals->Node);
+  std::string dataPath = GetConduitPath(ConduitNodeType::Data, varName, this->SchemaDocument);
+  std::string dataTypePath =
+    GetConduitPath(ConduitNodeType::DataType, varName, this->SchemaDocument);
+
+  if (!n.has_path(dataPath))
+  {
+    throw std::runtime_error("Missing expected data node " + dataPath + " for variable " + varName);
+  }
+
+  if (!n.has_path(dataTypePath))
+  {
+    throw std::runtime_error("Missing expected dtype node " + dataTypePath + " for variable " +
+                             varName);
+  }
+
   conduit::Node& nodeData = n[dataPath];
+  conduit::Node& nodeDataType = n[dataTypePath];
 
   const std::string& conduitType = nodeData.dtype().name();
-  const std::string& type = "int32_t"; // TODO: read this from dtype path in node
+  const std::string& type = nodeDataType.as_string();
 
   fidesTemplateMacro(
     (GetScalarVariableInternal<conduit_TT, fides_TT>(varName, n, dataPath, selections)));
@@ -446,6 +512,8 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
   // TODO: use selections
   std::string shapePath = GetConduitPath(ConduitNodeType::Shape, varName, this->SchemaDocument);
   std::string dataPath = GetConduitPath(ConduitNodeType::Data, varName, this->SchemaDocument);
+  std::string dataTypePath =
+    GetConduitPath(ConduitNodeType::DataType, varName, this->SchemaDocument);
 
   conduit::Node& n = (*this->Internals->Node);
 
@@ -460,9 +528,17 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
     throw std::runtime_error("Missing expected data node " + dataPath + " for variable " + varName);
   }
 
+  if (!n.has_path(dataTypePath))
+  {
+    throw std::runtime_error("Missing expected dtype node " + dataTypePath + " for variable " +
+                             varName);
+  }
+
   conduit::Node& nodeData = n[dataPath];
+  conduit::Node& nodeDataType = n[dataTypePath];
+
   const std::string& conduitType = nodeData.dtype().name();
-  const std::string& type = conduitType; // TODO: read this from dtype path in node
+  const std::string& type = nodeDataType.as_string();
 
   fidesTemplateMacro((
     ReadVariableInternal<conduit_TT, fides_TT>(varName, n, shapePath, dataPath, selections, isit)));
