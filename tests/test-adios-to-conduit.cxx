@@ -215,7 +215,7 @@ int main(int argc, char** argv)
     // Find all .bp files in data/
     for (const auto& entry : fs::directory_iterator(inputDir))
     {
-      if (entry.is_regular_file() && entry.path().extension() == ".bp")
+      if (entry.path().extension() == ".bp")
       {
         std::string inputBpFile = entry.path().string();
         std::string baseName = entry.path().stem().string(); // filename without .bp
