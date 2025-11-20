@@ -179,13 +179,18 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDi
 
   std::vector<size_t> dimensions; // expects [dim0, dim1, ..., start0, start1, ...]
 
-  conduit::Node& shape = n[shapePath];
-  conduit::int64* my_vals = shape.value();
-  for (int i = 0; i < shape.dtype().number_of_elements(); ++i)
+  conduit::Node& nodeShape = n[shapePath];
+  if (nodeShape.dtype().is_empty())
   {
-    dimensions.push_back(static_cast<size_t>(my_vals[i]));
+    return std::vector<viskores::cont::UnknownArrayHandle>();
   }
-  for (int i = 0; i < shape.dtype().number_of_elements(); ++i)
+
+  conduit::int64* shape = nodeShape.value();
+  for (int i = 0; i < nodeShape.dtype().number_of_elements(); ++i)
+  {
+    dimensions.push_back(static_cast<size_t>(shape[i]));
+  }
+  for (int i = 0; i < nodeShape.dtype().number_of_elements(); ++i)
   {
     dimensions.push_back(0); // start is always 0 for conduit
   }
@@ -459,9 +464,12 @@ std::vector<viskores::cont::UnknownArrayHandle> ReadVariableInternal(
   IsVector isit)
 {
   conduit::Node& nodeShape = root[shapePath];
-  conduit::int64* shapeVal = nodeShape.value();
   std::vector<size_t> shape;
-  shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
+  if (!nodeShape.dtype().is_empty())
+  {
+    conduit::int64* shapeVal = nodeShape.value();
+    shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
+  }
 
   conduit::Node& nodeData = root[dataPath];
   viskores::cont::ArrayHandleBasic<VariableType> basicArray;
@@ -631,24 +639,27 @@ std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName,
                                                         const std::string& group)
 {
   // TODO GetVariableShape
-  throw std::runtime_error("GetVariableShape not implemented");
 
   // TODO: handle group properly
-  // TODO: test this method
-  conduit::Node& vars = (*this->Internals->Node)["variables/"];
-  if (!vars.has_child(varName))
+  std::string shapePath = GetConduitPath(ConduitNodeType::Shape, varName, this->SchemaDocument);
+  conduit::Node& n = (*this->Internals->Node);
+
+  if (!n.has_path(shapePath))
   {
-    // TODO: handle error properly
-    std::cerr << "Variable \"/variables/" << varName << "/\" not found in conduit node."
-              << std::endl;
-    return std::vector<size_t>();
+    throw std::runtime_error("Missing expected shape node " + shapePath + " for variable " +
+                             varName);
   }
 
-  conduit::Node& nodeShape = vars[varName + "/shape"];
-  conduit::int64* shapeVal = nodeShape.value();
-  std::vector<size_t> shape;
-  shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
+  conduit::Node& nodeShape = n[shapePath];
 
+  std::vector<size_t> shape;
+  if (nodeShape.dtype().is_empty())
+  {
+    return shape;
+  }
+
+  conduit::int64* shapeVal = nodeShape.value();
+  shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
   return shape;
 }
 
