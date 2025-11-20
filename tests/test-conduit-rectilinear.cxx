@@ -89,7 +89,7 @@ int main(int argc, char** argv)
 
   const auto& scalarField = ds.GetField("scalars");
   const auto& scalarHandle =
-    scalarField.GetData().AsArrayHandle<viskores::cont::ArrayHandle<double>>();
+    scalarField.GetData().AsArrayHandle<viskores::cont::ArrayHandle<float>>();
   viskores::cont::ArrayHandle<viskores::Range> rangeArray =
     viskores::cont::ArrayRangeCompute(scalarHandle);
   auto rangePortal = rangeArray.ReadPortal();

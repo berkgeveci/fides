@@ -89,7 +89,7 @@ int main(int argc, char** argv)
   }
 
   const auto& denField = ds.GetField("density");
-  const auto& denHandle = denField.GetData().AsArrayHandle<viskores::cont::ArrayHandle<double>>();
+  const auto& denHandle = denField.GetData().AsArrayHandle<viskores::cont::ArrayHandle<float>>();
   viskores::cont::ArrayHandle<viskores::Range> rangeArray =
     viskores::cont::ArrayRangeCompute(denHandle);
   auto rangePortal = rangeArray.ReadPortal();
