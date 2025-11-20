@@ -1,0 +1,189 @@
+{
+  "xgc_test": {
+    "data_sources": [
+      {
+        "name": "mesh",
+        "type": "conduit"
+      },
+      {
+        "name": "3d",
+        "type": "conduit"
+      },
+      {
+        "name": "diag",
+        "type": "conduit"
+      },
+      {
+        "name": "units",
+        "type": "conduit"
+      }
+    ],
+    "coordinate_system": {
+      "array": {
+        "array_type": "xgc_coordinates",
+        "data_source": "mesh",
+        "variable": "rz",
+        "static": true,
+        "is_cylindrical": false
+      }
+    },
+    "cell_set": {
+      "cell_set_type": "xgc",
+      "periodic": true,
+      "cells": {
+        "array_type": "basic",
+        "data_source": "mesh",
+        "variable": "nd_connect_list",
+        "static": true,
+        "is_vector": "false"
+      },
+      "plane_connectivity": {
+        "array_type": "basic",
+        "data_source": "mesh",
+        "variable": "nextnode",
+        "static": true,
+        "is_vector": "false"
+      }
+    },
+    "fields": [
+      {
+        "name": "PSI",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "mesh",
+          "variable": "psi",
+          "static": true
+        }
+      },
+      {
+        "name": "psi_x",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "units",
+          "variable": "eq_x_psi",
+          "static": true
+        }
+      },
+      {
+        "name": "x_point_r",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "units",
+          "variable": "eq_x_r",
+          "static": true
+        }
+      },
+      {
+        "name": "x_point_z",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "units",
+          "variable": "eq_x_z",
+          "static": true
+        }
+      },
+      {
+        "name": "nphi",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "3d",
+          "variable": "nphi"
+        }
+      },
+      {
+        "name": "n_n",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "mesh",
+          "variable": "n_n",
+          "static": true
+        }
+      },
+      {
+        "name": "n_t",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "mesh",
+          "variable": "n_t",
+          "static": true
+        }
+      },
+      {
+        "name": "psi_mks",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "diag",
+          "variable": "psi_mks"
+        }
+      },
+      {
+        "name": "i_gc_density_1d",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "diag",
+          "variable": "i_gc_density_1d"
+        }
+      },
+      {
+        "name": "i_perp_temperature_df_1d",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "diag",
+          "variable": "i_perp_temperature_df_1d"
+        }
+      },
+      {
+        "name": "i_parallel_mean_en_df_1d",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "diag",
+          "variable": "i_parallel_mean_en_df_1d"
+        }
+      },
+      {
+        "name": "dpot",
+        "association": "points",
+        "array": {
+          "array_type": "xgc_field",
+          "data_source": "3d",
+          "variable": "dpot"
+        }
+      },
+      {
+        "name": "pot0",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "3d",
+          "variable": "pot0"
+        }
+      },
+      {
+        "name": "potm0",
+        "association": "field_data",
+        "array": {
+          "array_type": "basic",
+          "data_source": "3d",
+          "variable": "potm0"
+        }
+      }
+    ],
+    "number_of_planes":
+    {
+      "source": "scalar",
+      "data_source": "3d",
+      "variable": "nphi"
+    }
+  }
+}

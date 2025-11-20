@@ -130,6 +130,17 @@ if(FIDES_HAS_CONDUIT)
       ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/rectilinear-conduit.yaml
       ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-conduit.json)
 
+  add_executable(test-conduit-xgc test-conduit-xgc.cxx)
+  target_link_libraries(test-conduit-xgc PRIVATE fides ${CONDUIT_LIBS})
+  add_test(NAME test-conduit-xgc
+    COMMAND test-conduit-xgc
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/xgc.mesh-conduit.yaml
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/xgc.3d-conduit.yaml
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/xgc.oneddiag-conduit.yaml
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/xgc.units-conduit.yaml
+      ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-xgc.json)
+
+
 endif()
 
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)
