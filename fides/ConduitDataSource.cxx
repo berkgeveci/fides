@@ -449,7 +449,6 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetTimeArray(
   return std::move(v);
 }
 
-// TODO: cast from ConduitType to VariableType
 template <typename ConduitType, typename VariableType>
 std::vector<viskores::cont::UnknownArrayHandle> ReadVariableInternal(
   const std::string& varName,
@@ -465,10 +464,23 @@ std::vector<viskores::cont::UnknownArrayHandle> ReadVariableInternal(
   shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
 
   conduit::Node& nodeData = root[dataPath];
-  viskores::cont::ArrayHandleBasic<ConduitType> basicArray;
+  viskores::cont::ArrayHandleBasic<VariableType> basicArray;
   const ConduitType* vecData = nodeData.value();
-  basicArray = viskores::cont::make_ArrayHandle(
-    vecData, nodeData.dtype().number_of_elements(), viskores::CopyFlag::Off);
+  if constexpr (std::is_same_v<ConduitType, VariableType>)
+  {
+    basicArray = viskores::cont::make_ArrayHandle(
+      vecData, nodeData.dtype().number_of_elements(), viskores::CopyFlag::Off);
+  }
+  else
+  {
+    std::vector<VariableType> vecDataCast(nodeData.dtype().number_of_elements());
+    std::transform(vecData,
+                   vecData + nodeData.dtype().number_of_elements(),
+                   vecDataCast.begin(),
+                   [](ConduitType val) { return static_cast<VariableType>(val); });
+    basicArray = viskores::cont::make_ArrayHandle(
+      vecDataCast.data(), vecDataCast.size(), viskores::CopyFlag::On);
+  }
 
   bool isVector;
   if (isit == IsVector::Auto)
