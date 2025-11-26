@@ -367,9 +367,11 @@ void CellSetExplicit::PostRead(std::vector<viskores::cont::DataSet>& partitions,
   for (size_t i = 0; i < nParts; i++)
   {
     auto& pds = partitions[i];
+    viskores::cont::UnknownArrayHandle nVertsUnknown =
+      viskores::cont::ArrayHandle<viskores::IdComponent>{};
+    nVertsUnknown.CopyShallowIfPossible(this->NumberOfVerticesArrays[i]);
     viskores::cont::ArrayHandle<viskores::IdComponent> nVertsCasted =
-      this->NumberOfVerticesArrays[i]
-        .AsArrayHandle<viskores::cont::ArrayHandle<viskores::IdComponent>>();
+      nVertsUnknown.AsArrayHandle<viskores::cont::ArrayHandle<viskores::IdComponent>>();
     viskores::cont::ArrayHandle<viskores::Id> offsets;
     viskores::cont::Algorithm::ScanExtended(
       viskores::cont::make_ArrayHandleCast<viskores::Id,
