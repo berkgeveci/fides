@@ -77,7 +77,7 @@ ubuntu22-asan:test:
     extends:
         - .ubuntu22_asan
         - .cmake_memcheck_linux
-        - .linux_tester_priv_tags
+        - .linux_builder_tags
         - .cmake_test_artifacts
         - .rules
     needs:
@@ -95,7 +95,7 @@ ubuntu22-ubsan:test:
     extends:
         - .ubuntu22_ubsan
         - .cmake_memcheck_linux
-        - .linux_tester_priv_tags
+        - .linux_builder_tags
         - .cmake_test_artifacts
         - .rules
     needs:
