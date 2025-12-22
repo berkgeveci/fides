@@ -94,13 +94,6 @@
         - linux-x86_64
         - vtk
 
-.linux_tester_priv_tags:
-    tags:
-        - docker
-        - linux-x86_64
-        - privileged
-        - vtk
-
 ## Linux-specific scripts
 
 .before_script_linux: &before_script_linux
