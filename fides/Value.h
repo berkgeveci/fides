@@ -11,8 +11,6 @@
 #ifndef fides_datamodel_Value_H_
 #define fides_datamodel_Value_H_
 
-#include <viskores/cont/UnknownArrayHandle.h>
-
 #include <fides/DataModel.h>
 
 namespace fides
@@ -22,9 +20,9 @@ namespace datamodel
 /// \brief Superclass for all specialized value implementations.
 struct ValueBase : public DataModelBase
 {
-  /// Reads and returns array handles. Has to be implemented
+  /// Reads and returns raw arrays. Has to be implemented
   /// by subclasses.
-  virtual std::vector<viskores::cont::UnknownArrayHandle> Read(
+  virtual std::vector<fides::RawArray> Read(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
     const fides::metadata::MetaData& selections) = 0;
@@ -55,15 +53,14 @@ struct Value : public DataModelBase
   /// Overridden to handle Value specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns values.
+  /// Reads and returns values as RawArrays.
   /// This method should not depend on DataSource::ReadVariable
   /// as actual IO for the variable is done after this method is
   /// called whereas the return value of this method is used
   /// immediately.
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections);
+  std::vector<fides::RawArray> Read(const std::unordered_map<std::string, std::string>& paths,
+                                    DataSourcesType& sources,
+                                    const fides::metadata::MetaData& selections);
 
   /// Returns the number of blocks in the underlying variable inside the group (if any).
   /// Used by the reader to provide meta-data on blocks.
@@ -90,10 +87,9 @@ struct ValueVariableDimensions : public ValueBase
   /// Reads the dimensions (shape) as well as the
   /// start of an n-dimensional variable. The first n values are the dimensions
   /// and the following are the start indices.
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) override;
+  std::vector<fides::RawArray> Read(const std::unordered_map<std::string, std::string>& paths,
+                                    DataSourcesType& sources,
+                                    const fides::metadata::MetaData& selections) override;
 
   /// Returns the number of blocks in the underlying variable inside the group
   size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
@@ -113,10 +109,9 @@ struct ValueVariableDimensions : public ValueBase
 /// used for the metadata describing uniform grids.
 struct ValueArrayVariable : public ValueBase
 {
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) override;
+  std::vector<fides::RawArray> Read(const std::unordered_map<std::string, std::string>& paths,
+                                    DataSourcesType& sources,
+                                    const fides::metadata::MetaData& selections) override;
 
   size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
                            DataSourcesType& sources,
@@ -154,10 +149,9 @@ struct ValueArray : public ValueBase
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
   /// Returns array values read from json.
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) override;
+  std::vector<fides::RawArray> Read(const std::unordered_map<std::string, std::string>& paths,
+                                    DataSourcesType& sources,
+                                    const fides::metadata::MetaData& selections) override;
 
   std::vector<double> Values;
 };
@@ -180,10 +174,9 @@ struct ValueScalar : public ValueBase
                                       DataSourcesType&) override;
 
   /// Reads the variable
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) override;
+  std::vector<fides::RawArray> Read(const std::unordered_map<std::string, std::string>& paths,
+                                    DataSourcesType& sources,
+                                    const fides::metadata::MetaData& selections) override;
 };
 
 }

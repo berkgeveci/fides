@@ -9,6 +9,8 @@
 //============================================================================
 
 #include <fides/Array.h>
+
+#ifdef FIDES_HAS_VISKORES
 #include <viskores/Math.h>
 #include <viskores/cont/ArrayHandleCounting.h>
 #include <viskores/cont/ArrayHandleSOA.h>
@@ -19,11 +21,14 @@
 #include <viskores/Version.h>
 #include <viskores/cont/Invoker.h>
 #include <viskores/worklet/WorkletMapField.h>
+#endif // FIDES_HAS_VISKORES
 
 namespace fides
 {
 namespace datamodel
 {
+
+#ifdef FIDES_HAS_VISKORES
 
 VISKORES_EXEC static void Index1d_3d(const viskores::Id& idx,
                                      const viskores::Id& fidesNotUsed(nx),
@@ -292,7 +297,9 @@ private:
   viskores::Id NumInsert;
 };
 
-}
+} // namespace fusionutil
+
+#endif // FIDES_HAS_VISKORES
 
 void ArrayPlaceholder::ProcessJSON(const rapidjson::Value& json, DataSourcesType&)
 {
@@ -309,10 +316,10 @@ void ArrayPlaceholder::ProcessJSON(const rapidjson::Value& json, DataSourcesType
   this->DataSourceName = json["data_source"].GetString();
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ArrayPlaceholder::Read(
-  const std::unordered_map<std::string, std::string>&,
-  DataSourcesType&,
-  const fides::metadata::MetaData&)
+std::vector<size_t> ArrayPlaceholder::Read(const std::unordered_map<std::string, std::string>&,
+                                           DataSourcesType&,
+                                           const fides::metadata::MetaData&,
+                                           OutputBuilder&)
 {
   throw std::runtime_error("ArrayPlaceholder::Read should not be called");
 }
@@ -331,19 +338,21 @@ std::set<std::string> ArrayPlaceholder::GetGroupNames(
   throw std::runtime_error("ArrayPlaceholder::GetGroupNames should not be called");
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> Array::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+std::vector<size_t> Array::Read(const std::unordered_map<std::string, std::string>& paths,
+                                DataSourcesType& sources,
+                                const fides::metadata::MetaData& selections,
+                                OutputBuilder& builder)
 {
-  return this->ArrayImpl->Read(paths, sources, selections);
+  return this->ArrayImpl->Read(paths, sources, selections, builder);
 }
 
+#ifdef FIDES_HAS_VISKORES
 void Array::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                      const fides::metadata::MetaData& selections)
 {
   this->ArrayImpl->PostRead(partitions, selections);
 }
+#endif // FIDES_HAS_VISKORES
 
 size_t Array::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
                                 DataSourcesType& sources,
@@ -382,6 +391,7 @@ void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     this->ArrayImpl.reset(new ArrayComposite());
   }
+#ifdef FIDES_HAS_VISKORES
   else if (arrayType == "gtc_coordinates")
   {
     this->ArrayImpl.reset(new ArrayGTCCoordinates());
@@ -402,6 +412,7 @@ void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     this->ArrayImpl.reset(new ArrayGXCoordinates());
   }
+#endif // FIDES_HAS_VISKORES
   else
   {
     throw std::runtime_error(arrayType + " is not a valid array type.");
@@ -445,12 +456,20 @@ void ArrayBasic::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
   }
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ArrayBasic::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+std::vector<size_t> ArrayBasic::Read(const std::unordered_map<std::string, std::string>& paths,
+                                     DataSourcesType& sources,
+                                     const fides::metadata::MetaData& selections,
+                                     OutputBuilder& builder)
 {
-  return this->ReadSelf(paths, sources, selections, this->IsVector);
+  std::vector<fides::RawArray> rawArrays =
+    this->ReadSelf(paths, sources, selections, this->IsVector);
+  std::vector<size_t> tokens;
+  tokens.reserve(rawArrays.size());
+  for (const auto& raw : rawArrays)
+  {
+    tokens.push_back(builder.CreateArray(raw));
+  }
+  return tokens;
 }
 
 size_t ArrayBasic::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
@@ -529,25 +548,25 @@ void ArrayUniformPointCoordinates::ProcessJSON(const rapidjson::Value& json,
   }
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ArrayUniformPointCoordinates::Read(
+std::vector<size_t> ArrayUniformPointCoordinates::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+  const fides::metadata::MetaData& selections,
+  OutputBuilder& builder)
 {
-  std::vector<viskores::cont::UnknownArrayHandle> ret;
+  std::vector<size_t> ret;
 
   if (this->DefinedFromVariableShape)
   {
     // In this situation we can do everything now instead of waiting for
     // the PostRead
-    std::vector<viskores::cont::UnknownArrayHandle> dims =
-      this->Dimensions->Read(paths, sources, selections);
-    std::vector<viskores::cont::UnknownArrayHandle> origins;
+    std::vector<fides::RawArray> dims = this->Dimensions->Read(paths, sources, selections);
+    std::vector<fides::RawArray> origins;
     if (this->Origin)
     {
       origins = this->Origin->Read(paths, sources, selections);
     }
-    std::vector<viskores::cont::UnknownArrayHandle> spacings;
+    std::vector<fides::RawArray> spacings;
     if (this->Spacing)
     {
       spacings = this->Spacing->Read(paths, sources, selections);
@@ -556,44 +575,41 @@ std::vector<viskores::cont::UnknownArrayHandle> ArrayUniformPointCoordinates::Re
     size_t nDims = dims.size();
     ret.reserve(nDims);
 
-    for (const auto& array : dims)
+    for (const auto& dimRaw : dims)
     {
-      auto dimsB = array.AsArrayHandle<viskores::cont::ArrayHandle<size_t>>();
-      auto dimsPortal = dimsB.ReadPortal();
-      viskores::Id3 dimValues(static_cast<viskores::Id>(dimsPortal.Get(0)),
-                              static_cast<viskores::Id>(dimsPortal.Get(1)),
-                              static_cast<viskores::Id>(dimsPortal.Get(2)));
-      viskores::Vec3f originA(0.0, 0.0, 0.0);
-      viskores::Vec3f spacingA(1.0, 1.0, 1.0);
+      const size_t* dimsPtr = dimRaw.GetPointer<size_t>();
+      int dimValues[3] = { static_cast<int>(dimsPtr[0]),
+                           static_cast<int>(dimsPtr[1]),
+                           static_cast<int>(dimsPtr[2]) };
+      double originA[3] = { 0.0, 0.0, 0.0 };
+      double spacingA[3] = { 1.0, 1.0, 1.0 };
       if (this->Origin)
       {
-        const auto& origin = origins[0];
-        auto originB = origin.AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-        auto originPortal = originB.ReadPortal();
-        originA = viskores::Vec3f(originPortal.Get(0), originPortal.Get(1), originPortal.Get(2));
+        const double* originPtr = origins[0].GetPointer<double>();
+        originA[0] = originPtr[0];
+        originA[1] = originPtr[1];
+        originA[2] = originPtr[2];
       }
       if (this->Spacing)
       {
-        const auto& spacing = spacings[0];
-        auto spacingB = spacing.AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-        auto spacingPortal = spacingB.ReadPortal();
-        spacingA =
-          viskores::Vec3f(spacingPortal.Get(0), spacingPortal.Get(1), spacingPortal.Get(2));
+        const double* spacingPtr = spacings[0].GetPointer<double>();
+        spacingA[0] = spacingPtr[0];
+        spacingA[1] = spacingPtr[1];
+        spacingA[2] = spacingPtr[2];
       }
       // Shift origin to a local value. We have to do this because
       // Viskores works with dimensions rather than extents and therefore
       // needs local origin.
-      for (viskores::IdComponent i = 0; i < 3; i++)
+      for (int i = 0; i < 3; i++)
       {
-        originA[i] = originA[i] + spacingA[i] * dimsPortal.Get(i + 3);
+        originA[i] = originA[i] + spacingA[i] * static_cast<double>(dimsPtr[i + 3]);
       }
-      viskores::cont::ArrayHandleUniformPointCoordinates ah(dimValues, originA, spacingA);
-      ret.push_back(ah);
+      ret.push_back(builder.CreateUniformCoordinates(dimValues, originA, spacingA));
     }
   }
   else
   {
-    // in this situation, we need to save the UnknownArrayHandles we read
+    // in this situation, we need to save the RawArrays we read
     // and once we actually have the data in PostRead, then we can add the coordinates
     // to the dataset
     this->DimensionArrays = this->Dimensions->Read(paths, sources, selections);
@@ -609,6 +625,7 @@ std::vector<viskores::cont::UnknownArrayHandle> ArrayUniformPointCoordinates::Re
   return ret;
 }
 
+#ifdef FIDES_HAS_VISKORES
 void ArrayUniformPointCoordinates::PostRead(
   std::vector<viskores::cont::DataSet>& partitions,
   const fides::metadata::MetaData& fidesNotUsed(selections))
@@ -618,20 +635,19 @@ void ArrayUniformPointCoordinates::PostRead(
     size_t nDims = this->DimensionArrays.size();
     for (std::size_t i = 0; i < nDims; i++)
     {
-      viskores::cont::UnknownArrayHandle dimUnknown = viskores::cont::ArrayHandle<std::size_t>{};
-      dimUnknown.CopyShallowIfPossible(this->DimensionArrays[i]);
-      auto d = dimUnknown.AsArrayHandle<viskores::cont::ArrayHandle<std::size_t>>();
-      auto o = this->OriginArrays[i].AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-      auto s = this->SpacingArrays[i].AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-      auto dPortal = d.ReadPortal();
-      auto oPortal = o.ReadPortal();
-      auto sPortal = s.ReadPortal();
+      const auto& dimRaw = this->DimensionArrays[i];
+      const auto& originRaw = this->OriginArrays[i];
+      const auto& spacingRaw = this->SpacingArrays[i];
 
-      viskores::Id3 dValues(static_cast<viskores::Id>(dPortal.Get(0)),
-                            static_cast<viskores::Id>(dPortal.Get(1)),
-                            static_cast<viskores::Id>(dPortal.Get(2)));
-      viskores::Vec3f oValues(oPortal.Get(0), oPortal.Get(1), oPortal.Get(2));
-      viskores::Vec3f sValues(sPortal.Get(0), sPortal.Get(1), sPortal.Get(2));
+      const std::size_t* dPtr = dimRaw.GetPointer<std::size_t>();
+      const double* oPtr = originRaw.GetPointer<double>();
+      const double* sPtr = spacingRaw.GetPointer<double>();
+
+      viskores::Id3 dValues(static_cast<viskores::Id>(dPtr[0]),
+                            static_cast<viskores::Id>(dPtr[1]),
+                            static_cast<viskores::Id>(dPtr[2]));
+      viskores::Vec3f oValues(oPtr[0], oPtr[1], oPtr[2]);
+      viskores::Vec3f sValues(sPtr[0], sPtr[1], sPtr[2]);
       viskores::cont::ArrayHandleUniformPointCoordinates ah(dValues, oValues, sValues);
       viskores::cont::CoordinateSystem coords("coordinates", ah);
 
@@ -640,6 +656,7 @@ void ArrayUniformPointCoordinates::PostRead(
     }
   }
 }
+#endif // FIDES_HAS_VISKORES
 
 size_t ArrayUniformPointCoordinates::GetNumberOfBlocks(
   const std::unordered_map<std::string, std::string>& paths,
@@ -683,45 +700,21 @@ void ArrayCartesianProduct::ProcessJSON(const rapidjson::Value& json, DataSource
   this->ZArray->ProcessJSON(zarray, sources);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ArrayCartesianProduct::Read(
+std::vector<size_t> ArrayCartesianProduct::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+  const fides::metadata::MetaData& selections,
+  OutputBuilder& builder)
 {
-  std::vector<viskores::cont::UnknownArrayHandle> retVal;
-  std::vector<viskores::cont::UnknownArrayHandle> xarrays =
-    this->XArray->Read(paths, sources, selections);
-  std::vector<viskores::cont::UnknownArrayHandle> yarrays =
-    this->YArray->Read(paths, sources, selections);
-  std::vector<viskores::cont::UnknownArrayHandle> zarrays =
-    this->ZArray->Read(paths, sources, selections);
-  size_t nArrays = xarrays.size();
+  std::vector<size_t> retVal;
+  std::vector<size_t> xTokens = this->XArray->Read(paths, sources, selections, builder);
+  std::vector<size_t> yTokens = this->YArray->Read(paths, sources, selections, builder);
+  std::vector<size_t> zTokens = this->ZArray->Read(paths, sources, selections, builder);
+  size_t nArrays = xTokens.size();
+  retVal.reserve(nArrays);
   for (size_t i = 0; i < nArrays; i++)
   {
-    auto& xarray = xarrays[i];
-    auto& yarray = yarrays[i];
-    auto& zarray = zarrays[i];
-    using floatType = viskores::cont::ArrayHandle<float>;
-    using doubleType = viskores::cont::ArrayHandle<double>;
-    if (xarray.IsType<floatType>() && yarray.IsType<floatType>() && zarray.IsType<floatType>())
-    {
-      auto xarrayF = xarray.AsArrayHandle<floatType>();
-      auto yarrayF = yarray.AsArrayHandle<floatType>();
-      auto zarrayF = zarray.AsArrayHandle<floatType>();
-      retVal.push_back(viskores::cont::make_ArrayHandleCartesianProduct(xarrayF, yarrayF, zarrayF));
-    }
-    else if (xarray.IsType<doubleType>() && yarray.IsType<doubleType>() &&
-             zarray.IsType<doubleType>())
-    {
-      auto xarrayD = xarray.AsArrayHandle<doubleType>();
-      auto yarrayD = yarray.AsArrayHandle<doubleType>();
-      auto zarrayD = zarray.AsArrayHandle<doubleType>();
-      retVal.push_back(viskores::cont::make_ArrayHandleCartesianProduct(xarrayD, yarrayD, zarrayD));
-    }
-    else
-    {
-      throw std::runtime_error("Only float and double arrays are supported in cartesian products.");
-    }
+    retVal.push_back(builder.CreateRectilinearCoordinates(xTokens[i], yTokens[i], zTokens[i]));
   }
   return retVal;
 }
@@ -741,50 +734,124 @@ std::set<std::string> ArrayCartesianProduct::GetGroupNames(
   return this->XArray->GetGroupNames(paths, sources);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ArrayComposite::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+std::vector<size_t> ArrayComposite::Read(const std::unordered_map<std::string, std::string>& paths,
+                                         DataSourcesType& sources,
+                                         const fides::metadata::MetaData& selections,
+                                         OutputBuilder& builder)
 {
-  std::vector<viskores::cont::UnknownArrayHandle> retVal;
-  std::vector<viskores::cont::UnknownArrayHandle> xarrays =
-    this->XArray->Read(paths, sources, selections);
-  std::vector<viskores::cont::UnknownArrayHandle> yarrays =
-    this->YArray->Read(paths, sources, selections);
-  std::vector<viskores::cont::UnknownArrayHandle> zarrays =
-    this->ZArray->Read(paths, sources, selections);
-  size_t nArrays = xarrays.size();
+  std::vector<size_t> retVal;
+  std::vector<size_t> xTokens = this->XArray->Read(paths, sources, selections, builder);
+  std::vector<size_t> yTokens = this->YArray->Read(paths, sources, selections, builder);
+  std::vector<size_t> zTokens = this->ZArray->Read(paths, sources, selections, builder);
+  size_t nArrays = xTokens.size();
+  retVal.reserve(nArrays);
   for (size_t i = 0; i < nArrays; i++)
   {
-    auto& xarray = xarrays[i];
-    auto& yarray = yarrays[i];
-    auto& zarray = zarrays[i];
-    using floatType = viskores::cont::ArrayHandle<float>;
-    using doubleType = viskores::cont::ArrayHandle<double>;
-    if (xarray.IsType<floatType>() && yarray.IsType<floatType>() && zarray.IsType<floatType>())
-    {
-      auto xarrayF = xarray.AsArrayHandle<floatType>();
-      auto yarrayF = yarray.AsArrayHandle<floatType>();
-      auto zarrayF = zarray.AsArrayHandle<floatType>();
-      retVal.push_back(
-        viskores::cont::make_ArrayHandleSOA<viskores::Vec3f_32>({ xarrayF, yarrayF, zarrayF }));
-    }
-    else if (xarray.IsType<doubleType>() && yarray.IsType<doubleType>() &&
-             zarray.IsType<doubleType>())
-    {
-      auto xarrayD = xarray.AsArrayHandle<doubleType>();
-      auto yarrayD = yarray.AsArrayHandle<doubleType>();
-      auto zarrayD = zarray.AsArrayHandle<doubleType>();
-      retVal.push_back(
-        viskores::cont::make_ArrayHandleSOA<viskores::Vec3f_64>({ xarrayD, yarrayD, zarrayD }));
-    }
-    else
-    {
-      throw std::runtime_error("Only float and double arrays are supported in cartesian products.");
-    }
+    retVal.push_back(builder.CreateCompositeCoordinates(xTokens[i], yTokens[i], zTokens[i]));
   }
   return retVal;
 }
+
+#ifdef FIDES_HAS_VISKORES
+
+namespace
+{
+
+/// Helper to convert a fides::RawArray to a viskores::cont::UnknownArrayHandle.
+/// Used by XGC/GTC/GX code that still operates on Viskores types directly.
+/// Uses CopyFlag::On so the returned ArrayHandle owns its data (the RawArray
+/// may go out of scope before the ArrayHandle is consumed).
+static viskores::cont::UnknownArrayHandle RawArrayToUnknownArrayHandle(const fides::RawArray& raw)
+{
+  switch (raw.Type)
+  {
+    case fides::DataType::Float32:
+    {
+      if (raw.NumComponents == 1)
+      {
+        auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<float>(),
+                                                   static_cast<viskores::Id>(raw.NumValues),
+                                                   viskores::CopyFlag::On);
+        return ah;
+      }
+      else
+      {
+        auto ah = viskores::cont::make_ArrayHandleRuntimeVec(
+          raw.NumComponents,
+          viskores::cont::make_ArrayHandle(
+            raw.GetPointer<float>(),
+            static_cast<viskores::Id>(raw.NumValues * raw.NumComponents),
+            viskores::CopyFlag::On));
+        return ah;
+      }
+    }
+    case fides::DataType::Float64:
+    {
+      if (raw.NumComponents == 1)
+      {
+        auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<double>(),
+                                                   static_cast<viskores::Id>(raw.NumValues),
+                                                   viskores::CopyFlag::On);
+        return ah;
+      }
+      else
+      {
+        auto ah = viskores::cont::make_ArrayHandleRuntimeVec(
+          raw.NumComponents,
+          viskores::cont::make_ArrayHandle(
+            raw.GetPointer<double>(),
+            static_cast<viskores::Id>(raw.NumValues * raw.NumComponents),
+            viskores::CopyFlag::On));
+        return ah;
+      }
+    }
+    case fides::DataType::Int32:
+    {
+      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<int32_t>(),
+                                                 static_cast<viskores::Id>(raw.NumValues),
+                                                 viskores::CopyFlag::On);
+      return ah;
+    }
+    case fides::DataType::Int64:
+    {
+      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<int64_t>(),
+                                                 static_cast<viskores::Id>(raw.NumValues),
+                                                 viskores::CopyFlag::On);
+      return ah;
+    }
+    case fides::DataType::UInt64:
+    {
+      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<uint64_t>(),
+                                                 static_cast<viskores::Id>(raw.NumValues),
+                                                 viskores::CopyFlag::On);
+      return ah;
+    }
+    default:
+      throw std::runtime_error("RawArrayToUnknownArrayHandle: unsupported data type");
+  }
+}
+
+/// Helper to read a single variable from a data source and return as UnknownArrayHandle.
+/// Used by GTC/GX code that still operates on Viskores types directly in PostRead.
+static viskores::cont::UnknownArrayHandle ReadVariableAsUnknownArrayHandle(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const std::string& dataSourceName,
+  const std::string& variableName,
+  const fides::metadata::MetaData& selections,
+  fides::io::IsVector isVector = fides::io::IsVector::Auto)
+{
+  const auto& ds = sources[dataSourceName];
+  ds->OpenSource(paths, dataSourceName);
+  auto rawArrays = ds->ReadVariable(variableName, selections, isVector);
+  if (rawArrays.empty())
+  {
+    throw std::runtime_error("Failed to read variable: " + variableName);
+  }
+  return RawArrayToUnknownArrayHandle(rawArrays[0]);
+}
+
+} // anonymous namespace
 
 ArrayXGC::ArrayXGC()
   : CommonImpl(new XGCCommon())
@@ -866,10 +933,11 @@ void ArrayXGCCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesT
   this->IsCylindrical = json["is_cylindrical"].GetBool();
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ArrayXGCCoordinates::Read(
+std::vector<size_t> ArrayXGCCoordinates::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+  const fides::metadata::MetaData& selections,
+  OutputBuilder&)
 {
   if (!this->EngineChecked)
   {
@@ -881,35 +949,6 @@ std::vector<viskores::cont::UnknownArrayHandle> ArrayXGCCoordinates::Read(
     this->NumberOfPlanes = this->CommonImpl->GetNumberOfPlanes(paths, sources);
   }
 
-  fides::metadata::MetaData newSelections = selections;
-  // Removing because for XGC Fides blocks are not the same as ADIOS blocks
-  newSelections.Remove(fides::keys::BLOCK_SELECTION());
-
-  std::vector<viskores::cont::UnknownArrayHandle> retVal;
-
-  auto coordArrays = this->ReadSelf(paths, sources, newSelections, fides::io::IsVector::No);
-  if (coordArrays.size() != 1)
-  {
-    throw std::runtime_error("ArrayXGCCoordinates supports only one coordinates array");
-  }
-
-  auto& coordsAH = coordArrays[0];
-  std::vector<XGCBlockInfo> blocksInfo;
-  if (selections.Has(fides::keys::BLOCK_SELECTION()))
-  {
-    blocksInfo = this->CommonImpl->GetXGCBlockInfo(
-      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data);
-  }
-  else
-  {
-    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>());
-  }
-  if (blocksInfo.empty())
-  {
-    throw std::runtime_error(
-      "No XGC block info returned. May want to double check block selection.");
-  }
-
   size_t numInsertPlanes = 0;
   if (selections.Has(fides::keys::fusion::PLANE_INSERTION()))
   {
@@ -917,40 +956,74 @@ std::vector<viskores::cont::UnknownArrayHandle> ArrayXGCCoordinates::Read(
       selections.Get<fides::metadata::Size>(fides::keys::fusion::PLANE_INSERTION()).NumberOfItems;
   }
 
-  for (size_t i = 0; i < blocksInfo.size(); ++i)
+  fides::metadata::MetaData newSelections = selections;
+  // Removing because for XGC Fides blocks are not the same as ADIOS blocks
+  newSelections.Remove(fides::keys::BLOCK_SELECTION());
+
+  auto coordArrays = this->ReadSelf(paths, sources, newSelections, fides::io::IsVector::No);
+  if (coordArrays.size() != 1)
   {
-    const auto& block = blocksInfo[i];
-    coordsAH.CastAndCallForTypes<viskores::TypeListFieldScalar,
-                                 viskores::List<viskores::cont::StorageTagBasic>>(
-      AddToVectorFunctor(),
-      retVal,
-      NumberOfPlanes * (1 + numInsertPlanes),
-      block.NumberOfPlanesOwned * (1 + numInsertPlanes),
-      block.PlaneStartId * (1 + numInsertPlanes),
+    throw std::runtime_error("ArrayXGCCoordinates supports only one coordinates array");
+  }
+
+  // Store the RawArray. We cannot convert to Viskores ArrayHandle here because
+  // ADIOS2 uses deferred reads — the buffer is allocated but not filled until
+  // DoAllReads(). We convert in PostRead after the data is available.
+  this->StoredCoordsRawArray = coordArrays[0];
+
+  // Get block info (stored for PostRead)
+  if (selections.Has(fides::keys::BLOCK_SELECTION()))
+  {
+    this->StoredBlocksInfo = this->CommonImpl->GetXGCBlockInfo(
+      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data);
+    if (numInsertPlanes > 0)
+    {
+      numInsertPlanes = 0;
+    }
+  }
+  else
+  {
+    this->StoredBlocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>());
+  }
+  this->StoredNumInsertPlanes = numInsertPlanes;
+
+  // Return placeholder tokens (one per block). The actual coordinates
+  // are created and applied during PostRead.
+  return std::vector<size_t>(this->StoredBlocksInfo.size(), 0);
+}
+
+void ArrayXGCCoordinates::PostRead(std::vector<viskores::cont::DataSet>& dataSets,
+                                   const fides::metadata::MetaData&)
+{
+  // Now data is filled (DoAllReads has been called). Convert to Viskores ArrayHandle.
+  auto coordsAH = RawArrayToUnknownArrayHandle(this->StoredCoordsRawArray);
+
+  // Create ArrayHandleXGCCoordinates for each block
+  this->StoredCoordArrays.clear();
+  for (size_t i = 0; i < this->StoredBlocksInfo.size(); ++i)
+  {
+    const auto& block = this->StoredBlocksInfo[i];
+    viskores::Id numPlanes = block.NumberOfPlanesOwned * (1 + this->StoredNumInsertPlanes);
+    coordsAH.CastAndCallForTypes<viskores::TypeListFieldScalar, viskores::cont::StorageListBasic>(
+      AddToVectorFunctor{},
+      this->StoredCoordArrays,
+      this->NumberOfPlanes,
+      numPlanes,
+      block.PlaneStartId,
       this->IsCylindrical);
   }
-  return retVal;
-}
 
-viskores::cont::UnknownArrayHandle ArrayXGCField::Read3DVariable(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
-{
-  const auto& ds = sources[this->DataSourceName];
-  ds->OpenSource(paths, this->DataSourceName);
-  auto arrays = ds->ReadMultiBlockVariable(this->VariableName, selections);
-  if (arrays.size() != 1)
+  for (size_t i = 0; i < dataSets.size() && i < this->StoredCoordArrays.size(); i++)
   {
-    throw std::runtime_error("3d field should be read into a single ArrayHandle");
+    dataSets[i].AddCoordinateSystem(
+      viskores::cont::CoordinateSystem("coords", this->StoredCoordArrays[i]));
   }
-  return arrays[0];
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ArrayXGCField::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+std::vector<size_t> ArrayXGCField::Read(const std::unordered_map<std::string, std::string>& paths,
+                                        DataSourcesType& sources,
+                                        const fides::metadata::MetaData& selections,
+                                        OutputBuilder& builder)
 {
   if (!this->EngineChecked)
   {
@@ -988,60 +1061,63 @@ std::vector<viskores::cont::UnknownArrayHandle> ArrayXGCField::Read(
     this->FieldDimsChecked = true;
   }
 
-  std::vector<viskores::cont::UnknownArrayHandle> retVal;
-
-  metadata::MetaData newSelections = selections;
-  // Removing because for XGC Fides blocks are not the same as ADIOS blocks
+  // XGC block handling: remove ADIOS block selection (XGC uses its own)
+  fides::metadata::MetaData newSelections = selections;
   newSelections.Remove(fides::keys::BLOCK_SELECTION());
-  std::pair<std::vector<XGCBlockInfo>, fides::metadata::Set<size_t>> info;
+
+  // Get XGC block info
+  std::vector<XGCBlockInfo> blocksInfo;
   if (selections.Has(fides::keys::BLOCK_SELECTION()))
   {
-    info = this->CommonImpl->GetXGCBlockInfoWithPlaneSelection(
+    blocksInfo = this->CommonImpl->GetXGCBlockInfo(
       selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data);
   }
   else
   {
-    info = this->CommonImpl->GetXGCBlockInfoWithPlaneSelection(std::vector<size_t>());
-  }
-  auto& blocksInfo = info.first;
-  if (blocksInfo.empty())
-  {
-    throw std::runtime_error(
-      "No XGC block info returned. May want to double check block selection.");
+    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>());
   }
 
+  // Read the field data. The RawArray is stored in the builder (via CreateArray)
+  // which keeps the buffer alive for ADIOS2 deferred reads.
+  std::vector<fides::RawArray> rawArrays;
   if (this->Is2DField)
   {
-    auto fieldData = this->ReadSelf(paths, sources, newSelections, fides::io::IsVector::No);
-    assert(fieldData.size() == 1);
-    retVal.push_back(fieldData[0]);
+    rawArrays = this->ReadSelf(paths, sources, newSelections);
   }
   else
   {
-    // read all planes (if its in a requested blocks) once only
-    for (const auto& block : blocksInfo)
-    {
-      fides::metadata::Vector<size_t> planesToRead;
-
-      for (viskores::Id i = block.PlaneStartId; i < block.PlaneStartId + block.NumberOfPlanesOwned;
-           ++i)
-      {
-        auto planeId = i;
-        if (planeId == this->NumberOfPlanes)
-        {
-          // to handle last plane on n-1 block
-          planeId = 0;
-        }
-        planesToRead.Data.push_back(static_cast<size_t>(planeId));
-      }
-      newSelections.Remove(fides::keys::BLOCK_SELECTION());
-      newSelections.Set(fides::keys::BLOCK_SELECTION(), planesToRead);
-      auto planeData = this->Read3DVariable(paths, sources, newSelections);
-      retVal.push_back(planeData);
-    }
+    // 3D field: read as multiblock
+    fides::metadata::Bool flag(true);
+    newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), flag);
+    const auto& ds = sources[this->DataSourceName];
+    ds->OpenSource(paths, this->DataSourceName);
+    rawArrays = ds->ReadMultiBlockVariable(this->VariableName, newSelections);
   }
 
-  return retVal;
+  if (rawArrays.empty())
+  {
+    return std::vector<size_t>();
+  }
+
+  // Create a builder token. Same token used for each block (the data is the same
+  // raw array — CellSetExtrude handles 2D→3D mapping for 2D fields).
+  size_t token = builder.CreateArray(rawArrays[0]);
+  return std::vector<size_t>(blocksInfo.size(), token);
+}
+
+viskores::cont::UnknownArrayHandle ArrayXGCField::Read3DVariable(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections)
+{
+  const auto& ds = sources[this->DataSourceName];
+  ds->OpenSource(paths, this->DataSourceName);
+  auto rawArrays = ds->ReadMultiBlockVariable(this->VariableName, selections);
+  if (rawArrays.size() != 1)
+  {
+    throw std::runtime_error("3d field should be read into a single ArrayHandle");
+  }
+  return RawArrayToUnknownArrayHandle(rawArrays[0]);
 }
 
 void ArrayXGCField::PostRead(std::vector<viskores::cont::DataSet>& dataSets,
@@ -1130,12 +1206,13 @@ void ArrayGTCCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesT
   this->ZArray->ProcessJSON(zarray, sources);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ArrayGTCCoordinates::Read(
+std::vector<size_t> ArrayGTCCoordinates::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+  const fides::metadata::MetaData& selections,
+  OutputBuilder& builder)
 {
-  std::vector<viskores::cont::UnknownArrayHandle> retVal;
+  std::vector<size_t> retVal;
 
   //First time, so read and set cache.
   if (!this->IsCached)
@@ -1147,34 +1224,50 @@ std::vector<viskores::cont::UnknownArrayHandle> ArrayGTCCoordinates::Read(
     newSelections.Remove(fides::keys::BLOCK_SELECTION());
 
     //Add some checks.
-    auto xarrays = this->XArray->Read(paths, sources, newSelections);
-    auto yarrays = this->YArray->Read(paths, sources, newSelections);
-    auto zarrays = this->ZArray->Read(paths, sources, newSelections);
-    if (!(xarrays.size() == 1 && yarrays.size() == 1 && zarrays.size() == 1))
+    auto xTokens = this->XArray->Read(paths, sources, newSelections, builder);
+    auto yTokens = this->YArray->Read(paths, sources, newSelections, builder);
+    auto zTokens = this->ZArray->Read(paths, sources, newSelections, builder);
+    if (!(xTokens.size() == 1 && yTokens.size() == 1 && zTokens.size() == 1))
     {
       throw std::runtime_error("Wrong number arrays for GTC coords.");
     }
 
-    auto& xarray = xarrays[0];
-    auto& yarray = yarrays[0];
-    auto& zarray = zarrays[0];
+    // Also read the raw data and build CachedCoords for PostRead (plane insertion).
+    // GTC PostRead needs the Viskores UnknownArrayHandle to do plane insertion.
+    auto xRaw = ReadVariableAsUnknownArrayHandle(paths,
+                                                 sources,
+                                                 this->XArray->DataSourceName,
+                                                 this->XArray->VariableName,
+                                                 newSelections,
+                                                 fides::io::IsVector::No);
+    auto yRaw = ReadVariableAsUnknownArrayHandle(paths,
+                                                 sources,
+                                                 this->YArray->DataSourceName,
+                                                 this->YArray->VariableName,
+                                                 newSelections,
+                                                 fides::io::IsVector::No);
+    auto zRaw = ReadVariableAsUnknownArrayHandle(paths,
+                                                 sources,
+                                                 this->ZArray->DataSourceName,
+                                                 this->ZArray->VariableName,
+                                                 newSelections,
+                                                 fides::io::IsVector::No);
 
     using floatType = viskores::cont::ArrayHandle<float>;
     using doubleType = viskores::cont::ArrayHandle<double>;
-    if (xarray.IsType<floatType>() && yarray.IsType<floatType>() && zarray.IsType<floatType>())
+    if (xRaw.IsType<floatType>() && yRaw.IsType<floatType>() && zRaw.IsType<floatType>())
     {
-      auto xarrayF = xarray.AsArrayHandle<floatType>();
-      auto yarrayF = yarray.AsArrayHandle<floatType>();
-      auto zarrayF = zarray.AsArrayHandle<floatType>();
+      auto xarrayF = xRaw.AsArrayHandle<floatType>();
+      auto yarrayF = yRaw.AsArrayHandle<floatType>();
+      auto zarrayF = zRaw.AsArrayHandle<floatType>();
       this->CachedCoords =
         viskores::cont::make_ArrayHandleSOA<viskores::Vec3f_32>({ xarrayF, yarrayF, zarrayF });
     }
-    else if (xarray.IsType<doubleType>() && yarray.IsType<doubleType>() &&
-             zarray.IsType<doubleType>())
+    else if (xRaw.IsType<doubleType>() && yRaw.IsType<doubleType>() && zRaw.IsType<doubleType>())
     {
-      auto xarrayD = xarray.AsArrayHandle<doubleType>();
-      auto yarrayD = yarray.AsArrayHandle<doubleType>();
-      auto zarrayD = zarray.AsArrayHandle<doubleType>();
+      auto xarrayD = xRaw.AsArrayHandle<doubleType>();
+      auto yarrayD = yRaw.AsArrayHandle<doubleType>();
+      auto zarrayD = zRaw.AsArrayHandle<doubleType>();
       this->CachedCoords =
         viskores::cont::make_ArrayHandleSOA<viskores::Vec3f_64>({ xarrayD, yarrayD, zarrayD });
     }
@@ -1182,9 +1275,10 @@ std::vector<viskores::cont::UnknownArrayHandle> ArrayGTCCoordinates::Read(
     {
       throw std::runtime_error("Only float and double arrays are supported in ArrayGTC products.");
     }
+
+    retVal.push_back(builder.CreateCompositeCoordinates(xTokens[0], yTokens[0], zTokens[0]));
   }
 
-  retVal.push_back(this->CachedCoords);
   return retVal;
 }
 
@@ -1374,10 +1468,10 @@ void ArrayGTCCoordinates::PostRead(std::vector<viskores::cont::DataSet>& dataSet
 }
 
 /// Reads and returns array handles.
-std::vector<viskores::cont::UnknownArrayHandle> ArrayGTCField::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+std::vector<size_t> ArrayGTCField::Read(const std::unordered_map<std::string, std::string>& paths,
+                                        DataSourcesType& sources,
+                                        const fides::metadata::MetaData& selections,
+                                        OutputBuilder& builder)
 {
   auto newSelections = selections;
   fides::metadata::Bool flag(true);
@@ -1385,7 +1479,14 @@ std::vector<viskores::cont::UnknownArrayHandle> ArrayGTCField::Read(
   // Removing because for XGC Fides blocks are not the same as ADIOS blocks
   newSelections.Remove(fides::keys::BLOCK_SELECTION());
 
-  return this->ReadSelf(paths, sources, newSelections);
+  std::vector<fides::RawArray> rawArrays = this->ReadSelf(paths, sources, newSelections);
+  std::vector<size_t> tokens;
+  tokens.reserve(rawArrays.size());
+  for (const auto& raw : rawArrays)
+  {
+    tokens.push_back(builder.CreateArray(raw));
+  }
+  return tokens;
 }
 
 std::set<std::string> ArrayGTCField::GetGroupNames(
@@ -1582,28 +1683,70 @@ void ArrayGXCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesTy
   }
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ArrayGXCoordinates::Read(
+/// Helper to read a variable from a data source and return the RawArray.
+/// Keeps the buffer alive for ADIOS2 deferred reads (unlike
+/// ReadVariableAsUnknownArrayHandle which copies immediately).
+static fides::RawArray ReadVariableAsRawArray(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+  const std::string& dataSourceName,
+  const std::string& variableName,
+  const fides::metadata::MetaData& selections,
+  fides::io::IsVector isVector = fides::io::IsVector::Auto)
 {
-  auto xmArrays = this->XM->Read(paths, sources, selections);
-  auto xnArrays = this->XN->Read(paths, sources, selections);
-  auto rmncArrays = this->RMNC->Read(paths, sources, selections);
-  auto zmnsArrays = this->ZMNS->Read(paths, sources, selections);
-  auto lmnsArrays = this->LMNS->Read(paths, sources, selections);
-  auto nfpArrays = this->nfp->Read(paths, sources, selections);
-  auto phiArrays = this->phi->Read(paths, sources, selections);
+  const auto& ds = sources[dataSourceName];
+  ds->OpenSource(paths, dataSourceName);
+  auto rawArrays = ds->ReadVariable(variableName, selections, isVector);
+  if (rawArrays.empty())
+  {
+    throw std::runtime_error("Failed to read variable: " + variableName);
+  }
+  return rawArrays[0];
+}
 
-  this->XMArrayHandle = xmArrays[0];
-  this->NFPArrayHandle = nfpArrays[0];
-  this->RMNCArrayHandle = rmncArrays[0];
-  this->ZMNSArrayHandle = zmnsArrays[0];
-  this->LMNSArrayHandle = lmnsArrays[0];
-  this->XNArrayHandle = xnArrays[0];
-  this->PhiArrayHandle = phiArrays[0];
+std::vector<size_t> ArrayGXCoordinates::Read(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections,
+  OutputBuilder&)
+{
+  // Read sub-arrays as RawArrays and store them. We cannot convert to
+  // Viskores ArrayHandles here because ADIOS2 uses deferred reads — the
+  // buffers are allocated but not filled until DoAllReads(). We store the
+  // RawArrays to keep the buffers alive and convert in PostRead.
+  this->XMRaw = ReadVariableAsRawArray(paths,
+                                       sources,
+                                       this->XM->DataSourceName,
+                                       this->XM->VariableName,
+                                       selections,
+                                       fides::io::IsVector::No);
+  this->XNRaw = ReadVariableAsRawArray(paths,
+                                       sources,
+                                       this->XN->DataSourceName,
+                                       this->XN->VariableName,
+                                       selections,
+                                       fides::io::IsVector::No);
+  this->RMNCRaw = ReadVariableAsRawArray(
+    paths, sources, this->RMNC->DataSourceName, this->RMNC->VariableName, selections);
+  this->ZMNSRaw = ReadVariableAsRawArray(
+    paths, sources, this->ZMNS->DataSourceName, this->ZMNS->VariableName, selections);
+  this->LMNSRaw = ReadVariableAsRawArray(
+    paths, sources, this->LMNS->DataSourceName, this->LMNS->VariableName, selections);
+  this->NFPRawData = ReadVariableAsRawArray(paths,
+                                            sources,
+                                            this->nfp->DataSourceName,
+                                            this->nfp->VariableName,
+                                            selections,
+                                            fides::io::IsVector::No);
+  this->PhiRawData = ReadVariableAsRawArray(paths,
+                                            sources,
+                                            this->phi->DataSourceName,
+                                            this->phi->VariableName,
+                                            selections,
+                                            fides::io::IsVector::No);
 
-  std::vector<viskores::cont::UnknownArrayHandle> retVal;
+  // GX coordinates are fully handled in PostRead.
+  std::vector<size_t> retVal;
   return retVal;
 }
 
@@ -1619,6 +1762,16 @@ void ArrayGXCoordinates::PostRead(std::vector<viskores::cont::DataSet>& dataSets
   {
     throw std::runtime_error("Error: ArrayGXCoordinates must have 1 dataset.");
   }
+
+  // Convert stored RawArrays to Viskores ArrayHandles.
+  // Data is now filled (DoAllReads has been called).
+  this->XMArrayHandle = RawArrayToUnknownArrayHandle(this->XMRaw);
+  this->XNArrayHandle = RawArrayToUnknownArrayHandle(this->XNRaw);
+  this->RMNCArrayHandle = RawArrayToUnknownArrayHandle(this->RMNCRaw);
+  this->ZMNSArrayHandle = RawArrayToUnknownArrayHandle(this->ZMNSRaw);
+  this->LMNSArrayHandle = RawArrayToUnknownArrayHandle(this->LMNSRaw);
+  this->NFPArrayHandle = RawArrayToUnknownArrayHandle(this->NFPRawData);
+  this->PhiArrayHandle = RawArrayToUnknownArrayHandle(this->PhiRawData);
 
   auto& dataSet = dataSets[0];
 
@@ -1785,6 +1938,8 @@ void ArrayGXCoordinates::PostRead(std::vector<viskores::cont::DataSet>& dataSets
   //Add lambda field.
   dataSet.AddPointField("Lambda", LambdaArrayGlobal);
 }
+
+#endif // FIDES_HAS_VISKORES
 
 }
 }

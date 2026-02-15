@@ -13,7 +13,9 @@
 
 #include <fides/DataSource.h>
 
+#ifdef FIDES_HAS_VISKORES
 #include <viskores/cont/UnknownArrayHandle.h>
+#endif
 
 #include <fides_rapidjson.h>
 // clang-format off
@@ -35,7 +37,7 @@ using DataSourcesType = std::unordered_map<std::string, std::shared_ptr<DataSour
 /// \brief Superclass for all data model classes.
 ///
 /// Data model classes represent different structures that reside
-/// in a Viskores dataset and that are mapped to different variables
+/// in a dataset and that are mapped to different variables
 /// read by data sources. This class provides common basic functionality
 /// to all data model objects. These can be overriden by subclasses.
 struct DataModelBase
@@ -70,25 +72,22 @@ protected:
 
   // Data reading usually happens through this method, which works
   // with the data source. This also handles data caching for static
-  // variables.
-  std::vector<viskores::cont::UnknownArrayHandle> ReadSelf(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections,
-    fides::io::IsVector isItVector = fides::io::IsVector::Auto);
+  // variables. RawArray caching works naturally via shared_ptr refcounting.
+  std::vector<fides::RawArray> ReadSelf(const std::unordered_map<std::string, std::string>& paths,
+                                        DataSourcesType& sources,
+                                        const fides::metadata::MetaData& selections,
+                                        fides::io::IsVector isItVector = fides::io::IsVector::Auto);
 
-  std::vector<viskores::cont::UnknownArrayHandle> Cache;
+  std::vector<fides::RawArray> Cache;
 };
 
+#ifdef FIDES_HAS_VISKORES
 /// Utility function that returns an ArrayHandle with the data from `uah`.
 /// However, the returned ArrayHandle does not own data. The deleter of the Buffer is a no-op.
+/// Kept temporarily for XGC/GTC/GX code that still uses Viskores types directly.
 viskores::cont::UnknownArrayHandle make_ArrayHandleWithoutDataOwnership(
   const viskores::cont::UnknownArrayHandle& uah);
-
-/// Convenience function that returns a vector of ownerless ArrayHandle objects for
-/// each ArrayHandle in the input vector.
-std::vector<viskores::cont::UnknownArrayHandle> make_ArrayHandlesWithoutDataOwnership(
-  const std::vector<viskores::cont::UnknownArrayHandle>& uahs);
+#endif
 
 }
 }

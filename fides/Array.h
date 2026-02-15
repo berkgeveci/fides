@@ -11,13 +11,16 @@
 #ifndef fides_datamodel_Array_H_
 #define fides_datamodel_Array_H_
 
+#include <fides/DataModel.h>
+#include <fides/OutputBuilder.h>
+#include <fides/Value.h>
+
+#ifdef FIDES_HAS_VISKORES
+#include <fides/xgc/XGCCommon.h>
 #include <viskores/cont/ArrayHandleSOA.h>
 #include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/cont/UnknownArrayHandle.h>
-
-#include <fides/DataModel.h>
-#include <fides/Value.h>
-#include <fides/xgc/XGCCommon.h>
+#endif
 
 namespace fides
 {
@@ -27,12 +30,11 @@ namespace datamodel
 /// \brief Superclass for all specialized array implementations.
 struct ArrayBase : public DataModelBase
 {
-  /// Reads and returns array handles. Has to be implemented
-  /// by subclasses.
-  virtual std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) = 0;
+  /// Reads data and creates arrays via the OutputBuilder. Returns tokens.
+  virtual std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                                   DataSourcesType& sources,
+                                   const fides::metadata::MetaData& selections,
+                                   OutputBuilder& builder) = 0;
 
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
@@ -48,10 +50,12 @@ struct ArrayBase : public DataModelBase
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources) = 0;
 
+#ifdef FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
   virtual void PostRead(std::vector<viskores::cont::DataSet>&, const fides::metadata::MetaData&) {}
+#endif
 
   virtual ~ArrayBase(){};
 };
@@ -75,10 +79,10 @@ struct ArrayPlaceholder : public ArrayBase
   /// Throws error because this Array class is a placeholder for
   /// arrays belonging to wildcard fields that will eventually
   /// be expanded
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>&,
-    DataSourcesType&,
-    const fides::metadata::MetaData&) override;
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>&,
+                           DataSourcesType&,
+                           const fides::metadata::MetaData&,
+                           OutputBuilder&) override;
 
   /// Throws error because this Array class is a placeholder for
   /// arrays belonging to wildcard fields that will eventually
@@ -96,10 +100,10 @@ private:
   std::string ArrayType;
 };
 
-/// \brief Data model object for Viskores array handles.
+/// \brief Data model object for array handles.
 ///
 /// \c fides::datamodel::Array is responsible of creating
-/// Viskores \c ArrayHandles by loading data defined by the Fides
+/// arrays by loading data defined by the Fides
 /// data model. This class delegates its responsibilities to
 /// one of the specialized \c ArrayBase subclasses it creates
 /// during JSON parsing.
@@ -115,18 +119,20 @@ struct Array : public DataModelBase
   /// ProcessJSON.
   void CreatePlaceholder(const rapidjson::Value& json, DataSourcesType& sources);
 
-  /// Reads and returns array handles. Handled by the
+  /// Reads and returns array tokens. Handled by the
   /// internal ArrayBase subclass.
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections);
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder);
 
+#ifdef FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
   void PostRead(std::vector<viskores::cont::DataSet>& partitions,
                 const fides::metadata::MetaData& selections);
+#endif
 
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
@@ -146,21 +152,18 @@ private:
   std::unique_ptr<ArrayPlaceholder> Placeholder = nullptr;
 };
 
-/// \brief Class to read \c ArrayHandle objects.
+/// \brief Class to read array objects.
 ///
-/// \c ArrayBasic reads ArrayHandle objects with basic storage.
+/// \c ArrayBasic reads arrays with basic storage.
 struct ArrayBasic : public ArrayBase
 {
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns array handles. The heavy-lifting is
-  /// handled by the \c DataModelBase \c ReadSelf() method.
-  /// The paths are passed to the \c DataSources to create
-  /// file paths. \c selections restrict the data that is loaded.
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) override;
+  /// Reads data via DataSource, creates arrays via OutputBuilder. Returns tokens.
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder) override;
 
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
@@ -177,10 +180,10 @@ private:
   fides::io::IsVector IsVector = fides::io::IsVector::Auto;
 };
 
-/// \brief Class to read \c ArrayHandleUniformPointCoordinates objects.
+/// \brief Class to create uniform point coordinates.
 ///
-/// \c ArrayUniformPointCoordinates creates ArrayHandleUniformPointCoordinates
-/// objects. It depends on a number of Value objects to obtains dimensions
+/// \c ArrayUniformPointCoordinates creates uniform point coordinates.
+/// It depends on a number of Value objects to obtain dimensions
 /// (per block), origin and spacing. The origin of each block is computed based
 /// on spacing and additional values provided by the Dimensions
 /// Value object (start indices for each block).
@@ -189,21 +192,20 @@ struct ArrayUniformPointCoordinates : public ArrayBase
   /// Overridden to handle ArrayUniformPointCoordinates specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns array handles. This class depends on
-  /// a number of Value objects to obtains dimensions (per block),
-  /// origin and spacing. The origin of each block is computed based
-  /// on spacing and additional values provided by the Dimensions
-  /// Value object (start indices for each block).
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) override;
+  /// Reads dimensions, origin, spacing values and creates uniform coordinates
+  /// via the OutputBuilder. Returns tokens.
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder) override;
 
+#ifdef FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
   void PostRead(std::vector<viskores::cont::DataSet>& partitions,
                 const fides::metadata::MetaData& selections) override;
+#endif
 
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
@@ -220,9 +222,9 @@ private:
   std::unique_ptr<Value> Dimensions = nullptr;
   std::unique_ptr<Value> Origin = nullptr;
   std::unique_ptr<Value> Spacing = nullptr;
-  std::vector<viskores::cont::UnknownArrayHandle> DimensionArrays;
-  std::vector<viskores::cont::UnknownArrayHandle> OriginArrays;
-  std::vector<viskores::cont::UnknownArrayHandle> SpacingArrays;
+  std::vector<fides::RawArray> DimensionArrays;
+  std::vector<fides::RawArray> OriginArrays;
+  std::vector<fides::RawArray> SpacingArrays;
   bool DefinedFromVariableShape = true;
 };
 
@@ -231,13 +233,12 @@ struct ArrayCartesianProduct : public ArrayBase
   /// Overridden to handle ArrayCartesianProduct specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns array handles. This class depends on
-  /// three separate (basic) array  objects that form the
-  /// cartesian product.
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) override;
+  /// Reads X/Y/Z arrays and creates rectilinear coordinates via OutputBuilder.
+  /// Returns tokens.
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder) override;
 
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
@@ -259,14 +260,15 @@ protected:
 
 struct ArrayComposite : public ArrayCartesianProduct
 {
-  /// Reads and returns array handles. This class depends on
-  /// three separate (basic) array  objects that form the
-  /// cartesian product.
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) override;
+  /// Reads X/Y/Z arrays and creates composite (SOA Vec3) coordinates
+  /// via OutputBuilder. Returns tokens.
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder) override;
 };
+
+#ifdef FIDES_HAS_VISKORES
 
 /// \brief Class for handling XGC data and contains common functionality
 /// for handling both XGC coordinates and fields.
@@ -311,28 +313,37 @@ struct ArrayXGCCoordinates : public ArrayXGC
   /// Overridden to handle ArrayXGCCoordinates specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns array handles.
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) override;
+  /// Reads and returns array tokens.
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder) override;
+
+  /// Sets the XGC coordinate arrays on the DataSets.
+  void PostRead(std::vector<viskores::cont::DataSet>& dataSets,
+                const fides::metadata::MetaData& metaData) override;
 
 private:
   bool IsCylindrical = true;
   struct AddToVectorFunctor;
+  /// Stored XGC coordinate arrays, created in PostRead from StoredCoordsRawArray.
+  std::vector<viskores::cont::UnknownArrayHandle> StoredCoordArrays;
+  /// Raw coordinate data kept alive for deferred ADIOS2 reads.
+  fides::RawArray StoredCoordsRawArray;
+  std::vector<XGCBlockInfo> StoredBlocksInfo;
+  size_t StoredNumInsertPlanes = 0;
 };
 
 /// \brief Class to read \c ArrayXGCField objects.
 struct ArrayXGCField : public ArrayXGC
 {
-  /// Reads and returns array handles.
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) override;
+  /// Reads and returns array tokens.
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder) override;
 
-  /// Special handling for reading 3D variables. Use instead of the superclass's
-  /// ReadSelf()
+  /// Special handling for reading 3D variables.
   viskores::cont::UnknownArrayHandle Read3DVariable(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,
@@ -354,11 +365,11 @@ struct ArrayGTCCoordinates : public ArrayBase
   /// Overridden to handle ArrayXGCCoordinates specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns array handles.
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) override;
+  /// Reads and returns array tokens.
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder) override;
 
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
@@ -393,11 +404,11 @@ private:
 /// \brief Class to read \c ArrayGTCField objects.
 struct ArrayGTCField : public ArrayBase
 {
-  /// Reads and returns array handles.
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) override;
+  /// Reads and returns array tokens.
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder) override;
 
   /// Returns the number of blocks in the underlying variable inside the given group
   /// Used by the reader to provide meta-data on blocks.
@@ -430,11 +441,11 @@ struct ArrayGXCoordinates : public ArrayBase
   /// Overridden to handle ArrayXGCCoordinates specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns array handles.
-  std::vector<viskores::cont::UnknownArrayHandle> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections) override;
+  /// Reads and returns array tokens.
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder) override;
 
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
@@ -493,7 +504,18 @@ private:
   viskores::cont::UnknownArrayHandle ZMNSArrayHandle;
   viskores::cont::UnknownArrayHandle LMNSArrayHandle;
   viskores::cont::UnknownArrayHandle PhiArrayHandle;
+
+  /// Raw data kept alive for deferred ADIOS2 reads. Converted to ArrayHandles in PostRead.
+  fides::RawArray XMRaw;
+  fides::RawArray XNRaw;
+  fides::RawArray RMNCRaw;
+  fides::RawArray ZMNSRaw;
+  fides::RawArray LMNSRaw;
+  fides::RawArray NFPRawData;
+  fides::RawArray PhiRawData;
 };
+
+#endif // FIDES_HAS_VISKORES
 
 }
 }

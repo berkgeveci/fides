@@ -49,36 +49,22 @@ std::set<std::string> CoordinateSystem::GetGroupNames(
   return this->Array->GetGroupNames(paths, sources);
 }
 
-std::vector<viskores::cont::CoordinateSystem> CoordinateSystem::Read(
+std::vector<size_t> CoordinateSystem::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+  const fides::metadata::MetaData& selections,
+  OutputBuilder& builder)
 {
-  //using CoordinateStorageTypes =
-  //  viskores::List<viskores::cont::ArrayHandleUniformPointCoordinates::StorageTag,
-  //                    viskores::cont::StorageTagBasic>;
-  // using VecType = viskores::Vec<float, 3>;
-  std::vector<viskores::cont::UnknownArrayHandle> arrays =
-    this->Array->Read(paths, sources, selections);
-  std::vector<viskores::cont::CoordinateSystem> coordSystems;
-  coordSystems.reserve(arrays.size());
-  // using CoordsHandleType = viskores::cont::ArrayHandle<VecType>;
-  for (auto& array : arrays)
-  {
-    // auto expandedTypeArray = array.ResetStorageList(CoordinateStorageTypes{});
-    // CoordsHandleType coordsHandle = array.Cast<CoordsHandleType>();
-    // coordSystems.push_back(
-    //   viskores::cont::CoordinateSystem("coordinates", coordsHandle));
-    coordSystems.push_back(viskores::cont::CoordinateSystem("coordinates", array));
-  }
-  return coordSystems;
+  return this->Array->Read(paths, sources, selections, builder);
 }
 
+#ifdef FIDES_HAS_VISKORES
 void CoordinateSystem::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                                 const fides::metadata::MetaData& selections)
 {
   this->Array->PostRead(partitions, selections);
 }
+#endif
 
 }
 }

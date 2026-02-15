@@ -10,9 +10,11 @@
 
 #include <fides/CellSet.h>
 
+#ifdef FIDES_HAS_VISKORES
 #include <viskores/CellShape.h>
 #include <viskores/VectorAnalysis.h>
 #include <viskores/cont/Algorithm.h>
+#include <viskores/cont/ArrayCopy.h>
 #include <viskores/cont/ArrayHandleCast.h>
 #include <viskores/cont/ArrayHandleXGCCoordinates.h>
 #include <viskores/cont/CellSetExtrude.h>
@@ -22,11 +24,14 @@
 #include <viskores/cont/Invoker.h>
 #include <viskores/worklet/WorkletMapField.h>
 #include <viskores/worklet/WorkletMapTopology.h>
+#endif // FIDES_HAS_VISKORES
 
 namespace fides
 {
 namespace datamodel
 {
+
+#ifdef FIDES_HAS_VISKORES
 namespace fusionutil
 {
 
@@ -144,6 +149,91 @@ private:
 };
 } //namespace fides::datamodel::fusionutil
 
+namespace
+{
+/// Helper to convert a fides::RawArray to a viskores::cont::UnknownArrayHandle.
+/// The returned ArrayHandle shares the same memory buffer as the RawArray
+/// (via the shared_ptr). Used by XGC/GTC/GX code that still works with Viskores types.
+viskores::cont::UnknownArrayHandle RawArrayToUnknownArrayHandle(const fides::RawArray& raw)
+{
+  switch (raw.Type)
+  {
+    case fides::DataType::Int8:
+    {
+      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<int8_t>(),
+                                                 static_cast<viskores::Id>(raw.NumValues),
+                                                 viskores::CopyFlag::Off);
+      return ah;
+    }
+    case fides::DataType::Int16:
+    {
+      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<int16_t>(),
+                                                 static_cast<viskores::Id>(raw.NumValues),
+                                                 viskores::CopyFlag::Off);
+      return ah;
+    }
+    case fides::DataType::Int32:
+    {
+      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<int32_t>(),
+                                                 static_cast<viskores::Id>(raw.NumValues),
+                                                 viskores::CopyFlag::Off);
+      return ah;
+    }
+    case fides::DataType::Int64:
+    {
+      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<int64_t>(),
+                                                 static_cast<viskores::Id>(raw.NumValues),
+                                                 viskores::CopyFlag::Off);
+      return ah;
+    }
+    case fides::DataType::UInt8:
+    {
+      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<uint8_t>(),
+                                                 static_cast<viskores::Id>(raw.NumValues),
+                                                 viskores::CopyFlag::Off);
+      return ah;
+    }
+    case fides::DataType::UInt16:
+    {
+      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<uint16_t>(),
+                                                 static_cast<viskores::Id>(raw.NumValues),
+                                                 viskores::CopyFlag::Off);
+      return ah;
+    }
+    case fides::DataType::UInt32:
+    {
+      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<uint32_t>(),
+                                                 static_cast<viskores::Id>(raw.NumValues),
+                                                 viskores::CopyFlag::Off);
+      return ah;
+    }
+    case fides::DataType::UInt64:
+    {
+      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<uint64_t>(),
+                                                 static_cast<viskores::Id>(raw.NumValues),
+                                                 viskores::CopyFlag::Off);
+      return ah;
+    }
+    case fides::DataType::Float32:
+    {
+      auto ah = viskores::cont::make_ArrayHandle(
+        raw.GetPointer<float>(), static_cast<viskores::Id>(raw.NumValues), viskores::CopyFlag::Off);
+      return ah;
+    }
+    case fides::DataType::Float64:
+    {
+      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<double>(),
+                                                 static_cast<viskores::Id>(raw.NumValues),
+                                                 viskores::CopyFlag::Off);
+      return ah;
+    }
+    default:
+      throw std::runtime_error("Unsupported DataType in RawArrayToUnknownArrayHandle");
+  }
+}
+} // anonymous namespace
+#endif // FIDES_HAS_VISKORES
+
 void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
   if (!json.HasMember("cell_set_type") || !json["cell_set_type"].IsString())
@@ -163,6 +253,7 @@ void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources
   {
     this->CellSetImpl.reset(new CellSetExplicit());
   }
+#ifdef FIDES_HAS_VISKORES
   else if (cellSetType == "xgc")
   {
     this->CellSetImpl.reset(new CellSetXGC());
@@ -175,6 +266,7 @@ void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources
   {
     this->CellSetImpl.reset(new CellSetGX());
   }
+#endif // FIDES_HAS_VISKORES
   else
   {
     throw std::runtime_error(cellSetType + " is not a valid cell_set type.");
@@ -182,19 +274,21 @@ void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources
   this->CellSetImpl->ProcessJSON(json, sources);
 }
 
-std::vector<viskores::cont::UnknownCellSet> CellSet::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+std::vector<size_t> CellSet::Read(const std::unordered_map<std::string, std::string>& paths,
+                                  DataSourcesType& sources,
+                                  const fides::metadata::MetaData& selections,
+                                  OutputBuilder& builder)
 {
-  return this->CellSetImpl->Read(paths, sources, selections);
+  return this->CellSetImpl->Read(paths, sources, selections, builder);
 }
 
+#ifdef FIDES_HAS_VISKORES
 void CellSet::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                        const fides::metadata::MetaData& selections)
 {
   this->CellSetImpl->PostRead(partitions, selections);
 }
+#endif // FIDES_HAS_VISKORES
 
 void CellSetSingleType::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -206,48 +300,16 @@ void CellSetSingleType::ProcessJSON(const rapidjson::Value& json, DataSourcesTyp
   }
   std::string cellType = json["cell_type"].GetString();
 
-  if (cellType == "vertex")
-  {
-    this->CellInformation = std::pair<unsigned char, int>(viskores::CELL_SHAPE_VERTEX, 1);
-  }
-  else if (cellType == "line")
-  {
-    this->CellInformation = std::pair<unsigned char, int>(viskores::CELL_SHAPE_LINE, 2);
-  }
-  else if (cellType == "triangle")
-  {
-    this->CellInformation = std::pair<unsigned char, int>(viskores::CELL_SHAPE_TRIANGLE, 3);
-  }
-  else if (cellType == "quad")
-  {
-    this->CellInformation = std::pair<unsigned char, int>(viskores::CELL_SHAPE_QUAD, 4);
-  }
-  else if (cellType == "tetrahedron")
-  {
-    this->CellInformation = std::pair<unsigned char, int>(viskores::CELL_SHAPE_TETRA, 4);
-  }
-  else if (cellType == "hexahedron")
-  {
-    this->CellInformation = std::pair<unsigned char, int>(viskores::CELL_SHAPE_HEXAHEDRON, 8);
-  }
-  else if (cellType == "wedge")
-  {
-    this->CellInformation = std::pair<unsigned char, int>(viskores::CELL_SHAPE_WEDGE, 6);
-  }
-  else if (cellType == "pyramid")
-  {
-    this->CellInformation = std::pair<unsigned char, int>(viskores::CELL_SHAPE_PYRAMID, 5);
-  }
-  else
-  {
-    throw std::runtime_error("Unrecognized cell type " + cellType);
-  }
+  fides::CellShape shape = fides::ConvertStringToCellShape(cellType);
+  this->CellInformation = std::pair<unsigned char, int>(static_cast<unsigned char>(shape),
+                                                        fides::GetCellShapeNumberOfPoints(shape));
 }
 
-std::vector<viskores::cont::UnknownCellSet> CellSetSingleType::Read(
+std::vector<size_t> CellSetSingleType::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+  const fides::metadata::MetaData& selections,
+  OutputBuilder& builder)
 {
   if (this->IsStatic && !this->CellSetCache.empty())
   {
@@ -262,7 +324,16 @@ std::vector<viskores::cont::UnknownCellSet> CellSetSingleType::Read(
   this->IsStatic = isStatic;
 
   size_t nArrays = this->ConnectivityArrays.size();
-  std::vector<viskores::cont::UnknownCellSet> cellSets(nArrays);
+  std::vector<size_t> cellSets(nArrays);
+
+  fides::CellShape shape = static_cast<fides::CellShape>(this->CellInformation.first);
+  int vertsPerCell = this->CellInformation.second;
+
+  for (size_t i = 0; i < nArrays; i++)
+  {
+    size_t connToken = builder.CreateArray(this->ConnectivityArrays[i]);
+    cellSets[i] = builder.CreateSingleTypeCellSet(shape, vertsPerCell, connToken);
+  }
 
   if (this->IsStatic)
   {
@@ -271,6 +342,7 @@ std::vector<viskores::cont::UnknownCellSet> CellSetSingleType::Read(
   return cellSets;
 }
 
+#ifdef FIDES_HAS_VISKORES
 void CellSetSingleType::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                                  const fides::metadata::MetaData& fidesNotUsed(selections))
 {
@@ -278,11 +350,13 @@ void CellSetSingleType::PostRead(std::vector<viskores::cont::DataSet>& partition
   for (size_t i = 0; i < nParts; i++)
   {
     auto& pds = partitions[i];
-    // if the array isn't stored as a signed int, we'll have to do a deep copy
-    // into another UnknownArrayHandle
-    viskores::cont::UnknownArrayHandle connUnknown = viskores::cont::ArrayHandle<viskores::Id>{};
-    connUnknown.CopyShallowIfPossible(this->ConnectivityArrays[i]);
-    auto connCasted = connUnknown.AsArrayHandle<viskores::cont::ArrayHandle<viskores::Id>>();
+    // Deep copy connectivity so the cell set owns its data (RawArrays may be cleared below)
+    viskores::cont::ArrayHandle<viskores::Id> connCasted;
+    viskores::cont::ArrayCopy(RawArrayToUnknownArrayHandle(this->ConnectivityArrays[i]),
+                              connCasted);
+
+    viskores::UInt8 cellShapeViskores =
+      fides::ConvertCellShapeToViskores(static_cast<fides::CellShape>(this->CellInformation.first));
 
     viskores::cont::CellSetSingleType<> cellSet;
     if (pds.GetCellSet().IsValid())
@@ -290,10 +364,8 @@ void CellSetSingleType::PostRead(std::vector<viskores::cont::DataSet>& partition
       cellSet = pds.GetCellSet().AsCellSet<viskores::cont::CellSetSingleType<>>();
     }
 
-    cellSet.Fill(pds.GetNumberOfPoints(),
-                 this->CellInformation.first,
-                 this->CellInformation.second,
-                 connCasted);
+    cellSet.Fill(
+      pds.GetNumberOfPoints(), cellShapeViskores, this->CellInformation.second, connCasted);
     pds.SetCellSet(cellSet);
   }
   if (!this->IsStatic)
@@ -301,6 +373,7 @@ void CellSetSingleType::PostRead(std::vector<viskores::cont::DataSet>& partition
     this->ConnectivityArrays.clear();
   }
 }
+#endif // FIDES_HAS_VISKORES
 
 void CellSetExplicit::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -313,6 +386,11 @@ void CellSetExplicit::ProcessJSON(const rapidjson::Value& json, DataSourcesType&
   this->CellTypes.reset(new Array());
   const auto& cellTypes = json["cell_types"];
   this->CellTypes->ProcessJSON(cellTypes, sources);
+  // Also set DataSourceName/VariableName on the Array wrapper for direct data source access
+  if (cellTypes.HasMember("data_source"))
+    this->CellTypes->DataSourceName = cellTypes["data_source"].GetString();
+  if (cellTypes.HasMember("variable"))
+    this->CellTypes->VariableName = cellTypes["variable"].GetString();
 
   if (!json.HasMember("number_of_vertices") || !json["number_of_vertices"].IsObject())
   {
@@ -323,6 +401,10 @@ void CellSetExplicit::ProcessJSON(const rapidjson::Value& json, DataSourcesType&
   this->NumberOfVertices.reset(new Array());
   const auto& numVertices = json["number_of_vertices"];
   this->NumberOfVertices->ProcessJSON(numVertices, sources);
+  if (numVertices.HasMember("data_source"))
+    this->NumberOfVertices->DataSourceName = numVertices["data_source"].GetString();
+  if (numVertices.HasMember("variable"))
+    this->NumberOfVertices->VariableName = numVertices["variable"].GetString();
 
   if (!json.HasMember("connectivity") || !json["connectivity"].IsObject())
   {
@@ -333,24 +415,54 @@ void CellSetExplicit::ProcessJSON(const rapidjson::Value& json, DataSourcesType&
   this->Connectivity.reset(new Array());
   const auto& conn = json["connectivity"];
   this->Connectivity->ProcessJSON(conn, sources);
+  if (conn.HasMember("data_source"))
+    this->Connectivity->DataSourceName = conn["data_source"].GetString();
+  if (conn.HasMember("variable"))
+    this->Connectivity->VariableName = conn["variable"].GetString();
 }
 
-std::vector<viskores::cont::UnknownCellSet> CellSetExplicit::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+std::vector<size_t> CellSetExplicit::Read(const std::unordered_map<std::string, std::string>& paths,
+                                          DataSourcesType& sources,
+                                          const fides::metadata::MetaData& selections,
+                                          OutputBuilder& builder)
 {
   if (this->IsStatic && !this->CellSetCache.empty())
   {
     return this->CellSetCache;
   }
 
-  this->ConnectivityArrays = this->Connectivity->Read(paths, sources, selections);
-  this->NumberOfVerticesArrays = this->NumberOfVertices->Read(paths, sources, selections);
-  this->CellTypesArrays = this->CellTypes->Read(paths, sources, selections);
+  // Read raw arrays via data source for PostRead access and create builder tokens
+  {
+    const auto& ds = sources[this->Connectivity->DataSourceName];
+    ds->OpenSource(paths, this->Connectivity->DataSourceName);
+  }
+  this->ConnectivityArrays = sources[this->Connectivity->DataSourceName]->ReadVariable(
+    this->Connectivity->VariableName, selections);
+
+  {
+    const auto& ds = sources[this->NumberOfVertices->DataSourceName];
+    ds->OpenSource(paths, this->NumberOfVertices->DataSourceName);
+  }
+  this->NumberOfVerticesArrays = sources[this->NumberOfVertices->DataSourceName]->ReadVariable(
+    this->NumberOfVertices->VariableName, selections);
+
+  {
+    const auto& ds = sources[this->CellTypes->DataSourceName];
+    ds->OpenSource(paths, this->CellTypes->DataSourceName);
+  }
+  this->CellTypesArrays = sources[this->CellTypes->DataSourceName]->ReadVariable(
+    this->CellTypes->VariableName, selections);
 
   size_t nArrays = this->ConnectivityArrays.size();
-  std::vector<viskores::cont::UnknownCellSet> cellSets(nArrays);
+  std::vector<size_t> cellSets(nArrays);
+
+  for (size_t i = 0; i < nArrays; i++)
+  {
+    size_t connToken = builder.CreateArray(this->ConnectivityArrays[i]);
+    size_t numVertsToken = builder.CreateArray(this->NumberOfVerticesArrays[i]);
+    size_t cellTypesToken = builder.CreateArray(this->CellTypesArrays[i]);
+    cellSets[i] = builder.CreateExplicitCellSet(cellTypesToken, numVertsToken, connToken);
+  }
 
   if (this->IsStatic)
   {
@@ -360,6 +472,7 @@ std::vector<viskores::cont::UnknownCellSet> CellSetExplicit::Read(
   return cellSets;
 }
 
+#ifdef FIDES_HAS_VISKORES
 void CellSetExplicit::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                                const fides::metadata::MetaData& fidesNotUsed(selections))
 {
@@ -367,9 +480,13 @@ void CellSetExplicit::PostRead(std::vector<viskores::cont::DataSet>& partitions,
   for (size_t i = 0; i < nParts; i++)
   {
     auto& pds = partitions[i];
+
+    // Deep copy nVerts (only used for ScanExtended, so CopyShallowIfPossible is
+    // fine here since offsets is a freshly allocated array)
     viskores::cont::UnknownArrayHandle nVertsUnknown =
       viskores::cont::ArrayHandle<viskores::IdComponent>{};
-    nVertsUnknown.CopyShallowIfPossible(this->NumberOfVerticesArrays[i]);
+    nVertsUnknown.CopyShallowIfPossible(
+      RawArrayToUnknownArrayHandle(this->NumberOfVerticesArrays[i]));
     viskores::cont::ArrayHandle<viskores::IdComponent> nVertsCasted =
       nVertsUnknown.AsArrayHandle<viskores::cont::ArrayHandle<viskores::IdComponent>>();
     viskores::cont::ArrayHandle<viskores::Id> offsets;
@@ -379,16 +496,14 @@ void CellSetExplicit::PostRead(std::vector<viskores::cont::DataSet>& partitions,
         nVertsCasted),
       offsets);
 
-    viskores::cont::UnknownArrayHandle connUnknown = viskores::cont::ArrayHandle<viskores::Id>{};
-    connUnknown.CopyShallowIfPossible(this->ConnectivityArrays[i]);
-    viskores::cont::ArrayHandle<viskores::Id> connCasted =
-      connUnknown.AsArrayHandle<viskores::cont::ArrayHandle<viskores::Id>>();
+    // Deep copy connectivity and types so the cell set owns its data
+    // (RawArrays may be cleared below)
+    viskores::cont::ArrayHandle<viskores::Id> connCasted;
+    viskores::cont::ArrayCopy(RawArrayToUnknownArrayHandle(this->ConnectivityArrays[i]),
+                              connCasted);
 
-    viskores::cont::UnknownArrayHandle typesUnknown =
-      viskores::cont::ArrayHandle<viskores::UInt8>{};
-    typesUnknown.CopyShallowIfPossible(this->CellTypesArrays[i]);
-    viskores::cont::ArrayHandle<viskores::UInt8> typesCasted =
-      typesUnknown.AsArrayHandle<viskores::cont::ArrayHandle<viskores::UInt8>>();
+    viskores::cont::ArrayHandle<viskores::UInt8> typesCasted;
+    viskores::cont::ArrayCopy(RawArrayToUnknownArrayHandle(this->CellTypesArrays[i]), typesCasted);
 
     viskores::cont::CellSetExplicit<> cellSet;
     if (pds.GetCellSet().IsValid())
@@ -406,6 +521,7 @@ void CellSetExplicit::PostRead(std::vector<viskores::cont::DataSet>& partitions,
     this->CellTypesArrays.clear();
   }
 }
+#endif // FIDES_HAS_VISKORES
 
 void CellSetStructured::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -418,19 +534,57 @@ void CellSetStructured::ProcessJSON(const rapidjson::Value& json, DataSourcesTyp
   this->Dimensions->ProcessJSON(dimensions, sources);
 }
 
-std::vector<viskores::cont::UnknownCellSet> CellSetStructured::Read(
+std::vector<size_t> CellSetStructured::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+  const fides::metadata::MetaData& selections,
+  OutputBuilder& builder)
 {
   this->DimensionArrays = this->Dimensions->Read(paths, sources, selections);
 
   std::size_t nArrays = this->DimensionArrays.size();
-  std::vector<viskores::cont::UnknownCellSet> ret(nArrays);
+  std::vector<size_t> ret(nArrays);
+
+  for (std::size_t i = 0; i < nArrays; i++)
+  {
+    const auto& raw = this->DimensionArrays[i];
+    int dims[3] = { 0, 0, 0 };
+    if (raw.Type == fides::DataType::UInt64)
+    {
+      const auto* ptr = raw.GetPointer<std::size_t>();
+      dims[0] = static_cast<int>(ptr[0]);
+      dims[1] = static_cast<int>(ptr[1]);
+      dims[2] = static_cast<int>(ptr[2]);
+    }
+    else if (raw.Type == fides::DataType::Int64)
+    {
+      const auto* ptr = raw.GetPointer<int64_t>();
+      dims[0] = static_cast<int>(ptr[0]);
+      dims[1] = static_cast<int>(ptr[1]);
+      dims[2] = static_cast<int>(ptr[2]);
+    }
+    else if (raw.Type == fides::DataType::Int32)
+    {
+      const auto* ptr = raw.GetPointer<int32_t>();
+      dims[0] = static_cast<int>(ptr[0]);
+      dims[1] = static_cast<int>(ptr[1]);
+      dims[2] = static_cast<int>(ptr[2]);
+    }
+    else
+    {
+      // Fallback: assume size_t
+      const auto* ptr = raw.GetPointer<std::size_t>();
+      dims[0] = static_cast<int>(ptr[0]);
+      dims[1] = static_cast<int>(ptr[1]);
+      dims[2] = static_cast<int>(ptr[2]);
+    }
+    ret[i] = builder.CreateStructuredCellSet(dims);
+  }
 
   return ret;
 }
 
+#ifdef FIDES_HAS_VISKORES
 void CellSetStructured::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                                  const fides::metadata::MetaData& fidesNotUsed(selections))
 {
@@ -445,27 +599,29 @@ void CellSetStructured::PostRead(std::vector<viskores::cont::DataSet>& partition
     {
       cellSet = ds.GetCellSet().AsCellSet<viskores::cont::CellSetStructured<3>>();
     }
-    viskores::cont::UnknownArrayHandle dimUnknown = viskores::cont::ArrayHandle<std::size_t>{};
-    dimUnknown.CopyShallowIfPossible(this->DimensionArrays[i]);
-    const auto& dimArray = dimUnknown.AsArrayHandle<viskores::cont::ArrayHandle<std::size_t>>();
-    auto dimPortal = dimArray.ReadPortal();
 
-    viskores::Id3 dims(static_cast<viskores::Id>(dimPortal.Get(0)),
-                       static_cast<viskores::Id>(dimPortal.Get(1)),
-                       static_cast<viskores::Id>(dimPortal.Get(2)));
+    const auto& raw = this->DimensionArrays[i];
+    const auto* dimPtr = raw.GetPointer<std::size_t>();
+
+    viskores::Id3 dims(static_cast<viskores::Id>(dimPtr[0]),
+                       static_cast<viskores::Id>(dimPtr[1]),
+                       static_cast<viskores::Id>(dimPtr[2]));
     cellSet.SetPointDimensions(dims);
 
-    if (dimArray.GetNumberOfValues() > 3)
+    if (raw.NumValues > 3)
     {
-      viskores::Id3 start(static_cast<viskores::Id>(dimPortal.Get(3)),
-                          static_cast<viskores::Id>(dimPortal.Get(4)),
-                          static_cast<viskores::Id>(dimPortal.Get(5)));
+      viskores::Id3 start(static_cast<viskores::Id>(dimPtr[3]),
+                          static_cast<viskores::Id>(dimPtr[4]),
+                          static_cast<viskores::Id>(dimPtr[5]));
       cellSet.SetGlobalPointIndexStart(start);
     }
     ds.SetCellSet(cellSet);
   }
 }
+#endif // FIDES_HAS_VISKORES
 
+
+#ifdef FIDES_HAS_VISKORES
 
 void CellSetXGC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -475,6 +631,12 @@ void CellSetXGC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
   }
   this->CellConnectivity.reset(new Array());
   this->CellConnectivity->ProcessJSON(json["cells"], sources);
+  // Also set DataSourceName/VariableName on the Array wrapper for direct data source access
+  // (Array::ProcessJSON delegates to internal ArrayImpl and does not set these on itself)
+  if (json["cells"].HasMember("data_source"))
+    this->CellConnectivity->DataSourceName = json["cells"]["data_source"].GetString();
+  if (json["cells"].HasMember("variable"))
+    this->CellConnectivity->VariableName = json["cells"]["variable"].GetString();
 
   if (!json.HasMember("plane_connectivity") || !json["plane_connectivity"].IsObject())
   {
@@ -482,6 +644,10 @@ void CellSetXGC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
   }
   this->PlaneConnectivity.reset(new Array());
   this->PlaneConnectivity->ProcessJSON(json["plane_connectivity"], sources);
+  if (json["plane_connectivity"].HasMember("data_source"))
+    this->PlaneConnectivity->DataSourceName = json["plane_connectivity"]["data_source"].GetString();
+  if (json["plane_connectivity"].HasMember("variable"))
+    this->PlaneConnectivity->VariableName = json["plane_connectivity"]["variable"].GetString();
 
   if (json.HasMember("periodic") && json["periodic"].IsBool())
   {
@@ -489,14 +655,14 @@ void CellSetXGC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
   }
 }
 
-std::vector<viskores::cont::UnknownCellSet> CellSetXGC::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+std::vector<size_t> CellSetXGC::Read(const std::unordered_map<std::string, std::string>& paths,
+                                     DataSourcesType& sources,
+                                     const fides::metadata::MetaData& selections,
+                                     OutputBuilder& fidesNotUsed(builder))
 {
   if (this->IsStatic && !this->CellSetCache.empty())
   {
-    return this->CellSetCache;
+    return std::vector<size_t>(this->CellSetCache.size(), 0);
   }
 
   if (this->NumberOfPlanes < 0)
@@ -517,42 +683,55 @@ std::vector<viskores::cont::UnknownCellSet> CellSetXGC::Read(
   std::vector<viskores::cont::UnknownCellSet> cellSets;
 
   //load the connect_list
-  std::vector<viskores::cont::UnknownArrayHandle> connectivityVec =
-    this->CellConnectivity->Read(paths, sources, newSelections);
-  if (connectivityVec.size() != 1)
+  // Read raw connectivity data via the data source directly
+  {
+    const auto& ds = sources[this->CellConnectivity->DataSourceName];
+    ds->OpenSource(paths, this->CellConnectivity->DataSourceName);
+  }
+  std::vector<fides::RawArray> connectivityRaw =
+    sources[this->CellConnectivity->DataSourceName]->ReadVariable(
+      this->CellConnectivity->VariableName, newSelections);
+  if (connectivityRaw.size() != 1)
   {
     throw std::runtime_error("XGC CellConnectivity should have one Array");
   }
 
+  // Deep copy connectivity into owned ArrayHandle (RawArray goes out of scope when Read returns,
+  // but the CellSetExtrude stored in CellSetCache needs the data to survive)
   using intType = viskores::cont::ArrayHandle<viskores::Int32>;
   intType connectivityAH;
-  if (connectivityVec[0].IsType<intType>())
   {
-    connectivityVec[0].AsArrayHandle(connectivityAH);
-  }
-  else
-  {
-    throw std::runtime_error("Only int arrays are supported for XGC cell connectivity.");
+    auto connUnknown = RawArrayToUnknownArrayHandle(connectivityRaw[0]);
+    if (!connUnknown.IsType<intType>())
+    {
+      throw std::runtime_error("Only int arrays are supported for XGC cell connectivity.");
+    }
+    viskores::cont::ArrayCopy(connUnknown, connectivityAH);
   }
 
-  std::vector<viskores::cont::UnknownArrayHandle> planeConnectivityVec =
-    this->PlaneConnectivity->Read(paths, sources, newSelections);
+  {
+    const auto& ds = sources[this->PlaneConnectivity->DataSourceName];
+    ds->OpenSource(paths, this->PlaneConnectivity->DataSourceName);
+  }
+  std::vector<fides::RawArray> planeConnectivityRaw =
+    sources[this->PlaneConnectivity->DataSourceName]->ReadVariable(
+      this->PlaneConnectivity->VariableName, newSelections);
 
-  if (planeConnectivityVec.size() > 1)
+  if (planeConnectivityRaw.size() > 1)
   {
     throw std::runtime_error("xgc nextNode is supposed to be included in one array.");
   }
   intType planeConnectivityAH;
-  if (planeConnectivityVec[0].IsType<intType>())
   {
-    planeConnectivityVec[0].AsArrayHandle(planeConnectivityAH);
-  }
-  else
-  {
-    throw std::runtime_error("Only int arrays are supported for XGC plane connectivity.");
+    auto planeConnUnknown = RawArrayToUnknownArrayHandle(planeConnectivityRaw[0]);
+    if (!planeConnUnknown.IsType<intType>())
+    {
+      throw std::runtime_error("Only int arrays are supported for XGC plane connectivity.");
+    }
+    viskores::cont::ArrayCopy(planeConnUnknown, planeConnectivityAH);
   }
 
-  auto numPointsPerPlane = planeConnectivityVec[0].GetNumberOfValues();
+  auto numPointsPerPlane = planeConnectivityRaw[0].NumValues;
   // blocks info doesn't need to be added to the selection for CellSet, since
   // it's not needed for reading the data
   std::vector<XGCBlockInfo> blocksInfo;
@@ -589,11 +768,13 @@ std::vector<viskores::cont::UnknownCellSet> CellSetXGC::Read(
     cellSets.push_back(xgcCell);
   }
 
-  if (this->IsStatic)
-  {
-    this->CellSetCache = cellSets;
-  }
-  return cellSets;
+  // Always store cell sets for PostRead (not just when IsStatic).
+  // Since Read returns InvalidToken (0) for XGC, the builder does not
+  // set cell sets on DataSets. PostRead applies them.
+  this->CellSetCache = cellSets;
+  // Return placeholder tokens (one per block). The real cell sets are
+  // stored internally and applied during PostRead.
+  return std::vector<size_t>(cellSets.size(), 0);
 }
 
 class CellSetXGC::CalcPsi : public viskores::worklet::WorkletMapField
@@ -623,6 +804,13 @@ private:
 void CellSetXGC::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                           const fides::metadata::MetaData& selections)
 {
+  // Apply cached cell sets to DataSets (they were created in Read but
+  // not set by the builder since Read returns InvalidToken)
+  for (size_t i = 0; i < partitions.size() && i < this->CellSetCache.size(); i++)
+  {
+    partitions[i].SetCellSet(this->CellSetCache[i]);
+  }
+
   //This is a hack until we decide with XGC how to cellset connectivity.
   for (auto& ds : partitions)
   {
@@ -704,6 +892,11 @@ void CellSetGTC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
   }
   this->IGrid.reset(new Array());
   this->IGrid->ProcessJSON(json["igrid"], sources);
+  // Also set DataSourceName/VariableName on the Array wrapper for direct data source access
+  if (json["igrid"].HasMember("data_source"))
+    this->IGrid->DataSourceName = json["igrid"]["data_source"].GetString();
+  if (json["igrid"].HasMember("variable"))
+    this->IGrid->VariableName = json["igrid"]["variable"].GetString();
 
   if (!json.HasMember("index_shift") || !json["index_shift"].IsObject())
   {
@@ -711,28 +904,58 @@ void CellSetGTC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
   }
   this->IndexShift.reset(new Array());
   this->IndexShift->ProcessJSON(json["index_shift"], sources);
+  if (json["index_shift"].HasMember("data_source"))
+    this->IndexShift->DataSourceName = json["index_shift"]["data_source"].GetString();
+  if (json["index_shift"].HasMember("variable"))
+    this->IndexShift->VariableName = json["index_shift"]["variable"].GetString();
 }
 
-std::vector<viskores::cont::UnknownCellSet> CellSetGTC::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+std::vector<size_t> CellSetGTC::Read(const std::unordered_map<std::string, std::string>& paths,
+                                     DataSourcesType& sources,
+                                     const fides::metadata::MetaData& selections,
+                                     OutputBuilder& fidesNotUsed(builder))
 {
   // The size of the cellSetsGTC is always one
-  std::vector<viskores::cont::UnknownCellSet> cellSets(1);
+  std::vector<size_t> cellSets(1, 0);
 
   if (!this->IsCached)
   {
-    this->IGridArrays = this->IGrid->Read(paths, sources, selections);
-    if (this->IGridArrays.size() != 1)
+    // Read raw arrays via the data source directly and convert to Viskores
+    // UnknownArrayHandle for internal use
+    {
+      const auto& ds = sources[this->IGrid->DataSourceName];
+      ds->OpenSource(paths, this->IGrid->DataSourceName);
+    }
+    std::vector<fides::RawArray> igridRaw =
+      sources[this->IGrid->DataSourceName]->ReadVariable(this->IGrid->VariableName, selections);
+    if (igridRaw.size() != 1)
     {
       throw std::runtime_error("igrid object not found for GTC CellSet.");
     }
+    // Deep copy into owned ArrayHandles so data survives after RawArrays go out of scope
+    this->IGridArrays.clear();
+    {
+      viskores::cont::ArrayHandle<int> owned;
+      viskores::cont::ArrayCopy(RawArrayToUnknownArrayHandle(igridRaw[0]), owned);
+      this->IGridArrays.push_back(owned);
+    }
 
-    this->IndexShiftArrays = this->IndexShift->Read(paths, sources, selections);
-    if (this->IndexShiftArrays.size() != 1)
+    {
+      const auto& ds = sources[this->IndexShift->DataSourceName];
+      ds->OpenSource(paths, this->IndexShift->DataSourceName);
+    }
+    std::vector<fides::RawArray> indexShiftRaw =
+      sources[this->IndexShift->DataSourceName]->ReadVariable(this->IndexShift->VariableName,
+                                                              selections);
+    if (indexShiftRaw.size() != 1)
     {
       throw std::runtime_error("index_shift object not found for GTC CellSet.");
+    }
+    this->IndexShiftArrays.clear();
+    {
+      viskores::cont::ArrayHandle<int> owned;
+      viskores::cont::ArrayCopy(RawArrayToUnknownArrayHandle(indexShiftRaw[0]), owned);
+      this->IndexShiftArrays.push_back(owned);
     }
 
     //Create the cell sets. We will fill them in PostRead
@@ -1031,14 +1254,15 @@ void CellSetGTC::ComputeCellSet(viskores::cont::DataSet& dataSet)
   this->IsCached = true;
 }
 
-std::vector<viskores::cont::UnknownCellSet> CellSetGX::Read(
+std::vector<size_t> CellSetGX::Read(
   const std::unordered_map<std::string, std::string>& fidesNotUsed(paths),
   DataSourcesType& fidesNotUsed(sources),
-  const fides::metadata::MetaData& fidesNotUsed(selections))
+  const fides::metadata::MetaData& fidesNotUsed(selections),
+  OutputBuilder& fidesNotUsed(builder))
 {
-  std::vector<viskores::cont::UnknownCellSet> cellSets;
-  viskores::cont::CellSetSingleType<> cellSet;
-  cellSets.push_back(cellSet);
+  // Return a single placeholder token. The real cell set
+  // is constructed in PostRead.
+  std::vector<size_t> cellSets(1, 0);
   return cellSets;
 }
 
@@ -1100,6 +1324,8 @@ void CellSetGX::PostRead(std::vector<viskores::cont::DataSet>& partitions,
   cleaner.SetTolerance(1e-6);
   ds = cleaner.Execute(ds);
 }
+
+#endif // FIDES_HAS_VISKORES
 
 }
 }

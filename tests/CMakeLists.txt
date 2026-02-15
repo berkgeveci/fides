@@ -1,3 +1,5 @@
+if(FIDES_HAS_VISKORES)
+
 set(VISKORES_LIBS viskores::io)
 
 add_executable(test-basic test-basic.cxx)
@@ -280,6 +282,54 @@ add_test(NAME test-predefined-model-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
 )
 
+if(FIDES_USE_MPI)
+  add_test(NAME test-sst
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 4
+        $<TARGET_FILE:fides_examples_sstWriter>
+      :
+      ${MPIEXEC_NUMPROC_FLAG} 2
+        $<TARGET_FILE:fides_examples_sstReader> test
+  )
+endif()
+
+endif() # FIDES_HAS_VISKORES
+
+# --- Tests that require VTK ---
+if(FIDES_HAS_VTK)
+
+add_executable(test-vtk-basic test-vtk-basic.cxx)
+target_compile_definitions(test-vtk-basic PRIVATE ${MPI_DEFS})
+target_link_libraries(test-vtk-basic PRIVATE fides_core VTK::CommonCore VTK::CommonDataModel
+  ${MPI_LIBS})
+add_test(NAME test-vtk-basic
+  COMMAND test-vtk-basic
+    ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-2.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+
+add_executable(test-vtk-structured test-vtk-structured.cxx)
+target_compile_definitions(test-vtk-structured PRIVATE ${MPI_DEFS})
+target_link_libraries(test-vtk-structured PRIVATE fides_core VTK::CommonCore VTK::CommonDataModel
+  ${MPI_LIBS})
+add_test(NAME test-vtk-structured
+  COMMAND test-vtk-structured
+    ${CMAKE_CURRENT_SOURCE_DIR}/structured.json
+)
+
+add_executable(test-vtk-rectilinear test-vtk-rectilinear.cxx)
+target_compile_definitions(test-vtk-rectilinear PRIVATE ${MPI_DEFS})
+target_link_libraries(test-vtk-rectilinear PRIVATE fides_core VTK::CommonCore VTK::CommonDataModel
+  ${MPI_LIBS})
+add_test(NAME test-vtk-rectilinear
+  COMMAND test-vtk-rectilinear
+    ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear.json
+)
+
+endif() # FIDES_HAS_VTK
+
+# --- Tests that do not require Viskores or VTK ---
+
 add_executable(validate-schema validate-schema.cxx)
 target_link_libraries(validate-schema PRIVATE fides_rapidjson)
 add_test(NAME validate-vtk-uns-grid-2
@@ -319,16 +369,5 @@ add_executable(test-deprecated test-deprecated.cxx)
 target_link_libraries(test-deprecated PRIVATE fides ${MPI_LIBS})
 add_test(NAME test-deprecated
   COMMAND test-deprecated)
-
-if(FIDES_USE_MPI)
-  add_test(NAME test-sst
-    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
-      ${MPIEXEC_NUMPROC_FLAG} 4
-        $<TARGET_FILE:fides_examples_sstWriter>
-      :
-      ${MPIEXEC_NUMPROC_FLAG} 2
-        $<TARGET_FILE:fides_examples_sstReader> test
-  )
-endif()
 
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)

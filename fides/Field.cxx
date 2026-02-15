@@ -40,15 +40,15 @@ void Field::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
     const std::string& assoc = json["association"].GetString();
     if (assoc == "points")
     {
-      this->Association = viskores::cont::Field::Association::Points;
+      this->Association = fides::FieldAssociation::Points;
     }
     else if (assoc == "cell_set")
     {
-      this->Association = viskores::cont::Field::Association::Cells;
+      this->Association = fides::FieldAssociation::Cells;
     }
     else if (assoc == "field_data")
     {
-      this->Association = viskores::cont::Field::Association::WholeDataSet;
+      this->Association = fides::FieldAssociation::WholeDataSet;
     }
     else
     {
@@ -109,15 +109,15 @@ void Field::ProcessExpandedField(const std::string& name,
   this->WildcardField = false; // no longer a wildcard field now
   if (assoc == "points")
   {
-    this->Association = viskores::cont::Field::Association::Points;
+    this->Association = fides::FieldAssociation::Points;
   }
   else if (assoc == "cell_set")
   {
-    this->Association = viskores::cont::Field::Association::Cells;
+    this->Association = fides::FieldAssociation::Cells;
   }
   else if (assoc == "field_data")
   {
-    this->Association = viskores::cont::Field::Association::WholeDataSet;
+    this->Association = fides::FieldAssociation::WholeDataSet;
   }
   else
   {
@@ -129,30 +129,21 @@ void Field::ProcessExpandedField(const std::string& name,
   this->Array->ProcessJSON(json["array"], sources);
 }
 
-std::vector<viskores::cont::Field> Field::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+std::vector<size_t> Field::Read(const std::unordered_map<std::string, std::string>& paths,
+                                DataSourcesType& sources,
+                                const fides::metadata::MetaData& selections,
+                                OutputBuilder& builder)
 {
-  std::vector<viskores::cont::UnknownArrayHandle> arrays =
-    this->Array->Read(paths, sources, selections);
-  std::vector<viskores::cont::Field> fields;
-  size_t nFields = arrays.size();
-  fields.reserve(nFields);
-  for (size_t i = 0; i < nFields; i++)
-  {
-    viskores::cont::Field fld(this->Name, this->Association, arrays[i]);
-    fields.push_back(fld);
-  }
-
-  return fields;
+  return this->Array->Read(paths, sources, selections, builder);
 }
 
+#ifdef FIDES_HAS_VISKORES
 void Field::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                      const fides::metadata::MetaData& selections)
 {
   this->Array->PostRead(partitions, selections);
 }
+#endif
 
 Field::WildcardFieldInfo Field::GetWildcardFieldLists(
   std::shared_ptr<predefined::InternalMetadataSource> source)

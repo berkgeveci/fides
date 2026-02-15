@@ -45,10 +45,9 @@ void Value::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   this->ValueImpl->ProcessJSON(json, sources);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> Value::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
+std::vector<fides::RawArray> Value::Read(const std::unordered_map<std::string, std::string>& paths,
+                                         DataSourcesType& sources,
+                                         const fides::metadata::MetaData& selections)
 {
   return this->ValueImpl->Read(paths, sources, selections);
 }
@@ -67,7 +66,7 @@ std::set<std::string> Value::GetGroupNames(
   return this->ValueImpl->GetGroupNames(paths, sources);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ValueVariableDimensions::Read(
+std::vector<fides::RawArray> ValueVariableDimensions::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
@@ -110,13 +109,17 @@ void ValueArray::ProcessJSON(const rapidjson::Value& json, DataSourcesType& fide
   }
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ValueArray::Read(
+std::vector<fides::RawArray> ValueArray::Read(
   const std::unordered_map<std::string, std::string>& fidesNotUsed(paths),
   DataSourcesType& fidesNotUsed(sources),
   const fides::metadata::MetaData& fidesNotUsed(selections))
 {
-  std::vector<viskores::cont::UnknownArrayHandle> retVal;
-  retVal.push_back(viskores::cont::make_ArrayHandle(this->Values, viskores::CopyFlag::On));
+  auto raw = fides::AllocateRawArray<double>(this->Values.size());
+  std::memcpy(
+    raw.GetWritePointer<double>(), this->Values.data(), this->Values.size() * sizeof(double));
+
+  std::vector<fides::RawArray> retVal;
+  retVal.push_back(std::move(raw));
   return retVal;
 }
 
@@ -129,7 +132,7 @@ std::set<std::string> ValueScalar::GetGroupNames(
   return ds->GetGroupNames(this->VariableName);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ValueScalar::Read(
+std::vector<fides::RawArray> ValueScalar::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
@@ -139,7 +142,7 @@ std::vector<viskores::cont::UnknownArrayHandle> ValueScalar::Read(
   return ds->GetScalarVariable(this->VariableName, selections);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ValueArrayVariable::Read(
+std::vector<fides::RawArray> ValueArrayVariable::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)

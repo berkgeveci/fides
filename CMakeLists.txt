@@ -29,10 +29,17 @@ endif()
 
 # Minimum Viskores version is 1.0. Future versions of Viskores should maintain
 # backward compatibility.
-find_package(Viskores 1.0 REQUIRED)
+find_package(Viskores 1.0 QUIET)
+if(Viskores_FOUND)
+  set(FIDES_HAS_VISKORES TRUE)
+  if(Viskores_ENABLE_CUDA)
+    enable_language(CUDA)
+  endif()
+endif()
 
-if (Viskores_ENABLE_CUDA)
-  enable_language(CUDA)
+find_package(VTK QUIET COMPONENTS CommonCore CommonDataModel)
+if(VTK_FOUND)
+  set(FIDES_HAS_VTK TRUE)
 endif()
 
 option(BUILD_SHARED_LIBS "Build fides with shared libraries" ON)

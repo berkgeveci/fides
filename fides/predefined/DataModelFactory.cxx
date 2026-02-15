@@ -53,17 +53,20 @@ bool DataModelFactory::RegisterDataModel(DataModelTypes modelId, CreateDataModel
   return this->Callbacks.insert(CallbackMap::value_type(modelId, createFn)).second;
 }
 
+#ifdef FIDES_HAS_VISKORES
 bool DataModelFactory::RegisterDataModelFromDS(DataModelTypes modelId,
                                                CreateDataModelCallbackFromDS createFn)
 {
   return this->CallbacksFromDS.insert(CallbackMapFromDS::value_type(modelId, createFn)).second;
 }
+#endif
 
 bool DataModelFactory::UnregisterDataModel(DataModelTypes modelId)
 {
   return this->Callbacks.erase(modelId) == 1;
 }
 
+#ifdef FIDES_HAS_VISKORES
 struct GetDataSetTypeFunctor
 {
   template <typename S>
@@ -139,6 +142,7 @@ std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(
 
   return (it->second)(ds);
 }
+#endif
 
 
 std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(

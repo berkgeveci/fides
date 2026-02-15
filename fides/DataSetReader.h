@@ -14,9 +14,17 @@
 #include <fides/Deprecated.h>
 #include <fides/FidesTypes.h>
 #include <fides/MetaData.h>
+#include <fides/OutputBuilder.h>
 
+#ifdef FIDES_HAS_VISKORES
 #include <viskores/cont/DataSet.h>
 #include <viskores/cont/PartitionedDataSet.h>
+#endif
+
+#ifdef FIDES_HAS_VTK
+#include <vtkSmartPointer.h>
+class vtkPartitionedDataSet;
+#endif
 
 #include <memory>
 #include <string>
@@ -36,8 +44,9 @@ namespace io
 /// \brief General purpose reader for data described by an Fides data model.
 ///
 /// \c fides::io::DataSetReader reads data described by an Fides data model
-/// and creates Viskores datasets. See the Fides schema definition for the
-/// supported data model. \c DataSetReader also supports reading meta-data.
+/// and creates datasets via an OutputBuilder. See the Fides schema definition
+/// for the supported data model. \c DataSetReader also supports reading
+/// meta-data.
 ///
 class FIDES_EXPORT DataSetReader
 {
@@ -149,7 +158,21 @@ public:
     const std::unordered_map<std::string, std::string>& paths = {},
     const std::string& groupName = "");
 
-  /// Read and return heavy-data.
+  /// Read heavy-data into the provided OutputBuilder. This is the
+  /// backend-neutral reading method.
+  /// \param paths a map that provides
+  /// the paths (filenames usually) corresponding to each data source.
+  /// \param selections provides support for reading a subset of
+  /// the data by providing choices for things such as time and blocks.
+  /// \param builder the OutputBuilder to fill with dataset data.
+  void ReadDataSet(const std::unordered_map<std::string, std::string>& paths,
+                   const fides::metadata::MetaData& selections,
+                   fides::OutputBuilder& builder);
+
+#ifdef FIDES_HAS_VISKORES
+  /// Read and return heavy-data as a Viskores PartitionedDataSet.
+  /// This uses ViskoresBuilder internally and also calls PostRead
+  /// for XGC/GTC/GX post-processing.
   /// \param paths a map that provides
   /// the paths (filenames usually) corresponding to each data source.
   /// \param selections provides support for reading a subset of
@@ -158,20 +181,10 @@ public:
     const std::unordered_map<std::string, std::string>& paths,
     const fides::metadata::MetaData& selections);
 
-  /// Read and return heavy-data.
+  /// Read and return heavy-data as a Viskores PartitionedDataSet.
   /// \param selections provides support for reading a subset of
   /// the data by providing choices for things such as time and blocks.
   viskores::cont::PartitionedDataSet ReadDataSet(const fides::metadata::MetaData& selections);
-
-  /// When reading in streaming mode, this method has to be called before
-  /// reading any meta-data or heavy data. It will also move the reader
-  /// to the next step. Fides will loop on a data source while ADIOS
-  /// reports that it is NotReady, but the user should also check the return
-  /// which could return fides::StepStatus::OK or fides::StepStatus::EndOfStream.
-  /// If EndOfStream, all steps have been read.
-  /// \param paths a map that provides
-  /// the paths (filenames usually) corresponding to each data source.
-  StepStatus PrepareNextStep(const std::unordered_map<std::string, std::string>& paths = {});
 
   /// Same as \c ReadDataSet except that it works in streaming mode and
   /// needs to be preceeded by PrepareStep.
@@ -185,6 +198,36 @@ public:
     const std::unordered_map<std::string, std::string>& paths,
     const fides::metadata::MetaData& selections);
   FIDES_DEPRECATED_SUPPRESS_END
+#endif
+
+#ifdef FIDES_HAS_VTK
+  /// Read and return heavy-data as a VTK PartitionedDataSet.
+  /// This uses VTKBuilder internally. No PostRead is performed
+  /// (XGC/GTC/GX are not supported in the VTK backend).
+  /// \param paths a map that provides
+  /// the paths (filenames usually) corresponding to each data source.
+  /// \param selections provides support for reading a subset of
+  /// the data by providing choices for things such as time and blocks.
+  vtkSmartPointer<vtkPartitionedDataSet> ReadDataSetVTK(
+    const std::unordered_map<std::string, std::string>& paths,
+    const fides::metadata::MetaData& selections);
+
+  /// Read and return heavy-data as a VTK PartitionedDataSet.
+  /// \param selections provides support for reading a subset of
+  /// the data by providing choices for things such as time and blocks.
+  vtkSmartPointer<vtkPartitionedDataSet> ReadDataSetVTK(
+    const fides::metadata::MetaData& selections);
+#endif
+
+  /// When reading in streaming mode, this method has to be called before
+  /// reading any meta-data or heavy data. It will also move the reader
+  /// to the next step. Fides will loop on a data source while ADIOS
+  /// reports that it is NotReady, but the user should also check the return
+  /// which could return fides::StepStatus::OK or fides::StepStatus::EndOfStream.
+  /// If EndOfStream, all steps have been read.
+  /// \param paths a map that provides
+  /// the paths (filenames usually) corresponding to each data source.
+  StepStatus PrepareNextStep(const std::unordered_map<std::string, std::string>& paths = {});
 
   /// Get std::vector of DataSource names.
   std::vector<std::string> GetDataSourceNames();
@@ -198,9 +241,9 @@ private:
   class DataSetReaderImpl;
   std::unique_ptr<DataSetReaderImpl> Impl;
 
-  std::vector<viskores::cont::DataSet> ReadDataSetInternal(
-    const std::unordered_map<std::string, std::string>& paths,
-    const fides::metadata::MetaData& selections);
+  void ReadDataSetInternal(const std::unordered_map<std::string, std::string>& paths,
+                           const fides::metadata::MetaData& selections,
+                           fides::OutputBuilder& builder);
 };
 
 } // end namespace io

@@ -15,18 +15,20 @@
 #include <fides/DataModel.h>
 #include <fides/MetaData.h>
 
+#ifdef FIDES_HAS_VISKORES
 #include <viskores/cont/CoordinateSystem.h>
 #include <viskores/cont/PartitionedDataSet.h>
+#endif
 
 namespace fides
 {
 namespace datamodel
 {
 
-/// \brief Data model object for Viskores coordinate systems.
+/// \brief Data model object for coordinate systems.
 ///
-/// \c fides::datamodel::CoordinateSystem is responsible of creating
-/// Viskores coordinate systems by loading data defined by the Fides
+/// \c fides::datamodel::CoordinateSystem is responsible for creating
+/// coordinate systems by loading data defined by the Fides
 /// data model.
 struct CoordinateSystem : public DataModelBase
 {
@@ -34,20 +36,22 @@ struct CoordinateSystem : public DataModelBase
   /// object determines the actual type of the coordinate system.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns coordinate systems. The heavy-lifting is
-  /// handled by the underlying Array object.
+  /// Reads and returns coordinate system tokens via the OutputBuilder.
+  /// The heavy-lifting is handled by the underlying Array object.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
-  std::vector<viskores::cont::CoordinateSystem> Read(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections);
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder);
 
+#ifdef FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
   void PostRead(std::vector<viskores::cont::DataSet>& partitions,
                 const fides::metadata::MetaData& selections);
+#endif
 
   /// Returns the number of blocks in the underlying Array variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.

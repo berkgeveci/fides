@@ -14,6 +14,8 @@
 #include <fides/DataModel.h>
 #include <fides/Value.h>
 
+#include <viskores/Types.h>
+
 #include <memory>
 
 namespace fides

@@ -14,7 +14,9 @@
 #include <fides/FidesTypes.h>
 #include <fides/Keys.h>
 
+#ifdef FIDES_HAS_VISKORES
 #include <viskores/cont/Field.h>
+#endif
 
 #include <cstddef>
 #include <functional>
@@ -105,16 +107,24 @@ protected:
 /// \brief Simple struct representing field information.
 struct FIDES_EXPORT FieldInformation
 {
-  FieldInformation(std::string name, viskores::cont::Field::Association assoc)
+  FieldInformation(std::string name, fides::FieldAssociation assoc)
     : Name(name)
     , Association(assoc)
   {
   }
 
+#ifdef FIDES_HAS_VISKORES
+  FieldInformation(std::string name, viskores::cont::Field::Association assoc)
+    : Name(name)
+    , Association(ConvertFromViskoresFieldAssociation(assoc))
+  {
+  }
+#endif
+
   /// Name of the field.
   std::string Name;
-  /// Association of the field. See Viskores field association for details
-  viskores::cont::Field::Association Association;
+  /// Association of the field.
+  fides::FieldAssociation Association;
 };
 
 /// \brief Meta-data item to store a vector.

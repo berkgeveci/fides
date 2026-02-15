@@ -16,18 +16,19 @@
 #include <fides/FidesTypes.h>
 #include <fides/predefined/InternalMetadataSource.h>
 
+#ifdef FIDES_HAS_VISKORES
 #include <viskores/cont/Field.h>
+#endif
 
 namespace fides
 {
 namespace datamodel
 {
 
-/// \brief Data model object for Viskores fields.
+/// \brief Data model object for fields.
 ///
-/// \c fides::datamodel::Field is responsible of creating
-/// Viskores fields by loading data defined by the Fides
-/// data model.
+/// \c fides::datamodel::Field is responsible for creating
+/// fields by loading data defined by the Fides data model.
 struct Field : public DataModelBase
 {
   /// Overridden to handle the underlying Array as well as the
@@ -44,16 +45,19 @@ struct Field : public DataModelBase
                             const rapidjson::Value& json,
                             DataSourcesType& sources);
 
-  /// Reads and returns fields. The heavy-lifting is
+  /// Reads and returns array tokens via the OutputBuilder. The heavy-lifting is
   /// handled by the underlying Array object.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
-  std::vector<viskores::cont::Field> Read(const std::unordered_map<std::string, std::string>& paths,
-                                          DataSourcesType& sources,
-                                          const fides::metadata::MetaData& selections);
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder);
 
+#ifdef FIDES_HAS_VISKORES
   void PostRead(std::vector<viskores::cont::DataSet>& partitions,
                 const fides::metadata::MetaData& selections);
+#endif
 
   /// Returns true if this is a wildcard field
   bool IsWildcardField() { return this->WildcardField; }
@@ -77,8 +81,8 @@ struct Field : public DataModelBase
   /// Name of the array.
   std::string Name;
 
-  /// The association of the array, either POINTS, CELL_SET, or FIELD_DATA
-  viskores::cont::Field::Association Association;
+  /// The association of the field.
+  fides::FieldAssociation Association;
 
 private:
   std::shared_ptr<fides::datamodel::Array> Array;

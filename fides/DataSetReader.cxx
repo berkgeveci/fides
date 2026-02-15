@@ -25,9 +25,17 @@
 #include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
 // clang-format on
 
+#ifdef FIDES_HAS_VISKORES
+#include <fides/viskores/ViskoresBuilder.h>
+#include <fides/xgc/XGCCommon.h>
 #include <viskores/cont/CoordinateSystem.h>
 #include <viskores/cont/DataSet.h>
 #include <viskores/cont/UnknownCellSet.h>
+#endif
+
+#ifdef FIDES_HAS_VTK
+#include <fides/vtk/VTKBuilder.h>
+#endif
 
 #include <fides/CellSet.h>
 #include <fides/CoordinateSystem.h>
@@ -46,6 +54,46 @@ namespace
 std::string baseFileName(std::string const& path)
 {
   return path.substr(path.find_last_of("/\\") + 1);
+}
+
+/// Extracts a double value from a RawArray element, regardless of the underlying type.
+double GetRawArrayValueAsDouble(const fides::RawArray& raw, size_t index)
+{
+  switch (raw.Type)
+  {
+    case fides::DataType::Float64:
+      return raw.GetValue<double>(index);
+    case fides::DataType::Float32:
+      return static_cast<double>(raw.GetValue<float>(index));
+    case fides::DataType::Int8:
+      return static_cast<double>(raw.GetValue<int8_t>(index));
+    case fides::DataType::Int16:
+      return static_cast<double>(raw.GetValue<int16_t>(index));
+    case fides::DataType::Int32:
+      return static_cast<double>(raw.GetValue<int32_t>(index));
+    case fides::DataType::Int64:
+      return static_cast<double>(raw.GetValue<int64_t>(index));
+    case fides::DataType::UInt8:
+      return static_cast<double>(raw.GetValue<uint8_t>(index));
+    case fides::DataType::UInt16:
+      return static_cast<double>(raw.GetValue<uint16_t>(index));
+    case fides::DataType::UInt32:
+      return static_cast<double>(raw.GetValue<uint32_t>(index));
+    case fides::DataType::UInt64:
+      return static_cast<double>(raw.GetValue<uint64_t>(index));
+    default:
+      throw std::runtime_error("GetRawArrayValueAsDouble: unknown type");
+  }
+}
+
+/// Copies a RawArray to a vector<double>, converting from the underlying type.
+void CopyRawArrayToDoubleVector(const fides::RawArray& raw, std::vector<double>& out)
+{
+  out.resize(raw.NumValues);
+  for (size_t i = 0; i < raw.NumValues; i++)
+  {
+    out[i] = GetRawArrayValueAsDouble(raw, i);
+  }
 }
 
 } // end anon namespace
@@ -536,11 +584,13 @@ public:
     }
     this->ProcessDataSources(obj["data_sources"].GetArray());
 
+#ifdef FIDES_HAS_VISKORES
     if (obj.HasMember("number_of_planes"))
     {
       auto& nPlanes = obj["number_of_planes"];
       fides::datamodel::XGCCommon::ProcessNumberOfPlanes(nPlanes, this->DataSources);
     }
+#endif
 
     if (!obj.HasMember("coordinate_system"))
     {
@@ -567,28 +617,6 @@ public:
       auto& sinf = obj["step_information"];
       this->ProcessStepInformation(sinf);
     }
-  }
-
-  std::vector<viskores::cont::CoordinateSystem> ReadCoordinateSystem(
-    const std::unordered_map<std::string, std::string>& paths,
-    const fides::metadata::MetaData& selections)
-  {
-    if (!this->CoordinateSystem)
-    {
-      throw std::runtime_error("Cannot read missing coordinate system.");
-    }
-    return this->CoordinateSystem->Read(paths, this->DataSources, selections);
-  }
-
-  std::vector<viskores::cont::UnknownCellSet> ReadCellSet(
-    const std::unordered_map<std::string, std::string>& paths,
-    const fides::metadata::MetaData& selections)
-  {
-    if (!this->CellSet)
-    {
-      throw std::runtime_error("Cannot read missing cell set.");
-    }
-    return this->CellSet->Read(paths, this->DataSources, selections);
   }
 
   // updates this->Fields if we have any wildcard fields. Should be used
@@ -653,15 +681,6 @@ public:
     }
   }
 
-  struct GetTimeValueFunctor
-  {
-    template <typename T, typename S>
-    VISKORES_CONT void operator()(const viskores::cont::ArrayHandle<T, S>& array,
-                                  double& time) const
-    {
-      time = static_cast<double>(array.ReadPortal().Get(0));
-    }
-  };
   fides::metadata::MetaData ReadMetaData(const std::unordered_map<std::string, std::string>& paths,
                                          const std::string& groupName)
   {
@@ -707,19 +726,13 @@ public:
       // for streaming PrepareNextStep has to be called before ReadMetaData anyway
       if (this->StreamingMode)
       {
-        // assumes time value is defined globally in this step, i.e for all groups.
-        // if the time value is defined inside the group, then metadata::MetaData() will
-        // need to set GROUP_SELECTION
         auto timeVec = ds->GetScalarVariable(this->TimeVariable, metadata::MetaData());
         if (!timeVec.empty())
         {
-          auto& timeAH = timeVec[0];
-          if (timeAH.GetNumberOfValues() == 1)
+          auto& timeRA = timeVec[0];
+          if (timeRA.NumValues == 1)
           {
-            double timeVal;
-            timeAH.CastAndCallForTypes<viskores::TypeListScalarAll,
-                                       viskores::List<viskores::cont::StorageTagBasic>>(
-              GetTimeValueFunctor(), timeVal);
+            double timeVal = GetRawArrayValueAsDouble(timeRA, 0);
             fides::metadata::Time time(timeVal);
             metaData.Set(fides::keys::TIME_VALUE(), time);
           }
@@ -727,23 +740,12 @@ public:
       }
       else
       {
-        // assumes time array is defined globally, i.e for all groups.
-        // if the time array is defined inside the group, then metadata::MetaData() will
-        // need to set GROUP_SELECTION
         auto timeVec = ds->GetTimeArray(this->TimeVariable, metadata::MetaData());
         if (!timeVec.empty())
         {
-          auto& timeAH = timeVec[0];
-          viskores::cont::UnknownArrayHandle tUAH = timeAH.NewInstanceFloatBasic();
-          tUAH.CopyShallowIfPossible(timeAH);
-          viskores::cont::ArrayHandle<viskores::FloatDefault> timeCasted =
-            tUAH.AsArrayHandle<viskores::cont::ArrayHandle<viskores::FloatDefault>>();
-
-          auto timePortal = timeCasted.ReadPortal();
+          auto& timeRA = timeVec[0];
           fides::metadata::Vector<double> time;
-          time.Data.resize(timePortal.GetNumberOfValues());
-          viskores::cont::ArrayPortalToIterators<decltype(timePortal)> iterators(timePortal);
-          std::copy(iterators.GetBegin(), iterators.GetEnd(), time.Data.begin());
+          CopyRawArrayToDoubleVector(timeRA, time.Data);
           metaData.Set(fides::keys::TIME_ARRAY(), time);
         }
       }
@@ -784,6 +786,7 @@ public:
     return {};
   }
 
+#ifdef FIDES_HAS_VISKORES
   void PostRead(std::vector<viskores::cont::DataSet>& pds,
                 const fides::metadata::MetaData& selections)
   {
@@ -792,6 +795,7 @@ public:
     for (auto& f : this->Fields)
       f.second->PostRead(pds, selections);
   }
+#endif
 
   void DoAllReads()
   {
@@ -895,7 +899,7 @@ public:
   std::shared_ptr<fides::predefined::InternalMetadataSource> MetadataSource = nullptr;
   std::shared_ptr<fides::datamodel::CoordinateSystem> CoordinateSystem = nullptr;
   std::shared_ptr<fides::datamodel::CellSet> CellSet = nullptr;
-  using FieldsKeyType = std::pair<std::string, viskores::cont::Field::Association>;
+  using FieldsKeyType = std::pair<std::string, fides::FieldAssociation>;
   std::map<FieldsKeyType, std::shared_ptr<fides::datamodel::Field>> Fields;
   std::string StepSource;
   std::string TimeVariable;
@@ -903,6 +907,8 @@ public:
 
   std::shared_ptr<DataSourceType> InternalSource = nullptr;
 };
+
+DataSetReader::DataSetReader() = default;
 
 bool DataSetReader::CheckForDataModelAttribute(const std::string& filename,
                                                const std::string& attrName /*="Fides_Data_Model"*/)
@@ -977,11 +983,11 @@ fides::metadata::MetaData DataSetReader::ReadMetaData(
   return this->Impl->ReadMetaData(paths, groupName);
 }
 
-viskores::cont::PartitionedDataSet DataSetReader::ReadDataSet(
-  const std::unordered_map<std::string, std::string>& paths,
-  const fides::metadata::MetaData& selections)
+void DataSetReader::ReadDataSet(const std::unordered_map<std::string, std::string>& paths,
+                                const fides::metadata::MetaData& selections,
+                                fides::OutputBuilder& builder)
 {
-  auto ds = this->ReadDataSetInternal(paths, selections);
+  this->ReadDataSetInternal(paths, selections, builder);
   if (this->Impl->StreamingMode)
   {
     this->Impl->EndStep();
@@ -990,16 +996,27 @@ viskores::cont::PartitionedDataSet DataSetReader::ReadDataSet(
   {
     this->Impl->DoAllReads();
   }
-  this->Impl->PostRead(ds, selections);
+  builder.Finalize();
+}
 
-  // for(size_t i=0; i<ds.GetNumberOfPartitions(); i++)
-  // {
-  //   viskores::io::writer::VTKDataSetWriter writer(
-  //     "output" + std::to_string(i) + ".vtk");
-  //   writer.WriteDataSet(ds.GetPartition(i));
-  // }
-
-  return viskores::cont::PartitionedDataSet(ds);
+#ifdef FIDES_HAS_VISKORES
+viskores::cont::PartitionedDataSet DataSetReader::ReadDataSet(
+  const std::unordered_map<std::string, std::string>& paths,
+  const fides::metadata::MetaData& selections)
+{
+  fides::ViskoresBuilder builder;
+  this->ReadDataSetInternal(paths, selections, builder);
+  if (this->Impl->StreamingMode)
+  {
+    this->Impl->EndStep();
+  }
+  else
+  {
+    this->Impl->DoAllReads();
+  }
+  builder.Finalize();
+  this->Impl->PostRead(builder.GetDataSets(), selections);
+  return builder.GetResult();
 }
 
 viskores::cont::PartitionedDataSet DataSetReader::ReadDataSet(
@@ -1008,51 +1025,89 @@ viskores::cont::PartitionedDataSet DataSetReader::ReadDataSet(
   return this->ReadDataSet(std::unordered_map<std::string, std::string>{}, selections);
 }
 
-std::set<std::string> DataSetReader::GetGroupNames(
-  const std::unordered_map<std::string, std::string>& paths)
-{
-  return this->Impl->GetGroupNames(paths);
-}
-
-StepStatus DataSetReader::PrepareNextStep(const std::unordered_map<std::string, std::string>& paths)
-{
-  this->Impl->StreamingMode = true;
-  return this->Impl->BeginStep(paths);
-}
-
 viskores::cont::PartitionedDataSet DataSetReader::ReadStep(
   const std::unordered_map<std::string, std::string>& paths,
   const fides::metadata::MetaData& selections)
 {
   return this->ReadDataSet(paths, selections);
 }
+#endif
 
-// Returning vector of DataSets instead of PartitionedDataSet because
-// PartitionedDataSet::GetPartition always returns a const DataSet, but
-// we may need to update the DataSet in the PostRead call
-std::vector<viskores::cont::DataSet> DataSetReader::ReadDataSetInternal(
+#ifdef FIDES_HAS_VTK
+vtkSmartPointer<vtkPartitionedDataSet> DataSetReader::ReadDataSetVTK(
   const std::unordered_map<std::string, std::string>& paths,
   const fides::metadata::MetaData& selections)
 {
-  std::vector<viskores::cont::CoordinateSystem> coordSystems =
-    this->Impl->ReadCoordinateSystem(paths, selections);
-  std::vector<viskores::cont::UnknownCellSet> cellSets = this->Impl->ReadCellSet(paths, selections);
-  size_t nPartitions = cellSets.size();
-  std::vector<viskores::cont::DataSet> dataSets(nPartitions);
+  fides::VTKBuilder builder;
+  this->ReadDataSetInternal(paths, selections, builder);
+  if (this->Impl->StreamingMode)
+  {
+    this->Impl->EndStep();
+  }
+  else
+  {
+    this->Impl->DoAllReads();
+  }
+  builder.Finalize();
+  // No PostRead -- VTK backend skips XGC/GTC/GX
+  return builder.GetResult();
+}
+
+vtkSmartPointer<vtkPartitionedDataSet> DataSetReader::ReadDataSetVTK(
+  const fides::metadata::MetaData& selections)
+{
+  return this->ReadDataSetVTK(std::unordered_map<std::string, std::string>{}, selections);
+}
+#endif
+
+// Core orchestration: reads data model objects into the OutputBuilder
+void DataSetReader::ReadDataSetInternal(const std::unordered_map<std::string, std::string>& paths,
+                                        const fides::metadata::MetaData& selections,
+                                        fides::OutputBuilder& builder)
+{
+  if (!this->Impl->CoordinateSystem)
+  {
+    throw std::runtime_error("Cannot read missing coordinate system.");
+  }
+  if (!this->Impl->CellSet)
+  {
+    throw std::runtime_error("Cannot read missing cell set.");
+  }
+
+  std::vector<size_t> coordTokens =
+    this->Impl->CoordinateSystem->Read(paths, this->Impl->DataSources, selections, builder);
+  std::vector<size_t> cellSetTokens =
+    this->Impl->CellSet->Read(paths, this->Impl->DataSources, selections, builder);
+
+  // Determine number of partitions from whichever is larger
+  size_t nPartitions = std::max(coordTokens.size(), cellSetTokens.size());
+
+  // Create datasets and assemble coordinates + cell sets
+  std::vector<size_t> dsTokens(nPartitions);
   for (size_t i = 0; i < nPartitions; i++)
   {
-    if (i < coordSystems.size())
+    dsTokens[i] = builder.CreateDataSet();
+    if (i < coordTokens.size())
     {
-      dataSets[i].AddCoordinateSystem(coordSystems[i]);
+      builder.SetCoordinateSystem(dsTokens[i], coordTokens[i]);
     }
-    if (i < cellSets.size())
+    if (i < cellSetTokens.size())
     {
-      if (cellSets[i].IsValid())
-      {
-        dataSets[i].SetCellSet(cellSets[i]);
-      }
+      builder.SetCellSet(dsTokens[i], cellSetTokens[i]);
     }
   }
+
+  // Read fields
+  auto readFieldsInto = [&](const std::shared_ptr<fides::datamodel::Field>& field) {
+    auto fieldTokens = field->Read(paths, this->Impl->DataSources, selections, builder);
+    for (size_t i = 0; i < nPartitions; i++)
+    {
+      if (i < fieldTokens.size())
+      {
+        builder.AddField(dsTokens[i], field->Name, field->Association, fieldTokens[i]);
+      }
+    }
+  };
 
   if (selections.Has(fides::keys::FIELDS()))
   {
@@ -1063,15 +1118,7 @@ std::vector<viskores::cont::DataSet> DataSetReader::ReadDataSetInternal(
       auto itr = this->Impl->Fields.find(std::make_pair(field.Name, field.Association));
       if (itr != this->Impl->Fields.end())
       {
-        std::vector<viskores::cont::Field> fieldVec =
-          itr->second->Read(paths, this->Impl->DataSources, selections);
-        for (size_t i = 0; i < nPartitions; i++)
-        {
-          if (i < fieldVec.size())
-          {
-            dataSets[i].AddField(fieldVec[i]);
-          }
-        }
+        readFieldsInto(itr->second);
       }
     }
   }
@@ -1079,19 +1126,14 @@ std::vector<viskores::cont::DataSet> DataSetReader::ReadDataSetInternal(
   {
     for (auto& field : this->Impl->Fields)
     {
-      std::vector<viskores::cont::Field> fields =
-        field.second->Read(paths, this->Impl->DataSources, selections);
-      for (size_t i = 0; i < nPartitions; i++)
-      {
-        if (i < fields.size())
-        {
-          dataSets[i].AddField(fields[i]);
-        }
-      }
+      readFieldsInto(field.second);
     }
   }
 
-  return dataSets;
+  for (size_t i = 0; i < nPartitions; i++)
+  {
+    builder.AddPartition(dsTokens[i]);
+  }
 }
 
 void DataSetReader::SetDataSourceParameters(const std::string& source,
@@ -1118,6 +1160,18 @@ std::vector<std::string> DataSetReader::GetDataSourceNames()
     names.push_back(source.first);
   }
   return names;
+}
+
+std::set<std::string> DataSetReader::GetGroupNames(
+  const std::unordered_map<std::string, std::string>& paths)
+{
+  return this->Impl->GetGroupNames(paths);
+}
+
+StepStatus DataSetReader::PrepareNextStep(const std::unordered_map<std::string, std::string>& paths)
+{
+  this->Impl->StreamingMode = true;
+  return this->Impl->BeginStep(paths);
 }
 
 void DataSetReader::Close()
