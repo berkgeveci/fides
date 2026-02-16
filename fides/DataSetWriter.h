@@ -12,7 +12,9 @@
 #define fides_io_DataSetWriter_h
 
 #include <fides/FidesTypes.h>
+#include <fides/FidesWriter.h>
 #include <fides/MetaData.h>
+#include <fides/PartitionInfo.h>
 
 #include <viskores/cont/DataSet.h>
 #include <viskores/cont/PartitionedDataSet.h>
@@ -21,6 +23,7 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "fides_export.h"
 
@@ -84,11 +87,11 @@ public:
   const unsigned char DATASET_TYPE_ERROR = 0xFF;
 
 protected:
-  class GenericWriter;
-  class UniformDataSetWriter;
-  class RectilinearDataSetWriter;
-  class UnstructuredSingleTypeDataSetWriter;
-  class UnstructuredExplicitDataSetWriter;
+  /// Extracts PartitionInfo from a Viskores PartitionedDataSet.
+  static std::vector<PartitionInfo> ExtractFromViskores(
+    const viskores::cont::PartitionedDataSet& dataSets,
+    const std::set<std::string>& fieldsToWrite,
+    bool filterFields);
 
   /// Determines the type of dataset based on the provided partitioned dataset.
   /// \param dataSets The partitioned dataset to analyze.
@@ -147,7 +150,8 @@ private:
   void Initialize(const viskores::cont::PartitionedDataSet& dataSets,
                   const std::string& outputMode);
   bool IsInitialized;
-  std::shared_ptr<DataSetWriter::GenericWriter> Writer;
+  std::unique_ptr<FidesWriter> InternalWriter;
+  std::string InitialOutputMode;
 };
 
 } // end namespace io

@@ -241,8 +241,14 @@ RawArray AllocateRawArray(size_t numValues, int numComponents = 1)
 /// Throws a runtime error for unsupported cell types.
 CellShape FIDES_EXPORT ConvertStringToCellShape(const std::string& cellShapeName);
 
+/// Converts a CellShape enum to its fides string name.
+std::string FIDES_EXPORT ConvertCellShapeToString(CellShape shape);
+
 /// Returns the number of vertices per cell for the given CellShape.
 int FIDES_EXPORT GetCellShapeNumberOfPoints(CellShape shape);
+
+/// Converts a DataType enum to its ADIOS2-compatible type string.
+std::string FIDES_EXPORT ConvertDataTypeToString(DataType type);
 
 #ifdef FIDES_HAS_VISKORES
 /// Converts a fides::FieldAssociation to a viskores::cont::Field::Association.

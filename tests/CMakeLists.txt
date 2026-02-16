@@ -326,6 +326,14 @@ add_test(NAME test-vtk-rectilinear
     ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear.json
 )
 
+add_executable(test-vtk-write test-vtk-write.cxx)
+target_compile_definitions(test-vtk-write PRIVATE ${MPI_DEFS})
+target_link_libraries(test-vtk-write PRIVATE fides_core VTK::CommonCore VTK::CommonDataModel
+  ${MPI_LIBS})
+add_test(NAME test-vtk-write
+  COMMAND test-vtk-write
+)
+
 endif() # FIDES_HAS_VTK
 
 # --- Tests that do not require Viskores or VTK ---

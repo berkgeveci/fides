@@ -609,17 +609,38 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
   }
   else
   {
-    // in this situation, we need to save the RawArrays we read
-    // and once we actually have the data in PostRead, then we can add the coordinates
-    // to the dataset
+    // Per-block dims/origin/spacing from ADIOS variables.
+    // With Sync reads, data is available immediately so we can create
+    // coordinate tokens now rather than deferring to PostRead.
     this->DimensionArrays = this->Dimensions->Read(paths, sources, selections);
     this->OriginArrays = this->Origin->Read(paths, sources, selections);
     this->SpacingArrays = this->Spacing->Read(paths, sources, selections);
 
-    // In the case of CellSets that use data read from the ADIOS files,
-    // we create empty UnknownCellSets for each partition and return a
-    // vector of those. For CoordinateSystem, we'll actually create those
-    // objects at PostRead and just return an empty vector here.
+    size_t nBlocks = this->DimensionArrays.size();
+    ret.reserve(nBlocks);
+    for (size_t i = 0; i < nBlocks; i++)
+    {
+      const auto& dimRaw = this->DimensionArrays[i];
+      const auto& originRaw = this->OriginArrays[i];
+      const auto& spacingRaw = this->SpacingArrays[i];
+
+      const std::size_t* dPtr = dimRaw.GetPointer<std::size_t>();
+      const double* oPtr = originRaw.GetPointer<double>();
+      const double* sPtr = spacingRaw.GetPointer<double>();
+
+      int dimValues[3] = { static_cast<int>(dPtr[0]),
+                           static_cast<int>(dPtr[1]),
+                           static_cast<int>(dPtr[2]) };
+      double originA[3] = { oPtr[0], oPtr[1], oPtr[2] };
+      double spacingA[3] = { sPtr[0], sPtr[1], sPtr[2] };
+
+      ret.push_back(builder.CreateUniformCoordinates(dimValues, originA, spacingA));
+    }
+
+    // Clear stored arrays so PostRead knows not to re-process
+    this->DimensionArrays.clear();
+    this->OriginArrays.clear();
+    this->SpacingArrays.clear();
   }
 
   return ret;
@@ -630,7 +651,7 @@ void ArrayUniformPointCoordinates::PostRead(
   std::vector<viskores::cont::DataSet>& partitions,
   const fides::metadata::MetaData& fidesNotUsed(selections))
 {
-  if (!this->DefinedFromVariableShape)
+  if (!this->DefinedFromVariableShape && !this->DimensionArrays.empty())
   {
     size_t nDims = this->DimensionArrays.size();
     for (std::size_t i = 0; i < nDims; i++)

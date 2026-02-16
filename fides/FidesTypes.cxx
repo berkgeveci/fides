@@ -54,6 +54,60 @@ CellShape ConvertStringToCellShape(const std::string& cellShapeName)
   }
 }
 
+std::string ConvertCellShapeToString(CellShape shape)
+{
+  switch (shape)
+  {
+    case CellShape::Vertex:
+      return "vertex";
+    case CellShape::Line:
+      return "line";
+    case CellShape::Triangle:
+      return "triangle";
+    case CellShape::Quad:
+      return "quad";
+    case CellShape::Tetra:
+      return "tetrahedron";
+    case CellShape::Hexahedron:
+      return "hexahedron";
+    case CellShape::Wedge:
+      return "wedge";
+    case CellShape::Pyramid:
+      return "pyramid";
+    default:
+      throw std::runtime_error("Unknown CellShape for string conversion");
+  }
+}
+
+std::string ConvertDataTypeToString(DataType type)
+{
+  switch (type)
+  {
+    case DataType::Float32:
+      return "float";
+    case DataType::Float64:
+      return "double";
+    case DataType::Int8:
+      return "int8_t";
+    case DataType::Int16:
+      return "int16_t";
+    case DataType::Int32:
+      return "int32_t";
+    case DataType::Int64:
+      return "int64_t";
+    case DataType::UInt8:
+      return "uint8_t";
+    case DataType::UInt16:
+      return "uint16_t";
+    case DataType::UInt32:
+      return "uint32_t";
+    case DataType::UInt64:
+      return "uint64_t";
+    default:
+      throw std::runtime_error("Unknown DataType for string conversion");
+  }
+}
+
 int GetCellShapeNumberOfPoints(CellShape shape)
 {
   switch (shape)

@@ -7,6 +7,7 @@ set(core_srcs
   DataSetReader.cxx
   DataSource.cxx
   FidesTypes.cxx
+  FidesWriter.cxx
   Field.cxx
   Keys.cxx
   MetaData.cxx
@@ -23,7 +24,7 @@ if(FIDES_HAS_VISKORES)
 endif()
 
 if(FIDES_HAS_VTK)
-  list(APPEND core_srcs vtk/VTKBuilder.cxx)
+  list(APPEND core_srcs vtk/VTKBuilder.cxx vtk/VTKDataSetWriter.cxx)
 endif()
 
 set(headers
@@ -37,10 +38,12 @@ set(headers
   DataSource.h
   Deprecated.h
   FidesTypes.h
+  FidesWriter.h
   Field.h
   Keys.h
   MetaData.h
   OutputBuilder.h
+  PartitionInfo.h
   Value.h
 )
 
@@ -58,6 +61,7 @@ set(headers_predefined
 
 set(headers_vtk
   vtk/VTKBuilder.h
+  vtk/VTKDataSetWriter.h
 )
 
 set(headers_xgc
