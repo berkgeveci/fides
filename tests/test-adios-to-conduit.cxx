@@ -40,38 +40,8 @@ void ConvertVariableToConduit(adios2::IO& io,
   }
 
   const std::vector<size_t> shape = var.Shape();
-  auto blocksInfo = reader.BlocksInfo(var, reader.CurrentStep());
-
   std::vector<T> varData;
-
-  if (blocksInfo.empty())
-  {
-    size_t totalSize = 1;
-    for (const auto& dim : shape)
-    {
-      totalSize *= dim;
-    }
-    varData.resize(totalSize, T{});
-    std::cout << "  Warning: No blocks found, using zero-initialized data" << std::endl;
-  }
-  else
-  {
-    // Read all blocks and concatenate them
-    for (size_t blockIdx = 0; blockIdx < blocksInfo.size(); ++blockIdx)
-    {
-      var.SetBlockSelection(blockIdx);
-
-      size_t blockSize = 1;
-      for (const auto& dim : blocksInfo[blockIdx].Count)
-      {
-        blockSize *= dim;
-      }
-
-      std::vector<T> blockData(blockSize);
-      reader.Get(var, blockData.data(), adios2::Mode::Sync);
-      varData.insert(varData.end(), blockData.begin(), blockData.end());
-    }
-  }
+  reader.Get(var, varData, adios2::Mode::Sync);
 
   // Store in conduit node
   conduit::Node& varNode = node["variables"][varName];
