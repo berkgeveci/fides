@@ -121,12 +121,6 @@ ConduitDataSource::ConduitDataSource(MPI_Comm comm)
 
 ConduitDataSource::~ConduitDataSource() {}
 
-void ConduitDataSource::SetDataSourceParameters(const DataSourceParams& params)
-{
-  // TODO SetDataSourceParameters
-  throw std::runtime_error("SetDataSourceParameters not implemented");
-}
-
 void ConduitDataSource::OpenSource(const std::unordered_map<std::string, std::string>& tokens,
                                    const std::string& dataSourceName,
                                    bool useMPI /* = true */)
@@ -150,16 +144,6 @@ void ConduitDataSource::OpenSource(const std::string& token, bool useMPI /* = tr
     this->Internals->Node->print();
     std::cout << std::endl;
   }
-}
-
-void ConduitDataSource::Close()
-{
-  // Probably nothing TODO?
-}
-
-void ConduitDataSource::Refresh()
-{
-  // Probably nothing TODO?
 }
 
 std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDimensions(
@@ -414,7 +398,6 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetScalarVari
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
-  // TODO GetScalarVariable
   conduit::Node& n = (*this->Internals->Node);
   std::string dataPath = GetConduitPath(ConduitNodeType::Data, varName, this->SchemaDocument);
   std::string dataTypePath =
@@ -447,11 +430,9 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetTimeArray(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
-  // TODO GetTimeArray
-  //   only called when schema json has "step_information"
-  throw std::runtime_error("GetTimeArray not implemented");
-  std::vector<viskores::cont::UnknownArrayHandle> v;
-  return std::move(v);
+  // Only called when schema json has "step_information", currently not
+  // implemented for Conduit.
+  throw std::runtime_error("ConduitDataSource::GetTimeArray not implemented");
 }
 
 template <typename ConduitType, typename VariableType>
@@ -528,8 +509,6 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
   const fides::metadata::MetaData& selections,
   IsVector isit)
 {
-  // TODO ReadVariable
-  // TODO: use selections
   std::string shapePath = GetConduitPath(ConduitNodeType::Shape, varName, this->SchemaDocument);
   std::string dataPath = GetConduitPath(ConduitNodeType::Data, varName, this->SchemaDocument);
   std::string dataTypePath =
@@ -570,64 +549,8 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadMultiBloc
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
-  // TODO ReadMultiBlockVariable
   // Conduit does not have blocks, so just ReadVariable
   return ReadVariable(varName, selections, IsVector::Auto);
-}
-
-size_t ConduitDataSource::GetNumberOfBlocks(const std::string& varName)
-{
-  return this->GetNumberOfBlocks(varName, "");
-}
-
-size_t ConduitDataSource::GetNumberOfBlocks(const std::string& varName, const std::string& group)
-{
-  // TODO GetNumberOfBlocks
-  return 1;
-}
-
-std::set<std::string> ConduitDataSource::GetGroupNames(const std::string& name) const
-{
-  // TODO GetGroupNames
-  throw std::runtime_error("GetGroupNames not implemented");
-  std::set<std::string> s;
-  return std::move(s);
-}
-
-size_t ConduitDataSource::GetNumberOfSteps()
-{
-  // TODO GetNumberOfSteps
-  //   only called when schema json has "step_information"
-  throw std::runtime_error("GetNumberOfSteps not implemented");
-  return 1;
-}
-
-void ConduitDataSource::DoAllReads()
-{
-  // TODO DoAllReads
-  // Probably nothing to do?
-}
-
-StepStatus ConduitDataSource::BeginStep()
-{
-  // TODO BeginStep
-  throw std::runtime_error("BeginStep not implemented");
-  return StepStatus::OK;
-}
-
-size_t ConduitDataSource::CurrentStep()
-{
-  // TODO CurrentStep
-  // Probably not needed
-  throw std::runtime_error("CurrentStep not implemented");
-  return 0;
-}
-
-void ConduitDataSource::EndStep()
-{
-  // TODO EndStep
-  // Probably not needed
-  throw std::runtime_error("EndStep not implemented");
 }
 
 std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName)
@@ -638,9 +561,6 @@ std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName)
 std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName,
                                                         const std::string& group)
 {
-  // TODO GetVariableShape
-
-  // TODO: handle group properly
   std::string shapePath = GetConduitPath(ConduitNodeType::Shape, varName, this->SchemaDocument);
   conduit::Node& n = (*this->Internals->Node);
 

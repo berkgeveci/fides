@@ -22,6 +22,7 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <string>
 #include <vector>
 
 #include <fides_rapidjson.h>
@@ -50,8 +51,8 @@ enum class IsVector
 /// \brief Abstract data producer for Fides data models.
 ///
 /// \c fides::io::DataSource is responsible of performing the
-/// actual IO operations to load arrays into memory. It produces
-/// RawArray objects. Only ADIOS2 is currently supported.
+/// actual operations to load arrays into memory. It produces
+/// RawArray objects. Both ADIOS2 and Conduit are currently supported.
 class DataSource
 {
 public:
@@ -63,7 +64,7 @@ public:
   /// ADIOS engine parameters to be used. Currently, only the inline
   /// engine requires this to be called, which must happen before attempting
   /// to read.
-  virtual void SetDataSourceParameters(const DataSourceParams& params) = 0;
+  virtual void SetDataSourceParameters(const DataSourceParams& params) {}
 
   /// Prepare data source for reading. This needs to be called before
   /// any meta-data or heavy-data operations can be performed.
@@ -87,14 +88,21 @@ public:
 
   /// Returns the number of blocks (partitions) available from the
   /// data source for the given variable name.
-  virtual size_t GetNumberOfBlocks(const std::string& varName) = 0;
+  virtual size_t GetNumberOfBlocks(const std::string& varName) { return 1; }
 
   /// Returns the number of blocks (partitions) available from the
   /// data source for the given variable name inside the given path.
-  virtual size_t GetNumberOfBlocks(const std::string& varName, const std::string& group) = 0;
+  virtual size_t GetNumberOfBlocks(const std::string& varName, const std::string& group)
+  {
+    return 1;
+  }
 
   /// Returns all paths that contain a variable or attribute with the given name.
-  virtual std::set<std::string> GetGroupNames(const std::string& name) const = 0;
+  virtual std::set<std::string> GetGroupNames(const std::string& name) const
+  {
+    std::set<std::string> s;
+    return std::move(s);
+  }
 
   /// Prepares for reading the requested variable.
   /// Applies the provided set of selections to potentially restricted
@@ -131,7 +139,7 @@ public:
     const fides::metadata::MetaData& selections) = 0;
 
   /// Returns the total number of steps available to the data source.
-  virtual size_t GetNumberOfSteps() = 0;
+  virtual size_t GetNumberOfSteps() { return 1; }
 
   /// Get the shape (dimensions) of a variable
   virtual std::vector<size_t> GetVariableShape(std::string& varName) = 0;
@@ -141,23 +149,23 @@ public:
 
   /// Perform all scheduled reads for this data source. This can be one
   /// or more variables.
-  virtual void DoAllReads() = 0;
+  virtual void DoAllReads() {}
 
   /// Start the next time step.
-  virtual StepStatus BeginStep() = 0;
+  virtual StepStatus BeginStep() { return StepStatus::OK; }
 
   /// get CurrentStep number
-  virtual size_t CurrentStep() = 0;
+  virtual size_t CurrentStep() { return 0; }
 
   /// Finish the time step. This performs all scheduled reads for this
   /// data source.
-  virtual void EndStep() = 0;
+  virtual void EndStep() {}
 
   /// Update the available variables for current time step
-  virtual void Refresh() = 0;
+  virtual void Refresh() {}
 
   /// Closes the engine.
-  virtual void Close() = 0;
+  virtual void Close() {}
 
   void SetSchemaDocument(const std::shared_ptr<rapidjson::Document>& docptr)
   {

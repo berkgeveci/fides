@@ -87,7 +87,7 @@ ADIOSDataSource::ADIOSDataSource(MPI_Comm comm)
 }
 #endif
 
-ADIOSDataSource::~ADIOSDataSource() {}
+ADIOSDataSource::~ADIOSDataSource() = default;
 
 void ADIOSDataSource::SetEngineType(const std::string engine_type)
 {

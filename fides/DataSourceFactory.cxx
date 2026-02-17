@@ -22,12 +22,12 @@ namespace io
 
 std::unique_ptr<DataSource> MakeDataSource(const std::string& dsType)
 {
-  if (dsType.compare("adios") == 0)
+  if (dsType == "adios")
   {
     return std::make_unique<ADIOSDataSource>();
   }
 #ifdef FIDES_USE_CONDUIT
-  else if (dsType.compare("conduit") == 0)
+  else if (dsType == "conduit")
   {
     return std::make_unique<ConduitDataSource>();
   }
@@ -41,12 +41,12 @@ std::unique_ptr<DataSource> MakeDataSource(const std::string& dsType)
 #ifdef FIDES_USE_MPI
 std::unique_ptr<DataSource> MakeDataSource(const std::string& dsType, MPI_Comm comm)
 {
-  if (dsType.compare("adios") == 0)
+  if (dsType == "adios")
   {
     return std::make_unique<ADIOSDataSource>(comm);
   }
 #ifdef FIDES_USE_CONDUIT
-  else if (dsType.compare("conduit") == 0)
+  else if (dsType == "conduit")
   {
     return std::make_unique<ConduitDataSource>(comm);
   }

@@ -44,19 +44,11 @@ public:
 
   DataSourceBackend GetBackendType() override { return DataSourceBackend::Conduit; }
 
-  void SetDataSourceParameters(const DataSourceParams& params) override;
-
   void OpenSource(const std::unordered_map<std::string, std::string>& tokens,
                   const std::string& dataSourceName,
                   bool useMPI = true) override;
 
   void OpenSource(const std::string& token, bool useMPI = true) override;
-
-  size_t GetNumberOfBlocks(const std::string& varName) override;
-
-  size_t GetNumberOfBlocks(const std::string& varName, const std::string& group) override;
-
-  std::set<std::string> GetGroupNames(const std::string& name) const override;
 
   std::vector<viskores::cont::UnknownArrayHandle> ReadVariable(
     const std::string& varName,
@@ -79,23 +71,9 @@ public:
     const std::string& varName,
     const fides::metadata::MetaData& selections) override;
 
-  size_t GetNumberOfSteps() override;
-
   std::vector<size_t> GetVariableShape(std::string& varName) override;
 
   std::vector<size_t> GetVariableShape(std::string& varName, const std::string& group) override;
-
-  void DoAllReads() override;
-
-  StepStatus BeginStep() override;
-
-  size_t CurrentStep() override;
-
-  void EndStep() override;
-
-  void Refresh() override;
-
-  void Close() override;
 
 private:
 #ifdef FIDES_USE_MPI
