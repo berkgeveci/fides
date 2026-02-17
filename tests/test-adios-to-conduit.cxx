@@ -191,37 +191,10 @@ int main(int argc, char** argv)
 
     retVal = convert(inputBpFile, outputYamlFile);
   }
-  else if (argc == 2)
+  else
   {
-    // No arguments - convert every BP file in data/ to data/conduit/
-    std::string inputDir = argv[1];
-    std::string outputDir = inputDir + "/conduit";
-
-    std::cout << "Converting all BP files from " << inputDir << "/ to " << outputDir << "/"
+    std::cout << "\nExpected two arguments, specifying input bp file and output yaml file"
               << std::endl;
-    fs::create_directories(outputDir);
-
-    // Find all .bp files in data/
-    for (const auto& entry : fs::directory_iterator(inputDir))
-    {
-      if (entry.path().extension() == ".bp")
-      {
-        std::string inputBpFile = entry.path().string();
-        std::string baseName = entry.path().stem().string(); // filename without .bp
-        std::string outputYamlFile = outputDir + "/" + baseName + "-conduit.yaml";
-
-        std::cout << "\nConverting: " << inputBpFile << " -> " << outputYamlFile << std::endl;
-
-        int result = convert(inputBpFile, outputYamlFile);
-        if (result != 0)
-        {
-          std::cerr << "Failed to convert " << inputBpFile << std::endl;
-          retVal = result;
-        }
-      }
-    }
-
-    std::cout << "\nConversion complete!" << std::endl;
   }
 
 

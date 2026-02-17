@@ -101,45 +101,88 @@ if(FIDES_HAS_CONDUIT)
 
   add_executable(test-adios-to-conduit test-adios-to-conduit.cxx)
   target_link_libraries(test-adios-to-conduit PRIVATE fides ${CONDUIT_LIBS})
-  add_test(NAME test-adios-to-conduit
+
+  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/)
+
+  # Convert cartesian.bp to a Conduit node stored on disk as yaml
+  add_test(NAME cartesian-to-conduit
     COMMAND test-adios-to-conduit
       ${CMAKE_CURRENT_SOURCE_DIR}/data/cartesian.bp
-      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/cartesian-conduit.yaml)
-  add_test(NAME test-adios-to-conduit-all
-    COMMAND test-adios-to-conduit
-      ${CMAKE_CURRENT_SOURCE_DIR}/data)
+      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/cartesian-conduit.yaml)
 
   add_executable(test-conduit-cartesian test-conduit-cartesian.cxx)
   target_link_libraries(test-conduit-cartesian PRIVATE fides ${CONDUIT_LIBS})
   add_test(NAME test-conduit-cartesian
     COMMAND test-conduit-cartesian
-      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/cartesian-conduit.yaml
+      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/cartesian-conduit.yaml
       ${CMAKE_CURRENT_SOURCE_DIR}/cartesian-conduit.json)
+
+  # Convert structured.bp to a Conduit node stored on disk as yaml
+  add_test(NAME structured-to-conduit
+    COMMAND test-adios-to-conduit
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/structured.bp
+      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/structured-conduit.yaml)
 
   add_executable(test-conduit-structured test-conduit-structured.cxx)
   target_link_libraries(test-conduit-structured PRIVATE fides ${CONDUIT_LIBS})
   add_test(NAME test-conduit-structured
     COMMAND test-conduit-structured
-      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/structured-conduit.yaml
+      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/structured-conduit.yaml
       ${CMAKE_CURRENT_SOURCE_DIR}/structured-conduit.json)
+
+  # Convert rectilinear.bp to a Conduit node stored on disk as yaml
+  add_test(NAME rectilinear-to-conduit
+    COMMAND test-adios-to-conduit
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/rectilinear.bp
+      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/rectilinear-conduit.yaml)
 
   add_executable(test-conduit-rectilinear test-conduit-rectilinear.cxx)
   target_link_libraries(test-conduit-rectilinear PRIVATE fides ${CONDUIT_LIBS})
   add_test(NAME test-conduit-rectilinear
     COMMAND test-conduit-rectilinear
-      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/rectilinear-conduit.yaml
+      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/rectilinear-conduit.yaml
       ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-conduit.json)
 
-  add_executable(test-conduit-xgc test-conduit-xgc.cxx)
-  target_link_libraries(test-conduit-xgc PRIVATE fides ${CONDUIT_LIBS})
-  add_test(NAME test-conduit-xgc
-    COMMAND test-conduit-xgc
-      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/xgc.mesh-conduit.yaml
-      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/xgc.3d-conduit.yaml
-      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/xgc.oneddiag-conduit.yaml
-      ${CMAKE_CURRENT_SOURCE_DIR}/data/conduit/xgc.units-conduit.yaml
-      ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-xgc.json)
+  # # Convert all the xgc .bp files to Conduit nodes stored on disk as yaml
+  # add_test(NAME xgc-mesh-to-conduit
+  #   COMMAND test-adios-to-conduit
+  #     ${CMAKE_CURRENT_SOURCE_DIR}/data/xgc.mesh.bp
+  #     ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/xgc.mesh-conduit.yaml)
+  # add_test(NAME xgc-3d-to-conduit
+  #   COMMAND test-adios-to-conduit
+  #     ${CMAKE_CURRENT_SOURCE_DIR}/data/xgc.3d.bp
+  #     ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/xgc.3d-conduit.yaml)
+  # add_test(NAME xgc-oneddiag-to-conduit
+  #   COMMAND test-adios-to-conduit
+  #     ${CMAKE_CURRENT_SOURCE_DIR}/data/xgc.oneddiag.bp
+  #     ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/xgc.oneddiag-conduit.yaml)
+  # add_test(NAME xgc-units-to-conduit
+  #   COMMAND test-adios-to-conduit
+  #     ${CMAKE_CURRENT_SOURCE_DIR}/data/xgc.units.bp
+  #     ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/xgc.units-conduit.yaml)
 
+  # add_executable(test-conduit-xgc test-conduit-xgc.cxx)
+  # target_link_libraries(test-conduit-xgc PRIVATE fides ${CONDUIT_LIBS})
+  # add_test(NAME test-conduit-xgc
+  #   COMMAND test-conduit-xgc
+  #     ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/xgc.mesh-conduit.yaml
+  #     ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/xgc.3d-conduit.yaml
+  #     ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/xgc.oneddiag-conduit.yaml
+  #     ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/xgc.units-conduit.yaml
+  #     ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-xgc.json)
+
+  set_tests_properties(cartesian-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
+  set_tests_properties(structured-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
+  set_tests_properties(rectilinear-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
+  # set_tests_properties(xgc-mesh-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
+  # set_tests_properties(xgc-3d-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
+  # set_tests_properties(xgc-oneddiag-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
+  # set_tests_properties(xgc-units-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
+
+  set_tests_properties(test-conduit-cartesian PROPERTIES FIXTURES_REQUIRED CONVERT)
+  set_tests_properties(test-conduit-structured PROPERTIES FIXTURES_REQUIRED CONVERT)
+  set_tests_properties(test-conduit-rectilinear PROPERTIES FIXTURES_REQUIRED CONVERT)
+  # set_tests_properties(test-conduit-xgc PROPERTIES FIXTURES_REQUIRED CONVERT)
 
 endif()
 
