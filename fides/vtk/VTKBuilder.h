@@ -166,7 +166,7 @@ private:
 
   size_t AllocToken() { return NextToken++; }
 
-  /// Create a vtkDataArray from a RawArray, copying the data.
+  /// Create a vtkDataArray from a RawArray using zero-copy when possible.
   vtkSmartPointer<vtkDataArray> MakeVTKArray(const RawArray& raw);
 };
 

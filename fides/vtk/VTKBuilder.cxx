@@ -13,31 +13,153 @@
 #include <vtkCellArray.h>
 #include <vtkCellData.h>
 #include <vtkCellType.h>
-#include <vtkDoubleArray.h>
-#include <vtkFloatArray.h>
 #include <vtkImageData.h>
-#include <vtkIntArray.h>
-#include <vtkLongLongArray.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
 #include <vtkRectilinearGrid.h>
-#include <vtkShortArray.h>
-#include <vtkSignedCharArray.h>
 #include <vtkStructuredGrid.h>
 #include <vtkUnsignedCharArray.h>
-#include <vtkUnsignedIntArray.h>
-#include <vtkUnsignedLongLongArray.h>
-#include <vtkUnsignedShortArray.h>
 #include <vtkUnstructuredGrid.h>
 
-#include <cstring>
+#include <vtkSOADataArrayTemplate.h>
+
+#include <mutex>
 #include <stdexcept>
+#include <unordered_map>
 
 namespace fides
 {
 
 namespace
 {
+
+// --- Lifetime management for zero-copy VTK arrays ---
+// VTK's SetArrayFreeFunction takes a plain void(*)(void*) callback.
+// We use a global map to tie the RawArray's shared_ptr lifetime to
+// the VTK array buffer pointer so the data stays alive until VTK
+// releases it.
+std::mutex g_rawArrayRefsMutex;
+std::unordered_map<void*, std::shared_ptr<void>> g_rawArrayRefs;
+
+void KeepRawArrayAlive(void* ptr, std::shared_ptr<void> ref)
+{
+  std::lock_guard<std::mutex> lock(g_rawArrayRefsMutex);
+  g_rawArrayRefs[ptr] = std::move(ref);
+}
+
+void ReleaseRawArrayRef(void* ptr)
+{
+  std::lock_guard<std::mutex> lock(g_rawArrayRefsMutex);
+  g_rawArrayRefs.erase(ptr);
+}
+
+// --- Zero-copy AOS array from RawArray ---
+template <typename T>
+vtkSmartPointer<vtkAOSDataArrayTemplate<T>> MakeZeroCopyVTKArrayImpl(const RawArray& raw)
+{
+  auto arr = vtkSmartPointer<vtkAOSDataArrayTemplate<T>>::New();
+  size_t totalElements = raw.NumValues * static_cast<size_t>(raw.NumComponents);
+  T* ptr = const_cast<T*>(raw.GetPointer<T>());
+  KeepRawArrayAlive(ptr, raw.Data);
+  arr->SetArray(
+    ptr, static_cast<vtkIdType>(totalElements), 0, vtkAbstractArray::VTK_DATA_ARRAY_USER_DEFINED);
+  arr->SetArrayFreeFunction(ReleaseRawArrayRef);
+  arr->SetNumberOfComponents(raw.NumComponents);
+  return arr;
+}
+
+// --- Zero-copy SOA points array from three separate component RawArrays ---
+template <typename T>
+vtkSmartPointer<vtkSOADataArrayTemplate<T>> MakeSOAPointsArray(const RawArray& xRaw,
+                                                               const RawArray& yRaw,
+                                                               const RawArray& zRaw)
+{
+  auto arr = vtkSmartPointer<vtkSOADataArrayTemplate<T>>::New();
+  vtkIdType nPts = static_cast<vtkIdType>(xRaw.NumValues);
+  arr->SetNumberOfComponents(3);
+
+  T* xPtr = const_cast<T*>(xRaw.GetPointer<T>());
+  T* yPtr = const_cast<T*>(yRaw.GetPointer<T>());
+  T* zPtr = const_cast<T*>(zRaw.GetPointer<T>());
+
+  KeepRawArrayAlive(xPtr, xRaw.Data);
+  KeepRawArrayAlive(yPtr, yRaw.Data);
+  KeepRawArrayAlive(zPtr, zRaw.Data);
+
+  arr->SetArray(0, xPtr, nPts, false, false, vtkAbstractArray::VTK_DATA_ARRAY_USER_DEFINED);
+  arr->SetArrayFreeFunction(0, ReleaseRawArrayRef);
+  arr->SetArray(1, yPtr, nPts, false, false, vtkAbstractArray::VTK_DATA_ARRAY_USER_DEFINED);
+  arr->SetArrayFreeFunction(1, ReleaseRawArrayRef);
+  arr->SetArray(2, zPtr, nPts, true, false, vtkAbstractArray::VTK_DATA_ARRAY_USER_DEFINED);
+  arr->SetArrayFreeFunction(2, ReleaseRawArrayRef);
+
+  return arr;
+}
+
+// --- Zero-copy connectivity array for vtkCellArray ---
+// vtkCellArray natively handles int32 and int64 storage.
+// For unsigned types, we bulk-convert to the matching signed type.
+vtkSmartPointer<vtkDataArray> MakeConnectivityArray(const RawArray& connRaw)
+{
+  switch (connRaw.Type)
+  {
+    case DataType::Int32:
+      return MakeZeroCopyVTKArrayImpl<int32_t>(connRaw);
+    case DataType::Int64:
+      return MakeZeroCopyVTKArrayImpl<int64_t>(connRaw);
+    case DataType::UInt32:
+    {
+      // Bulk-convert uint32 -> int32
+      size_t n = connRaw.NumValues;
+      auto arr = vtkSmartPointer<vtkAOSDataArrayTemplate<int32_t>>::New();
+      arr->SetNumberOfTuples(static_cast<vtkIdType>(n));
+      const uint32_t* src = connRaw.GetPointer<uint32_t>();
+      int32_t* dst = arr->GetPointer(0);
+      for (size_t i = 0; i < n; i++)
+      {
+        dst[i] = static_cast<int32_t>(src[i]);
+      }
+      return arr;
+    }
+    case DataType::UInt64:
+    {
+      // Bulk-convert uint64 -> int64
+      size_t n = connRaw.NumValues;
+      auto arr = vtkSmartPointer<vtkAOSDataArrayTemplate<int64_t>>::New();
+      arr->SetNumberOfTuples(static_cast<vtkIdType>(n));
+      const uint64_t* src = connRaw.GetPointer<uint64_t>();
+      int64_t* dst = arr->GetPointer(0);
+      for (size_t i = 0; i < n; i++)
+      {
+        dst[i] = static_cast<int64_t>(src[i]);
+      }
+      return arr;
+    }
+    default:
+      throw std::runtime_error("MakeConnectivityArray: unsupported DataType for connectivity");
+  }
+}
+
+// --- Type-dispatched single-value read from RawArray ---
+template <typename OutT>
+OutT ReadRawValue(const RawArray& raw, size_t index)
+{
+  switch (raw.Type)
+  {
+    case DataType::UInt8:
+      return static_cast<OutT>(raw.GetPointer<uint8_t>()[index]);
+    case DataType::Int32:
+      return static_cast<OutT>(raw.GetPointer<int32_t>()[index]);
+    case DataType::Int64:
+      return static_cast<OutT>(raw.GetPointer<int64_t>()[index]);
+    case DataType::UInt32:
+      return static_cast<OutT>(raw.GetPointer<uint32_t>()[index]);
+    case DataType::UInt64:
+      return static_cast<OutT>(raw.GetPointer<uint64_t>()[index]);
+    default:
+      return static_cast<OutT>(raw.GetPointer<int32_t>()[index]);
+  }
+}
 
 int ConvertCellShapeToVTK(CellShape shape)
 {
@@ -68,106 +190,31 @@ int ConvertCellShapeToVTK(CellShape shape)
 
 vtkSmartPointer<vtkDataArray> VTKBuilder::MakeVTKArray(const RawArray& raw)
 {
-  vtkSmartPointer<vtkDataArray> arr;
-  size_t totalElements = raw.NumValues * static_cast<size_t>(raw.NumComponents);
-
   switch (raw.Type)
   {
     case DataType::Float32:
-    {
-      auto a = vtkSmartPointer<vtkFloatArray>::New();
-      a->SetNumberOfComponents(raw.NumComponents);
-      a->SetNumberOfTuples(static_cast<vtkIdType>(raw.NumValues));
-      std::memcpy(a->GetPointer(0), raw.GetPointer<float>(), totalElements * sizeof(float));
-      arr = a;
-      break;
-    }
+      return MakeZeroCopyVTKArrayImpl<float>(raw);
     case DataType::Float64:
-    {
-      auto a = vtkSmartPointer<vtkDoubleArray>::New();
-      a->SetNumberOfComponents(raw.NumComponents);
-      a->SetNumberOfTuples(static_cast<vtkIdType>(raw.NumValues));
-      std::memcpy(a->GetPointer(0), raw.GetPointer<double>(), totalElements * sizeof(double));
-      arr = a;
-      break;
-    }
+      return MakeZeroCopyVTKArrayImpl<double>(raw);
     case DataType::Int8:
-    {
-      auto a = vtkSmartPointer<vtkSignedCharArray>::New();
-      a->SetNumberOfComponents(raw.NumComponents);
-      a->SetNumberOfTuples(static_cast<vtkIdType>(raw.NumValues));
-      std::memcpy(a->GetPointer(0), raw.GetPointer<int8_t>(), totalElements * sizeof(int8_t));
-      arr = a;
-      break;
-    }
+      return MakeZeroCopyVTKArrayImpl<int8_t>(raw);
     case DataType::Int16:
-    {
-      auto a = vtkSmartPointer<vtkShortArray>::New();
-      a->SetNumberOfComponents(raw.NumComponents);
-      a->SetNumberOfTuples(static_cast<vtkIdType>(raw.NumValues));
-      std::memcpy(a->GetPointer(0), raw.GetPointer<int16_t>(), totalElements * sizeof(int16_t));
-      arr = a;
-      break;
-    }
+      return MakeZeroCopyVTKArrayImpl<int16_t>(raw);
     case DataType::Int32:
-    {
-      auto a = vtkSmartPointer<vtkIntArray>::New();
-      a->SetNumberOfComponents(raw.NumComponents);
-      a->SetNumberOfTuples(static_cast<vtkIdType>(raw.NumValues));
-      std::memcpy(a->GetPointer(0), raw.GetPointer<int32_t>(), totalElements * sizeof(int32_t));
-      arr = a;
-      break;
-    }
+      return MakeZeroCopyVTKArrayImpl<int32_t>(raw);
     case DataType::Int64:
-    {
-      auto a = vtkSmartPointer<vtkLongLongArray>::New();
-      a->SetNumberOfComponents(raw.NumComponents);
-      a->SetNumberOfTuples(static_cast<vtkIdType>(raw.NumValues));
-      std::memcpy(a->GetPointer(0), raw.GetPointer<int64_t>(), totalElements * sizeof(int64_t));
-      arr = a;
-      break;
-    }
+      return MakeZeroCopyVTKArrayImpl<int64_t>(raw);
     case DataType::UInt8:
-    {
-      auto a = vtkSmartPointer<vtkUnsignedCharArray>::New();
-      a->SetNumberOfComponents(raw.NumComponents);
-      a->SetNumberOfTuples(static_cast<vtkIdType>(raw.NumValues));
-      std::memcpy(a->GetPointer(0), raw.GetPointer<uint8_t>(), totalElements * sizeof(uint8_t));
-      arr = a;
-      break;
-    }
+      return MakeZeroCopyVTKArrayImpl<uint8_t>(raw);
     case DataType::UInt16:
-    {
-      auto a = vtkSmartPointer<vtkUnsignedShortArray>::New();
-      a->SetNumberOfComponents(raw.NumComponents);
-      a->SetNumberOfTuples(static_cast<vtkIdType>(raw.NumValues));
-      std::memcpy(a->GetPointer(0), raw.GetPointer<uint16_t>(), totalElements * sizeof(uint16_t));
-      arr = a;
-      break;
-    }
+      return MakeZeroCopyVTKArrayImpl<uint16_t>(raw);
     case DataType::UInt32:
-    {
-      auto a = vtkSmartPointer<vtkUnsignedIntArray>::New();
-      a->SetNumberOfComponents(raw.NumComponents);
-      a->SetNumberOfTuples(static_cast<vtkIdType>(raw.NumValues));
-      std::memcpy(a->GetPointer(0), raw.GetPointer<uint32_t>(), totalElements * sizeof(uint32_t));
-      arr = a;
-      break;
-    }
+      return MakeZeroCopyVTKArrayImpl<uint32_t>(raw);
     case DataType::UInt64:
-    {
-      auto a = vtkSmartPointer<vtkUnsignedLongLongArray>::New();
-      a->SetNumberOfComponents(raw.NumComponents);
-      a->SetNumberOfTuples(static_cast<vtkIdType>(raw.NumValues));
-      std::memcpy(a->GetPointer(0), raw.GetPointer<uint64_t>(), totalElements * sizeof(uint64_t));
-      arr = a;
-      break;
-    }
+      return MakeZeroCopyVTKArrayImpl<uint64_t>(raw);
     default:
       throw std::runtime_error("VTKBuilder::MakeVTKArray: unknown DataType");
   }
-
-  return arr;
 }
 
 // --- Pre-Finalize: just record data and operations ---
@@ -458,24 +505,15 @@ void VTKBuilder::Finalize()
           {
             throw std::runtime_error("VTKBuilder::Finalize: invalid composite coord tokens");
           }
-          vtkIdType nPts = static_cast<vtkIdType>(xIt->second.NumValues);
-          points->SetNumberOfPoints(nPts);
-          for (vtkIdType i = 0; i < nPts; i++)
+          if (xIt->second.Type == DataType::Float32)
           {
-            double x = 0, y = 0, z = 0;
-            if (xIt->second.Type == DataType::Float32)
-            {
-              x = static_cast<double>(xIt->second.GetPointer<float>()[i]);
-              y = static_cast<double>(yIt->second.GetPointer<float>()[i]);
-              z = static_cast<double>(zIt->second.GetPointer<float>()[i]);
-            }
-            else
-            {
-              x = xIt->second.GetPointer<double>()[i];
-              y = yIt->second.GetPointer<double>()[i];
-              z = zIt->second.GetPointer<double>()[i];
-            }
-            points->SetPoint(i, x, y, z);
+            auto soaArr = MakeSOAPointsArray<float>(xIt->second, yIt->second, zIt->second);
+            points->SetData(soaArr);
+          }
+          else
+          {
+            auto soaArr = MakeSOAPointsArray<double>(xIt->second, yIt->second, zIt->second);
+            points->SetData(soaArr);
           }
         }
         else if (coordIt != dsToCoord.end())
@@ -512,24 +550,15 @@ void VTKBuilder::Finalize()
           {
             throw std::runtime_error("VTKBuilder::Finalize: invalid composite coord tokens");
           }
-          vtkIdType nPts = static_cast<vtkIdType>(xIt->second.NumValues);
-          points->SetNumberOfPoints(nPts);
-          for (vtkIdType i = 0; i < nPts; i++)
+          if (xIt->second.Type == DataType::Float32)
           {
-            double x = 0, y = 0, z = 0;
-            if (xIt->second.Type == DataType::Float32)
-            {
-              x = static_cast<double>(xIt->second.GetPointer<float>()[i]);
-              y = static_cast<double>(yIt->second.GetPointer<float>()[i]);
-              z = static_cast<double>(zIt->second.GetPointer<float>()[i]);
-            }
-            else
-            {
-              x = xIt->second.GetPointer<double>()[i];
-              y = yIt->second.GetPointer<double>()[i];
-              z = zIt->second.GetPointer<double>()[i];
-            }
-            points->SetPoint(i, x, y, z);
+            auto soaArr = MakeSOAPointsArray<float>(xIt->second, yIt->second, zIt->second);
+            points->SetData(soaArr);
+          }
+          else
+          {
+            auto soaArr = MakeSOAPointsArray<double>(xIt->second, yIt->second, zIt->second);
+            points->SetData(soaArr);
           }
         }
         else if (coordType == CoordEntry::Type::Rectilinear)
@@ -569,41 +598,10 @@ void VTKBuilder::Finalize()
           const auto& connRaw = connIt->second;
           int vtkCellType = ConvertCellShapeToVTK(cellSetEntry->Shape);
           int vpc = cellSetEntry->VertsPerCell;
-          vtkIdType nCells =
-            static_cast<vtkIdType>(connRaw.NumValues) / static_cast<vtkIdType>(vpc);
 
+          auto connArr = MakeConnectivityArray(connRaw);
           auto cellArray = vtkSmartPointer<vtkCellArray>::New();
-          cellArray->AllocateExact(nCells, static_cast<vtkIdType>(connRaw.NumValues));
-
-          for (vtkIdType c = 0; c < nCells; c++)
-          {
-            std::vector<vtkIdType> ids(vpc);
-            for (int v = 0; v < vpc; v++)
-            {
-              size_t idx =
-                static_cast<size_t>(c) * static_cast<size_t>(vpc) + static_cast<size_t>(v);
-              switch (connRaw.Type)
-              {
-                case DataType::Int32:
-                  ids[v] = static_cast<vtkIdType>(connRaw.GetPointer<int32_t>()[idx]);
-                  break;
-                case DataType::Int64:
-                  ids[v] = static_cast<vtkIdType>(connRaw.GetPointer<int64_t>()[idx]);
-                  break;
-                case DataType::UInt32:
-                  ids[v] = static_cast<vtkIdType>(connRaw.GetPointer<uint32_t>()[idx]);
-                  break;
-                case DataType::UInt64:
-                  ids[v] = static_cast<vtkIdType>(connRaw.GetPointer<uint64_t>()[idx]);
-                  break;
-                default:
-                  ids[v] = static_cast<vtkIdType>(connRaw.GetPointer<int64_t>()[idx]);
-                  break;
-              }
-            }
-            cellArray->InsertNextCell(vpc, ids.data());
-          }
-
+          cellArray->SetData(static_cast<vtkIdType>(vpc), connArr);
           ugrid->SetCells(vtkCellType, cellArray);
         }
         else if (cellSetType == CellSetEntry::Type::Explicit)
@@ -622,79 +620,53 @@ void VTKBuilder::Finalize()
           const auto& connRaw = connIt->second;
 
           vtkIdType nCells = static_cast<vtkIdType>(typesRaw.NumValues);
-          auto cellArray = vtkSmartPointer<vtkCellArray>::New();
+
+          // Pass 1: Build cell types array
           auto cellTypes = vtkSmartPointer<vtkUnsignedCharArray>::New();
           cellTypes->SetNumberOfValues(nCells);
-
-          size_t connOffset = 0;
           for (vtkIdType c = 0; c < nCells; c++)
           {
-            // Read cell type and convert from fides CellShape to VTK
-            uint8_t fidesType = 0;
-            switch (typesRaw.Type)
-            {
-              case DataType::UInt8:
-                fidesType = typesRaw.GetPointer<uint8_t>()[c];
-                break;
-              case DataType::Int32:
-                fidesType = static_cast<uint8_t>(typesRaw.GetPointer<int32_t>()[c]);
-                break;
-              case DataType::Int64:
-                fidesType = static_cast<uint8_t>(typesRaw.GetPointer<int64_t>()[c]);
-                break;
-              default:
-                fidesType = static_cast<uint8_t>(typesRaw.GetPointer<uint8_t>()[c]);
-                break;
-            }
-
-            // Convert fides cell shape enum to VTK cell type
-            int vtkCellType = ConvertCellShapeToVTK(static_cast<CellShape>(fidesType));
-            cellTypes->SetValue(c, static_cast<unsigned char>(vtkCellType));
-
-            // Read number of vertices for this cell
-            int nVerts = 0;
-            switch (nVertsRaw.Type)
-            {
-              case DataType::Int32:
-                nVerts = static_cast<int>(nVertsRaw.GetPointer<int32_t>()[c]);
-                break;
-              case DataType::Int64:
-                nVerts = static_cast<int>(nVertsRaw.GetPointer<int64_t>()[c]);
-                break;
-              case DataType::UInt8:
-                nVerts = static_cast<int>(nVertsRaw.GetPointer<uint8_t>()[c]);
-                break;
-              default:
-                nVerts = static_cast<int>(nVertsRaw.GetPointer<int32_t>()[c]);
-                break;
-            }
-
-            std::vector<vtkIdType> ids(nVerts);
-            for (int v = 0; v < nVerts; v++)
-            {
-              switch (connRaw.Type)
-              {
-                case DataType::Int32:
-                  ids[v] = static_cast<vtkIdType>(connRaw.GetPointer<int32_t>()[connOffset + v]);
-                  break;
-                case DataType::Int64:
-                  ids[v] = static_cast<vtkIdType>(connRaw.GetPointer<int64_t>()[connOffset + v]);
-                  break;
-                case DataType::UInt32:
-                  ids[v] = static_cast<vtkIdType>(connRaw.GetPointer<uint32_t>()[connOffset + v]);
-                  break;
-                case DataType::UInt64:
-                  ids[v] = static_cast<vtkIdType>(connRaw.GetPointer<uint64_t>()[connOffset + v]);
-                  break;
-                default:
-                  ids[v] = static_cast<vtkIdType>(connRaw.GetPointer<int64_t>()[connOffset + v]);
-                  break;
-              }
-            }
-            cellArray->InsertNextCell(nVerts, ids.data());
-            connOffset += static_cast<size_t>(nVerts);
+            uint8_t fidesType = ReadRawValue<uint8_t>(typesRaw, static_cast<size_t>(c));
+            int vtkCT = ConvertCellShapeToVTK(static_cast<CellShape>(fidesType));
+            cellTypes->SetValue(c, static_cast<unsigned char>(vtkCT));
           }
 
+          // Pass 2: Build offsets array via prefix sum over nVerts.
+          // Use the same integer width as connectivity for typed storage.
+          bool use64 = (connRaw.Type == DataType::Int64 || connRaw.Type == DataType::UInt64);
+          vtkSmartPointer<vtkDataArray> offsets;
+          if (use64)
+          {
+            auto oArr = vtkSmartPointer<vtkAOSDataArrayTemplate<int64_t>>::New();
+            oArr->SetNumberOfTuples(nCells + 1);
+            int64_t* oPtr = oArr->GetPointer(0);
+            oPtr[0] = 0;
+            for (vtkIdType c = 0; c < nCells; c++)
+            {
+              int64_t nv = ReadRawValue<int64_t>(nVertsRaw, static_cast<size_t>(c));
+              oPtr[c + 1] = oPtr[c] + nv;
+            }
+            offsets = oArr;
+          }
+          else
+          {
+            auto oArr = vtkSmartPointer<vtkAOSDataArrayTemplate<int32_t>>::New();
+            oArr->SetNumberOfTuples(nCells + 1);
+            int32_t* oPtr = oArr->GetPointer(0);
+            oPtr[0] = 0;
+            for (vtkIdType c = 0; c < nCells; c++)
+            {
+              int32_t nv = ReadRawValue<int32_t>(nVertsRaw, static_cast<size_t>(c));
+              oPtr[c + 1] = oPtr[c] + nv;
+            }
+            offsets = oArr;
+          }
+
+          // Pass 3: Connectivity (bulk, zero-copy when possible)
+          auto connArr = MakeConnectivityArray(connRaw);
+
+          auto cellArray = vtkSmartPointer<vtkCellArray>::New();
+          cellArray->SetData(offsets, connArr);
           ugrid->SetCells(cellTypes, cellArray);
         }
       }
