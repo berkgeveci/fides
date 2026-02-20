@@ -27,18 +27,23 @@ if (ADIOS2_VERSION VERSION_GREATER_EQUAL "2.8.0")
   set(ADIOS_DEFS FIDES_ADIOS_HAS_RANDOM_ACCESS)
 endif()
 
-# Minimum Viskores version is 1.0. Future versions of Viskores should maintain
-# backward compatibility.
-find_package(Viskores 1.0 QUIET)
-if(Viskores_FOUND)
+option(FIDES_USE_VISKORES "Build with Viskores support" OFF)
+option(FIDES_USE_VTK "Build with VTK support" OFF)
+
+if(NOT FIDES_USE_VISKORES AND NOT FIDES_USE_VTK)
+  message(FATAL_ERROR "At least one of FIDES_USE_VISKORES or FIDES_USE_VTK must be enabled.")
+endif()
+
+if(FIDES_USE_VISKORES)
+  find_package(Viskores 1.0 REQUIRED)
   set(FIDES_HAS_VISKORES TRUE)
   if(Viskores_ENABLE_CUDA)
     enable_language(CUDA)
   endif()
 endif()
 
-find_package(VTK QUIET COMPONENTS CommonCore CommonDataModel)
-if(VTK_FOUND)
+if(FIDES_USE_VTK)
+  find_package(VTK REQUIRED COMPONENTS CommonCore CommonDataModel)
   set(FIDES_HAS_VTK TRUE)
 endif()
 
