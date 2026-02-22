@@ -27,7 +27,7 @@ if (ADIOS2_VERSION VERSION_GREATER_EQUAL "2.8.0")
   set(ADIOS_DEFS FIDES_ADIOS_HAS_RANDOM_ACCESS)
 endif()
 
-option(FIDES_USE_VISKORES "Build with Viskores support" OFF)
+option(FIDES_USE_VISKORES "Build with Viskores support" ON)
 option(FIDES_USE_VTK "Build with VTK support" OFF)
 
 if(NOT FIDES_USE_VISKORES AND NOT FIDES_USE_VTK)
