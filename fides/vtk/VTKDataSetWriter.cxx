@@ -224,70 +224,10 @@ void ExtractFields(vtkDataSet* ds,
   }
 }
 
-} // end anon namespace
-
-VTKDataSetWriter::VTKDataSetWriter(const std::string& outputFile, const std::string& outputMode)
-  : Writer(new FidesWriter(outputFile, outputMode))
-{
-}
-
-#ifdef FIDES_USE_MPI
-VTKDataSetWriter::VTKDataSetWriter(const std::string& outputFile,
-                                   MPI_Comm comm,
-                                   const std::string& outputMode)
-  : Writer(new FidesWriter(outputFile, comm, outputMode))
-{
-}
-#endif
-
-VTKDataSetWriter::~VTKDataSetWriter() = default;
-
-void VTKDataSetWriter::Write(vtkPartitionedDataSet* dataSets)
-{
-  auto partitions = this->ExtractFromVTK(dataSets);
-  if (this->FilterFields)
-  {
-    this->Writer->SetWriteFields(this->FieldsToWrite);
-  }
-  this->Writer->Write(partitions);
-}
-
-void VTKDataSetWriter::BeginStep()
-{
-  this->Writer->BeginStep();
-}
-
-void VTKDataSetWriter::WriteStep(vtkPartitionedDataSet* dataSets)
-{
-  auto partitions = this->ExtractFromVTK(dataSets);
-  if (this->FilterFields)
-  {
-    this->Writer->SetWriteFields(this->FieldsToWrite);
-  }
-  this->Writer->WriteStep(partitions);
-}
-
-void VTKDataSetWriter::EndStep()
-{
-  this->Writer->EndStep();
-}
-
-void VTKDataSetWriter::Close()
-{
-  this->Writer->Close();
-}
-
-void VTKDataSetWriter::SetWriteFields(const std::vector<std::string>& fields)
-{
-  this->FieldsToWrite.clear();
-  for (const auto& f : fields)
-  {
-    this->FieldsToWrite.insert(f);
-  }
-  this->FilterFields = !this->FieldsToWrite.empty();
-}
-
-std::vector<PartitionInfo> VTKDataSetWriter::ExtractFromVTK(vtkPartitionedDataSet* dataSets)
+/// Extract PartitionInfo from VTK data.
+std::vector<PartitionInfo> ExtractPartitionInfoFromVTK(vtkPartitionedDataSet* dataSets,
+                                                       const std::set<std::string>& fieldsToWrite,
+                                                       bool filterFields)
 {
   std::vector<PartitionInfo> result;
   if (!dataSets)
@@ -453,11 +393,86 @@ std::vector<PartitionInfo> VTKDataSetWriter::ExtractFromVTK(vtkPartitionedDataSe
     }
 
     // Extract fields
-    ExtractFields(ds, pi.Fields, this->FieldsToWrite, this->FilterFields);
+    ExtractFields(ds, pi.Fields, fieldsToWrite, filterFields);
     result.push_back(std::move(pi));
   }
 
   return result;
+}
+
+} // end anon namespace
+
+VTKDataSetWriter::VTKDataSetWriter(const std::string& outputFile, const std::string& outputMode)
+  : Writer(new FidesWriter(outputFile, outputMode))
+{
+}
+
+#ifdef FIDES_USE_MPI
+VTKDataSetWriter::VTKDataSetWriter(const std::string& outputFile,
+                                   MPI_Comm comm,
+                                   const std::string& outputMode)
+  : Writer(new FidesWriter(outputFile, comm, outputMode))
+{
+}
+#endif
+
+VTKDataSetWriter::~VTKDataSetWriter() = default;
+
+void VTKDataSetWriter::Write(vtkPartitionedDataSet* dataSets)
+{
+  auto partitions = this->ExtractFromVTK(dataSets);
+  if (this->FilterFields)
+  {
+    this->Writer->SetWriteFields(this->FieldsToWrite);
+  }
+  this->Writer->Write(partitions);
+}
+
+void VTKDataSetWriter::BeginStep()
+{
+  this->Writer->BeginStep();
+}
+
+void VTKDataSetWriter::WriteStep(vtkPartitionedDataSet* dataSets)
+{
+  auto partitions = this->ExtractFromVTK(dataSets);
+  if (this->FilterFields)
+  {
+    this->Writer->SetWriteFields(this->FieldsToWrite);
+  }
+  this->Writer->WriteStep(partitions);
+}
+
+void VTKDataSetWriter::EndStep()
+{
+  this->Writer->EndStep();
+}
+
+void VTKDataSetWriter::Close()
+{
+  this->Writer->Close();
+}
+
+void VTKDataSetWriter::SetWriteFields(const std::vector<std::string>& fields)
+{
+  this->FieldsToWrite.clear();
+  for (const auto& f : fields)
+  {
+    this->FieldsToWrite.insert(f);
+  }
+  this->FilterFields = !this->FieldsToWrite.empty();
+}
+
+std::vector<PartitionInfo> VTKDataSetWriter::ExtractFromVTK(vtkPartitionedDataSet* dataSets)
+{
+  return ExtractPartitionInfoFromVTK(dataSets, this->FieldsToWrite, this->FilterFields);
+}
+
+std::string VTKDataSetWriter::GenerateSchema(vtkPartitionedDataSet* dataSets)
+{
+  std::set<std::string> noFilter;
+  auto partitions = ExtractPartitionInfoFromVTK(dataSets, noFilter, false);
+  return FidesWriter::GenerateSchema(partitions);
 }
 
 } // namespace io

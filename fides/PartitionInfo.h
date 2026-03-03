@@ -118,7 +118,9 @@ struct FIDES_EXPORT PartitionInfo
         }
         else
         {
-          return 0;
+          d[0] = Dims[0];
+          d[1] = Dims[1];
+          d[2] = Dims[2];
         }
         size_t n = 1;
         for (int i = 0; i < 3; i++)

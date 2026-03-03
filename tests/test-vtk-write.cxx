@@ -529,6 +529,170 @@ void TestAppendMode()
   std::cout << "TestAppendMode passed" << std::endl;
 }
 
+// --------------------------------------------------------------------------
+// Test multi-block (multiple partitions) round-trip
+// --------------------------------------------------------------------------
+void TestMultiBlock()
+{
+  std::string filename = "test-vtk-write-multiblock.bp";
+  RemoveBP(filename);
+
+  // Create 2 unstructured grid partitions, each with triangles
+  // Partition 0: 3 points, 1 triangle
+  vtkNew<vtkUnstructuredGrid> ugrid0;
+  {
+    vtkNew<vtkPoints> pts;
+    pts->SetDataTypeToDouble();
+    pts->InsertNextPoint(0.0, 0.0, 0.0);
+    pts->InsertNextPoint(1.0, 0.0, 0.0);
+    pts->InsertNextPoint(0.5, 1.0, 0.0);
+    ugrid0->SetPoints(pts);
+
+    vtkIdType tri[3] = { 0, 1, 2 };
+    ugrid0->Allocate(1);
+    ugrid0->InsertNextCell(VTK_TRIANGLE, 3, tri);
+
+    vtkNew<vtkDoubleArray> pf;
+    pf->SetName("value");
+    pf->SetNumberOfTuples(3);
+    pf->SetValue(0, 10.0);
+    pf->SetValue(1, 20.0);
+    pf->SetValue(2, 30.0);
+    ugrid0->GetPointData()->AddArray(pf);
+
+    vtkNew<vtkDoubleArray> cf;
+    cf->SetName("cell_id");
+    cf->SetNumberOfTuples(1);
+    cf->SetValue(0, 100.0);
+    ugrid0->GetCellData()->AddArray(cf);
+  }
+
+  // Partition 1: 4 points, 2 triangles
+  vtkNew<vtkUnstructuredGrid> ugrid1;
+  {
+    vtkNew<vtkPoints> pts;
+    pts->SetDataTypeToDouble();
+    pts->InsertNextPoint(2.0, 0.0, 0.0);
+    pts->InsertNextPoint(3.0, 0.0, 0.0);
+    pts->InsertNextPoint(3.0, 1.0, 0.0);
+    pts->InsertNextPoint(2.0, 1.0, 0.0);
+    ugrid1->SetPoints(pts);
+
+    vtkIdType tri1[3] = { 0, 1, 2 };
+    vtkIdType tri2[3] = { 0, 2, 3 };
+    ugrid1->Allocate(2);
+    ugrid1->InsertNextCell(VTK_TRIANGLE, 3, tri1);
+    ugrid1->InsertNextCell(VTK_TRIANGLE, 3, tri2);
+
+    vtkNew<vtkDoubleArray> pf;
+    pf->SetName("value");
+    pf->SetNumberOfTuples(4);
+    pf->SetValue(0, 40.0);
+    pf->SetValue(1, 50.0);
+    pf->SetValue(2, 60.0);
+    pf->SetValue(3, 70.0);
+    ugrid1->GetPointData()->AddArray(pf);
+
+    vtkNew<vtkDoubleArray> cf;
+    cf->SetName("cell_id");
+    cf->SetNumberOfTuples(2);
+    cf->SetValue(0, 200.0);
+    cf->SetValue(1, 300.0);
+    ugrid1->GetCellData()->AddArray(cf);
+  }
+
+  // Write with 2 partitions
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(2);
+    pds->SetPartition(0, ugrid0);
+    pds->SetPartition(1, ugrid1);
+
+    fides::io::VTKDataSetWriter writer(filename);
+    writer.Write(pds);
+  }
+
+  // Read back
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto output = reader.ReadDataSetVTK(paths, selections);
+
+  Check(output->GetNumberOfPartitions() == 2,
+        "multiblock: expected 2 partitions, got " +
+          std::to_string(output->GetNumberOfPartitions()));
+
+  // Check partition 0
+  auto* ds0 = vtkUnstructuredGrid::SafeDownCast(output->GetPartition(0));
+  Check(ds0 != nullptr, "multiblock: partition 0 should be vtkUnstructuredGrid");
+  if (ds0)
+  {
+    Check(ds0->GetNumberOfPoints() == 3,
+          "multiblock: partition 0 expected 3 points, got " +
+            std::to_string(ds0->GetNumberOfPoints()));
+    Check(ds0->GetNumberOfCells() == 1,
+          "multiblock: partition 0 expected 1 cell, got " +
+            std::to_string(ds0->GetNumberOfCells()));
+
+    auto* valArr = ds0->GetPointData()->GetArray("value");
+    Check(valArr != nullptr, "multiblock: partition 0 missing 'value' field");
+    if (valArr)
+    {
+      Check(std::abs(valArr->GetComponent(0, 0) - 10.0) < 1e-6,
+            "multiblock: partition 0 wrong value[0]");
+      Check(std::abs(valArr->GetComponent(2, 0) - 30.0) < 1e-6,
+            "multiblock: partition 0 wrong value[2]");
+    }
+
+    auto* cidArr = ds0->GetCellData()->GetArray("cell_id");
+    Check(cidArr != nullptr, "multiblock: partition 0 missing 'cell_id' field");
+    if (cidArr)
+    {
+      Check(std::abs(cidArr->GetComponent(0, 0) - 100.0) < 1e-6,
+            "multiblock: partition 0 wrong cell_id[0]");
+    }
+  }
+
+  // Check partition 1
+  auto* ds1 = vtkUnstructuredGrid::SafeDownCast(output->GetPartition(1));
+  Check(ds1 != nullptr, "multiblock: partition 1 should be vtkUnstructuredGrid");
+  if (ds1)
+  {
+    Check(ds1->GetNumberOfPoints() == 4,
+          "multiblock: partition 1 expected 4 points, got " +
+            std::to_string(ds1->GetNumberOfPoints()));
+    Check(ds1->GetNumberOfCells() == 2,
+          "multiblock: partition 1 expected 2 cells, got " +
+            std::to_string(ds1->GetNumberOfCells()));
+
+    auto* valArr = ds1->GetPointData()->GetArray("value");
+    Check(valArr != nullptr, "multiblock: partition 1 missing 'value' field");
+    if (valArr)
+    {
+      Check(std::abs(valArr->GetComponent(0, 0) - 40.0) < 1e-6,
+            "multiblock: partition 1 wrong value[0]");
+      Check(std::abs(valArr->GetComponent(3, 0) - 70.0) < 1e-6,
+            "multiblock: partition 1 wrong value[3]");
+    }
+
+    auto* cidArr = ds1->GetCellData()->GetArray("cell_id");
+    Check(cidArr != nullptr, "multiblock: partition 1 missing 'cell_id' field");
+    if (cidArr)
+    {
+      Check(std::abs(cidArr->GetComponent(0, 0) - 200.0) < 1e-6,
+            "multiblock: partition 1 wrong cell_id[0]");
+      Check(std::abs(cidArr->GetComponent(1, 0) - 300.0) < 1e-6,
+            "multiblock: partition 1 wrong cell_id[1]");
+    }
+  }
+
+  RemoveBP(filename);
+  std::cout << "TestMultiBlock passed" << std::endl;
+}
+
 int main(int argc, char** argv)
 {
 #ifdef FIDES_USE_MPI
@@ -542,6 +706,7 @@ int main(int argc, char** argv)
   TestUnstructuredSingleType();
   TestUnstructuredExplicit();
   TestAppendMode();
+  TestMultiBlock();
 
 #ifdef FIDES_USE_MPI
   MPI_Finalize();

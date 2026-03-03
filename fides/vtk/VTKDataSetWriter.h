@@ -59,6 +59,10 @@ public:
   /// Set which fields to write.
   void SetWriteFields(const std::vector<std::string>& fields);
 
+  /// Generate a Fides JSON schema string from a VTK dataset,
+  /// without writing any file. Useful for inspecting the data layout.
+  static std::string GenerateSchema(vtkPartitionedDataSet* dataSets);
+
 private:
   /// Extract PartitionInfo from VTK data.
   std::vector<PartitionInfo> ExtractFromVTK(vtkPartitionedDataSet* dataSets);

@@ -421,6 +421,13 @@ std::vector<PartitionInfo> DataSetWriter::ExtractFromViskores(
   return result;
 }
 
+std::string DataSetWriter::GenerateSchema(const viskores::cont::PartitionedDataSet& dataSets)
+{
+  std::set<std::string> noFilter;
+  auto partitions = ExtractFromViskores(dataSets, noFilter, false);
+  return FidesWriter::GenerateSchema(partitions);
+}
+
 unsigned char DataSetWriter::GetDataSetType(const viskores::cont::DataSet& ds)
 {
   using UniformCoordType = viskores::cont::ArrayHandleUniformPointCoordinates;

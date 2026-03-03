@@ -67,6 +67,10 @@ public:
   /// \param dataSets The partitioned dataset to write.
   void Write(const viskores::cont::PartitionedDataSet& dataSets);
 
+  /// Generate a Fides JSON schema string from a Viskores dataset,
+  /// without writing any file. Useful for inspecting the data layout.
+  static std::string GenerateSchema(const viskores::cont::PartitionedDataSet& dataSets);
+
   /// Specifies which fields to write in the dataset.
   /// \param writeFields A vector of field names to be included in the write operation.
   void SetWriteFields(const std::vector<std::string>& writeFields)

@@ -60,6 +60,10 @@ public:
   /// Set the field filter. Only fields whose names are in this set will be written.
   void SetWriteFields(const std::set<std::string>& fields);
 
+  /// Generate a Fides JSON schema string from PartitionInfo metadata,
+  /// without writing any file. Useful for inspecting the data layout.
+  static std::string GenerateSchema(const std::vector<PartitionInfo>& partitions);
+
 private:
   struct Impl;
   std::unique_ptr<Impl> PImpl;

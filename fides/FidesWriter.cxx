@@ -175,9 +175,10 @@ void DefineVariable(adios2::IO& io,
 }
 
 /// Generate a Fides schema JSON from PartitionInfo metadata.
-std::string GenerateSchema(const PartitionInfo& info,
-                           const std::set<std::string>& fieldsToWrite,
-                           bool filterFields)
+std::string GenerateSchemaJSON(const PartitionInfo& info,
+                               const std::set<std::string>& fieldsToWrite,
+                               bool filterFields,
+                               size_t totalNumberOfBlocks)
 {
   rapidjson::Document doc;
   doc.SetObject();
@@ -200,7 +201,7 @@ std::string GenerateSchema(const PartitionInfo& info,
   inner.AddMember("step_information", stepInfo, alloc);
 
   // number_of_blocks
-  inner.AddMember("number_of_blocks", 1, alloc);
+  inner.AddMember("number_of_blocks", static_cast<unsigned int>(totalNumberOfBlocks), alloc);
 
   std::string modelType = info.GetDataModelTypeString();
 
@@ -612,6 +613,10 @@ struct FidesWriter::Impl
     {
       this->DefineRectilinearVariables(rep);
     }
+    else if (this->GlobalCellType == PartitionInfo::CellType::Structured)
+    {
+      this->DefineStructuredExplicitVariables(rep);
+    }
     else if (this->GlobalCellType == PartitionInfo::CellType::SingleType)
     {
       this->DefineSingleTypeVariables(rep);
@@ -634,6 +639,23 @@ struct FidesWriter::Impl
     this->IO.DefineVariable<size_t>("dims", shape, offset, size);
     this->IO.DefineVariable<double>("origin", shape, offset, size);
     this->IO.DefineVariable<double>("spacing", shape, offset, size);
+  }
+
+  void DefineStructuredExplicitVariables(const PartitionInfo* rep)
+  {
+    // Coordinates: Nx3
+    DataType coordType =
+      (rep && rep->ExplicitCoords.IsValid()) ? rep->ExplicitCoords.Type : DataType::Float64;
+    std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
+    std::vector<size_t> offset = { this->CoordOffset, 0 };
+    std::vector<size_t> count = { this->LocalPoints, 3 };
+    DefineVariable(this->IO, "coordinates", coordType, shape, offset, count);
+
+    // Dims: 3 values per block
+    shape = { 3 * this->TotalNumberOfDataSets };
+    offset = { 3 * this->DataSetOffset };
+    count = { 3 * this->NumberOfDataSets };
+    this->IO.DefineVariable<size_t>("dims", shape, offset, count);
   }
 
   void DefineRectilinearVariables(const PartitionInfo* rep)
@@ -788,7 +810,8 @@ struct FidesWriter::Impl
 
     if (this->Rank == rankWithDS && !partitions.empty())
     {
-      std::string schema = GenerateSchema(partitions[0], this->FieldsToWrite, this->FilterFields);
+      std::string schema = GenerateSchemaJSON(
+        partitions[0], this->FieldsToWrite, this->FilterFields, this->TotalNumberOfDataSets);
       this->IO.DefineAttribute<std::string>("fides/schema", schema);
 
       // Also write the data model type as an attribute
@@ -810,6 +833,10 @@ struct FidesWriter::Impl
     else
     {
       this->WriteExplicitCoordinates(partitions);
+      if (this->GlobalCellType == PartitionInfo::CellType::Structured)
+      {
+        this->WriteStructuredDims(partitions);
+      }
     }
   }
 
@@ -906,6 +933,27 @@ struct FidesWriter::Impl
                   { cOff, 0 },
                   { nPts, 3 });
       cOff += nPts;
+    }
+  }
+
+  void WriteStructuredDims(const std::vector<PartitionInfo>& partitions)
+  {
+    size_t n = partitions.size();
+    this->DimsBuffer.resize(n * 3);
+
+    auto dimsVar = this->IO.InquireVariable<size_t>("dims");
+    dimsVar.SetShape({ 3 * this->TotalNumberOfDataSets });
+
+    for (size_t i = 0; i < n; i++)
+    {
+      const auto& p = partitions[i];
+      this->DimsBuffer[i * 3 + 0] = p.Dims[0];
+      this->DimsBuffer[i * 3 + 1] = p.Dims[1];
+      this->DimsBuffer[i * 3 + 2] = p.Dims[2];
+
+      adios2::Box<adios2::Dims> sel({ i * 3 + (3 * this->DataSetOffset) }, { 3 });
+      dimsVar.SetSelection(sel);
+      this->Engine.Put<size_t>(dimsVar, &this->DimsBuffer[i * 3]);
     }
   }
 
@@ -1276,6 +1324,16 @@ void FidesWriter::SetWriteFields(const std::set<std::string>& fields)
 {
   this->PImpl->FieldsToWrite = fields;
   this->PImpl->FilterFields = !fields.empty();
+}
+
+std::string FidesWriter::GenerateSchema(const std::vector<PartitionInfo>& partitions)
+{
+  if (partitions.empty())
+  {
+    return "{}";
+  }
+  std::set<std::string> noFilter;
+  return GenerateSchemaJSON(partitions[0], noFilter, false, partitions.size());
 }
 
 } // namespace fides
