@@ -11,6 +11,7 @@
 #include <fides/DataSource.h>
 
 #include <algorithm>
+#include <iterator>
 #include <numeric>
 
 #include <iostream>
