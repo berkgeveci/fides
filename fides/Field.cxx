@@ -137,7 +137,7 @@ std::vector<size_t> Field::Read(const std::unordered_map<std::string, std::strin
   return this->Array->Read(paths, sources, selections, builder);
 }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 void Field::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                      const fides::metadata::MetaData& selections)
 {

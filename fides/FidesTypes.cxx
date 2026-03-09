@@ -133,7 +133,7 @@ int GetCellShapeNumberOfPoints(CellShape shape)
   }
 }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 
 viskores::cont::Field::Association ConvertToViskoresFieldAssociation(fides::FieldAssociation assoc)
 {

@@ -15,7 +15,7 @@
 #include <fides/OutputBuilder.h>
 #include <fides/Value.h>
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 #include <fides/xgc/XGCCommon.h>
 #include <viskores/cont/ArrayHandleSOA.h>
 #include <viskores/cont/PartitionedDataSet.h>
@@ -50,7 +50,7 @@ struct ArrayBase : public DataModelBase
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources) = 0;
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
@@ -126,7 +126,7 @@ struct Array : public DataModelBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder);
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
@@ -199,7 +199,7 @@ struct ArrayUniformPointCoordinates : public ArrayBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
@@ -268,7 +268,7 @@ struct ArrayComposite : public ArrayCartesianProduct
                            OutputBuilder& builder) override;
 };
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 
 /// \brief Class for handling XGC data and contains common functionality
 /// for handling both XGC coordinates and fields.

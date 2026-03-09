@@ -97,8 +97,11 @@ target_include_directories(fides_core PUBLIC
   $<INSTALL_INTERFACE:include>
 )
 
+# Always define FIDES_HAS_VISKORES so we can use #if instead of #ifdef
+target_compile_definitions(fides_core PUBLIC
+  FIDES_HAS_VISKORES=$<IF:$<BOOL:${FIDES_HAS_VISKORES}>,1,0>)
+
 if(FIDES_HAS_VISKORES)
-  target_compile_definitions(fides_core PUBLIC FIDES_HAS_VISKORES)
   target_link_libraries(fides_core PUBLIC viskores::cont viskores::filter_clean_grid)
   viskores_add_target_information(fides_core
     DROP_UNUSED_SYMBOLS
@@ -111,8 +114,11 @@ if(FIDES_HAS_VISKORES)
   endif()
 endif()
 
+# Always define FIDES_HAS_VTK so we can use #if instead of #ifdef
+target_compile_definitions(fides_core PUBLIC
+  FIDES_HAS_VTK=$<IF:$<BOOL:${FIDES_HAS_VTK}>,1,0>)
+
 if(FIDES_HAS_VTK)
-  target_compile_definitions(fides_core PUBLIC FIDES_HAS_VTK)
   target_link_libraries(fides_core PUBLIC VTK::CommonCore VTK::CommonDataModel)
 endif()
 

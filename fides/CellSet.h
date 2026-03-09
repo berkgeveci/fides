@@ -15,7 +15,7 @@
 #include <fides/DataModel.h>
 #include <fides/Value.h>
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 #include <fides/xgc/XGCCommon.h>
 
 #include <viskores/cont/ArrayHandleSOA.h>
@@ -43,7 +43,7 @@ struct CellSetBase : public DataModelBase
                                    const fides::metadata::MetaData& selections,
                                    OutputBuilder& builder) = 0;
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
@@ -73,7 +73,7 @@ struct CellSet : public DataModelBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder);
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
@@ -102,7 +102,7 @@ struct CellSetSingleType : public CellSetBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data. In this case, it is necessary to know the number
@@ -134,7 +134,7 @@ struct CellSetExplicit : public CellSetBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data. In this case, it is necessary to know the number
@@ -170,7 +170,7 @@ struct CellSetStructured : public CellSetBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data. In this case, the dimensions, origin, and spacing
@@ -184,7 +184,7 @@ private:
   std::vector<fides::RawArray> DimensionArrays;
 };
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 
 /// \brief Class to read XGC 2.5D cell set.
 ///

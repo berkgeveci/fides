@@ -16,12 +16,12 @@
 #include <fides/MetaData.h>
 #include <fides/OutputBuilder.h>
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 #include <viskores/cont/DataSet.h>
 #include <viskores/cont/PartitionedDataSet.h>
 #endif
 
-#ifdef FIDES_HAS_VTK
+#if FIDES_HAS_VTK
 #include <vtkSmartPointer.h>
 class vtkPartitionedDataSet;
 #endif
@@ -169,7 +169,7 @@ public:
                    const fides::metadata::MetaData& selections,
                    fides::OutputBuilder& builder);
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   /// Read and return heavy-data as a Viskores PartitionedDataSet.
   /// This uses ViskoresBuilder internally and also calls PostRead
   /// for XGC/GTC/GX post-processing.
@@ -200,7 +200,7 @@ public:
   FIDES_DEPRECATED_SUPPRESS_END
 #endif
 
-#ifdef FIDES_HAS_VTK
+#if FIDES_HAS_VTK
   /// Read and return heavy-data as a VTK PartitionedDataSet.
   /// This uses VTKBuilder internally. No PostRead is performed
   /// (XGC/GTC/GX are not supported in the VTK backend).

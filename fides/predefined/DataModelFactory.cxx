@@ -53,7 +53,7 @@ bool DataModelFactory::RegisterDataModel(DataModelTypes modelId, CreateDataModel
   return this->Callbacks.insert(CallbackMap::value_type(modelId, createFn)).second;
 }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 bool DataModelFactory::RegisterDataModelFromDS(DataModelTypes modelId,
                                                CreateDataModelCallbackFromDS createFn)
 {
@@ -66,7 +66,7 @@ bool DataModelFactory::UnregisterDataModel(DataModelTypes modelId)
   return this->Callbacks.erase(modelId) == 1;
 }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 struct GetDataSetTypeFunctor
 {
   template <typename S>

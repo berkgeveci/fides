@@ -10,7 +10,7 @@
 
 #include <fides/Array.h>
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 #include <viskores/Math.h>
 #include <viskores/cont/ArrayHandleCounting.h>
 #include <viskores/cont/ArrayHandleSOA.h>
@@ -28,7 +28,7 @@ namespace fides
 namespace datamodel
 {
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 
 VISKORES_EXEC static void Index1d_3d(const viskores::Id& idx,
                                      const viskores::Id& fidesNotUsed(nx),
@@ -346,7 +346,7 @@ std::vector<size_t> Array::Read(const std::unordered_map<std::string, std::strin
   return this->ArrayImpl->Read(paths, sources, selections, builder);
 }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 void Array::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                      const fides::metadata::MetaData& selections)
 {
@@ -391,7 +391,7 @@ void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     this->ArrayImpl.reset(new ArrayComposite());
   }
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   else if (arrayType == "gtc_coordinates")
   {
     this->ArrayImpl.reset(new ArrayGTCCoordinates());
@@ -646,7 +646,7 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
   return ret;
 }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 void ArrayUniformPointCoordinates::PostRead(
   std::vector<viskores::cont::DataSet>& partitions,
   const fides::metadata::MetaData& fidesNotUsed(selections))
@@ -773,7 +773,7 @@ std::vector<size_t> ArrayComposite::Read(const std::unordered_map<std::string, s
   return retVal;
 }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 
 namespace
 {

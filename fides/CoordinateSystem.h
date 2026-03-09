@@ -15,7 +15,7 @@
 #include <fides/DataModel.h>
 #include <fides/MetaData.h>
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 #include <viskores/cont/CoordinateSystem.h>
 #include <viskores/cont/PartitionedDataSet.h>
 #endif
@@ -45,7 +45,7 @@ struct CoordinateSystem : public DataModelBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder);
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.

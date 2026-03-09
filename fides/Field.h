@@ -16,7 +16,7 @@
 #include <fides/FidesTypes.h>
 #include <fides/predefined/InternalMetadataSource.h>
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 #include <viskores/cont/Field.h>
 #endif
 
@@ -54,7 +54,7 @@ struct Field : public DataModelBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder);
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   void PostRead(std::vector<viskores::cont::DataSet>& partitions,
                 const fides::metadata::MetaData& selections);
 #endif

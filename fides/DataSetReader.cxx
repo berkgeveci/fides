@@ -25,7 +25,7 @@
 #include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
 // clang-format on
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 #include <fides/viskores/ViskoresBuilder.h>
 #include <fides/xgc/XGCCommon.h>
 #include <viskores/cont/CoordinateSystem.h>
@@ -33,7 +33,7 @@
 #include <viskores/cont/UnknownCellSet.h>
 #endif
 
-#ifdef FIDES_HAS_VTK
+#if FIDES_HAS_VTK
 #include <fides/vtk/VTKBuilder.h>
 #endif
 
@@ -584,7 +584,7 @@ public:
     }
     this->ProcessDataSources(obj["data_sources"].GetArray());
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
     if (obj.HasMember("number_of_planes"))
     {
       auto& nPlanes = obj["number_of_planes"];
@@ -786,7 +786,7 @@ public:
     return {};
   }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   void PostRead(std::vector<viskores::cont::DataSet>& pds,
                 const fides::metadata::MetaData& selections)
   {
@@ -999,7 +999,7 @@ void DataSetReader::ReadDataSet(const std::unordered_map<std::string, std::strin
   builder.Finalize();
 }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 viskores::cont::PartitionedDataSet DataSetReader::ReadDataSet(
   const std::unordered_map<std::string, std::string>& paths,
   const fides::metadata::MetaData& selections)
@@ -1033,7 +1033,7 @@ viskores::cont::PartitionedDataSet DataSetReader::ReadStep(
 }
 #endif
 
-#ifdef FIDES_HAS_VTK
+#if FIDES_HAS_VTK
 vtkSmartPointer<vtkPartitionedDataSet> DataSetReader::ReadDataSetVTK(
   const std::unordered_map<std::string, std::string>& paths,
   const fides::metadata::MetaData& selections)

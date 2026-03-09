@@ -10,7 +10,7 @@
 
 #include <fides/CellSet.h>
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 #include <viskores/CellShape.h>
 #include <viskores/VectorAnalysis.h>
 #include <viskores/cont/Algorithm.h>
@@ -31,7 +31,7 @@ namespace fides
 namespace datamodel
 {
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 namespace fusionutil
 {
 
@@ -253,7 +253,7 @@ void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources
   {
     this->CellSetImpl.reset(new CellSetExplicit());
   }
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
   else if (cellSetType == "xgc")
   {
     this->CellSetImpl.reset(new CellSetXGC());
@@ -282,7 +282,7 @@ std::vector<size_t> CellSet::Read(const std::unordered_map<std::string, std::str
   return this->CellSetImpl->Read(paths, sources, selections, builder);
 }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 void CellSet::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                        const fides::metadata::MetaData& selections)
 {
@@ -342,7 +342,7 @@ std::vector<size_t> CellSetSingleType::Read(
   return cellSets;
 }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 void CellSetSingleType::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                                  const fides::metadata::MetaData& fidesNotUsed(selections))
 {
@@ -472,7 +472,7 @@ std::vector<size_t> CellSetExplicit::Read(const std::unordered_map<std::string, 
   return cellSets;
 }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 void CellSetExplicit::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                                const fides::metadata::MetaData& fidesNotUsed(selections))
 {
@@ -584,7 +584,7 @@ std::vector<size_t> CellSetStructured::Read(
   return ret;
 }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 void CellSetStructured::PostRead(std::vector<viskores::cont::DataSet>& partitions,
                                  const fides::metadata::MetaData& fidesNotUsed(selections))
 {
@@ -621,7 +621,7 @@ void CellSetStructured::PostRead(std::vector<viskores::cont::DataSet>& partition
 #endif // FIDES_HAS_VISKORES
 
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 
 void CellSetXGC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {

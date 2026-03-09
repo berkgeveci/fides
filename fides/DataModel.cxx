@@ -12,7 +12,7 @@
 
 #include <fides/DataSource.h>
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 #include <viskores/cont/ArrayHandle.h>
 #include <viskores/cont/Storage.h>
 #endif
@@ -96,7 +96,7 @@ void DataModelBase::ProcessJSON(const rapidjson::Value& json, DataSourcesType& s
   }
 }
 
-#ifdef FIDES_HAS_VISKORES
+#if FIDES_HAS_VISKORES
 struct ArrayHandleWithoutDataOwnership
 {
 public:
