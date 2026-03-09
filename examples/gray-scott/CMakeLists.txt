@@ -1,3 +1,7 @@
+if (NOT FIDES_HAS_VISKORES)
+  return ()
+endif ()
+
 if (FIDES_USE_MPI)
   add_executable(gray-scott
     simulation/main.cpp

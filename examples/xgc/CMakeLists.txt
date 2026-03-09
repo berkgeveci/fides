@@ -1,3 +1,8 @@
+
+if (NOT FIDES_HAS_VISKORES)
+  return ()
+endif ()
+
 set(VISKORES_LIBS viskores::filter)
 if (Viskores_ENABLE_RENDERING)
   set(RENDERING_DEFS USE_VISKORES_RENDERING)
