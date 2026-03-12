@@ -7,9 +7,9 @@
         GIT_CLONE_PATH: $CI_BUILDS_DIR/gitlab-kitware-sciviz-ci
         GIT_SUBMODULE_STRATEGY: none
 
-.ubuntu22:
+.ubuntu24:
     extends: .linux
-    image: "kitware/vtk:fides-ci-ubuntu22-ompi-20250606"
+    image: "kitware/vtk:fides-ci-ubuntu24-ompi-20260324"
 
 .ubuntu_compiler_gcc_mixin:
     variables:
@@ -27,63 +27,63 @@
         OMPI_ALLOW_RUN_AS_ROOT: 1
         OMPI_ALLOW_RUN_AS_ROOT_CONFIRM: 1
 
-.ubuntu22_gcc: &ubuntu22_gcc
+.ubuntu24_gcc: &ubuntu24_gcc
     extends:
-        - .ubuntu22
+        - .ubuntu24
         - .ubuntu_compiler_gcc_mixin
         - .ubuntu_openmpi_addon
     variables:
-        CMAKE_CONFIGURATION: ubuntu22_gcc
+        CMAKE_CONFIGURATION: ubuntu24_gcc
 
-.ubuntu22_clang: &ubuntu22_clang
+.ubuntu24_clang: &ubuntu24_clang
     extends:
-        - .ubuntu22
+        - .ubuntu24
         - .ubuntu_compiler_clang_mixin
         - .ubuntu_openmpi_addon
     variables:
-        CMAKE_CONFIGURATION: ubuntu22_clang
+        CMAKE_CONFIGURATION: ubuntu24_clang
 
-.ubuntu22_tidy: &ubuntu22_tidy
+.ubuntu24_tidy: &ubuntu24_tidy
     extends:
-        - .ubuntu22
+        - .ubuntu24
         - .ubuntu_compiler_clang_mixin
 
     variables:
-        CMAKE_CONFIGURATION: ubuntu22_tidy
+        CMAKE_CONFIGURATION: ubuntu24_tidy
         CTEST_NO_WARNINGS_ALLOWED: 1
 
-.ubuntu22_memcheck: &ubuntu22_memcheck
+.ubuntu24_memcheck: &ubuntu24_memcheck
     extends:
-        - .ubuntu22
+        - .ubuntu24
         - .ubuntu_compiler_gcc_mixin
-    image: "kitware/vtk:fides-ci-ubuntu22-20250606"
+    image: "kitware/vtk:fides-ci-ubuntu24-20260324"
 
     variables:
         CMAKE_BUILD_TYPE: RelWithDebInfo
 
-.ubuntu22_asan: &ubuntu22_asan
-    extends: .ubuntu22_memcheck
+.ubuntu24_asan: &ubuntu24_asan
+    extends: .ubuntu24_memcheck
 
     variables:
-        CMAKE_CONFIGURATION: ubuntu22_asan
+        CMAKE_CONFIGURATION: ubuntu24_asan
         CTEST_MEMORYCHECK_TYPE: AddressSanitizer
 
-.ubuntu22_ubsan: &ubuntu22_ubsan
-    extends: .ubuntu22_memcheck
+.ubuntu24_ubsan: &ubuntu24_ubsan
+    extends: .ubuntu24_memcheck
 
     variables:
-        CMAKE_CONFIGURATION: ubuntu22_ubsan
+        CMAKE_CONFIGURATION: ubuntu24_ubsan
         CTEST_MEMORYCHECK_TYPE: UndefinedBehaviorSanitizer
 
-.ubuntu22_coverage: &ubuntu22_coverage
+.ubuntu24_coverage: &ubuntu24_coverage
     extends:
-        - .ubuntu22
+        - .ubuntu24
         - .ubuntu_compiler_gcc_mixin
         - .ubuntu_openmpi_addon
 
     variables:
         CMAKE_BUILD_TYPE: Debug
-        CMAKE_CONFIGURATION: ubuntu22_coverage
+        CMAKE_CONFIGURATION: ubuntu24_coverage
         CTEST_COVERAGE: 1
         CMAKE_GENERATOR: Unix Makefiles
 

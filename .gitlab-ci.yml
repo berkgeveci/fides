@@ -30,109 +30,109 @@ stages:
 #   - needs jobs for required jobs
 ################################################################################
 
-ubuntu22-gcc:build:
+ubuntu24-gcc:build:
     extends:
-        - .ubuntu22_gcc
+        - .ubuntu24_gcc
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
         - .rules
 
-ubuntu22-gcc:test:
+ubuntu24-gcc:test:
     extends:
-        - .ubuntu22_gcc
+        - .ubuntu24_gcc
         - .cmake_test_linux
         - .linux_builder_tags
         - .rules
     needs:
-        - ubuntu22-gcc:build
+        - ubuntu24-gcc:build
 
-ubuntu22-clang:build:
+ubuntu24-clang:build:
     extends:
-        - .ubuntu22_clang
+        - .ubuntu24_clang
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
         - .rules
 
-ubuntu22-clang:test:
+ubuntu24-clang:test:
     extends:
-        - .ubuntu22_clang
+        - .ubuntu24_clang
         - .cmake_test_linux
         - .linux_builder_tags
         - .cmake_test_artifacts
         - .rules
     needs:
-        - ubuntu22-clang:build
+        - ubuntu24-clang:build
 
-ubuntu22-asan:build:
+ubuntu24-asan:build:
     extends:
-        - .ubuntu22_asan
+        - .ubuntu24_asan
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
         - .rules
 
-ubuntu22-asan:test:
+ubuntu24-asan:test:
     extends:
-        - .ubuntu22_asan
+        - .ubuntu24_asan
         - .cmake_memcheck_linux
         - .linux_builder_tags
         - .cmake_test_artifacts
         - .rules
     needs:
-        - ubuntu22-asan:build
+        - ubuntu24-asan:build
 
-ubuntu22-ubsan:build:
+ubuntu24-ubsan:build:
     extends:
-        - .ubuntu22_ubsan
+        - .ubuntu24_ubsan
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
         - .rules
 
-ubuntu22-ubsan:test:
+ubuntu24-ubsan:test:
     extends:
-        - .ubuntu22_ubsan
+        - .ubuntu24_ubsan
         - .cmake_memcheck_linux
         - .linux_builder_tags
         - .cmake_test_artifacts
         - .rules
     needs:
-        - ubuntu22-ubsan:build
+        - ubuntu24-ubsan:build
 
-ubuntu22-tidy:build:
+ubuntu24-tidy:build:
     extends:
-        - .ubuntu22_tidy
+        - .ubuntu24_tidy
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
         - .rules
 
-ubuntu22-coverage:build:
+ubuntu24-coverage:build:
     extends:
-        - .ubuntu22_coverage
+        - .ubuntu24_coverage
         - .cmake_build_linux
         - .linux_builder_tags
         - .cmake_build_artifacts
         - .rules
 
-ubuntu22-coverage:test:
+ubuntu24-coverage:test:
     extends:
-        - .ubuntu22_coverage
+        - .ubuntu24_coverage
         - .cmake_test_linux
         - .linux_builder_tags
         - .cmake_coverage_artifacts
         - .rules
     needs:
-        - ubuntu22-coverage:build
+        - ubuntu24-coverage:build
 
-ubuntu22-coverage:analyze:
+ubuntu24-coverage:analyze:
     extends:
-        - .ubuntu22_coverage
+        - .ubuntu24_coverage
         - .cmake_coverage_linux
         - .linux_builder_tags
         - .cmake_coverage_artifacts
         - .rules
     needs:
-        - ubuntu22-coverage:test
+        - ubuntu24-coverage:test
