@@ -246,7 +246,7 @@ private:
 
   std::unique_ptr<adios2::ADIOS> Adios = nullptr;
   adios2::IO AdiosIO;
-  adios2::Engine Reader;
+  std::shared_ptr<adios2::Engine> Reader;
   EngineType AdiosEngineType = EngineType::BPFile;
   DataSourceParams SourceParams;
   std::string ReaderID = "inline-reader"; // Only used for Inline Engine

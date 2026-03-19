@@ -279,7 +279,8 @@ void DataSource::OpenSource(const std::string& fname, bool useMPI /* = true */)
 #endif
   }
 
-  this->Reader = this->AdiosIO.Open(fname, mode);
+  auto engineValue = this->AdiosIO.Open(fname, mode);
+  this->Reader = std::make_shared<adios2::Engine>(std::move(engineValue));
   this->Refresh();
 }
 
@@ -287,7 +288,7 @@ void DataSource::Close()
 {
   if (this->Reader)
   {
-    this->Reader.Close();
+    this->Reader->Close();
   }
 }
 
@@ -441,7 +442,7 @@ void PrepareVariableSelection(adios2::Variable<VariableType>& varADIOS2,
 }
 
 template <typename VariableType>
-fides::RawArray ReadVariableInternal(adios2::Engine& reader,
+fides::RawArray ReadVariableInternal(std::shared_ptr<adios2::Engine> reader,
                                      adios2::Variable<VariableType>& varADIOS2,
                                      size_t blockId,
                                      EngineType engineType,
@@ -449,7 +450,7 @@ fides::RawArray ReadVariableInternal(adios2::Engine& reader,
                                      IsVector isit = IsVector::Auto,
                                      bool createSharedPoints = false)
 {
-  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
+  auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
   auto memoryRequirements =
     GetVariableMemoryRequirements(blocksInfo, varADIOS2, blockId, createSharedPoints);
   const auto& shape = memoryRequirements.Count;
@@ -479,12 +480,22 @@ fides::RawArray ReadVariableInternal(adios2::Engine& reader,
 
   if (engineType == EngineType::Inline)
   {
-    reader.Get(varADIOS2, blocksInfo[blockId]);
-    reader.PerformGets();
+    reader->Get(varADIOS2, blocksInfo[blockId]);
+    reader->PerformGets();
 
+    // Get pointer to the data buffer we want to share access to, as
+    // well as a shared handle to the engine, which we need to keep alive
+    // at least until the RawArray we're handing back goes out of scope.
     const VariableType* vecData = blocksInfo[blockId].Data();
+    auto engineHandle = reader;
+
     // For inline engine, wrap the ADIOS2-owned pointer with a no-op deleter
-    std::shared_ptr<void> buf(const_cast<VariableType*>(vecData), [](void*) {});
+    std::shared_ptr<void> buf(
+      const_cast<VariableType*>(vecData), [engineHandle, blocksInfo](void*) {
+        // Even though we don't actually need to do anything in the custom
+        // deleter, we need it so that, via its captured context, we keep the
+        // buffer and the engine around until the last shared_ptr goes away.
+      });
     return fides::RawArray(
       std::move(buf), numValues, numComponents, fides::GetDataType<VariableType>());
   }
@@ -495,19 +506,19 @@ fides::RawArray ReadVariableInternal(adios2::Engine& reader,
     // can fail to fill buffers for certain BP5 ReadRandomAccess configurations.
     auto raw = fides::AllocateRawArray<VariableType>(numValues, numComponents);
     VariableType* buffer = raw.template GetWritePointer<VariableType>();
-    reader.Get(varADIOS2, buffer, adios2::Mode::Sync);
+    reader->Get(varADIOS2, buffer, adios2::Mode::Sync);
     return raw;
   }
 }
 
 // Inline engine is not supported for multiblock read into a contiguous array
 template <typename VariableType>
-fides::RawArray ReadMultiBlockVariableInternal(adios2::Engine& reader,
+fides::RawArray ReadMultiBlockVariableInternal(std::shared_ptr<adios2::Engine> reader,
                                                adios2::Variable<VariableType>& varADIOS2,
                                                std::vector<size_t> blocks,
                                                size_t step)
 {
-  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
+  auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
   size_t bufSize = 0;
   for (const auto& blockId : blocks)
   {
@@ -532,7 +543,7 @@ fides::RawArray ReadMultiBlockVariableInternal(adios2::Engine& reader,
       buffer += size;
     }
     varADIOS2.SetBlockSelection(blockId);
-    reader.Get(varADIOS2, buffer, adios2::Mode::Sync);
+    reader->Get(varADIOS2, buffer, adios2::Mode::Sync);
   }
 
   return raw;
@@ -540,17 +551,17 @@ fides::RawArray ReadMultiBlockVariableInternal(adios2::Engine& reader,
 
 template <typename VariableType>
 size_t GetNumberOfBlocksInternal(adios2::IO& adiosIO,
-                                 adios2::Engine& reader,
+                                 std::shared_ptr<adios2::Engine> reader,
                                  const std::string& varName)
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
-  auto blocksInfo = reader.BlocksInfo(varADIOS2, reader.CurrentStep());
+  auto blocksInfo = reader->BlocksInfo(varADIOS2, reader->CurrentStep());
   return blocksInfo.size();
 }
 
 template <typename VariableType>
 std::vector<size_t> GetVariableShapeInternal(adios2::IO& adiosIO,
-                                             adios2::Engine& fidesNotUsed(reader),
+                                             std::shared_ptr<adios2::Engine> fidesNotUsed(reader),
                                              const std::string& varName)
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
@@ -559,7 +570,7 @@ std::vector<size_t> GetVariableShapeInternal(adios2::IO& adiosIO,
 
 template <typename VariableType>
 std::vector<fides::RawArray> ReadVariableBlocksInternal(adios2::IO& adiosIO,
-                                                        adios2::Engine& reader,
+                                                        std::shared_ptr<adios2::Engine> reader,
                                                         const std::string& varName,
                                                         const fides::metadata::MetaData& selections,
                                                         EngineType engineType,
@@ -580,14 +591,14 @@ std::vector<fides::RawArray> ReadVariableBlocksInternal(adios2::IO& adiosIO,
     throw std::runtime_error("adiosIO.InquireVariable() failed on variable " + varName);
   }
 
-  auto step = reader.CurrentStep();
+  auto step = reader->CurrentStep();
   if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
   {
     step = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
     varADIOS2.SetStepSelection({ step, 1 });
   }
 
-  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
+  auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
   if (blocksInfo.empty())
   {
     return arrays;
@@ -633,19 +644,19 @@ std::vector<fides::RawArray> ReadVariableBlocksInternal(adios2::IO& adiosIO,
 
 template <typename VariableType>
 std::vector<fides::RawArray> GetDimensionsInternal(adios2::IO& adiosIO,
-                                                   adios2::Engine& reader,
+                                                   std::shared_ptr<adios2::Engine> reader,
                                                    const std::string& varName,
                                                    const fides::metadata::MetaData& selections,
                                                    bool createSharedPoints = false)
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
-  size_t step = reader.CurrentStep();
+  size_t step = reader->CurrentStep();
   if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
   {
     step = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
   }
 
-  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
+  auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
   if (blocksInfo.empty())
   {
     throw std::runtime_error("blocksInfo is 0 for variable: " + varName);
@@ -693,7 +704,7 @@ std::vector<fides::RawArray> GetDimensionsInternal(adios2::IO& adiosIO,
 template <typename VariableType>
 std::vector<fides::RawArray> GetScalarVariableInternal(
   adios2::IO& adiosIO,
-  adios2::Engine& reader,
+  std::shared_ptr<adios2::Engine> reader,
   const std::string& varName,
   const fides::metadata::MetaData& fidesNotUsed(selections))
 {
@@ -702,7 +713,7 @@ std::vector<fides::RawArray> GetScalarVariableInternal(
   auto raw = fides::AllocateRawArray<VariableType>(1);
   VariableType* buffer = raw.template GetWritePointer<VariableType>();
   // because we're getting a single value, we can use sync mode here
-  reader.Get(varADIOS2, buffer, adios2::Mode::Sync);
+  reader->Get(varADIOS2, buffer, adios2::Mode::Sync);
 
   std::vector<fides::RawArray> retVal;
   retVal.push_back(std::move(raw));
@@ -712,7 +723,7 @@ std::vector<fides::RawArray> GetScalarVariableInternal(
 template <typename VariableType>
 std::vector<fides::RawArray> GetTimeArrayInternal(
   adios2::IO& adiosIO,
-  adios2::Engine& reader,
+  std::shared_ptr<adios2::Engine> reader,
   const std::string& varName,
   const fides::metadata::MetaData& fidesNotUsed(selections))
 {
@@ -722,7 +733,7 @@ std::vector<fides::RawArray> GetTimeArrayInternal(
 
   auto raw = fides::AllocateRawArray<VariableType>(numSteps);
   VariableType* buffer = raw.template GetWritePointer<VariableType>();
-  reader.Get(varADIOS2, buffer, adios2::Mode::Sync);
+  reader->Get(varADIOS2, buffer, adios2::Mode::Sync);
 
   std::vector<fides::RawArray> retVal;
   retVal.push_back(std::move(raw));
@@ -1050,7 +1061,7 @@ size_t DataSource::GetNumberOfSteps()
   size_t nSteps;
   try
   {
-    nSteps = this->Reader.Steps();
+    nSteps = this->Reader->Steps();
   }
   // This is here to handle cases that do not support Steps()
   // such as the SST engine.
@@ -1067,7 +1078,7 @@ void DataSource::DoAllReads()
   // be opened, so don't throw an error here.
   if (this->Reader)
   {
-    this->Reader.PerformGets();
+    this->Reader->PerformGets();
   }
 }
 
@@ -1086,7 +1097,7 @@ StepStatus DataSource::BeginStep()
       return this->MostRecentStepStatus;
     }
 
-    auto retVal = this->Reader.BeginStep();
+    auto retVal = this->Reader->BeginStep();
     switch (retVal)
     {
       case adios2::StepStatus::OK:
@@ -1116,7 +1127,7 @@ size_t DataSource::CurrentStep()
     throw std::runtime_error("Cannot get step without setting the adios engine.");
   }
 
-  return this->Reader.CurrentStep();
+  return this->Reader->CurrentStep();
 }
 
 void DataSource::EndStep()
@@ -1128,7 +1139,7 @@ void DataSource::EndStep()
 
   if (this->MostRecentStepStatus == StepStatus::OK)
   {
-    this->Reader.EndStep();
+    this->Reader->EndStep();
   }
 }
 
