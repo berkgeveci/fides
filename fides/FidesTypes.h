@@ -11,8 +11,6 @@
 #ifndef fides_FidesTypes_H_
 #define fides_FidesTypes_H_
 
-#include <fides/Deprecated.h>
-
 #include <string>
 #include <unordered_map>
 
@@ -61,38 +59,6 @@ enum class StepStatus
   EndOfStream,
   OtherError
 };
-
-/// Association for fields, based on Viskores's association enum, but
-/// also includes a value for representing field data.
-enum class FIDES_DEPRECATED(
-  1.1,
-  "fides::Association is no longer used. Use viskores::cont::Field::Association directly.")
-  Association
-{
-  POINTS,
-  CELL_SET,
-  FIELD_DATA
-};
-
-/// Converts an fides::Association to a viskores::cont::Field::Association.
-/// Throws a runtime error if trying to convert fides::Association::FIELD_DATA
-FIDES_DEPRECATED_SUPPRESS_BEGIN
-FIDES_DEPRECATED(
-  1.1,
-  "fides::Association is no longer used. Use viskores::cont::Field::Association directly.")
-viskores::cont::Field::Association FIDES_EXPORT
-ConvertToViskoresAssociation(fides::Association assoc);
-FIDES_DEPRECATED_SUPPRESS_END
-
-/// Converts viskores::cont::Field::Association to fides::Association.
-/// Throws an error if assoc is not either POINTS or CELL_SET
-FIDES_DEPRECATED_SUPPRESS_BEGIN
-FIDES_DEPRECATED(
-  1.1,
-  "fides::Association is no longer used. Use viskores::cont::Field::Association directly.")
-fides::Association FIDES_EXPORT
-ConvertViskoresAssociationToFides(viskores::cont::Field::Association assoc);
-FIDES_DEPRECATED_SUPPRESS_END
 
 /// Converts a Viskores cell shape type to the fides string.
 /// Throws a runtime error for unsupported cell types.

@@ -14,37 +14,6 @@
 namespace fides
 {
 
-FIDES_DEPRECATED_SUPPRESS_BEGIN
-viskores::cont::Field::Association ConvertToViskoresAssociation(fides::Association assoc)
-{
-  switch (assoc)
-  {
-    case fides::Association::POINTS:
-      return viskores::cont::Field::Association::Points;
-    case fides::Association::CELL_SET:
-      return viskores::cont::Field::Association::Cells;
-    case fides::Association::FIELD_DATA:
-      return viskores::cont::Field::Association::WholeDataSet;
-    default:
-      throw std::runtime_error("unknown association provided");
-  }
-}
-
-fides::Association ConvertViskoresAssociationToFides(viskores::cont::Field::Association assoc)
-{
-  switch (assoc)
-  {
-    case viskores::cont::Field::Association::Points:
-      return fides::Association::POINTS;
-    case viskores::cont::Field::Association::Cells:
-      return fides::Association::CELL_SET;
-    default:
-      throw std::runtime_error("Can only convert POINTS and CELL_SET to an fides::Association");
-  }
-}
-FIDES_DEPRECATED_SUPPRESS_END
-
-
 std::string ConvertViskoresCellTypeToFides(viskores::UInt8 cellShapeType)
 {
   std::string cellName;

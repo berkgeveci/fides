@@ -8,8 +8,6 @@ set(srcs
   DataSource.cxx
   FidesTypes.cxx
   Field.cxx
-  FieldData.cxx
-  FieldDataManager.cxx
   Keys.cxx
   MetaData.cxx
   Value.cxx
@@ -33,8 +31,6 @@ set(headers
   Deprecated.h
   FidesTypes.h
   Field.h
-  FieldData.h
-  FieldDataManager.h
   Keys.h
   MetaData.h
   Value.h
