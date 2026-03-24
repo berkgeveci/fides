@@ -1,4 +1,4 @@
 set(CMAKE_C_CLANG_TIDY "/usr/bin/clang-tidy" CACHE STRING "")
 set(CMAKE_CXX_CLANG_TIDY "/usr/bin/clang-tidy" CACHE STRING "")
 
-include("${CMAKE_CURRENT_LIST_DIR}/configure_ubuntu22.cmake")
+include("${CMAKE_CURRENT_LIST_DIR}/configure_ubuntu24.cmake")
