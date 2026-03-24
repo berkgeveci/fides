@@ -26,6 +26,8 @@
         # Needed to work with OpenMPI
         OMPI_ALLOW_RUN_AS_ROOT: 1
         OMPI_ALLOW_RUN_AS_ROOT_CONFIRM: 1
+        # Address "Nodes already filled" failure (test-sst)
+        OMPI_MCA_rmaps_base_oversubscribe: "1"
 
 .ubuntu24_gcc: &ubuntu24_gcc
     extends:
@@ -60,6 +62,10 @@
 
     variables:
         CMAKE_BUILD_TYPE: RelWithDebInfo
+        # Address ASan/UBSan "DEADLYSIGNAL" errors
+        CTEST_PARALLEL_LEVEL: "1"
+        # Address intermittent test timeouts on instrumented builds
+        DASHBOARD_TEST_TIMEOUT: "1500"
 
 .ubuntu24_asan: &ubuntu24_asan
     extends: .ubuntu24_memcheck
