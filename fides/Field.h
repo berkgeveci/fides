@@ -14,7 +14,6 @@
 #include <fides/Array.h>
 #include <fides/DataModel.h>
 #include <fides/FidesTypes.h>
-#include <fides/FieldData.h>
 #include <fides/predefined/InternalMetadataSource.h>
 
 #include <viskores/cont/Field.h>
@@ -55,18 +54,6 @@ struct Field : public DataModelBase
 
   void PostRead(std::vector<viskores::cont::DataSet>& partitions,
                 const fides::metadata::MetaData& selections);
-
-  /// Similar to Read() but to be used when reading field data instead of regular
-  /// fields. The heavy-lifting is
-  /// handled by the underlying Array object.
-  /// The paths are passed to the \c DataSources to create
-  /// file paths. \c selections restrict the data that is loaded.
-  FIDES_DEPRECATED_SUPPRESS_BEGIN
-  FIDES_DEPRECATED(1.1, "FieldData is no longer used. All data is stored in Viskores DataSet.")
-  FieldData ReadFieldData(const std::unordered_map<std::string, std::string>& paths,
-                          DataSourcesType& sources,
-                          const fides::metadata::MetaData& selections);
-  FIDES_DEPRECATED_SUPPRESS_END
 
   /// Returns true if this is a wildcard field
   bool IsWildcardField() { return this->WildcardField; }

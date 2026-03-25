@@ -11,8 +11,8 @@
 #ifndef fides_io_DataSetReader_h
 #define fides_io_DataSetReader_h
 
+#include <fides/Deprecated.h>
 #include <fides/FidesTypes.h>
-#include <fides/FieldDataManager.h>
 #include <fides/MetaData.h>
 
 #include <viskores/cont/DataSet.h>
@@ -184,13 +184,6 @@ public:
   viskores::cont::PartitionedDataSet ReadStep(
     const std::unordered_map<std::string, std::string>& paths,
     const fides::metadata::MetaData& selections);
-  FIDES_DEPRECATED_SUPPRESS_END
-
-  /// Get a pointer to the field data manager
-  /// \sa FieldDataManager, FieldData
-  FIDES_DEPRECATED_SUPPRESS_BEGIN
-  FIDES_DEPRECATED(1.1, "FieldData is no longer used. All data is stored in Viskores DataSet.")
-  std::shared_ptr<fides::datamodel::FieldDataManager> GetFieldData();
   FIDES_DEPRECATED_SUPPRESS_END
 
   /// Get std::vector of DataSource names.

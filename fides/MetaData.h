@@ -111,17 +111,6 @@ struct FIDES_EXPORT FieldInformation
   {
   }
 
-  FIDES_DEPRECATED_SUPPRESS_BEGIN
-  FIDES_DEPRECATED(
-    1.1,
-    "fides::Association is no longer used. Use viskores::cont::Field::Association directly.")
-  FieldInformation(std::string name, fides::Association assoc)
-    : Name(name)
-  {
-    this->Association = ConvertToViskoresAssociation(assoc);
-  }
-  FIDES_DEPRECATED_SUPPRESS_END
-
   /// Name of the field.
   std::string Name;
   /// Association of the field. See Viskores field association for details

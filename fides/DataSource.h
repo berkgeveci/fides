@@ -11,7 +11,6 @@
 #ifndef fides_datamodel_DataSource_H_
 #define fides_datamodel_DataSource_H_
 
-#include <fides/Deprecated.h>
 #include <fides/FidesTypes.h>
 #include <fides/MetaData.h>
 

@@ -1110,14 +1110,6 @@ void DataSetReader::SetDataSourceIO(const std::string& source, const std::string
   this->Impl->SetDataSourceIO(source, io);
 }
 
-FIDES_DEPRECATED_SUPPRESS_BEGIN
-std::shared_ptr<fides::datamodel::FieldDataManager> DataSetReader::GetFieldData()
-{
-  // Function to be removed in next version
-  return nullptr;
-}
-FIDES_DEPRECATED_SUPPRESS_END
-
 std::vector<std::string> DataSetReader::GetDataSourceNames()
 {
   std::vector<std::string> names;
