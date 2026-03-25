@@ -20,7 +20,7 @@ set(core_srcs
 )
 
 if(FIDES_HAS_VISKORES)
-  list(APPEND core_srcs FieldData.cxx FieldDataManager.cxx viskores/ViskoresBuilder.cxx xgc/XGCCommon.cxx)
+  list(APPEND core_srcs viskores/ViskoresBuilder.cxx xgc/XGCCommon.cxx)
 endif()
 
 if(FIDES_HAS_VTK)
