@@ -71,17 +71,6 @@ if (FIDES_ENABLE_TESTING)
   add_subdirectory(tests)
 endif()
 
-if (FIDES_ENABLE_SANITIZER)
-  set(preload_libraries)
-  if (FIDES_SANITIZER MATCHES "address")
-    find_library(FIDES_ASAN_LIBRARY NAMES libasan.so.5 DOC "ASan library")
-    mark_as_advanced(FIDES_ASAN_LIBRARY)
-
-    list(APPEND preload_libraries
-      "${FIDES_ASAN_LIBRARY}")
-  endif ()
-endif()
-
 set(FIDES_COVERAGE_ENABLED OFF)
 if (FIDES_ENABLE_COVERAGE)
   set(FIDES_COVERAGE_ENABLED ON)

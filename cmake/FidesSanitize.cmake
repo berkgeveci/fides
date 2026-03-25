@@ -14,31 +14,45 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang" OR
 endif()
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_COMPILER_IS_CLANGXX)
+  # Add a variable for specifying the asan library path
+  set(FIDES_ASAN_LIBRARY "" CACHE FILEPATH "Path to the ASan shared library for LD_PRELOAD")
+  mark_as_advanced(FIDES_ASAN_LIBRARY)
 
-  #Add option for enabling sanitizers
+  # Add option for enabling sanitizers
   option(FIDES_ENABLE_SANITIZER "Build with sanitizer support." OFF)
   mark_as_advanced(FIDES_ENABLE_SANITIZER)
 
+  # Add a variable for specifying sanitizer type
+  set(FIDES_SANITIZER "address" CACHE STRING "Use sanitizer: address or undefined")
+  mark_as_advanced(FIDES_SANITIZER)
+
   if(FIDES_ENABLE_SANITIZER)
-    set(FIDES_SANITIZER "address"
-      CACHE STRING "The sanitizer to use")
-    mark_as_advanced(FIDES_SANITIZER)
+    if (FIDES_SANITIZER STREQUAL "address" OR
+        FIDES_SANITIZER STREQUAL "undefined")
+      # If the user didn't provide the path, try to auto-detect it
+      if (NOT FIDES_ASAN_LIBRARY)
+        execute_process(
+          COMMAND ${CMAKE_C_COMPILER} -print-file-name=libasan.so
+          OUTPUT_VARIABLE DETECT_ASAN_OUTPUT
+          ERROR_VARIABLE DETECT_ASAN_ERROR
+          RESULT_VARIABLE DETECT_ASAN_STATUS
+          OUTPUT_STRIP_TRAILING_WHITESPACE
+        )
 
-    if (UNIX AND NOT APPLE)
-      if (FIDES_SANITIZER STREQUAL "address" OR
-          FIDES_SANITIZER STREQUAL "undefined")
-        find_library(FIDES_ASAN_LIBRARY
-          NAMES libasan.so.6 libasan.so.5 libasan.so.4
-          DOC "ASan library")
-        mark_as_advanced(VTK_ASAN_LIBRARY)
+        if (DETECT_ASAN_STATUS EQUAL 0 AND IS_ABSOLUTE "${DETECT_ASAN_OUTPUT}" AND EXISTS "${DETECT_ASAN_OUTPUT}")
+          # Update the cache with validated auto-detected value
+          set_property(CACHE FIDES_ASAN_LIBRARY PROPERTY VALUE "${DETECT_ASAN_OUTPUT}")
+        endif ()
+      endif ()
 
+      if (UNIX AND NOT APPLE)
         set(_fides_testing_ld_preload
           "${FIDES_ASAN_LIBRARY}")
       endif ()
     endif ()
 
-    #We're setting the CXX flags and C flags beacuse they're propagated down
-    #independent of build type.
+    # We're setting the CXX flags and C flags beacuse they're propagated down
+    # independent of build type.
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fsanitize=${FIDES_SANITIZER}")
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -fsanitize=${FIDES_SANITIZER}")
     set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} -fsanitize=${FIDES_SANITIZER}")
