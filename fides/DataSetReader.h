@@ -11,6 +11,7 @@
 #ifndef fides_io_DataSetReader_h
 #define fides_io_DataSetReader_h
 
+#include <fides/DataContainer.h>
 #include <fides/Deprecated.h>
 #include <fides/FidesTypes.h>
 #include <fides/MetaData.h>
@@ -168,6 +169,12 @@ public:
   void ReadDataSet(const std::unordered_map<std::string, std::string>& paths,
                    const fides::metadata::MetaData& selections,
                    fides::OutputBuilder& builder);
+
+  /// Proposed backend-agnostic api to read a dataset
+  std::unique_ptr<fides::DataContainer> ProposedReadDataSet(
+    const std::unordered_map<std::string, std::string>& paths,
+    const fides::metadata::MetaData& selections,
+    fides::DataSetType dsType);
 
 #if FIDES_HAS_VISKORES
   /// Read and return heavy-data as a Viskores PartitionedDataSet.

@@ -11,6 +11,8 @@
 #ifndef fides_FidesTypes_H_
 #define fides_FidesTypes_H_
 
+#include <fides/DataContainer.h>
+
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -49,8 +51,53 @@
   MACRO(std::string)                      \
   FIDES_FOREACH_PRIMITIVE_STDTYPE_1ARG(MACRO)
 
+// Forward declarations for aliases
+#if FIDES_HAS_VISKORES
+namespace viskores
+{
+namespace cont
+{
+class PartitionedDataSet;
+}
+}
+#endif
+#if FIDES_HAS_VTK
+template <typename T>
+class vtkSmartPointer;
+class vtkPartitionedDataSet;
+#endif
+
 namespace fides
 {
+
+// Opaque Stubs & Collections
+#if FIDES_HAS_VISKORES
+using ViskoresCollection = viskores::cont::PartitionedDataSet;
+struct UniformCoordType
+{ /* Real definition hidden in internal headers */
+};
+#else
+struct ViskoresMissingStub
+{
+};
+using ViskoresCollection = ViskoresMissingStub;
+struct UniformCoordType
+{
+};
+#endif
+
+ViskoresCollection GetAsViskoresPDS(DataContainer& container);
+
+#if FIDES_HAS_VTK
+using VTKCollection = vtkSmartPointer<vtkPartitionedDataSet>;
+#else
+struct VTKMissingStub
+{
+};
+using VTKCollection = VTKMissingStub;
+#endif
+
+VTKCollection GetAsVTKPDS(DataContainer& container);
 
 /// Parameters for an individual data source, e.g., Parameters needed
 /// by ADIOS for configuring an Engine.
@@ -59,6 +106,12 @@ using DataSourceParams = std::unordered_map<std::string, std::string>;
 /// Parameters for all data sources mapped to their source name.
 /// The key must match the name given for the data source in the JSON file.
 using Params = std::unordered_map<std::string, DataSourceParams>;
+
+enum class DataSetType
+{
+  VTK,
+  Viskores
+};
 
 /// Possible return values when using Fides in a streaming mode
 enum class StepStatus

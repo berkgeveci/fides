@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
 #include <vtkCellData.h>
@@ -60,7 +61,12 @@ int main(int argc, char** argv)
     fides::metadata::FieldInformation("dpot2", fides::FieldAssociation::Points));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
-  auto output = reader.ReadDataSetVTK(paths, selections);
+  // Return types can always be "auto" to reduce verbosity and increase resilience
+  // to future changes. Making them explicit here for clarity.
+  std::unique_ptr<fides::DataContainer> container =
+    reader.ProposedReadDataSet(paths, selections, fides::DataSetType::VTK);
+  vtkSmartPointer<vtkPartitionedDataSet> output = fides::GetAsVTKPDS(*container);
+
   if (output->GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output partition, got " << output->GetNumberOfPartitions()

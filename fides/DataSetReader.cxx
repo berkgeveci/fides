@@ -40,6 +40,7 @@
 #include <fides/CellSet.h>
 #include <fides/CoordinateSystem.h>
 #include <fides/DataSource.h>
+#include <fides/DataWrapHelper.h>
 #include <fides/Field.h>
 #include <fides/Keys.h>
 
@@ -786,16 +787,79 @@ public:
     return {};
   }
 
-#if FIDES_HAS_VISKORES
-  void PostRead(std::vector<viskores::cont::DataSet>& pds,
-                const fides::metadata::MetaData& selections)
+  void PostRead(DataContainer& container, const fides::metadata::MetaData& selections)
   {
-    this->CoordinateSystem->PostRead(pds, selections);
-    this->CellSet->PostRead(pds, selections);
+    // TODO: This method contains bridging logic needed during the single
+    // code-path test only. Clean up before merging!
+    std::cout << "DataSetReaderImpl::PostRead: About to try out the CoordinateSystem "
+              << "code path with the type erased PostRead method" << std::endl;
+
+    this->CoordinateSystem->PostRead(container, selections);
+
+#if FIDES_HAS_VISKORES
+    // TODO: once PostRead() is updated everywhere to take the opaque
+    // TODO: container, we can remove the conditionality from this block.
+    // Extract a pointer to the internal mutable vector
+    auto* pds = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(container);
+
+    if (!pds)
+    {
+      std::cout << "DataSetReaderImpl::PostRead() -> No viskores vector" << std::endl;
+      return;
+    }
+
+    this->CellSet->PostRead(*pds, selections);
     for (auto& f : this->Fields)
-      f.second->PostRead(pds, selections);
-  }
+      f.second->PostRead(*pds, selections);
 #endif
+  }
+
+  std::unique_ptr<OutputBuilder> CreateBuilder(fides::DataSetType dsType)
+  {
+    if (dsType == fides::DataSetType::Viskores)
+    {
+#if FIDES_HAS_VISKORES
+      return std::make_unique<ViskoresBuilder>();
+#else
+      throw std::runtime_error(
+        "Cannot create ViskoresBuilder, Viskores was not enabled at configure time");
+#endif
+    }
+    else if (dsType == fides::DataSetType::VTK)
+    {
+#if FIDES_HAS_VTK
+      return std::make_unique<VTKBuilder>();
+#else
+      throw std::runtime_error("Cannot create VTKBuilder, VTK was not enabled at configure time");
+#endif
+    }
+    else
+    {
+      std::cerr << "Unknown data set type: " << static_cast<int>(dsType) << std::endl;
+      throw std::runtime_error("Unrecognized data set type");
+    }
+  }
+
+  std::unique_ptr<fides::DataContainer> WrapBuilderOutput(OutputBuilder& builder)
+  {
+    // Try to cast to ViskoresBuilder
+#if FIDES_HAS_VISKORES
+    if (auto* ptr = dynamic_cast<fides::ViskoresBuilder*>(&builder))
+    {
+      return fides::internal::Wrap(std::move(ptr->GetDataSets()));
+    }
+#endif
+
+    // Try to cast to VTKBuilder
+#if FIDES_HAS_VTK
+    if (auto* ptr = dynamic_cast<fides::VTKBuilder*>(&builder))
+    {
+      return fides::internal::Wrap(std::move(ptr->GetResult()));
+    }
+#endif
+
+    throw std::runtime_error("Unable to wrap OutputBuilder results.");
+  }
 
   void DoAllReads()
   {
@@ -987,6 +1051,8 @@ void DataSetReader::ReadDataSet(const std::unordered_map<std::string, std::strin
                                 const fides::metadata::MetaData& selections,
                                 fides::OutputBuilder& builder)
 {
+  throw std::runtime_error("void DataSetReader::ReadDataSet(...) is called from somewhere!");
+
   this->ReadDataSetInternal(paths, selections, builder);
   if (this->Impl->StreamingMode)
   {
@@ -997,6 +1063,35 @@ void DataSetReader::ReadDataSet(const std::unordered_map<std::string, std::strin
     this->Impl->DoAllReads();
   }
   builder.Finalize();
+}
+
+std::unique_ptr<fides::DataContainer> DataSetReader::ProposedReadDataSet(
+  const std::unordered_map<std::string, std::string>& paths,
+  const fides::metadata::MetaData& selections,
+  fides::DataSetType dsType)
+{
+  std::unique_ptr<OutputBuilder> builder = this->Impl->CreateBuilder(dsType);
+
+  this->ReadDataSetInternal(paths, selections, *builder);
+
+  if (this->Impl->StreamingMode)
+  {
+    this->Impl->EndStep();
+  }
+  else
+  {
+    this->Impl->DoAllReads();
+  }
+  builder->Finalize();
+
+  // Wrap it for passage through public api
+  auto container = this->Impl->WrapBuilderOutput(*builder);
+
+  // Pass to PostRead (which mutates it in place)
+  this->Impl->PostRead(*container, selections);
+
+  // Return the wrapper to the user
+  return container;
 }
 
 #if FIDES_HAS_VISKORES
@@ -1015,7 +1110,16 @@ viskores::cont::PartitionedDataSet DataSetReader::ReadDataSet(
     this->Impl->DoAllReads();
   }
   builder.Finalize();
-  this->Impl->PostRead(builder.GetDataSets(), selections);
+  std::cout << "DataSetReader::ReadDataSet about to call PostRead!" << std::endl;
+  std::vector<viskores::cont::DataSet>& ds = builder.GetDataSets();
+  // Wrap it for passage through public api
+  auto container = fides::internal::Wrap(std::move(ds));
+  this->Impl->PostRead(*container, selections);
+  auto* mutatedVec = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(*container);
+  if (mutatedVec)
+  {
+    ds = std::move(*mutatedVec); // The original 'pds' is now whole again!
+  }
   return builder.GetResult();
 }
 

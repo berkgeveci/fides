@@ -32,6 +32,7 @@ set(headers
   CellSet.h
   Configure.h
   CoordinateSystem.h
+  DataContainer.h
   DataModel.h
   DataSetReader.h
   DataSetWriter.h
@@ -46,6 +47,9 @@ set(headers
   PartitionInfo.h
   Value.h
 )
+
+set(private_headers
+  DataWrapHelper.h)
 
 set(headers_viskores
   viskores/ViskoresBuilder.h
@@ -69,7 +73,7 @@ set(headers_xgc
 )
 
 include(${FIDES_SOURCE_DIR}/cmake/fides_generate_export_header.cmake)
-add_library(fides_core ${core_srcs})
+add_library(fides_core ${core_srcs} ${private_headers})
 
 # Generate export header with FIDES_EXPORT macros (not FIDES_CORE_EXPORT)
 # so all existing headers continue to work unchanged.

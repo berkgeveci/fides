@@ -1,6 +1,9 @@
 cmake_minimum_required(VERSION 3.9)
 project(FIDES LANGUAGES C CXX VERSION 0.1)
 
+# Fides uses C++17 language features
+set(CMAKE_CXX_STANDARD 17)
+
 list(INSERT CMAKE_MODULE_PATH 0 "${PROJECT_SOURCE_DIR}/cmake")
 
 # Determine Fides version

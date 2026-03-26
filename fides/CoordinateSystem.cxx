@@ -58,13 +58,12 @@ std::vector<size_t> CoordinateSystem::Read(
   return this->Array->Read(paths, sources, selections, builder);
 }
 
-#if FIDES_HAS_VISKORES
-void CoordinateSystem::PostRead(std::vector<viskores::cont::DataSet>& partitions,
+void CoordinateSystem::PostRead(fides::DataContainer& partitions,
                                 const fides::metadata::MetaData& selections)
 {
+  std::cout << "CoordinateSystem::PostRead wrapped data version" << std::endl;
   this->Array->PostRead(partitions, selections);
 }
-#endif
 
 }
 }

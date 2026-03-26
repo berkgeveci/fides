@@ -45,13 +45,10 @@ struct CoordinateSystem : public DataModelBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder);
 
-#if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
-  void PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                const fides::metadata::MetaData& selections);
-#endif
+  void PostRead(fides::DataContainer& partitions, const fides::metadata::MetaData& selections);
 
   /// Returns the number of blocks in the underlying Array variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.

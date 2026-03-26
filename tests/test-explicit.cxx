@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
 #include <string>
@@ -72,7 +73,13 @@ int main(int argc, char** argv)
     retVal = 1;
   }
   fides::metadata::MetaData selections;
-  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+
+  // Return types can always be "auto" to reduce verbosity and increase resilience
+  // to future changes. Making them explicit here for clarity.
+  std::unique_ptr<fides::DataContainer> container =
+    reader.ProposedReadDataSet(paths, selections, fides::DataSetType::Viskores);
+  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
+
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfPartitions()

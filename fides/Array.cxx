@@ -23,6 +23,11 @@
 #include <viskores/worklet/WorkletMapField.h>
 #endif // FIDES_HAS_VISKORES
 
+#if FIDES_HAS_VTK
+#include <vtkPartitionedDataSet.h>
+#include <vtkSmartPointer.h>
+#endif
+
 namespace fides
 {
 namespace datamodel
@@ -338,6 +343,43 @@ std::set<std::string> ArrayPlaceholder::GetGroupNames(
   throw std::runtime_error("ArrayPlaceholder::GetGroupNames should not be called");
 }
 
+void ArrayBase::PostRead(fides::DataContainer& container, const fides::metadata::MetaData& metadata)
+{
+  std::cout << "ArrayBase::PostRead, processing list of data sets:" << std::endl;
+
+#if FIDES_HAS_VISKORES
+  auto* vec = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(container);
+
+  if (!vec)
+  {
+    std::cout << "Unable to unwrap data as vector of viskores datasets" << std::endl;
+    return;
+  }
+
+  for (auto& item : *vec)
+  {
+    std::cout << "  viskores dataset with: " << std::endl
+              << "    " << item.GetNumberOfPoints() << " points" << std::endl
+              << "    " << item.GetNumberOfCells() << " cells" << std::endl
+              << "    " << item.GetNumberOfFields() << " fields" << std::endl;
+  }
+#endif
+
+#if FIDES_HAS_VTK
+  auto vtkPtr = fides::GetDataAs<vtkSmartPointer<vtkPartitionedDataSet>>(container);
+
+  if (!vtkPtr)
+  {
+    std::cout << "Unable to unwrap data as vtk smart ptr to pds" << std::endl;
+    return;
+  }
+
+  vtkPartitionedDataSet* pds = vtkPtr->Get();
+  std::cout << "  " << pds->GetObjectDescription() << " has " << pds->GetNumberOfPartitions()
+            << " partitions" << std::endl;
+#endif
+}
+
 std::vector<size_t> Array::Read(const std::unordered_map<std::string, std::string>& paths,
                                 DataSourcesType& sources,
                                 const fides::metadata::MetaData& selections,
@@ -353,6 +395,12 @@ void Array::PostRead(std::vector<viskores::cont::DataSet>& partitions,
   this->ArrayImpl->PostRead(partitions, selections);
 }
 #endif // FIDES_HAS_VISKORES
+
+void Array::PostRead(fides::DataContainer& partitions, const fides::metadata::MetaData& selections)
+{
+  std::cout << "Array::PostRead wrapped data path" << std::endl;
+  this->ArrayImpl->PostRead(partitions, selections);
+}
 
 size_t Array::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
                                 DataSourcesType& sources,

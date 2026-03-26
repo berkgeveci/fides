@@ -11,6 +11,7 @@
 #ifndef fides_datamodel_Array_H_
 #define fides_datamodel_Array_H_
 
+#include <fides/DataContainer.h>
 #include <fides/DataModel.h>
 #include <fides/OutputBuilder.h>
 #include <fides/Value.h>
@@ -56,6 +57,11 @@ struct ArrayBase : public DataModelBase
   /// dataset data.
   virtual void PostRead(std::vector<viskores::cont::DataSet>&, const fides::metadata::MetaData&) {}
 #endif
+
+  /// This is called after all data is read from disk/buffers,
+  /// enabling any work that needs to access array values and other
+  /// dataset data.
+  virtual void PostRead(fides::DataContainer&, const fides::metadata::MetaData&);
 
   virtual ~ArrayBase(){};
 };
@@ -133,6 +139,8 @@ struct Array : public DataModelBase
   void PostRead(std::vector<viskores::cont::DataSet>& partitions,
                 const fides::metadata::MetaData& selections);
 #endif
+
+  void PostRead(fides::DataContainer& partitions, const fides::metadata::MetaData& selections);
 
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
