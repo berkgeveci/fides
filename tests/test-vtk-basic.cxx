@@ -64,7 +64,7 @@ int main(int argc, char** argv)
   // Return types can always be "auto" to reduce verbosity and increase resilience
   // to future changes. Making them explicit here for clarity.
   std::unique_ptr<fides::DataContainer> container =
-    reader.ProposedReadDataSet(paths, selections, fides::DataSetType::VTK);
+    reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
   vtkSmartPointer<vtkPartitionedDataSet> output = fides::GetAsVTKPDS(*container);
 
   if (output->GetNumberOfPartitions() != 1)

@@ -20,8 +20,6 @@
 #include <unordered_map>
 #include <vector>
 
-#include "fides_export.h"
-
 class vtkDataArray;
 
 namespace fides
@@ -33,7 +31,7 @@ namespace fides
 /// data structures (vtkImageData, vtkRectilinearGrid, vtkStructuredGrid,
 /// vtkUnstructuredGrid). All DataSet assembly is deferred to Finalize()
 /// because arrays are not populated until after ADIOS DoAllReads.
-class FIDES_EXPORT VTKBuilder : public OutputBuilder
+class VTKBuilder : public OutputBuilder
 {
 public:
   /// Token value that indicates "no-op" or "handled externally".

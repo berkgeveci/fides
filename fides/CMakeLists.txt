@@ -19,40 +19,40 @@ set(core_srcs
   predefined/SupportedDataModels.cxx
 )
 
+# TODO: Don't install these private_headers
+set(private_headers
+  Array.h
+  CellSet.h
+  CoordinateSystem.h
+  DataModel.h
+  DataWrapHelper.h
+  Field.h
+)
+
 if(FIDES_HAS_VISKORES)
   list(APPEND core_srcs viskores/ViskoresBuilder.cxx xgc/XGCCommon.cxx)
+  list(APPEND private_headers viskores/ViskoresBuilder.h xgc/XGCCommon.h)
 endif()
 
 if(FIDES_HAS_VTK)
   list(APPEND core_srcs vtk/VTKBuilder.cxx vtk/VTKDataSetWriter.cxx)
+  list(APPEND private_headers vtk/VTKBuilder.h)
 endif()
 
 set(headers
-  Array.h
-  CellSet.h
   Configure.h
-  CoordinateSystem.h
   DataContainer.h
-  DataModel.h
   DataSetReader.h
   DataSetWriter.h
   DataSource.h
   Deprecated.h
   FidesTypes.h
   FidesWriter.h
-  Field.h
   Keys.h
   MetaData.h
   OutputBuilder.h
   PartitionInfo.h
   Value.h
-)
-
-set(private_headers
-  DataWrapHelper.h)
-
-set(headers_viskores
-  viskores/ViskoresBuilder.h
 )
 
 set(headers_predefined
@@ -61,15 +61,6 @@ set(headers_predefined
   predefined/InternalMetadataSource.h
   predefined/PredefinedDataModel.h
   predefined/SupportedDataModels.h
-)
-
-set(headers_vtk
-  vtk/VTKBuilder.h
-  vtk/VTKDataSetWriter.h
-)
-
-set(headers_xgc
-  xgc/XGCCommon.h
 )
 
 include(${FIDES_SOURCE_DIR}/cmake/fides_generate_export_header.cmake)
@@ -180,11 +171,3 @@ install(FILES ${headers} ${CMAKE_CURRENT_BINARY_DIR}/fides_export.h
   DESTINATION ${FIDES_INSTALL_INCLUDE_DIR})
 install(FILES ${headers_predefined}
   DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}/predefined)
-install(FILES ${headers_viskores}
-  DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}/viskores)
-install(FILES ${headers_xgc}
-  DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}/xgc)
-if(FIDES_HAS_VTK)
-  install(FILES ${headers_vtk}
-    DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}/vtk)
-endif()

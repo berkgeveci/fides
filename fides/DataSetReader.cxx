@@ -1047,25 +1047,7 @@ fides::metadata::MetaData DataSetReader::ReadMetaData(
   return this->Impl->ReadMetaData(paths, groupName);
 }
 
-void DataSetReader::ReadDataSet(const std::unordered_map<std::string, std::string>& paths,
-                                const fides::metadata::MetaData& selections,
-                                fides::OutputBuilder& builder)
-{
-  throw std::runtime_error("void DataSetReader::ReadDataSet(...) is called from somewhere!");
-
-  this->ReadDataSetInternal(paths, selections, builder);
-  if (this->Impl->StreamingMode)
-  {
-    this->Impl->EndStep();
-  }
-  else
-  {
-    this->Impl->DoAllReads();
-  }
-  builder.Finalize();
-}
-
-std::unique_ptr<fides::DataContainer> DataSetReader::ProposedReadDataSet(
+std::unique_ptr<fides::DataContainer> DataSetReader::ReadDataSet(
   const std::unordered_map<std::string, std::string>& paths,
   const fides::metadata::MetaData& selections,
   fides::DataSetType dsType)

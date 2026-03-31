@@ -77,7 +77,7 @@ int main(int argc, char** argv)
   // Return types can always be "auto" to reduce verbosity and increase resilience
   // to future changes. Making them explicit here for clarity.
   std::unique_ptr<fides::DataContainer> container =
-    reader.ProposedReadDataSet(paths, selections, fides::DataSetType::Viskores);
+    reader.ReadDataSet(paths, selections, fides::DataSetType::Viskores);
   viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
 
   if (output.GetNumberOfPartitions() != 1)

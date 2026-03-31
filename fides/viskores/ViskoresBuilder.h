@@ -20,8 +20,6 @@
 #include <unordered_map>
 #include <vector>
 
-#include "fides_export.h"
-
 namespace fides
 {
 
@@ -31,7 +29,7 @@ namespace fides
 /// data structures (ArrayHandles, CoordinateSystems, CellSets, DataSets).
 /// All DataSet assembly is deferred to Finalize() because arrays are
 /// not populated until after ADIOS DoAllReads.
-class FIDES_EXPORT ViskoresBuilder : public OutputBuilder
+class ViskoresBuilder : public OutputBuilder
 {
 public:
   /// Token value that indicates "no-op" or "handled externally".

@@ -159,19 +159,17 @@ public:
     const std::unordered_map<std::string, std::string>& paths = {},
     const std::string& groupName = "");
 
+  /// Proposed backend-agnostic api to read a dataset
   /// Read heavy-data into the provided OutputBuilder. This is the
   /// backend-neutral reading method.
   /// \param paths a map that provides
   /// the paths (filenames usually) corresponding to each data source.
   /// \param selections provides support for reading a subset of
   /// the data by providing choices for things such as time and blocks.
-  /// \param builder the OutputBuilder to fill with dataset data.
-  void ReadDataSet(const std::unordered_map<std::string, std::string>& paths,
-                   const fides::metadata::MetaData& selections,
-                   fides::OutputBuilder& builder);
-
-  /// Proposed backend-agnostic api to read a dataset
-  std::unique_ptr<fides::DataContainer> ProposedReadDataSet(
+  /// \param dsType Dataset type to produce. Allowed values depend on
+  /// backend support selected at configure time (currently possibilities
+  /// are Viskores and VTK).
+  std::unique_ptr<fides::DataContainer> ReadDataSet(
     const std::unordered_map<std::string, std::string>& paths,
     const fides::metadata::MetaData& selections,
     fides::DataSetType dsType);
