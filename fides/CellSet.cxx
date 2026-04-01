@@ -26,6 +26,11 @@
 #include <viskores/worklet/WorkletMapTopology.h>
 #endif // FIDES_HAS_VISKORES
 
+#if FIDES_HAS_VTK
+#include <vtkPartitionedDataSet.h>
+#include <vtkSmartPointer.h>
+#endif
+
 namespace fides
 {
 namespace datamodel
@@ -282,13 +287,35 @@ std::vector<size_t> CellSet::Read(const std::unordered_map<std::string, std::str
   return this->CellSetImpl->Read(paths, sources, selections, builder);
 }
 
-#if FIDES_HAS_VISKORES
-void CellSet::PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                       const fides::metadata::MetaData& selections)
+void CellSet::PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections)
 {
-  this->CellSetImpl->PostRead(partitions, selections);
+  this->CellSetImpl->PostRead(container, selections);
 }
-#endif // FIDES_HAS_VISKORES
+
+void CellSetBase::PostRead(fides::DataContainer& container,
+                           const fides::metadata::MetaData& selections)
+{
+#if FIDES_HAS_VISKORES
+  // Try unwrapping Viskores
+  if (auto* vec = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(container))
+  {
+    this->ProcessViskores(*vec, selections);
+    return;
+  }
+#endif
+
+#if FIDES_HAS_VTK
+  // Try unwrapping VTK
+  if (auto* vtkPtr = fides::GetDataAs<fides::VTKCollection>(container))
+  {
+    this->ProcessVTK(*vtkPtr, selections);
+    return;
+  }
+#endif
+
+  // If we get here, the container held something we don't understand
+  throw std::runtime_error("ArrayBase::PostRead - Unknown backend in DataContainer.");
+}
 
 void CellSetSingleType::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -343,8 +370,8 @@ std::vector<size_t> CellSetSingleType::Read(
 }
 
 #if FIDES_HAS_VISKORES
-void CellSetSingleType::PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                                 const fides::metadata::MetaData& fidesNotUsed(selections))
+void CellSetSingleType::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                                        const fides::metadata::MetaData& fidesNotUsed(selections))
 {
   size_t nParts = partitions.size();
   for (size_t i = 0; i < nParts; i++)
@@ -473,8 +500,8 @@ std::vector<size_t> CellSetExplicit::Read(const std::unordered_map<std::string, 
 }
 
 #if FIDES_HAS_VISKORES
-void CellSetExplicit::PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                               const fides::metadata::MetaData& fidesNotUsed(selections))
+void CellSetExplicit::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                                      const fides::metadata::MetaData& fidesNotUsed(selections))
 {
   size_t nParts = partitions.size();
   for (size_t i = 0; i < nParts; i++)
@@ -585,8 +612,8 @@ std::vector<size_t> CellSetStructured::Read(
 }
 
 #if FIDES_HAS_VISKORES
-void CellSetStructured::PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                                 const fides::metadata::MetaData& fidesNotUsed(selections))
+void CellSetStructured::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                                        const fides::metadata::MetaData& fidesNotUsed(selections))
 {
   std::size_t nParts = partitions.size();
 
@@ -801,8 +828,8 @@ private:
   viskores::Id PointsPerPlane;
 };
 
-void CellSetXGC::PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                          const fides::metadata::MetaData& selections)
+void CellSetXGC::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                                 const fides::metadata::MetaData& selections)
 {
   // Apply cached cell sets to DataSets (they were created in Read but
   // not set by the builder since Read returns InvalidToken)
@@ -966,8 +993,8 @@ std::vector<size_t> CellSetGTC::Read(const std::unordered_map<std::string, std::
   return cellSets;
 }
 
-void CellSetGTC::PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                          const fides::metadata::MetaData& selections)
+void CellSetGTC::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                                 const fides::metadata::MetaData& selections)
 {
   if (partitions.size() != 1)
   {
@@ -1282,8 +1309,8 @@ viskores::Id CellSetGX::GetMetaDataValue(const viskores::cont::DataSet& ds,
   return field.AsArrayHandle<viskores::cont::ArrayHandle<viskores::Id>>().ReadPortal().Get(0);
 }
 
-void CellSetGX::PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                         const fides::metadata::MetaData& fidesNotUsed(selections))
+void CellSetGX::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                                const fides::metadata::MetaData& fidesNotUsed(selections))
 {
   if (partitions.size() != 1)
     throw std::runtime_error("Wrong number of datasets.");

@@ -12,6 +12,7 @@
 #define fides_datamodel_CellSet_H_
 
 #include <fides/Array.h>
+#include <fides/DataContainer.h>
 #include <fides/DataModel.h>
 #include <fides/Value.h>
 
@@ -43,14 +44,27 @@ struct CellSetBase : public DataModelBase
                                    const fides::metadata::MetaData& selections,
                                    OutputBuilder& builder) = 0;
 
-#if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
-  virtual void PostRead(std::vector<viskores::cont::DataSet>&, const fides::metadata::MetaData&) {}
-#endif
+  virtual void PostRead(fides::DataContainer&, const fides::metadata::MetaData&);
 
   virtual ~CellSetBase(){};
+
+protected:
+#if FIDES_HAS_VISKORES
+  virtual void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                               const fides::metadata::MetaData& selections)
+  {
+  }
+#endif
+
+#if FIDES_HAS_VTK
+  virtual void ProcessVTK(fides::VTKCollection& vtkData,
+                          const fides::metadata::MetaData& selections)
+  {
+  }
+#endif
 };
 
 /// \brief Data model object for cell sets.
@@ -73,13 +87,11 @@ struct CellSet : public DataModelBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder);
 
-#if FIDES_HAS_VISKORES
+
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
-  void PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                const fides::metadata::MetaData& selections);
-#endif
+  void PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections);
 
 private:
   std::unique_ptr<CellSetBase> CellSetImpl = nullptr;
@@ -102,16 +114,16 @@ struct CellSetSingleType : public CellSetBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
+protected:
 #if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data. In this case, it is necessary to know the number
   /// of points to create the Viskores cellset.
-  virtual void PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                        const fides::metadata::MetaData& selections) override;
+  void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                       const fides::metadata::MetaData& selections) override;
 #endif
 
-protected:
   std::pair<unsigned char, int> CellInformation;
   std::vector<size_t> CellSetCache;
   std::vector<fides::RawArray> ConnectivityArrays;
@@ -134,16 +146,16 @@ struct CellSetExplicit : public CellSetBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
+protected:
 #if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data. In this case, it is necessary to know the number
   /// of points to create the Viskores cellset.
-  virtual void PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                        const fides::metadata::MetaData& selections) override;
+  void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                       const fides::metadata::MetaData& selections) override;
 #endif
 
-protected:
   std::vector<size_t> CellSetCache;
   std::unique_ptr<Array> CellTypes = nullptr;
   std::unique_ptr<Array> NumberOfVertices = nullptr;
@@ -170,13 +182,14 @@ struct CellSetStructured : public CellSetBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
+protected:
 #if FIDES_HAS_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data. In this case, the dimensions, origin, and spacing
   /// can be read from file, which is not available at Read() time.
-  virtual void PostRead(std::vector<viskores::cont::DataSet>&,
-                        const fides::metadata::MetaData&) override;
+  void ProcessViskores(std::vector<viskores::cont::DataSet>&,
+                       const fides::metadata::MetaData&) override;
 #endif
 
 private:
@@ -208,11 +221,12 @@ struct CellSetXGC : public CellSetBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
-  void PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                const fides::metadata::MetaData& selections) override;
-
   // cuda doesn't like this class being private...
   class CalcPsi;
+
+protected:
+  void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                       const fides::metadata::MetaData& selections) override;
 
 private:
   std::vector<viskores::cont::UnknownCellSet> CellSetCache;
@@ -240,8 +254,9 @@ struct CellSetGTC : public CellSetBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
-  void PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                const fides::metadata::MetaData& selections) override;
+protected:
+  void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                       const fides::metadata::MetaData& selections) override;
 
 private:
   using GTCCoordsType32 = viskores::cont::ArrayHandleSOA<viskores::Vec3f_32>;
@@ -294,8 +309,9 @@ struct CellSetGX : public CellSetBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
-  void PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                const fides::metadata::MetaData& selections) override;
+protected:
+  void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                       const fides::metadata::MetaData& selections) override;
 
 private:
   viskores::Id GetMetaDataValue(const viskores::cont::DataSet& ds,

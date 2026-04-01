@@ -343,41 +343,29 @@ std::set<std::string> ArrayPlaceholder::GetGroupNames(
   throw std::runtime_error("ArrayPlaceholder::GetGroupNames should not be called");
 }
 
-void ArrayBase::PostRead(fides::DataContainer& container, const fides::metadata::MetaData& metadata)
+void ArrayBase::PostRead(fides::DataContainer& container,
+                         const fides::metadata::MetaData& selections)
 {
-  std::cout << "ArrayBase::PostRead, processing list of data sets:" << std::endl;
-
 #if FIDES_HAS_VISKORES
-  auto* vec = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(container);
-
-  if (!vec)
+  // Try unwrapping Viskores
+  if (auto* vec = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(container))
   {
-    std::cout << "Unable to unwrap data as vector of viskores datasets" << std::endl;
+    this->ProcessViskores(*vec, selections);
     return;
-  }
-
-  for (auto& item : *vec)
-  {
-    std::cout << "  viskores dataset with: " << std::endl
-              << "    " << item.GetNumberOfPoints() << " points" << std::endl
-              << "    " << item.GetNumberOfCells() << " cells" << std::endl
-              << "    " << item.GetNumberOfFields() << " fields" << std::endl;
   }
 #endif
 
 #if FIDES_HAS_VTK
-  auto vtkPtr = fides::GetDataAs<vtkSmartPointer<vtkPartitionedDataSet>>(container);
-
-  if (!vtkPtr)
+  // Try unwrapping VTK
+  if (auto* vtkPtr = fides::GetDataAs<fides::VTKCollection>(container))
   {
-    std::cout << "Unable to unwrap data as vtk smart ptr to pds" << std::endl;
+    this->ProcessVTK(*vtkPtr, selections);
     return;
   }
-
-  vtkPartitionedDataSet* pds = vtkPtr->Get();
-  std::cout << "  " << pds->GetObjectDescription() << " has " << pds->GetNumberOfPartitions()
-            << " partitions" << std::endl;
 #endif
+
+  // If we get here, the container held something we don't understand
+  throw std::runtime_error("ArrayBase::PostRead - Unknown backend in DataContainer.");
 }
 
 std::vector<size_t> Array::Read(const std::unordered_map<std::string, std::string>& paths,
@@ -388,18 +376,9 @@ std::vector<size_t> Array::Read(const std::unordered_map<std::string, std::strin
   return this->ArrayImpl->Read(paths, sources, selections, builder);
 }
 
-#if FIDES_HAS_VISKORES
-void Array::PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                     const fides::metadata::MetaData& selections)
+void Array::PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections)
 {
-  this->ArrayImpl->PostRead(partitions, selections);
-}
-#endif // FIDES_HAS_VISKORES
-
-void Array::PostRead(fides::DataContainer& partitions, const fides::metadata::MetaData& selections)
-{
-  std::cout << "Array::PostRead wrapped data path" << std::endl;
-  this->ArrayImpl->PostRead(partitions, selections);
+  this->ArrayImpl->PostRead(container, selections);
 }
 
 size_t Array::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
@@ -695,7 +674,7 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
 }
 
 #if FIDES_HAS_VISKORES
-void ArrayUniformPointCoordinates::PostRead(
+void ArrayUniformPointCoordinates::ProcessViskores(
   std::vector<viskores::cont::DataSet>& partitions,
   const fides::metadata::MetaData& fidesNotUsed(selections))
 {
@@ -1061,8 +1040,8 @@ std::vector<size_t> ArrayXGCCoordinates::Read(
   return std::vector<size_t>(this->StoredBlocksInfo.size(), 0);
 }
 
-void ArrayXGCCoordinates::PostRead(std::vector<viskores::cont::DataSet>& dataSets,
-                                   const fides::metadata::MetaData&)
+void ArrayXGCCoordinates::ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
+                                          const fides::metadata::MetaData&)
 {
   // Now data is filled (DoAllReads has been called). Convert to Viskores ArrayHandle.
   auto coordsAH = RawArrayToUnknownArrayHandle(this->StoredCoordsRawArray);
@@ -1189,8 +1168,8 @@ viskores::cont::UnknownArrayHandle ArrayXGCField::Read3DVariable(
   return RawArrayToUnknownArrayHandle(rawArrays[0]);
 }
 
-void ArrayXGCField::PostRead(std::vector<viskores::cont::DataSet>& dataSets,
-                             const fides::metadata::MetaData& metaData)
+void ArrayXGCField::ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
+                                    const fides::metadata::MetaData& metaData)
 {
   size_t numInsertPlanes = 0;
   if (!this->Is2DField && metaData.Has(fides::keys::fusion::PLANE_INSERTION()))
@@ -1453,8 +1432,8 @@ private:
   viskores::Float64 dPhi;
 };
 
-void ArrayGTCCoordinates::PostRead(std::vector<viskores::cont::DataSet>& dataSets,
-                                   const fides::metadata::MetaData& metaData)
+void ArrayGTCCoordinates::ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
+                                          const fides::metadata::MetaData& metaData)
 {
   if (dataSets.size() != 1)
   {
@@ -1568,8 +1547,8 @@ std::set<std::string> ArrayGTCField::GetGroupNames(
 }
 
 
-void ArrayGTCField::PostRead(std::vector<viskores::cont::DataSet>& dataSets,
-                             const fides::metadata::MetaData& metaData)
+void ArrayGTCField::ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
+                                    const fides::metadata::MetaData& metaData)
 {
   if (dataSets.size() != 1)
   {
@@ -1819,8 +1798,8 @@ std::vector<size_t> ArrayGXCoordinates::Read(
   return retVal;
 }
 
-void ArrayGXCoordinates::PostRead(std::vector<viskores::cont::DataSet>& dataSets,
-                                  const fides::metadata::MetaData& fidesNotUsed(metaData))
+void ArrayGXCoordinates::ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
+                                         const fides::metadata::MetaData& fidesNotUsed(metaData))
 {
   if (!this->FullTorus)
   {

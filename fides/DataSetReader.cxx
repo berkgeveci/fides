@@ -796,22 +796,11 @@ public:
 
     this->CoordinateSystem->PostRead(container, selections);
 
-#if FIDES_HAS_VISKORES
-    // TODO: once PostRead() is updated everywhere to take the opaque
-    // TODO: container, we can remove the conditionality from this block.
-    // Extract a pointer to the internal mutable vector
-    auto* pds = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(container);
-
-    if (!pds)
-    {
-      std::cout << "DataSetReaderImpl::PostRead() -> No viskores vector" << std::endl;
-      return;
-    }
-
-    this->CellSet->PostRead(*pds, selections);
+    this->CellSet->PostRead(container, selections);
     for (auto& f : this->Fields)
-      f.second->PostRead(*pds, selections);
-#endif
+    {
+      f.second->PostRead(container, selections);
+    }
   }
 
   std::unique_ptr<OutputBuilder> CreateBuilder(fides::DataSetType dsType)

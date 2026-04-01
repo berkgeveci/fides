@@ -137,13 +137,10 @@ std::vector<size_t> Field::Read(const std::unordered_map<std::string, std::strin
   return this->Array->Read(paths, sources, selections, builder);
 }
 
-#if FIDES_HAS_VISKORES
-void Field::PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                     const fides::metadata::MetaData& selections)
+void Field::PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections)
 {
-  this->Array->PostRead(partitions, selections);
+  this->Array->PostRead(container, selections);
 }
-#endif
 
 Field::WildcardFieldInfo Field::GetWildcardFieldLists(
   std::shared_ptr<predefined::InternalMetadataSource> source)

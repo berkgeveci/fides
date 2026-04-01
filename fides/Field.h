@@ -12,6 +12,7 @@
 #define fides_datamodel_Field_H_
 
 #include <fides/Array.h>
+#include <fides/DataContainer.h>
 #include <fides/DataModel.h>
 #include <fides/FidesTypes.h>
 #include <fides/predefined/InternalMetadataSource.h>
@@ -54,10 +55,7 @@ struct Field : public DataModelBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder);
 
-#if FIDES_HAS_VISKORES
-  void PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                const fides::metadata::MetaData& selections);
-#endif
+  void PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections);
 
   /// Returns true if this is a wildcard field
   bool IsWildcardField() { return this->WildcardField; }

@@ -51,19 +51,27 @@ struct ArrayBase : public DataModelBase
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources) = 0;
 
-#if FIDES_HAS_VISKORES
-  /// This is called after all data is read from disk/buffers,
-  /// enabling any work that needs to access array values and other
-  /// dataset data.
-  virtual void PostRead(std::vector<viskores::cont::DataSet>&, const fides::metadata::MetaData&) {}
-#endif
-
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
   virtual void PostRead(fides::DataContainer&, const fides::metadata::MetaData&);
 
   virtual ~ArrayBase(){};
+
+protected:
+#if FIDES_HAS_VISKORES
+  virtual void ProcessViskores(std::vector<viskores::cont::DataSet>& vec,
+                               const fides::metadata::MetaData& selections)
+  {
+  }
+#endif
+
+#if FIDES_HAS_VTK
+  virtual void ProcessVTK(fides::VTKCollection& vtkData,
+                          const fides::metadata::MetaData& selections)
+  {
+  }
+#endif
 };
 
 /// \brief A placeholder for setting up Wildcard Fields.
@@ -132,15 +140,7 @@ struct Array : public DataModelBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder);
 
-#if FIDES_HAS_VISKORES
-  /// This is called after all data is read from disk/buffers,
-  /// enabling any work that needs to access array values and other
-  /// dataset data.
-  void PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                const fides::metadata::MetaData& selections);
-#endif
-
-  void PostRead(fides::DataContainer& partitions, const fides::metadata::MetaData& selections);
+  virtual void PostRead(fides::DataContainer&, const fides::metadata::MetaData&);
 
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
@@ -208,11 +208,8 @@ struct ArrayUniformPointCoordinates : public ArrayBase
                            OutputBuilder& builder) override;
 
 #if FIDES_HAS_VISKORES
-  /// This is called after all data is read from disk/buffers,
-  /// enabling any work that needs to access array values and other
-  /// dataset data.
-  void PostRead(std::vector<viskores::cont::DataSet>& partitions,
-                const fides::metadata::MetaData& selections) override;
+  void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                       const fides::metadata::MetaData& selections) override;
 #endif
 
   /// Returns the number of blocks in the underlying variable inside the given group.
@@ -328,13 +325,13 @@ struct ArrayXGCCoordinates : public ArrayXGC
                            OutputBuilder& builder) override;
 
   /// Sets the XGC coordinate arrays on the DataSets.
-  void PostRead(std::vector<viskores::cont::DataSet>& dataSets,
-                const fides::metadata::MetaData& metaData) override;
+  void ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
+                       const fides::metadata::MetaData& metaData) override;
 
 private:
   bool IsCylindrical = true;
   struct AddToVectorFunctor;
-  /// Stored XGC coordinate arrays, created in PostRead from StoredCoordsRawArray.
+  /// Stored XGC coordinate arrays, created in ProcessViskores from StoredCoordsRawArray.
   std::vector<viskores::cont::UnknownArrayHandle> StoredCoordArrays;
   /// Raw coordinate data kept alive for deferred ADIOS2 reads.
   fides::RawArray StoredCoordsRawArray;
@@ -357,8 +354,8 @@ struct ArrayXGCField : public ArrayXGC
     DataSourcesType& sources,
     const fides::metadata::MetaData& selections);
 
-  void PostRead(std::vector<viskores::cont::DataSet>& dataSets,
-                const fides::metadata::MetaData& metaData) override;
+  void ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
+                       const fides::metadata::MetaData& metaData) override;
 
 private:
   /// If Is2DField, then that means the variable is duplicated for each plane
@@ -391,8 +388,8 @@ struct ArrayGTCCoordinates : public ArrayBase
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
                                       DataSourcesType&) override;
 
-  void PostRead(std::vector<viskores::cont::DataSet>& dataSets,
-                const fides::metadata::MetaData& metaData) override;
+  void ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
+                       const fides::metadata::MetaData& metaData) override;
 
   // cuda does not like this being private, so moved it to public...
   class PlaneInserter;
@@ -433,8 +430,8 @@ struct ArrayGTCField : public ArrayBase
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
                                       DataSourcesType&) override;
 
-  void PostRead(std::vector<viskores::cont::DataSet>& dataSets,
-                const fides::metadata::MetaData& metaData) override;
+  void ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
+                       const fides::metadata::MetaData& metaData) override;
 
 private:
   viskores::Id NumberOfPlanes = -1;
@@ -473,8 +470,8 @@ struct ArrayGXCoordinates : public ArrayBase
     return std::set<std::string>();
   }
 
-  void PostRead(std::vector<viskores::cont::DataSet>& dataSets,
-                const fides::metadata::MetaData& metaData) override;
+  void ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
+                       const fides::metadata::MetaData& metaData) override;
 
   // cuda does not like this being private, so moved it to public...
   class PlaneInserter;
