@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <fides/Field.h>
+#include <fides/internal/Field.h>
 
 namespace fides
 {

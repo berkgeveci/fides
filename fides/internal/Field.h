@@ -11,10 +11,10 @@
 #ifndef fides_datamodel_Field_H_
 #define fides_datamodel_Field_H_
 
-#include <fides/Array.h>
 #include <fides/DataContainer.h>
-#include <fides/DataModel.h>
 #include <fides/FidesTypes.h>
+#include <fides/internal/Array.h>
+#include <fides/internal/DataModel.h>
 #include <fides/predefined/InternalMetadataSource.h>
 
 #if FIDES_HAS_VISKORES

@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <fides/Value.h>
+#include <fides/internal/Value.h>
 
 namespace fides
 {

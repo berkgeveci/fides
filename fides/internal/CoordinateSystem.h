@@ -11,9 +11,9 @@
 #ifndef fides_datamodel_CoordinateSystem_H_
 #define fides_datamodel_CoordinateSystem_H_
 
-#include <fides/Array.h>
-#include <fides/DataModel.h>
 #include <fides/MetaData.h>
+#include <fides/internal/Array.h>
+#include <fides/internal/DataModel.h>
 
 #if FIDES_HAS_VISKORES
 #include <viskores/cont/CoordinateSystem.h>

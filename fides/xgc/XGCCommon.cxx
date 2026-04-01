@@ -8,8 +8,8 @@
 //
 //============================================================================
 
-#include <fides/DataModel.h>
-#include <fides/Value.h>
+#include <fides/internal/DataModel.h>
+#include <fides/internal/Value.h>
 #include <fides/xgc/XGCCommon.h>
 
 #include <numeric>

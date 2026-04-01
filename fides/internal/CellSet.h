@@ -11,10 +11,10 @@
 #ifndef fides_datamodel_CellSet_H_
 #define fides_datamodel_CellSet_H_
 
-#include <fides/Array.h>
 #include <fides/DataContainer.h>
-#include <fides/DataModel.h>
-#include <fides/Value.h>
+#include <fides/internal/Array.h>
+#include <fides/internal/DataModel.h>
+#include <fides/internal/Value.h>
 
 #if FIDES_HAS_VISKORES
 #include <fides/xgc/XGCCommon.h>

@@ -1,17 +1,17 @@
 # --- fides_core: always built ---
 set(core_srcs
-  Array.cxx
-  CellSet.cxx
-  CoordinateSystem.cxx
-  DataModel.cxx
+  internal/Array.cxx
+  internal/CellSet.cxx
+  internal/CoordinateSystem.cxx
+  internal/DataModel.cxx
+  internal/Field.cxx
+  internal/Value.cxx
   DataSetReader.cxx
   DataSource.cxx
   FidesTypes.cxx
   FidesWriter.cxx
-  Field.cxx
   Keys.cxx
   MetaData.cxx
-  Value.cxx
   predefined/DataModelHelperFunctions.cxx
   predefined/DataModelFactory.cxx
   predefined/InternalMetadataSource.cxx
@@ -21,12 +21,13 @@ set(core_srcs
 
 # TODO: Don't install these private_headers
 set(private_headers
-  Array.h
-  CellSet.h
-  CoordinateSystem.h
-  DataModel.h
-  DataWrapHelper.h
-  Field.h
+  internal/Array.h
+  internal/CellSet.h
+  internal/CoordinateSystem.h
+  internal/DataModel.h
+  internal/DataWrapHelper.h
+  internal/Field.h
+  internal/Value.h
 )
 
 if(FIDES_HAS_VISKORES)
@@ -83,13 +84,16 @@ configure_file(
 
 target_compile_definitions(fides_core PUBLIC ${MPI_DEFS} PRIVATE ${ADIOS_DEFS})
 target_link_libraries(fides_core PUBLIC adios2::adios2 PRIVATE fides_rapidjson)
-target_include_directories(fides_core PUBLIC
-  $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}>
-  $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}/predefined>
-  $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}/viskores>
-  $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}/xgc>
-  $<BUILD_INTERFACE:${FIDES_BINARY_DIR}/fides>
-  $<INSTALL_INTERFACE:include>
+target_include_directories(fides_core
+  PUBLIC
+    $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}>
+    $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}/predefined>
+    $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}/viskores>
+    $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}/xgc>
+    $<BUILD_INTERFACE:${FIDES_BINARY_DIR}/fides>
+    $<INSTALL_INTERFACE:include>
+  PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/internal
 )
 
 # Always define FIDES_HAS_VISKORES so we can use #if instead of #ifdef

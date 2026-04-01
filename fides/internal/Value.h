@@ -11,7 +11,7 @@
 #ifndef fides_datamodel_Value_H_
 #define fides_datamodel_Value_H_
 
-#include <fides/DataModel.h>
+#include <fides/internal/DataModel.h>
 
 namespace fides
 {

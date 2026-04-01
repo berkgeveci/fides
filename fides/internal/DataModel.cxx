@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <fides/DataModel.h>
+#include <fides/internal/DataModel.h>
 
 #include <fides/DataSource.h>
 

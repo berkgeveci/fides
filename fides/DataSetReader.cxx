@@ -37,11 +37,11 @@
 #include <fides/vtk/VTKBuilder.h>
 #endif
 
-#include <fides/CellSet.h>
-#include <fides/CoordinateSystem.h>
+#include <fides/internal/CellSet.h>
+#include <fides/internal/CoordinateSystem.h>
 #include <fides/DataSource.h>
-#include <fides/DataWrapHelper.h>
-#include <fides/Field.h>
+#include <fides/internal/DataWrapHelper.h>
+#include <fides/internal/Field.h>
 #include <fides/Keys.h>
 
 namespace fides

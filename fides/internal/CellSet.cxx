@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <fides/CellSet.h>
+#include <fides/internal/CellSet.h>
 
 #if FIDES_HAS_VISKORES
 #include <viskores/CellShape.h>

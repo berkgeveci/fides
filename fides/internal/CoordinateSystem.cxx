@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <fides/CoordinateSystem.h>
+#include <fides/internal/CoordinateSystem.h>
 
 namespace fides
 {

@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <fides/Array.h>
+#include <fides/internal/Array.h>
 
 #if FIDES_HAS_VISKORES
 #include <viskores/Math.h>

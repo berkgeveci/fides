@@ -12,9 +12,9 @@
 #define fides_datamodel_Array_H_
 
 #include <fides/DataContainer.h>
-#include <fides/DataModel.h>
 #include <fides/OutputBuilder.h>
-#include <fides/Value.h>
+#include <fides/internal/DataModel.h>
+#include <fides/internal/Value.h>
 
 #if FIDES_HAS_VISKORES
 #include <fides/xgc/XGCCommon.h>
