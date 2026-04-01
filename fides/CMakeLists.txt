@@ -6,17 +6,17 @@ set(core_srcs
   internal/DataModel.cxx
   internal/Field.cxx
   internal/Value.cxx
+  internal/predefined/DataModelHelperFunctions.cxx
+  internal/predefined/DataModelFactory.cxx
+  internal/predefined/InternalMetadataSource.cxx
+  internal/predefined/PredefinedDataModel.cxx
+  internal/predefined/SupportedDataModels.cxx
   DataSetReader.cxx
   DataSource.cxx
   FidesTypes.cxx
   FidesWriter.cxx
   Keys.cxx
   MetaData.cxx
-  predefined/DataModelHelperFunctions.cxx
-  predefined/DataModelFactory.cxx
-  predefined/InternalMetadataSource.cxx
-  predefined/PredefinedDataModel.cxx
-  predefined/SupportedDataModels.cxx
 )
 
 # TODO: Don't install these private_headers
@@ -28,6 +28,11 @@ set(private_headers
   internal/DataWrapHelper.h
   internal/Field.h
   internal/Value.h
+  internal/predefined/DataModelHelperFunctions.h
+  internal/predefined/DataModelFactory.h
+  internal/predefined/InternalMetadataSource.h
+  internal/predefined/PredefinedDataModel.h
+  internal/predefined/SupportedDataModels.h
 )
 
 if(FIDES_HAS_VISKORES)
@@ -56,14 +61,6 @@ set(headers
   Value.h
 )
 
-set(headers_predefined
-  predefined/DataModelHelperFunctions.h
-  predefined/DataModelFactory.h
-  predefined/InternalMetadataSource.h
-  predefined/PredefinedDataModel.h
-  predefined/SupportedDataModels.h
-)
-
 include(${FIDES_SOURCE_DIR}/cmake/fides_generate_export_header.cmake)
 add_library(fides_core ${core_srcs} ${private_headers})
 
@@ -87,13 +84,13 @@ target_link_libraries(fides_core PUBLIC adios2::adios2 PRIVATE fides_rapidjson)
 target_include_directories(fides_core
   PUBLIC
     $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}>
-    $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}/predefined>
     $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}/viskores>
     $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}/xgc>
     $<BUILD_INTERFACE:${FIDES_BINARY_DIR}/fides>
     $<INSTALL_INTERFACE:include>
   PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/internal
+    ${CMAKE_CURRENT_SOURCE_DIR}/internal/predefined
 )
 
 # Always define FIDES_HAS_VISKORES so we can use #if instead of #ifdef
@@ -173,5 +170,3 @@ export(EXPORT ${FIDES_EXPORT_NAME}
 
 install(FILES ${headers} ${CMAKE_CURRENT_BINARY_DIR}/fides_export.h
   DESTINATION ${FIDES_INSTALL_INCLUDE_DIR})
-install(FILES ${headers_predefined}
-  DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}/predefined)

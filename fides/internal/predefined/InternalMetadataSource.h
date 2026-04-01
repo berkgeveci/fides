@@ -12,7 +12,7 @@
 #define fides_datamodel_InternalMetadataSource_H
 
 #include <fides/DataSource.h>
-#include <fides/predefined/SupportedDataModels.h>
+#include <fides/internal/predefined/SupportedDataModels.h>
 
 #include <memory>
 #include <string>

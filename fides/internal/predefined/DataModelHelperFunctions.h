@@ -11,7 +11,7 @@
 #ifndef fides_datamodel_DataModelHelperFunctions_H
 #define fides_datamodel_DataModelHelperFunctions_H
 
-#include <fides/predefined/InternalMetadataSource.h>
+#include <fides/internal/predefined/InternalMetadataSource.h>
 
 #include <fides_rapidjson.h>
 // clang-format off

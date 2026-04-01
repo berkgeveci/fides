@@ -15,7 +15,7 @@
 #include <fides/FidesTypes.h>
 #include <fides/internal/Array.h>
 #include <fides/internal/DataModel.h>
-#include <fides/predefined/InternalMetadataSource.h>
+#include <fides/internal/predefined/InternalMetadataSource.h>
 
 #if FIDES_HAS_VISKORES
 #include <viskores/cont/Field.h>

@@ -9,9 +9,9 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
-#include <fides/predefined/DataModelFactory.h>
-#include <fides/predefined/DataModelHelperFunctions.h>
-#include <fides/predefined/InternalMetadataSource.h>
+#include <fides/internal/predefined/DataModelFactory.h>
+#include <fides/internal/predefined/DataModelHelperFunctions.h>
+#include <fides/internal/predefined/InternalMetadataSource.h>
 
 #include <ios>
 #include <stdexcept>

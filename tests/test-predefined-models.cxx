@@ -9,9 +9,9 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
-#include <fides/predefined/DataModelFactory.h>
-#include <fides/predefined/InternalMetadataSource.h>
-#include <fides/predefined/SupportedDataModels.h>
+#include <fides/internal/predefined/DataModelFactory.h>
+#include <fides/internal/predefined/InternalMetadataSource.h>
+#include <fides/internal/predefined/SupportedDataModels.h>
 
 #include <fides_rapidjson.h>
 // clang-format off

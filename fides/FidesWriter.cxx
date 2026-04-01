@@ -9,7 +9,7 @@
 //============================================================================
 
 #include <fides/FidesWriter.h>
-#include <fides/predefined/DataModelHelperFunctions.h>
+#include <fides/internal/predefined/DataModelHelperFunctions.h>
 
 #include <adios2.h>
 

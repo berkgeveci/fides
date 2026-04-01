@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <fides/predefined/SupportedDataModels.h>
+#include <fides/internal/predefined/SupportedDataModels.h>
 
 namespace fides
 {

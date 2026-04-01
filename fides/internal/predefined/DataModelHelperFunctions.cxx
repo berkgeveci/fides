@@ -9,7 +9,7 @@
 //============================================================================
 
 #include <fides/FidesTypes.h>
-#include <fides/predefined/DataModelHelperFunctions.h>
+#include <fides/internal/predefined/DataModelHelperFunctions.h>
 
 #include <fides_rapidjson.h>
 // clang-format off

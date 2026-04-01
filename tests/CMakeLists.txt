@@ -251,6 +251,7 @@ viskores_add_target_information(test-predefined-model
 
 target_compile_definitions(test-predefined-model PRIVATE ${MPI_DEFS})
 target_link_libraries(test-predefined-model PRIVATE fides adios2::adios2 fides_rapidjson ${MPI_LIBS})
+target_include_directories(test-predefined-model PRIVATE ${CMAKE_SOURCE_DIR}/internal)
 add_test(NAME test-predefined-model-uniform
   COMMAND test-predefined-model
     uniform

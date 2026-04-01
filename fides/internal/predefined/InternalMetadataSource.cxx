@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <fides/predefined/InternalMetadataSource.h>
+#include <fides/internal/predefined/InternalMetadataSource.h>
 
 namespace fides
 {

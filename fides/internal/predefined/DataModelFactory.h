@@ -11,8 +11,8 @@
 #ifndef fides_datamodel_DataModelFactory_H
 #define fides_datamodel_DataModelFactory_H
 
-#include <fides/predefined/PredefinedDataModel.h>
-#include <fides/predefined/SupportedDataModels.h>
+#include <fides/internal/predefined/PredefinedDataModel.h>
+#include <fides/internal/predefined/SupportedDataModels.h>
 
 #include <map>
 #include <memory>
