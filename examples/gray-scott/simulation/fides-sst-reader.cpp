@@ -1,9 +1,11 @@
 #include <mpi.h>
 #include <adios2.h>
 #include <thread>
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
 #include <viskores/cont/Algorithm.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/worklet/DispatcherMapTopology.h>
 #include <viskores/worklet/WorkletMapTopology.h>
 #include <viskores/worklet/ScatterPermutation.h>
@@ -50,7 +52,8 @@ int main(int argc, char** argv) {
         selections.Set(fides::keys::FIELDS(), fieldSelection);
 
 
-        viskores::cont::PartitionedDataSet output = fides_reader.ReadDataSet(paths, selections);
+        std::unique_ptr<fides::DataContainer> container = fides_reader.ReadDataSet(paths, selections);
+        viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
         auto inputData = output.GetPartition(0);
 
         auto pointFieldU = inputData.GetPointField("U");

@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
 #include <string>
@@ -17,6 +18,7 @@
 #include <viskores/Version.h>
 #include <viskores/cont/Algorithm.h>
 #include <viskores/cont/ArrayRangeCompute.h>
+#include <viskores/cont/PartitionedDataSet.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
@@ -68,7 +70,8 @@ int main(int argc, char** argv)
     fides::metadata::FieldInformation("cell_data", viskores::cont::Field::Association::Cells));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
-  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
+  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(selections);
+  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfPartitions()

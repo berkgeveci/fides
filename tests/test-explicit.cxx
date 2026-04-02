@@ -16,6 +16,7 @@
 #include <vector>
 
 #include <viskores/cont/Algorithm.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/worklet/DispatcherMapTopology.h>
 #include <viskores/worklet/ScatterPermutation.h>
 #include <viskores/worklet/WorkletMapTopology.h>

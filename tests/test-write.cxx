@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
 
@@ -19,6 +20,7 @@
 #include <viskores/cont/DataSetBuilderExplicit.h>
 #include <viskores/cont/DataSetBuilderRectilinear.h>
 #include <viskores/cont/DataSetBuilderUniform.h>
+#include <viskores/cont/PartitionedDataSet.h>
 
 #include <numeric>
 #include <random>
@@ -352,7 +354,8 @@ viskores::cont::PartitionedDataSet ReadData(const std::vector<int>& numBlocks,
   paths["source"] = fname;
   auto metaData = reader.ReadMetaData(paths);
   metaData.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
-  auto output = reader.ReadDataSet(paths, metaData);
+  auto container = reader.ReadDataSet(paths, metaData);
+  auto output = fides::GetAsViskoresPDS(*container);
 
   return output;
 }
@@ -1045,7 +1048,8 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
         {
           auto selections = metaData;
           selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(t));
-          auto pds2 = reader.ReadDataSet(paths, selections);
+          auto container = reader.ReadDataSet(paths, selections);
+          auto pds2 = fides::GetAsViskoresPDS(*container);
           retVal = ValidateDataSets(allPDS1[t][i], pds2, wf);
           if (retVal)
             break;

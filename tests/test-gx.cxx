@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
@@ -18,6 +19,7 @@
 #include <viskores/cont/ArrayCopy.h>
 #include <viskores/cont/ArrayHandleBasic.h>
 #include <viskores/cont/ArrayRangeCompute.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/io/VTKDataSetWriter.h>
 
 template <typename T>
@@ -77,7 +79,8 @@ int main(int argc, char** argv)
   fides::metadata::Index step(0); // we want to read step 2
   metaData.Set(fides::keys::STEP_SELECTION(), step);
 
-  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, metaData);
+  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(paths, metaData);
+  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()

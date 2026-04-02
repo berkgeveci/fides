@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
 #include <string>
@@ -15,6 +16,7 @@
 #include <vector>
 
 #include <viskores/Version.h>
+#include <viskores/cont/PartitionedDataSet.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
@@ -50,7 +52,8 @@ int main(int argc, char** argv)
     std::cout << "\n=== Step " << step << '/' << nSteps << " ===" << std::endl;
     reader.PrepareNextStep(paths); // puts dataset reader into streaming mode.
 
-    viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+    std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(paths, selections);
+    viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
     if (output.GetNumberOfPartitions() != 1)
     {
       std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfPartitions()

@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
 #ifdef FIDES_USE_MPI
@@ -23,6 +24,7 @@
 #include <viskores/Version.h>
 #include <viskores/cont/Algorithm.h>
 #include <viskores/cont/ArrayRangeCompute.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/worklet/DispatcherMapTopology.h>
 #include <viskores/worklet/ScatterPermutation.h>
 #include <viskores/worklet/WorkletMapTopology.h>
@@ -53,7 +55,8 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
     fides::metadata::FieldInformation("testvar", viskores::cont::Field::Association::Points));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
-  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
+  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(selections);
+  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::stringstream ss;

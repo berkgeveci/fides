@@ -8,8 +8,10 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <viskores/Version.h>
+#include <viskores/cont/PartitionedDataSet.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
@@ -54,7 +56,8 @@ int main(int argc, char** argv)
       fides::metadata::MetaData selections = metaData;
       selections.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(group));
       selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(i));
-      viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+      std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(paths, selections);
+      viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
       // output.PrintSummary(std::cout);
       const auto& ds = output.GetPartition(0);
       const auto nPartitions = output.GetNumberOfPartitions();

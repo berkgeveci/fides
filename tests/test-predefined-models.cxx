@@ -8,10 +8,13 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/internal/predefined/DataModelFactory.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
 #include <fides/internal/predefined/SupportedDataModels.h>
+
+#include <viskores/cont/PartitionedDataSet.h>
 
 #include <fides_rapidjson.h>
 // clang-format off

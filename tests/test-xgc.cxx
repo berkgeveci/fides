@@ -8,11 +8,12 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
 #include <viskores/cont/ArrayHandleXGCCoordinates.h>
 #include <viskores/cont/CellSetExtrude.h>
-
+#include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/io/VTKDataSetWriter.h>
 
 #ifdef FIDES_USE_MPI
@@ -159,7 +160,8 @@ int main(int argc, char** argv)
       selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), addPhi);
       selections.Set(fides::keys::fusion::ADD_PSI_FIELD(), addPsi);
 
-      viskores::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
+      std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(selections);
+      viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
       if (output.GetNumberOfPartitions() == 0)
       {
         throw std::runtime_error("No output from XGC reader");
@@ -218,7 +220,8 @@ int main(int argc, char** argv)
       break;
     }
 
-    auto output = reader.ReadDataSet(metaData);
+    auto container = reader.ReadDataSet(metaData);
+    auto output = fides::GetAsViskoresPDS(*container);
     if (output.GetNumberOfPartitions() != 1)
     {
       std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()

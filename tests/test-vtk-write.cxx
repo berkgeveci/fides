@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/vtk/VTKDataSetWriter.h>
 
@@ -21,6 +22,7 @@
 #include <vtkPointData.h>
 #include <vtkPoints.h>
 #include <vtkRectilinearGrid.h>
+#include <vtkSmartPointer.h>
 #include <vtkStructuredGrid.h>
 #include <vtkUnstructuredGrid.h>
 
@@ -105,7 +107,8 @@ void TestUniform()
 
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto output = reader.ReadDataSetVTK(paths, selections);
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
 
   Check(output->GetNumberOfPartitions() == 1,
         "uniform: expected 1 partition, got " + std::to_string(output->GetNumberOfPartitions()));
@@ -224,7 +227,8 @@ void TestRectilinear()
 
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto output = reader.ReadDataSetVTK(paths, selections);
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
 
   Check(output->GetNumberOfPartitions() == 1, "rectilinear: expected 1 partition");
 
@@ -320,7 +324,8 @@ void TestUnstructuredSingleType()
 
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto output = reader.ReadDataSetVTK(paths, selections);
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
 
   Check(output->GetNumberOfPartitions() == 1, "single-type: expected 1 partition");
 
@@ -414,7 +419,8 @@ void TestUnstructuredExplicit()
 
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto output = reader.ReadDataSetVTK(paths, selections);
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
 
   Check(output->GetNumberOfPartitions() == 1, "explicit: expected 1 partition");
 
@@ -506,7 +512,8 @@ void TestAppendMode()
     fides::metadata::Index stepIdx(step);
     selections.Set(fides::keys::STEP_SELECTION(), stepIdx);
 
-    auto output = reader.ReadDataSetVTK(paths, selections);
+    auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+    auto output = fides::GetAsVTKPDS(*container);
     Check(output->GetNumberOfPartitions() == 1,
           "append step " + std::to_string(step) + ": expected 1 partition");
 
@@ -619,7 +626,8 @@ void TestMultiBlock()
 
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto output = reader.ReadDataSetVTK(paths, selections);
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
 
   Check(output->GetNumberOfPartitions() == 2,
         "multiblock: expected 2 partitions, got " +

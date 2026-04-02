@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
 #ifdef FIDES_USE_MPI
@@ -47,7 +48,8 @@ int CheckWrittenData(const std::string& fname,
   std::unordered_map<std::string, std::string> paths;
   paths["source"] = fname;
   auto metaData = reader.ReadMetaData(paths);
-  auto output = reader.ReadDataSet(paths, metaData);
+  auto container = reader.ReadDataSet(paths, metaData);
+  auto output = fides::GetAsViskoresPDS(*container);
   const auto& processedDataSet = output.GetPartition(0);
 
   // Get the range of the decompressed RTData array

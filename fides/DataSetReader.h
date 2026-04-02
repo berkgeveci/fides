@@ -17,16 +17,6 @@
 #include <fides/MetaData.h>
 #include <fides/OutputBuilder.h>
 
-#if FIDES_HAS_VISKORES
-#include <viskores/cont/DataSet.h>
-#include <viskores/cont/PartitionedDataSet.h>
-#endif
-
-#if FIDES_HAS_VTK
-#include <vtkSmartPointer.h>
-class vtkPartitionedDataSet;
-#endif
-
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -172,44 +162,14 @@ public:
   std::unique_ptr<fides::DataContainer> ReadDataSet(
     const std::unordered_map<std::string, std::string>& paths,
     const fides::metadata::MetaData& selections,
-    fides::DataSetType dsType);
-
-#if FIDES_HAS_VISKORES
-  /// Read and return heavy-data as a Viskores PartitionedDataSet.
-  /// This uses ViskoresBuilder internally and also calls PostRead
-  /// for XGC/GTC/GX post-processing.
-  /// \param paths a map that provides
-  /// the paths (filenames usually) corresponding to each data source.
-  /// \param selections provides support for reading a subset of
-  /// the data by providing choices for things such as time and blocks.
-  viskores::cont::PartitionedDataSet ReadDataSet(
-    const std::unordered_map<std::string, std::string>& paths,
-    const fides::metadata::MetaData& selections);
-
-  /// Read and return heavy-data as a Viskores PartitionedDataSet.
-  /// \param selections provides support for reading a subset of
-  /// the data by providing choices for things such as time and blocks.
-  viskores::cont::PartitionedDataSet ReadDataSet(const fides::metadata::MetaData& selections);
-#endif
-
-#if FIDES_HAS_VTK
-  /// Read and return heavy-data as a VTK PartitionedDataSet.
-  /// This uses VTKBuilder internally. No PostRead is performed
-  /// (XGC/GTC/GX are not supported in the VTK backend).
-  /// \param paths a map that provides
-  /// the paths (filenames usually) corresponding to each data source.
-  /// \param selections provides support for reading a subset of
-  /// the data by providing choices for things such as time and blocks.
-  vtkSmartPointer<vtkPartitionedDataSet> ReadDataSetVTK(
-    const std::unordered_map<std::string, std::string>& paths,
-    const fides::metadata::MetaData& selections);
+    fides::DataSetType dsType = fides::DataSetType::Viskores);
 
   /// Read and return heavy-data as a VTK PartitionedDataSet.
   /// \param selections provides support for reading a subset of
   /// the data by providing choices for things such as time and blocks.
-  vtkSmartPointer<vtkPartitionedDataSet> ReadDataSetVTK(
-    const fides::metadata::MetaData& selections);
-#endif
+  std::unique_ptr<fides::DataContainer> ReadDataSet(
+    const fides::metadata::MetaData& selections,
+    fides::DataSetType dsType = fides::DataSetType::Viskores);
 
   /// When reading in streaming mode, this method has to be called before
   /// reading any meta-data or heavy data. It will also move the reader

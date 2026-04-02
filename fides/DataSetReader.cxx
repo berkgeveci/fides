@@ -26,6 +26,8 @@
 // clang-format on
 
 #if FIDES_HAS_VISKORES
+#include <viskores/cont/DataSet.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #include <fides/viskores/ViskoresBuilder.h>
 #include <fides/xgc/XGCCommon.h>
 #include <viskores/cont/CoordinateSystem.h>
@@ -35,6 +37,8 @@
 
 #if FIDES_HAS_VTK
 #include <fides/vtk/VTKBuilder.h>
+#include <vtkSmartPointer.h>
+#include <vtkPartitionedDataSet.h>
 #endif
 
 #include <fides/internal/CellSet.h>
@@ -1065,68 +1069,12 @@ std::unique_ptr<fides::DataContainer> DataSetReader::ReadDataSet(
   return container;
 }
 
-#if FIDES_HAS_VISKORES
-viskores::cont::PartitionedDataSet DataSetReader::ReadDataSet(
-  const std::unordered_map<std::string, std::string>& paths,
-  const fides::metadata::MetaData& selections)
+std::unique_ptr<fides::DataContainer> DataSetReader::ReadDataSet(
+  const fides::metadata::MetaData& selections,
+  fides::DataSetType dsType)
 {
-  fides::ViskoresBuilder builder;
-  this->ReadDataSetInternal(paths, selections, builder);
-  if (this->Impl->StreamingMode)
-  {
-    this->Impl->EndStep();
-  }
-  else
-  {
-    this->Impl->DoAllReads();
-  }
-  builder.Finalize();
-  std::cout << "DataSetReader::ReadDataSet about to call PostRead!" << std::endl;
-  std::vector<viskores::cont::DataSet>& ds = builder.GetDataSets();
-  // Wrap it for passage through public api
-  auto container = fides::internal::Wrap(std::move(ds));
-  this->Impl->PostRead(*container, selections);
-  auto* mutatedVec = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(*container);
-  if (mutatedVec)
-  {
-    ds = std::move(*mutatedVec); // The original 'pds' is now whole again!
-  }
-  return builder.GetResult();
+  return this->ReadDataSet(std::unordered_map<std::string, std::string>{}, selections, dsType);
 }
-
-viskores::cont::PartitionedDataSet DataSetReader::ReadDataSet(
-  const fides::metadata::MetaData& selections)
-{
-  return this->ReadDataSet(std::unordered_map<std::string, std::string>{}, selections);
-}
-#endif
-
-#if FIDES_HAS_VTK
-vtkSmartPointer<vtkPartitionedDataSet> DataSetReader::ReadDataSetVTK(
-  const std::unordered_map<std::string, std::string>& paths,
-  const fides::metadata::MetaData& selections)
-{
-  fides::VTKBuilder builder;
-  this->ReadDataSetInternal(paths, selections, builder);
-  if (this->Impl->StreamingMode)
-  {
-    this->Impl->EndStep();
-  }
-  else
-  {
-    this->Impl->DoAllReads();
-  }
-  builder.Finalize();
-  // No PostRead -- VTK backend skips XGC/GTC/GX
-  return builder.GetResult();
-}
-
-vtkSmartPointer<vtkPartitionedDataSet> DataSetReader::ReadDataSetVTK(
-  const fides::metadata::MetaData& selections)
-{
-  return this->ReadDataSetVTK(std::unordered_map<std::string, std::string>{}, selections);
-}
-#endif
 
 // Core orchestration: reads data model objects into the OutputBuilder
 void DataSetReader::ReadDataSetInternal(const std::unordered_map<std::string, std::string>& paths,

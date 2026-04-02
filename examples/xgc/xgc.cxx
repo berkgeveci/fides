@@ -8,11 +8,13 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
 #include <viskores/cont/CellSetExtrude.h>
 #include <viskores/cont/ColorTable.h>
 #include <viskores/cont/Initialize.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/filter/clean_grid/CleanGrid.h>
 #ifdef USE_VISKORES_RENDERING
 #include <viskores/rendering/Camera.h>
@@ -81,7 +83,8 @@ int main(int argc, char** argv)
   fides::metadata::Index idx(2);
   selections.Set(fides::keys::STEP_SELECTION(), idx);
 
-  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(paths, selections);
+  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
 
   if (output.GetNumberOfPartitions() == 0)
   {

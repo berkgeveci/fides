@@ -8,11 +8,13 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
 #include <vtkDataArray.h>
 #include <vtkPartitionedDataSet.h>
 #include <vtkPointData.h>
+#include <vtkSmartPointer.h>
 #include <vtkStructuredGrid.h>
 
 #ifdef FIDES_USE_MPI
@@ -39,7 +41,8 @@ int main(int argc, char** argv)
 
   auto metaData = reader.ReadMetaData();
 
-  auto output = reader.ReadDataSetVTK(fides::metadata::MetaData());
+  auto container = reader.ReadDataSet(fides::metadata::MetaData(), fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
   if (output->GetNumberOfPartitions() != 2)
   {
     std::cerr << "Error: expected 2 output partitions, got " << output->GetNumberOfPartitions()
