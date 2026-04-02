@@ -23,10 +23,6 @@
 #include <unordered_map>
 #include <vector>
 
-#if FIDES_HAS_VISKORES
-#include <viskores/cont/Field.h>
-#endif
-
 #include "fides_export.h"
 
 #define fidesNotUsed(parameter_name)
@@ -61,6 +57,7 @@ class PartitionedDataSet;
 }
 }
 #endif
+
 #if FIDES_HAS_VTK
 template <typename T>
 class vtkSmartPointer;
@@ -302,34 +299,6 @@ int FIDES_EXPORT GetCellShapeNumberOfPoints(CellShape shape);
 
 /// Converts a DataType enum to its ADIOS2-compatible type string.
 std::string FIDES_EXPORT ConvertDataTypeToString(DataType type);
-
-#if FIDES_HAS_VISKORES
-/// Converts a fides::FieldAssociation to a viskores::cont::Field::Association.
-viskores::cont::Field::Association FIDES_EXPORT
-ConvertToViskoresFieldAssociation(fides::FieldAssociation assoc);
-
-/// Converts a viskores::cont::Field::Association to a fides::FieldAssociation.
-fides::FieldAssociation FIDES_EXPORT
-ConvertFromViskoresFieldAssociation(viskores::cont::Field::Association assoc);
-
-/// Converts a fides::CellShape to a Viskores cell shape type (UInt8).
-viskores::UInt8 FIDES_EXPORT ConvertCellShapeToViskores(fides::CellShape shape);
-
-/// Converts a Viskores cell shape type to a fides::CellShape.
-fides::CellShape FIDES_EXPORT ConvertCellShapeFromViskores(viskores::UInt8 cellShapeType);
-#endif // FIDES_HAS_VISKORES
-
-/// Association for fields, based on Viskores's association enum, but
-/// also includes a value for representing field data.
-#if FIDES_HAS_VISKORES
-/// Converts a Viskores cell shape type to the fides string.
-/// Throws a runtime error for unsupported cell types.
-std::string FIDES_EXPORT ConvertViskoresCellTypeToFides(viskores::UInt8 cellShapeType);
-
-/// Converts a fides cell name to Viskores cell shape type.
-/// Throws a runtime error for unsupported cell types.
-viskores::UInt8 FIDES_EXPORT ConvertFidesCellTypeToViskores(const std::string& cellShapeName);
-#endif // FIDES_HAS_VISKORES
 
 // used with the type macros above
 template <class T>

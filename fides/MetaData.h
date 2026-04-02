@@ -114,11 +114,7 @@ struct FIDES_EXPORT FieldInformation
   }
 
 #if FIDES_HAS_VISKORES
-  FieldInformation(std::string name, viskores::cont::Field::Association assoc)
-    : Name(name)
-    , Association(ConvertFromViskoresFieldAssociation(assoc))
-  {
-  }
+  FieldInformation(std::string name, viskores::cont::Field::Association assoc);
 #endif
 
   /// Name of the field.

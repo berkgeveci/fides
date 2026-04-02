@@ -4,6 +4,7 @@ set(core_srcs
   internal/CellSet.cxx
   internal/CoordinateSystem.cxx
   internal/DataModel.cxx
+  internal/DataWrapHelper.cxx
   internal/Field.cxx
   internal/Value.cxx
   internal/predefined/DataModelHelperFunctions.cxx

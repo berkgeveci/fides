@@ -9,6 +9,7 @@
 //============================================================================
 
 #include <fides/DataSetWriter.h>
+#include <fides/internal/DataWrapHelper.h>
 
 #include <viskores/cont/ArrayHandleCartesianProduct.h>
 #include <viskores/cont/ArrayHandleCast.h>
@@ -241,8 +242,8 @@ PartitionInfo ExtractPartition(const viskores::cont::DataSet& ds,
       if (isSingleType && cellSet.GetNumberOfCells() > 0)
       {
         pi.Cells = PartitionInfo::CellType::SingleType;
-        pi.SingleCellShape =
-          ConvertCellShapeFromViskores(static_cast<viskores::UInt8>(cellSet.GetCellShape(0)));
+        pi.SingleCellShape = fides::internal::ConvertCellShapeFromViskores(
+          static_cast<viskores::UInt8>(cellSet.GetCellShape(0)));
         pi.VertsPerCell = static_cast<int>(cellSet.GetNumberOfPointsInCell(0));
 
         // Extract connectivity - try each type in the list

@@ -9,6 +9,7 @@
 //============================================================================
 
 #include <fides/FidesTypes.h>
+#include <fides/internal/DataWrapHelper.h>
 #include <fides/internal/predefined/DataModelFactory.h>
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
@@ -695,7 +696,7 @@ struct ProcessCellSetSingleTypeAttributesFunctor
                   std::unordered_map<std::string, std::vector<std::string>>& attrMap)
   {
     viskores::UInt8 shapeId = cellSet.GetCellShape(0);
-    std::string cellType = fides::ConvertViskoresCellTypeToFides(shapeId);
+    std::string cellType = fides::internal::ConvertViskoresCellTypeToFides(shapeId);
     attrMap[CellTypeAttrName] = std::vector<std::string>(1, cellType);
   }
 
@@ -719,7 +720,7 @@ struct ProcessCellSetSingleTypeFunctor
   {
     correctType = true;
     viskores::UInt8 shapeId = cellSet.GetCellShape(0);
-    std::string cellType = fides::ConvertViskoresCellTypeToFides(shapeId);
+    std::string cellType = fides::internal::ConvertViskoresCellTypeToFides(shapeId);
 
     CreateUnstructuredSingleTypeCellset(doc.GetAllocator(), parent, "connectivity", cellType);
   }

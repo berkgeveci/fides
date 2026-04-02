@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/internal/DataWrapHelper.h>
 #include <fides/viskores/ViskoresBuilder.h>
 
 #include <viskores/CellShape.h>
@@ -379,7 +380,7 @@ void ViskoresBuilder::Finalize()
       continue;
     }
 
-    auto viskoresAssoc = ConvertToViskoresFieldAssociation(df.Assoc);
+    auto viskoresAssoc = fides::internal::ConvertToViskoresFieldAssociation(df.Assoc);
     auto handle = this->MakeHandle(arrIt->second);
     this->DataSetsVec[dsIt->second].AddField(viskores::cont::Field(df.Name, viskoresAssoc, handle));
   }

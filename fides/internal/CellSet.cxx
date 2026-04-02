@@ -9,6 +9,7 @@
 //============================================================================
 
 #include <fides/internal/CellSet.h>
+#include <fides/internal/DataWrapHelper.h>
 
 #if FIDES_HAS_VISKORES
 #include <viskores/CellShape.h>
@@ -382,8 +383,8 @@ void CellSetSingleType::ProcessViskores(std::vector<viskores::cont::DataSet>& pa
     viskores::cont::ArrayCopy(RawArrayToUnknownArrayHandle(this->ConnectivityArrays[i]),
                               connCasted);
 
-    viskores::UInt8 cellShapeViskores =
-      fides::ConvertCellShapeToViskores(static_cast<fides::CellShape>(this->CellInformation.first));
+    viskores::UInt8 cellShapeViskores = fides::internal::ConvertCellShapeToViskores(
+      static_cast<fides::CellShape>(this->CellInformation.first));
 
     viskores::cont::CellSetSingleType<> cellSet;
     if (pds.GetCellSet().IsValid())
