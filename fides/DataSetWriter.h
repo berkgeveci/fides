@@ -12,9 +12,7 @@
 #define fides_io_DataSetWriter_h
 
 #include <fides/FidesTypes.h>
-#include <fides/FidesWriter.h>
 #include <fides/MetaData.h>
-#include <fides/PartitionInfo.h>
 
 #include <viskores/cont/DataSet.h>
 #include <viskores/cont/PartitionedDataSet.h>
@@ -23,7 +21,6 @@
 #include <set>
 #include <string>
 #include <unordered_map>
-#include <vector>
 
 #include <fides/fides_export.h>
 
@@ -67,10 +64,6 @@ public:
   /// \param dataSets The partitioned dataset to write.
   void Write(const viskores::cont::PartitionedDataSet& dataSets);
 
-  /// Generate a Fides JSON schema string from a Viskores dataset,
-  /// without writing any file. Useful for inspecting the data layout.
-  static std::string GenerateSchema(const viskores::cont::PartitionedDataSet& dataSets);
-
   /// Specifies which fields to write in the dataset.
   /// \param writeFields A vector of field names to be included in the write operation.
   void SetWriteFields(const std::vector<std::string>& writeFields)
@@ -91,11 +84,11 @@ public:
   const unsigned char DATASET_TYPE_ERROR = 0xFF;
 
 protected:
-  /// Extracts PartitionInfo from a Viskores PartitionedDataSet.
-  static std::vector<PartitionInfo> ExtractFromViskores(
-    const viskores::cont::PartitionedDataSet& dataSets,
-    const std::set<std::string>& fieldsToWrite,
-    bool filterFields);
+  class GenericWriter;
+  class UniformDataSetWriter;
+  class RectilinearDataSetWriter;
+  class UnstructuredSingleTypeDataSetWriter;
+  class UnstructuredExplicitDataSetWriter;
 
   /// Determines the type of dataset based on the provided partitioned dataset.
   /// \param dataSets The partitioned dataset to analyze.
@@ -154,8 +147,7 @@ private:
   void Initialize(const viskores::cont::PartitionedDataSet& dataSets,
                   const std::string& outputMode);
   bool IsInitialized;
-  std::unique_ptr<FidesWriter> InternalWriter;
-  std::string InitialOutputMode;
+  std::shared_ptr<DataSetWriter::GenericWriter> Writer;
 };
 
 } // end namespace io
