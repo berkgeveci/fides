@@ -90,7 +90,7 @@ int main(int argc, char** argv)
   selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation("dpot2", viskores::cont::Field::Association::Points));
+    fides::metadata::FieldInformation("dpot2", fides::FieldAssociation::Points));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
   reader.ReadDataSet(paths, selections);
   reader.PrepareNextStep(paths);

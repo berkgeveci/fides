@@ -14,10 +14,6 @@
 #include <fides/FidesTypes.h>
 #include <fides/Keys.h>
 
-#if FIDES_HAS_VISKORES
-#include <viskores/cont/Field.h>
-#endif
-
 #include <cstddef>
 #include <functional>
 #include <set>
@@ -112,10 +108,6 @@ struct FIDES_EXPORT FieldInformation
     , Association(assoc)
   {
   }
-
-#if FIDES_HAS_VISKORES
-  FieldInformation(std::string name, viskores::cont::Field::Association assoc);
-#endif
 
   /// Name of the field.
   std::string Name;

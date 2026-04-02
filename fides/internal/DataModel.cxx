@@ -14,6 +14,7 @@
 
 #if FIDES_HAS_VISKORES
 #include <viskores/cont/ArrayHandle.h>
+#include <viskores/cont/CastAndCall.h>
 #include <viskores/cont/Storage.h>
 #endif
 

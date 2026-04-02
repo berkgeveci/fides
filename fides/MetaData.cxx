@@ -8,24 +8,11 @@
 //
 //============================================================================
 #include <fides/MetaData.h>
-#include <fides/internal/DataWrapHelper.h>
-
-#if FIDES_HAS_VISKORES
-#include <viskores/cont/Field.h>
-#endif
 
 namespace fides
 {
 namespace metadata
 {
-
-#if FIDES_HAS_VISKORES
-FieldInformation::FieldInformation(std::string name, viskores::cont::Field::Association assoc)
-  : Name(name)
-  , Association(fides::internal::ConvertFromViskoresFieldAssociation(assoc))
-{
-}
-#endif
 
 }
 }

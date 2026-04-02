@@ -88,7 +88,7 @@ int main(int argc, char** argv)
   selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation("dpot2", viskores::cont::Field::Association::Points));
+    fides::metadata::FieldInformation("dpot2", fides::FieldAssociation::Points));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
   std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(paths, selections);
   viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);

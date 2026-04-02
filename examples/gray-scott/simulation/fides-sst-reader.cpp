@@ -48,7 +48,7 @@ int main(int argc, char** argv) {
         selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
 
         FieldInfoType fieldSelection;
-        fieldSelection.Data.push_back(fides::metadata::FieldInformation("U", viskores::cont::Field::Association::Points));
+        fieldSelection.Data.push_back(fides::metadata::FieldInformation("U", fides::FieldAssociation::Points));
         selections.Set(fides::keys::FIELDS(), fieldSelection);
 
 

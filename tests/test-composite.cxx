@@ -65,9 +65,9 @@ int main(int argc, char** argv)
   fides::metadata::MetaData selections;
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation("point_data", viskores::cont::Field::Association::Points));
+    fides::metadata::FieldInformation("point_data", fides::FieldAssociation::Points));
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation("cell_data", viskores::cont::Field::Association::Cells));
+    fides::metadata::FieldInformation("cell_data", fides::FieldAssociation::Cells));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
   std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(selections);
