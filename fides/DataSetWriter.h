@@ -11,6 +11,7 @@
 #ifndef fides_io_DataSetWriter_h
 #define fides_io_DataSetWriter_h
 
+#include <fides/Deprecated.h>
 #include <fides/FidesTypes.h>
 #include <fides/MetaData.h>
 
@@ -40,7 +41,9 @@ namespace io
 /// including setting the ADIOS configuration file and specifying which fields
 /// to write. When MPI is enabled, it also supports passing a communicator, with
 /// the default being MPI_COMM_WORLD.
-class FIDES_EXPORT DataSetWriter
+///
+/// \deprecated Use FidesDataSetWriter instead.
+class FIDES_EXPORT FIDES_DEPRECATED(2.1, "Use FidesDataSetWriter instead.") DataSetWriter
 {
 public:
   DataSetWriter(const std::string& outputFile);
@@ -122,7 +125,11 @@ protected:
 /// including setting the ADIOS configuration file and specifying which fields
 /// to write. When MPI is enabled, it also supports passing a communicator, with
 /// the default being MPI_COMM_WORLD.
-class FIDES_EXPORT DataSetAppendWriter : public DataSetWriter
+///
+/// \deprecated Use FidesDataSetWriter instead.
+FIDES_DEPRECATED_SUPPRESS_BEGIN
+class FIDES_EXPORT FIDES_DEPRECATED(2.1, "Use FidesDataSetWriter instead.") DataSetAppendWriter
+  : public DataSetWriter
 {
 public:
   DataSetAppendWriter(const std::string& outputFile);
@@ -149,6 +156,7 @@ private:
   bool IsInitialized;
   std::shared_ptr<DataSetWriter::GenericWriter> Writer;
 };
+FIDES_DEPRECATED_SUPPRESS_END
 
 } // end namespace io
 } // end namespace fides

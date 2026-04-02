@@ -8,6 +8,8 @@
 //
 //============================================================================
 
+#include <fides/Deprecated.h>
+FIDES_DEPRECATED_SUPPRESS_BEGIN
 #include <fides/DataSetWriter.h>
 #include <fides/internal/predefined/DataModelFactory.h>
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
