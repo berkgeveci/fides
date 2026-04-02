@@ -1099,13 +1099,6 @@ viskores::cont::PartitionedDataSet DataSetReader::ReadDataSet(
 {
   return this->ReadDataSet(std::unordered_map<std::string, std::string>{}, selections);
 }
-
-viskores::cont::PartitionedDataSet DataSetReader::ReadStep(
-  const std::unordered_map<std::string, std::string>& paths,
-  const fides::metadata::MetaData& selections)
-{
-  return this->ReadDataSet(paths, selections);
-}
 #endif
 
 #if FIDES_HAS_VTK

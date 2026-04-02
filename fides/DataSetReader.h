@@ -190,19 +190,6 @@ public:
   /// \param selections provides support for reading a subset of
   /// the data by providing choices for things such as time and blocks.
   viskores::cont::PartitionedDataSet ReadDataSet(const fides::metadata::MetaData& selections);
-
-  /// Same as \c ReadDataSet except that it works in streaming mode and
-  /// needs to be preceeded by PrepareStep.
-  /// \param paths a map that provides
-  /// the paths (filenames usually) corresponding to each data source.
-  /// \param selections provides support for reading a subset of
-  /// the data by providing choices for things such as time and blocks.
-  FIDES_DEPRECATED_SUPPRESS_BEGIN
-  FIDES_DEPRECATED(1.2, "ReadDataSet() will now handle both streaming and random access modes.")
-  viskores::cont::PartitionedDataSet ReadStep(
-    const std::unordered_map<std::string, std::string>& paths,
-    const fides::metadata::MetaData& selections);
-  FIDES_DEPRECATED_SUPPRESS_END
 #endif
 
 #if FIDES_HAS_VTK
