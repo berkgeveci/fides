@@ -9,7 +9,8 @@ viskores_add_target_information(xgc
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES xgc.cxx)
 target_compile_definitions(xgc PRIVATE ${MPI_DEFS} ${RENDERING_DEFS})
-target_link_libraries(xgc fides adios2::adios2 ${VISKORES_LIBS} ${RENDERING_LIBS} ${MPI_LIBS})
+target_link_libraries(xgc
+  PUBLIC fides adios2::adios2 ${VISKORES_LIBS} ${RENDERING_LIBS} ${MPI_LIBS})
 
 add_executable(xgc-sst xgc-sst.cxx)
 viskores_add_target_information(xgc-sst
@@ -17,4 +18,5 @@ viskores_add_target_information(xgc-sst
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES xgc-sst.cxx)
 target_compile_definitions(xgc-sst PRIVATE ${MPI_DEFS} ${RENDERING_DEFS})
-target_link_libraries(xgc-sst fides adios2::adios2 ${VISKORES_LIBS} ${RENDERING_LIBS} ${MPI_LIBS})
+target_link_libraries(xgc-sst
+  PUBLIC fides adios2::adios2 ${VISKORES_LIBS} ${RENDERING_LIBS} ${MPI_LIBS})

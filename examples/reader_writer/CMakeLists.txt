@@ -9,7 +9,8 @@ viskores_add_target_information(fides_examples_sstWriter
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES sst_writer.cxx)
 target_compile_definitions(fides_examples_sstWriter PRIVATE ${MPI_DEFS} ${RENDERING_DEFS})
-target_link_libraries(fides_examples_sstWriter fides adios2::adios2 ${VISKORES_LIBS} ${RENDERING_LIBS} ${MPI_LIBS})
+target_link_libraries(fides_examples_sstWriter
+  PUBLIC fides adios2::adios2 ${VISKORES_LIBS} ${RENDERING_LIBS} ${MPI_LIBS})
 
 add_executable(fides_examples_sstReader sst_reader.cxx)
 viskores_add_target_information(fides_examples_sstReader
@@ -17,4 +18,5 @@ viskores_add_target_information(fides_examples_sstReader
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES sst_reader.cxx)
 target_compile_definitions(fides_examples_sstReader PRIVATE ${MPI_DEFS} ${RENDERING_DEFS})
-target_link_libraries(fides_examples_sstReader fides adios2::adios2 ${VISKORES_LIBS} ${RENDERING_LIBS} ${MPI_LIBS})
+target_link_libraries(fides_examples_sstReader
+  PUBLIC fides adios2::adios2 ${VISKORES_LIBS} ${RENDERING_LIBS} ${MPI_LIBS})
