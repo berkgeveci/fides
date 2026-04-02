@@ -27,6 +27,12 @@ endif()
 
 # Backend agnostic tests
 
+add_executable(test-partition-info test-partition-info.cxx)
+target_compile_definitions(test-partition-info PRIVATE ${MPI_DEFS})
+target_link_libraries(test-partition-info PRIVATE fides adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-partition-info
+  COMMAND test-partition-info)
+
 add_executable(validate-schema validate-schema.cxx)
 target_link_libraries(validate-schema PRIVATE fides_rapidjson)
 add_test(NAME validate-vtk-uns-grid-2
