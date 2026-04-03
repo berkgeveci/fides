@@ -11,6 +11,8 @@
 #ifndef fides_datamodel_PredefinedDataModel_H
 #define fides_datamodel_PredefinedDataModel_H
 
+#include <fides/internal/DataWrapHelper.h>
+
 #include <fides_rapidjson.h>
 // clang-format off
 #include FIDES_RAPIDJSON(rapidjson/document.h)
@@ -115,7 +117,6 @@ protected:
 class UniformDataModel : public PredefinedDataModel
 {
 #if FIDES_HAS_VISKORES
-  using UniformCoordType = viskores::cont::ArrayHandleUniformPointCoordinates;
   using StructuredCell3DType = viskores::cont::CellSetStructured<3>;
   using StructuredCell2DType = viskores::cont::CellSetStructured<2>;
   using StructuredCell1DType = viskores::cont::CellSetStructured<1>;

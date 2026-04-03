@@ -143,7 +143,6 @@ PartitionInfo ExtractPartition(const viskores::cont::DataSet& ds,
                                const std::set<std::string>& fieldsToWrite,
                                bool filterFields)
 {
-  using UniformCoordType = viskores::cont::ArrayHandleUniformPointCoordinates;
   using RectilinearCoordType = viskores::cont::ArrayHandleCartesianProduct<
     viskores::cont::ArrayHandle<viskores::FloatDefault>,
     viskores::cont::ArrayHandle<viskores::FloatDefault>,
@@ -155,12 +154,12 @@ PartitionInfo ExtractPartition(const viskores::cont::DataSet& ds,
   const auto& cellSet = ds.GetCellSet();
 
   // Determine coordinate type
-  if (coordData.IsType<UniformCoordType>())
+  if (coordData.IsType<fides::internal::UniformCoordType>())
   {
     pi.Coordinates = PartitionInfo::CoordType::Uniform;
     pi.Cells = PartitionInfo::CellType::Structured;
 
-    const auto& ucoords = coordData.AsArrayHandle<UniformCoordType>();
+    const auto& ucoords = coordData.AsArrayHandle<fides::internal::UniformCoordType>();
     auto origin = ucoords.ReadPortal().GetOrigin();
     auto spacing = ucoords.ReadPortal().GetSpacing();
 
@@ -431,7 +430,6 @@ std::string DataSetWriter::GenerateSchema(const viskores::cont::PartitionedDataS
 
 unsigned char DataSetWriter::GetDataSetType(const viskores::cont::DataSet& ds)
 {
-  using UniformCoordType = viskores::cont::ArrayHandleUniformPointCoordinates;
   using RectilinearCoordType = viskores::cont::ArrayHandleCartesianProduct<
     viskores::cont::ArrayHandle<viskores::FloatDefault>,
     viskores::cont::ArrayHandle<viskores::FloatDefault>,
@@ -449,7 +447,7 @@ unsigned char DataSetWriter::GetDataSetType(const viskores::cont::DataSet& ds)
       cellSet.IsType<viskores::cont::CellSetStructured<2>>() ||
       cellSet.IsType<viskores::cont::CellSetStructured<3>>())
   {
-    if (coords.GetData().IsType<UniformCoordType>())
+    if (coords.GetData().IsType<fides::internal::UniformCoordType>())
     {
       return DATASET_TYPE_UNIFORM;
     }

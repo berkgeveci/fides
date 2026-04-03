@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/internal/DataWrapHelper.h>
 #include <fides/internal/predefined/DataModelFactory.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
 #include <fides/internal/predefined/SupportedDataModels.h>
@@ -108,14 +109,13 @@ using FullCellSetExplicitList = viskores::ListAppend<CellSetSingleTypeList, Cell
 std::shared_ptr<PredefinedDataModel> DataModelFactory::CreateDataModel(
   const viskores::cont::DataSet& ds)
 {
-  using UniformCoordType = viskores::cont::ArrayHandleUniformPointCoordinates;
   using RectilinearCoordType = viskores::cont::ArrayHandleCartesianProduct<
     viskores::cont::ArrayHandle<viskores::FloatDefault>,
     viskores::cont::ArrayHandle<viskores::FloatDefault>,
     viskores::cont::ArrayHandle<viskores::FloatDefault>>;
 
   DataModelTypes modelId;
-  if (ds.GetCoordinateSystem().GetData().IsType<UniformCoordType>())
+  if (ds.GetCoordinateSystem().GetData().IsType<fides::internal::UniformCoordType>())
   {
     modelId = DataModelTypes::UNIFORM;
   }

@@ -67,22 +67,17 @@ class vtkPartitionedDataSet;
 namespace fides
 {
 
-// Opaque Stubs & Collections
+// Depending on support, use either type aliasing or opaque stubs
 #if FIDES_HAS_VISKORES
 using ViskoresCollection = viskores::cont::PartitionedDataSet;
-struct UniformCoordType
-{ /* Real definition hidden in internal headers */
-};
 #else
 struct ViskoresMissingStub
 {
 };
 using ViskoresCollection = ViskoresMissingStub;
-struct UniformCoordType
-{
-};
 #endif
 
+/// Convenience helper to unwrap vector of datasets
 ViskoresCollection GetAsViskoresPDS(DataContainer& container);
 
 #if FIDES_HAS_VTK
@@ -94,6 +89,7 @@ struct VTKMissingStub
 using VTKCollection = VTKMissingStub;
 #endif
 
+/// Convenience helper to unwrap smart pointer to partitioned dataset
 VTKCollection GetAsVTKPDS(DataContainer& container);
 
 /// Parameters for an individual data source, e.g., Parameters needed

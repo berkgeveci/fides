@@ -19,6 +19,7 @@
 
 #if FIDES_HAS_VISKORES
 #include <viskores/cont/ArrayHandle.h>
+#include <viskores/cont/ArrayHandleUniformPointCoordinates.h>
 #include <viskores/cont/DataSet.h>
 #endif
 
@@ -34,24 +35,16 @@ namespace internal
 {
 
 #if FIDES_HAS_VISKORES
-// Wrap the vector (which is mutable) so PostRead can modify it
+using UniformCoordType = viskores::cont::ArrayHandleUniformPointCoordinates;
+
+/// For the Viskores data type backed, we chose to wrap the vector of DataSets
+/// due to its mutability, so that PostRead() or application code can modify it.
+/// Also it's trivial and free to create a viskores::cont::PartitionedDataSet
+/// from the vector)
 inline std::unique_ptr<DataContainer> Wrap(std::vector<viskores::cont::DataSet>&& vec)
 {
   return std::make_unique<ConcreteDataWrapper<std::vector<viskores::cont::DataSet>>>(
     std::move(vec));
-}
-
-// viskores-specific array helpers are only visible internally
-template <typename T>
-auto make_ArrayHandleWithoutDataOwnership(T* data, size_t length)
-{
-  return viskores::cont::make_ArrayHandle(data, length, viskores::cont::StorageTagBasic{});
-}
-
-template <typename T>
-auto make_ArrayHandleEasy(const std::vector<T>& vec)
-{
-  return viskores::cont::make_ArrayHandle(vec);
 }
 
 /// Converts a fides::FieldAssociation to a viskores::cont::Field::Association.
@@ -81,7 +74,8 @@ viskores::UInt8 FIDES_EXPORT ConvertFidesCellTypeToViskores(const std::string& c
 #endif
 
 #if FIDES_HAS_VTK
-// VTK's PDS allows mutable access, so we can wrap the SmartPointer directly.
+/// For the VTK data type backend, since vtkPartitionedDataSet allows mutable access,
+/// we can wrap the vtkSmartPointer directly
 inline std::unique_ptr<DataContainer> Wrap(vtkPartitionedDataSet* ds)
 {
   return std::make_unique<ConcreteDataWrapper<fides::VTKCollection>>(ds);
