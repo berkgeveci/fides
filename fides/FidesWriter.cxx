@@ -28,6 +28,7 @@
 #include <climits>
 #include <cstdint>
 #include <numeric>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -175,11 +176,83 @@ void DefineVariable(adios2::IO& io,
   }
 }
 
+/// Validate that a PartitionInfo has the required fields for its type combination.
+void ValidatePartitionInfo(const PartitionInfo& info)
+{
+  if (info.Coordinates == PartitionInfo::CoordType::Uniform &&
+      info.Cells == PartitionInfo::CellType::Structured)
+  {
+    if (info.Dims[0] == 0 || info.Dims[1] == 0 || info.Dims[2] == 0)
+    {
+      throw std::runtime_error("Uniform/Structured partition requires non-zero Dims.");
+    }
+  }
+  else if (info.Coordinates == PartitionInfo::CoordType::Rectilinear &&
+           info.Cells == PartitionInfo::CellType::Structured)
+  {
+    if (info.XCoords.NumValues == 0 || info.YCoords.NumValues == 0 || info.ZCoords.NumValues == 0)
+    {
+      throw std::runtime_error(
+        "Rectilinear/Structured partition requires non-empty XCoords, YCoords, ZCoords.");
+    }
+  }
+  else if (info.Coordinates == PartitionInfo::CoordType::Explicit &&
+           info.Cells == PartitionInfo::CellType::Structured)
+  {
+    if (info.ExplicitCoords.NumValues == 0)
+    {
+      throw std::runtime_error("Explicit/Structured partition requires non-empty ExplicitCoords.");
+    }
+    if (info.Dims[0] == 0 || info.Dims[1] == 0 || info.Dims[2] == 0)
+    {
+      throw std::runtime_error("Explicit/Structured partition requires non-zero Dims.");
+    }
+  }
+  else if (info.Coordinates == PartitionInfo::CoordType::Explicit &&
+           info.Cells == PartitionInfo::CellType::SingleType)
+  {
+    if (info.ExplicitCoords.NumValues == 0)
+    {
+      throw std::runtime_error("Explicit/SingleType partition requires non-empty ExplicitCoords.");
+    }
+    if (info.SingleTypeConnectivity.NumValues == 0)
+    {
+      throw std::runtime_error(
+        "Explicit/SingleType partition requires non-empty SingleTypeConnectivity.");
+    }
+    if (info.VertsPerCell <= 0)
+    {
+      throw std::runtime_error("Explicit/SingleType partition requires VertsPerCell > 0.");
+    }
+  }
+  else if (info.Coordinates == PartitionInfo::CoordType::Explicit &&
+           info.Cells == PartitionInfo::CellType::Explicit)
+  {
+    if (info.ExplicitCoords.NumValues == 0)
+    {
+      throw std::runtime_error("Explicit/Explicit partition requires non-empty ExplicitCoords.");
+    }
+    if (info.ExplicitCellTypes.NumValues == 0)
+    {
+      throw std::runtime_error("Explicit/Explicit partition requires non-empty ExplicitCellTypes.");
+    }
+    if (info.ExplicitNumVerts.NumValues == 0)
+    {
+      throw std::runtime_error("Explicit/Explicit partition requires non-empty ExplicitNumVerts.");
+    }
+    if (info.ExplicitConnectivity.NumValues == 0)
+    {
+      throw std::runtime_error(
+        "Explicit/Explicit partition requires non-empty ExplicitConnectivity.");
+    }
+  }
+}
+
 /// Generate a Fides schema JSON from PartitionInfo metadata.
 std::string GenerateSchemaJSON(const PartitionInfo& info,
                                const std::set<std::string>& fieldsToWrite,
-                               bool filterFields,
-                               size_t totalNumberOfBlocks)
+                               size_t totalNumberOfBlocks,
+                               bool hasTime = false)
 {
   rapidjson::Document doc;
   doc.SetObject();
@@ -260,7 +333,7 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
   rapidjson::Value fieldsArr(rapidjson::kArrayType);
   for (const auto& field : info.Fields)
   {
-    if (filterFields && fieldsToWrite.find(field.Name) == fieldsToWrite.end())
+    if (!fieldsToWrite.empty() && fieldsToWrite.find(field.Name) == fieldsToWrite.end())
     {
       continue;
     }
@@ -284,6 +357,13 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
   }
   inner.AddMember("fields", fieldsArr, alloc);
 
+  if (hasTime)
+  {
+    rapidjson::Value timeObj(rapidjson::kObjectType);
+    fides::predefined::CreateArrayBasic(alloc, timeObj, "source", "time");
+    inner.AddMember("step_variable", timeObj, alloc);
+  }
+
   doc.AddMember("Fides_Generated", inner, alloc);
 
   // Serialize
@@ -297,15 +377,11 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
 
 struct FidesWriter::Impl
 {
-  Impl(const std::string& outputFile, const std::string& outputMode, const std::string& adiosConfig)
+  Impl(const std::string& outputFile, const std::string& outputMode)
     : OutputFile(outputFile)
     , OutputMode(outputMode)
-    , AdiosConfig(adiosConfig)
 #if FIDES_USE_MPI
     , Comm(MPI_COMM_WORLD)
-    , Adios(adiosConfig.empty() ? adios2::ADIOS(Comm) : adios2::ADIOS(adiosConfig, Comm))
-#else
-    , Adios(adiosConfig.empty() ? adios2::ADIOS() : adios2::ADIOS(adiosConfig))
 #endif
   {
 #if FIDES_USE_MPI
@@ -315,35 +391,52 @@ struct FidesWriter::Impl
   }
 
 #if FIDES_USE_MPI
-  Impl(const std::string& outputFile,
-       MPI_Comm comm,
-       const std::string& outputMode,
-       const std::string& adiosConfig)
+  Impl(const std::string& outputFile, MPI_Comm comm, const std::string& outputMode)
     : OutputFile(outputFile)
     , OutputMode(outputMode)
-    , AdiosConfig(adiosConfig)
     , Comm(comm)
-    , Adios(adiosConfig.empty() ? adios2::ADIOS(comm) : adios2::ADIOS(adiosConfig, comm))
   {
     MPI_Comm_rank(this->Comm, &this->Rank);
     MPI_Comm_size(this->Comm, &this->NumRanks);
   }
 #endif
 
-  void EnsureEngineOpen(bool appendMode)
+  void EnsureEngineOpen()
   {
     if (this->EngineOpen)
     {
       return;
     }
 
-    if (!this->AdiosConfig.empty())
+    // Create the ADIOS instance once (deferred so SetAdiosConfigFile can be called first)
+    if (!this->AdiosCreated)
+    {
+      if (!this->AdiosConfigFile.empty())
+      {
+#if FIDES_USE_MPI
+        this->Adios = adios2::ADIOS(this->AdiosConfigFile, this->Comm);
+#else
+        this->Adios = adios2::ADIOS(this->AdiosConfigFile);
+#endif
+      }
+      else
+      {
+#if FIDES_USE_MPI
+        this->Adios = adios2::ADIOS(this->Comm);
+#else
+        this->Adios = adios2::ADIOS();
+#endif
+      }
+      this->AdiosCreated = true;
+    }
+
+    if (!this->AdiosConfigFile.empty())
     {
       this->IO = this->Adios.DeclareIO("fides-write-io");
     }
     else if (!this->OutputMode.empty())
     {
-      this->IO = this->Adios.DeclareIO(this->OutputMode);
+      this->IO = this->Adios.DeclareIO("fides-write-io");
       this->IO.SetEngine(this->OutputMode);
     }
     else
@@ -351,8 +444,12 @@ struct FidesWriter::Impl
       throw std::runtime_error("Error: No output mode or adios config file provided.");
     }
 
-    this->Engine =
-      this->IO.Open(this->OutputFile, appendMode ? adios2::Mode::Append : adios2::Mode::Write);
+    if (!this->EngineParams.empty())
+    {
+      this->IO.SetParameters(this->EngineParams);
+    }
+
+    this->Engine = this->IO.Open(this->OutputFile, adios2::Mode::Write);
     this->EngineOpen = true;
   }
 
@@ -416,6 +513,24 @@ struct FidesWriter::Impl
       this->GlobalCoordType = partitions[0].Coordinates;
       this->GlobalCellType = partitions[0].Cells;
     }
+
+#if FIDES_USE_MPI
+    // Validate that all ranks agree on coord/cell types
+    {
+      int localCoord = static_cast<int>(this->GlobalCoordType);
+      int localCell = static_cast<int>(this->GlobalCellType);
+      int minCoord = localCoord, maxCoord = localCoord;
+      int minCell = localCell, maxCell = localCell;
+      MPI_Allreduce(&localCoord, &minCoord, 1, MPI_INT, MPI_MIN, this->Comm);
+      MPI_Allreduce(&localCoord, &maxCoord, 1, MPI_INT, MPI_MAX, this->Comm);
+      MPI_Allreduce(&localCell, &minCell, 1, MPI_INT, MPI_MIN, this->Comm);
+      MPI_Allreduce(&localCell, &maxCell, 1, MPI_INT, MPI_MAX, this->Comm);
+      if (minCoord != maxCoord || minCell != maxCell)
+      {
+        throw std::runtime_error("All ranks must have the same CoordType and CellType.");
+      }
+    }
+#endif
 
     // For rectilinear: compute per-axis coordinate totals
     if (this->GlobalCoordType == PartitionInfo::CoordType::Rectilinear)
@@ -812,7 +927,7 @@ struct FidesWriter::Impl
     if (this->Rank == rankWithDS && !partitions.empty())
     {
       std::string schema = GenerateSchemaJSON(
-        partitions[0], this->FieldsToWrite, this->FilterFields, this->TotalNumberOfDataSets);
+        partitions[0], this->FieldsToWrite, this->TotalNumberOfDataSets, this->TimeEverSet);
       this->IO.DefineAttribute<std::string>("fides/schema", schema);
 
       // Also write the data model type as an attribute
@@ -1140,7 +1255,7 @@ struct FidesWriter::Impl
 
   bool ShouldWriteField(const std::string& name) const
   {
-    if (!this->FilterFields)
+    if (this->FieldsToWrite.empty())
     {
       return true;
     }
@@ -1149,6 +1264,35 @@ struct FidesWriter::Impl
 
   void DoWrite(const std::vector<PartitionInfo>& partitions)
   {
+    if (!this->InStep)
+    {
+      throw std::logic_error("BeginStep() must be called before Write().");
+    }
+
+    // Validate each partition before doing any ADIOS operations
+    for (const auto& p : partitions)
+    {
+      ValidatePartitionInfo(p);
+    }
+
+    // Validate all local partitions share the same coord/cell types
+    if (!partitions.empty())
+    {
+      auto coordType = partitions[0].Coordinates;
+      auto cellType = partitions[0].Cells;
+      for (size_t i = 1; i < partitions.size(); ++i)
+      {
+        if (partitions[i].Coordinates != coordType || partitions[i].Cells != cellType)
+        {
+          throw std::runtime_error("All partitions must have the same CoordType and CellType. "
+                                   "Partition 0 has " +
+                                   partitions[0].GetDataModelTypeString() + " but partition " +
+                                   std::to_string(i) + " has " +
+                                   partitions[i].GetDataModelTypeString() + ".");
+        }
+      }
+    }
+
     this->ComputeGlobalBlockInfo(partitions);
 
     // Store local counts for variable definition
@@ -1177,8 +1321,6 @@ struct FidesWriter::Impl
       firstTime = true;
     }
 
-    this->Engine.BeginStep(adios2::StepMode::Append);
-
     if (firstTime)
     {
       this->WriteSchema(partitions);
@@ -1187,14 +1329,26 @@ struct FidesWriter::Impl
     this->WriteCoordinates(partitions);
     this->WriteCells(partitions);
     this->WriteFields(partitions);
+
+    if (this->TimeSet)
+    {
+      auto timeVar = this->IO.InquireVariable<double>("time");
+      if (!timeVar)
+      {
+        timeVar = this->IO.DefineVariable<double>("time");
+      }
+      this->Engine.Put(timeVar, this->CurrentTime);
+      this->TimeSet = false;
+    }
+
     this->Engine.PerformPuts();
-    this->Engine.EndStep();
   }
 
   // --- Member data ---
   std::string OutputFile;
   std::string OutputMode;
-  std::string AdiosConfig;
+  std::string AdiosConfigFile;
+  std::map<std::string, std::string> EngineParams;
 
 #if FIDES_USE_MPI
   MPI_Comm Comm;
@@ -1202,13 +1356,19 @@ struct FidesWriter::Impl
   adios2::ADIOS Adios;
   adios2::IO IO;
   adios2::Engine Engine;
+  bool AdiosCreated = false;
   bool EngineOpen = false;
   bool VariablesDefined = false;
   bool CloseCalled = false;
+  bool InStep = false;
 
   // Field filtering
   std::set<std::string> FieldsToWrite;
-  bool FilterFields = false;
+
+  // Time support
+  double CurrentTime = 0.0;
+  bool TimeSet = false;
+  bool TimeEverSet = false;
 
   // MPI info
   int Rank = 0;
@@ -1263,19 +1423,16 @@ struct FidesWriter::Impl
 
 // --- FidesWriter public API ---
 
-FidesWriter::FidesWriter(const std::string& outputFile,
-                         const std::string& outputMode,
-                         const std::string& adiosConfig)
-  : PImpl(new Impl(outputFile, outputMode, adiosConfig))
+FidesWriter::FidesWriter(const std::string& outputFile, const std::string& outputMode)
+  : PImpl(new Impl(outputFile, outputMode))
 {
 }
 
 #if FIDES_USE_MPI
 FidesWriter::FidesWriter(const std::string& outputFile,
                          MPI_Comm comm,
-                         const std::string& outputMode,
-                         const std::string& adiosConfig)
-  : PImpl(new Impl(outputFile, comm, outputMode, adiosConfig))
+                         const std::string& outputMode)
+  : PImpl(new Impl(outputFile, comm, outputMode))
 {
 }
 #endif
@@ -1284,36 +1441,40 @@ FidesWriter::~FidesWriter()
 {
   if (this->PImpl && this->PImpl->EngineOpen && !this->PImpl->CloseCalled)
   {
+    if (this->PImpl->InStep)
+    {
+      this->PImpl->Engine.EndStep();
+      this->PImpl->InStep = false;
+    }
     this->PImpl->Engine.Close();
     this->PImpl->CloseCalled = true;
   }
 }
 
-void FidesWriter::Write(const std::vector<PartitionInfo>& partitions)
-{
-  this->PImpl->EnsureEngineOpen(false);
-  this->PImpl->DoWrite(partitions);
-  this->PImpl->Engine.Close();
-  this->PImpl->CloseCalled = true;
-}
-
 void FidesWriter::BeginStep()
 {
-  this->PImpl->EnsureEngineOpen(true);
+  this->PImpl->EnsureEngineOpen();
+  this->PImpl->Engine.BeginStep();
+  this->PImpl->InStep = true;
 }
 
-void FidesWriter::WriteStep(const std::vector<PartitionInfo>& partitions)
+void FidesWriter::Write(const std::vector<PartitionInfo>& partitions)
 {
   this->PImpl->DoWrite(partitions);
 }
 
 void FidesWriter::EndStep()
 {
-  // EndStep is already called in DoWrite
+  this->PImpl->Engine.EndStep();
+  this->PImpl->InStep = false;
 }
 
 void FidesWriter::Close()
 {
+  if (this->PImpl->InStep)
+  {
+    throw std::logic_error("EndStep() must be called before Close().");
+  }
   if (this->PImpl->EngineOpen && !this->PImpl->CloseCalled)
   {
     this->PImpl->Engine.Close();
@@ -1321,10 +1482,43 @@ void FidesWriter::Close()
   }
 }
 
+bool FidesWriter::IsStepOpen() const
+{
+  return this->PImpl->InStep;
+}
+
+void FidesWriter::SetAdiosConfigFile(const std::string& configFile)
+{
+  if (this->PImpl->EngineOpen)
+  {
+    throw std::logic_error("SetAdiosConfigFile() must be called before the first BeginStep().");
+  }
+  this->PImpl->AdiosConfigFile = configFile;
+}
+
+void FidesWriter::SetEngineParameters(const std::map<std::string, std::string>& params)
+{
+  if (this->PImpl->EngineOpen)
+  {
+    throw std::logic_error("SetEngineParameters() must be called before the first BeginStep().");
+  }
+  this->PImpl->EngineParams = params;
+}
+
+void FidesWriter::SetCurrentTime(double t)
+{
+  this->PImpl->CurrentTime = t;
+  this->PImpl->TimeSet = true;
+  this->PImpl->TimeEverSet = true;
+}
+
 void FidesWriter::SetWriteFields(const std::set<std::string>& fields)
 {
+  if (this->PImpl->EngineOpen)
+  {
+    throw std::logic_error("SetWriteFields() must be called before the first BeginStep().");
+  }
   this->PImpl->FieldsToWrite = fields;
-  this->PImpl->FilterFields = !fields.empty();
 }
 
 std::string FidesWriter::GenerateSchema(const std::vector<PartitionInfo>& partitions)
@@ -1334,7 +1528,7 @@ std::string FidesWriter::GenerateSchema(const std::vector<PartitionInfo>& partit
     return "{}";
   }
   std::set<std::string> noFilter;
-  return GenerateSchemaJSON(partitions[0], noFilter, false, partitions.size());
+  return GenerateSchemaJSON(partitions[0], noFilter, partitions.size());
 }
 
 } // namespace fides

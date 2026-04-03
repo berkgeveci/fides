@@ -516,7 +516,10 @@ int RoundTripCheck(const std::string& label,
 {
   {
     fides::FidesWriter writer(fname);
+    writer.BeginStep();
     writer.Write({ p });
+    writer.EndStep();
+    writer.Close();
   }
 
   auto io = adios.DeclareIO("read-" + label);

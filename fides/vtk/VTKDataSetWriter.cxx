@@ -425,7 +425,10 @@ void VTKDataSetWriter::Write(vtkPartitionedDataSet* dataSets)
   {
     this->Writer->SetWriteFields(this->FieldsToWrite);
   }
+  this->Writer->BeginStep();
   this->Writer->Write(partitions);
+  this->Writer->EndStep();
+  this->Writer->Close();
 }
 
 void VTKDataSetWriter::BeginStep()
@@ -440,7 +443,7 @@ void VTKDataSetWriter::WriteStep(vtkPartitionedDataSet* dataSets)
   {
     this->Writer->SetWriteFields(this->FieldsToWrite);
   }
-  this->Writer->WriteStep(partitions);
+  this->Writer->Write(partitions);
 }
 
 void VTKDataSetWriter::EndStep()

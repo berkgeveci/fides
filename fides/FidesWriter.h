@@ -19,6 +19,7 @@
 
 #include <fides/PartitionInfo.h>
 
+#include <map>
 #include <memory>
 #include <set>
 #include <string>
@@ -33,33 +34,60 @@ namespace fides
 ///
 /// FidesWriter writes data described by PartitionInfo to ADIOS2 files.
 /// It generates the Fides schema automatically from PartitionInfo metadata,
-/// handles MPI coordination, and supports both single-shot and append modes.
+/// handles MPI coordination, and supports multi-step append mode.
+///
+/// Usage:
+///   writer.BeginStep();
+///   writer.Write(partitions);
+///   writer.EndStep();
+///   writer.Close();
 ///
 /// This is the core writer that VTK and Viskores wrappers delegate to.
 class FIDES_EXPORT FidesWriter
 {
 public:
-  FidesWriter(const std::string& outputFile,
-              const std::string& outputMode = "BPFile",
-              const std::string& adiosConfig = "");
+  FidesWriter(const std::string& outputFile, const std::string& outputMode = "BPFile");
 #if FIDES_USE_MPI
   FidesWriter(const std::string& outputFile,
               MPI_Comm comm,
-              const std::string& outputMode = "BPFile",
-              const std::string& adiosConfig = "");
+              const std::string& outputMode = "BPFile");
 #endif
   ~FidesWriter();
 
-  /// Single-shot write: opens, writes, and closes.
+  /// Open a new step. Must be called before Write().
+  void BeginStep();
+
+  /// Write partition data for the current step.
+  /// BeginStep() must have been called first.
   void Write(const std::vector<PartitionInfo>& partitions);
 
-  /// Append-mode API.
-  void BeginStep();
-  void WriteStep(const std::vector<PartitionInfo>& partitions);
+  /// Close the current step. Must be called after Write() and before the next
+  /// BeginStep() or Close().
   void EndStep();
+
+  /// Close the engine. EndStep() must have been called before Close() if a
+  /// step is still open.
   void Close();
 
-  /// Set the field filter. Only fields whose names are in this set will be written.
+  /// Returns true if a step is currently open (BeginStep has been called but
+  /// EndStep has not yet been called).
+  bool IsStepOpen() const;
+
+  /// Set a path to an ADIOS2 XML configuration file.
+  /// Must be called before the first BeginStep().
+  void SetAdiosConfigFile(const std::string& configFile);
+
+  /// Set ADIOS2 engine parameters.
+  /// Must be called before the first BeginStep().
+  void SetEngineParameters(const std::map<std::string, std::string>& params);
+
+  /// Set the current time value. If called before Write(), the time is written
+  /// as a step-scoped ADIOS2 scalar variable named "time".
+  void SetCurrentTime(double t);
+
+  /// Set the field filter. Only fields whose names are in this set will be
+  /// written. An empty set means "write all fields".
+  /// Must be called before the first BeginStep().
   void SetWriteFields(const std::set<std::string>& fields);
 
   /// Generate a Fides JSON schema string from PartitionInfo metadata,
