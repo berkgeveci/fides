@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Fides is a C++ library that bridges ADIOS2 simulation data and Viskores (VTK-m visualization framework). It adds metadata to ADIOS2 files via JSON data models so they can be read and visualized by Viskores. Users create `.json` files describing how to map ADIOS2 variables to Viskores dataset structures (coordinate systems, cell sets, fields).
+Fides is a C++ library that bridges ADIOS2 simulation data and specific backend representations, such as Viskores (VTK-m visualization framework) or VTK. It adds metadata to ADIOS2 files via JSON data models so they can be read and visualized by Viskores or VTK. Users create `.json` files describing how to map ADIOS2 variables to Viskores or VTK dataset structures (coordinate systems, cell sets, fields).
 
-**Dependencies:** Viskores (>= 1.0), ADIOS2 (>= 2.8.0 recommended), RapidJSON (bundled by default)
+**Dependencies:** ADIOS2 (>= 2.8.0 recommended), RapidJSON (bundled by default), Optional: VTK (>= 9.6.2), Viskores (>= 1.0)
 
 ## Build Commands
 
@@ -18,7 +18,7 @@ cmake -S /path/to/fides -B build
 cmake --build build
 
 # Run all tests (requires git lfs data first)
-git lfs install && git lfs pull
+git lfs install --local && git lfs pull
 cd build && ctest -V
 
 # Run a single test
@@ -43,7 +43,13 @@ cmake -DFIDES_USE_EXTERNAL_RAPIDJSON=ON  # use system RapidJSON
 
 ### Core Data Flow
 
-`DataSetReader` is the main entry point for reading. It takes a JSON data model (file, string, or BP file with attributes), opens ADIOS2 data sources, and produces `viskores::cont::PartitionedDataSet` objects. `DataSetWriter`/`DataSetAppendWriter` do the reverse.
+`DataSetReader` is the main entry point for reading. It takes a JSON data model (file, string, or BP file with attributes), opens ADIOS2 data sources, and produces backend-specific data objects. `DataSetWriter`/`DataSetAppendWriter` do the reverse. Currently supported backend-specific data objects include `viskores::cont::PartitionedDataSet` and `vtkSmartPointer<vtkPartitionedDataSet>` objects, but any backend-specific objects in the API are type-erased using the `DataContainer` and `ConcreteDataWrapper` classes, so that applications see a single unified API.
+
+Many classes do not need to be seen or used by consuming applications or libraries. These classes are kept private using the following rules:
+
+1. they live somewhere within the `fides/internal/` directory
+2. they are never installed
+3. they are passed to `target_include_directories()` as `PRIVATE`
 
 ### Data Model Layer (`fides/`)
 
@@ -82,7 +88,7 @@ Special handling for XGC fusion simulation data, which has unique mesh structure
 - Topic branches for all changes, branched from `origin/master`
 - Run `Utilities/SetupForDevelopment.sh` to configure remotes and Git aliases
 - Merge requests go to GitLab (`gitlab.kitware.com/vtk/fides`)
-- Add changelog entries in `docs/changelog/` for new features or significant API changes
+- Add changelog entries (a new `.md` file in `docs/dev/changelog/`) for new features or significant API changes
 - Commit messages: imperative mood, subject ≤78 chars, body wrapped at 80 chars
 
 ## Test Structure
