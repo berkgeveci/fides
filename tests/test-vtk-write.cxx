@@ -10,7 +10,7 @@
 
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/vtk/VTKDataSetWriter.h>
+#include <fides/FidesDataSetWriter.h>
 
 #include <vtkCellData.h>
 #include <vtkDataArray.h>
@@ -39,25 +39,6 @@
 #include <system_error>
 #include <unordered_map>
 
-
-struct BPCleanupGuard
-{
-  explicit BPCleanupGuard(const std::string& p)
-    : BPFilePath(p)
-  {
-    std::error_code ec;
-    std::filesystem::remove_all(this->BPFilePath, ec);
-  }
-
-  ~BPCleanupGuard()
-  {
-    std::error_code ec;
-    std::filesystem::remove_all(this->BPFilePath, ec);
-  }
-
-  std::string BPFilePath;
-};
-
 bool Check(bool condition, const std::string& msg)
 {
   if (!condition)
@@ -67,13 +48,22 @@ bool Check(bool condition, const std::string& msg)
   return condition;
 }
 
+// Helper: remove any leftover .bp output from a previous run so the writer
+// starts fresh. Uses std::filesystem so it works on Windows as well as POSIX.
+void RemoveBP(const std::string& filename)
+{
+  std::error_code ec;
+  std::filesystem::remove_all(filename, ec);
+}
+
+
 // --------------------------------------------------------------------------
 // Test uniform (vtkImageData) round-trip
 // --------------------------------------------------------------------------
 bool TestUniform()
 {
   std::string filename = "test-vtk-write-uniform.bp";
-  BPCleanupGuard guard(filename);
+  RemoveBP(filename);
 
   // Create a 4x3x2 image data
   vtkNew<vtkImageData> img;
@@ -109,8 +99,11 @@ bool TestUniform()
     pds->SetNumberOfPartitions(1);
     pds->SetPartition(0, img);
 
-    fides::io::VTKDataSetWriter writer(filename);
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
     writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
   }
 
   // Read back
@@ -200,7 +193,7 @@ bool TestUniform()
 bool TestRectilinear()
 {
   std::string filename = "test-vtk-write-rectilinear.bp";
-  BPCleanupGuard guard(filename);
+  RemoveBP(filename);
 
   vtkNew<vtkRectilinearGrid> rgrid;
   rgrid->SetDimensions(3, 4, 2);
@@ -244,8 +237,11 @@ bool TestRectilinear()
     pds->SetNumberOfPartitions(1);
     pds->SetPartition(0, rgrid);
 
-    fides::io::VTKDataSetWriter writer(filename);
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
     writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
   }
 
   // Read back
@@ -305,7 +301,7 @@ bool TestRectilinear()
 bool TestUnstructuredSingleType()
 {
   std::string filename = "test-vtk-write-single.bp";
-  BPCleanupGuard guard(filename);
+  RemoveBP(filename);
 
   vtkNew<vtkUnstructuredGrid> ugrid;
 
@@ -349,8 +345,11 @@ bool TestUnstructuredSingleType()
     pds->SetNumberOfPartitions(1);
     pds->SetPartition(0, ugrid);
 
-    fides::io::VTKDataSetWriter writer(filename);
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
     writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
   }
 
   // Read back
@@ -418,7 +417,7 @@ bool TestUnstructuredSingleType()
 bool TestUnstructuredExplicit()
 {
   std::string filename = "test-vtk-write-explicit.bp";
-  BPCleanupGuard guard(filename);
+  RemoveBP(filename);
 
   vtkNew<vtkUnstructuredGrid> ugrid;
 
@@ -454,8 +453,11 @@ bool TestUnstructuredExplicit()
     pds->SetNumberOfPartitions(1);
     pds->SetPartition(0, ugrid);
 
-    fides::io::VTKDataSetWriter writer(filename);
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
     writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
   }
 
   // Read back
@@ -501,16 +503,16 @@ bool TestUnstructuredExplicit()
 }
 
 // --------------------------------------------------------------------------
-// Test append mode (multi-step write)
+// Test multi-step write
 // --------------------------------------------------------------------------
-bool TestAppendMode()
+bool TestMultiStepWrite()
 {
-  std::string filename = "test-vtk-write-append.bp";
-  BPCleanupGuard guard(filename);
+  std::string filename = "test-vtk-write-multistep.bp";
+  RemoveBP(filename);
 
   // Write 3 steps of a 3x3x1 uniform dataset
   {
-    fides::io::VTKDataSetWriter writer(filename);
+    fides::io::FidesDataSetWriter writer(filename);
 
     for (int step = 0; step < 3; step++)
     {
@@ -533,18 +535,9 @@ bool TestAppendMode()
       pds->SetNumberOfPartitions(1);
       pds->SetPartition(0, img);
 
-      if (step == 0)
-      {
-        writer.BeginStep();
-        writer.WriteStep(pds);
-        writer.EndStep();
-      }
-      else
-      {
-        writer.BeginStep();
-        writer.WriteStep(pds);
-        writer.EndStep();
-      }
+      writer.BeginStep();
+      writer.Write(pds);
+      writer.EndStep();
     }
     writer.Close();
   }
@@ -591,7 +584,7 @@ bool TestAppendMode()
 
   if (result)
   {
-    std::cout << "TestAppendMode passed" << std::endl;
+    std::cout << "TestMultiStepWrite passed" << std::endl;
   }
 
   return result;
@@ -603,7 +596,7 @@ bool TestAppendMode()
 bool TestMultiBlock()
 {
   std::string filename = "test-vtk-write-multiblock.bp";
-  BPCleanupGuard guard(filename);
+  RemoveBP(filename);
 
   // Create 2 unstructured grid partitions, each with triangles
   // Partition 0: 3 points, 1 triangle
@@ -676,8 +669,11 @@ bool TestMultiBlock()
     pds->SetPartition(0, ugrid0);
     pds->SetPartition(1, ugrid1);
 
-    fides::io::VTKDataSetWriter writer(filename);
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
     writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
   }
 
   // Read back
@@ -789,7 +785,7 @@ int main(int argc, char** argv)
   result = result && TestRectilinear();
   result = result && TestUnstructuredSingleType();
   result = result && TestUnstructuredExplicit();
-  result = result && TestAppendMode();
+  result = result && TestMultiStepWrite();
   result = result && TestMultiBlock();
 
 #if FIDES_USE_MPI

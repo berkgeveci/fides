@@ -8,13 +8,16 @@
 //
 //============================================================================
 
-#include <fides/vtk/VTKDataSetWriter.h>
+// Only compiled when FIDES_USE_VTK is enabled (guarded by CMakeLists.txt).
+
+#include <fides/vtk/FidesDataSetWriterVTK.h>
 
 #include <vtkCellArray.h>
 #include <vtkCellData.h>
 #include <vtkCellTypes.h>
 #include <vtkDataArray.h>
 #include <vtkImageData.h>
+#include <vtkPartitionedDataSet.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
 #include <vtkRectilinearGrid.h>
@@ -26,8 +29,6 @@
 #include <stdexcept>
 
 namespace fides
-{
-namespace io
 {
 
 namespace
@@ -124,8 +125,6 @@ RawArray WrapVTKArray(vtkDataArray* arr)
   }
 
   size_t totalElems = static_cast<size_t>(numTuples) * static_cast<size_t>(numComp);
-  auto raw = AllocateRawArray<char>(1, 1); // placeholder, will override
-  // Allocate the correct type
   std::shared_ptr<void> buf(new char[totalElems * elemSize],
                             [](void* p) { delete[] static_cast<char*>(p); });
   std::memcpy(buf.get(), arr->GetVoidPointer(0), totalElems * elemSize);
@@ -169,12 +168,24 @@ RawArray ExtractPoints(vtkPoints* points)
   }
 }
 
+/// Returns true if the array name is a VTK ghost array that should be skipped.
+/// Full ghost support is deferred to a future release.
+bool IsGhostArray(const char* name)
+{
+  if (!name)
+  {
+    return false;
+  }
+  return (std::strcmp(name, "vtkGhostType") == 0 || std::strcmp(name, "vtkGhostCell") == 0);
+}
+
 /// Extract fields from VTK point/cell data.
 void ExtractFields(vtkDataSet* ds,
                    std::vector<FieldInfo>& fields,
-                   const std::set<std::string>& fieldsToWrite,
-                   bool filterFields)
+                   const std::set<std::string>& fieldsToWrite)
 {
+  bool filterFields = !fieldsToWrite.empty();
+
   // Point data
   vtkPointData* pd = ds->GetPointData();
   if (pd)
@@ -183,6 +194,10 @@ void ExtractFields(vtkDataSet* ds,
     {
       vtkDataArray* arr = pd->GetArray(i);
       if (!arr || !arr->GetName())
+      {
+        continue;
+      }
+      if (IsGhostArray(arr->GetName()))
       {
         continue;
       }
@@ -210,6 +225,10 @@ void ExtractFields(vtkDataSet* ds,
       {
         continue;
       }
+      if (IsGhostArray(arr->GetName()))
+      {
+        continue;
+      }
       std::string name = arr->GetName();
       if (filterFields && fieldsToWrite.find(name) == fieldsToWrite.end())
       {
@@ -224,10 +243,10 @@ void ExtractFields(vtkDataSet* ds,
   }
 }
 
-/// Extract PartitionInfo from VTK data.
-std::vector<PartitionInfo> ExtractPartitionInfoFromVTK(vtkPartitionedDataSet* dataSets,
-                                                       const std::set<std::string>& fieldsToWrite,
-                                                       bool filterFields)
+} // end anon namespace
+
+std::vector<PartitionInfo> ExtractVTKPartitions(vtkPartitionedDataSet* dataSets,
+                                                const std::set<std::string>& fieldsToWrite)
 {
   std::vector<PartitionInfo> result;
   if (!dataSets)
@@ -293,190 +312,98 @@ std::vector<PartitionInfo> ExtractPartitionInfoFromVTK(vtkPartitionedDataSet* da
       pi.Coordinates = PartitionInfo::CoordType::Explicit;
       pi.ExplicitCoords = ExtractPoints(ugrid->GetPoints());
 
-      // Determine cell type: single-type or explicit
       vtkIdType nCells = ugrid->GetNumberOfCells();
       if (nCells == 0)
       {
         pi.Cells = PartitionInfo::CellType::SingleType;
       }
+      else if (ugrid->IsHomogeneous())
+      {
+        // All cells are the same type
+        pi.Cells = PartitionInfo::CellType::SingleType;
+        int firstType = ugrid->GetCellType(0);
+        pi.SingleCellShape = ConvertVTKCellType(firstType);
+        pi.VertsPerCell = ugrid->GetCell(0)->GetNumberOfPoints();
+
+        // Extract connectivity
+        size_t totalConn = static_cast<size_t>(nCells) * static_cast<size_t>(pi.VertsPerCell);
+        auto connRaw = AllocateRawArray<int64_t>(totalConn, 1);
+        int64_t* connBuf = connRaw.GetWritePointer<int64_t>();
+
+        vtkCellArray* cells = ugrid->GetCells();
+        vtkIdType offset = 0;
+        for (vtkIdType c = 0; c < nCells; c++)
+        {
+          vtkIdType npts;
+          const vtkIdType* pts;
+          cells->GetCellAtId(c, npts, pts);
+          for (vtkIdType v = 0; v < npts; v++)
+          {
+            connBuf[offset++] = static_cast<int64_t>(pts[v]);
+          }
+        }
+        pi.SingleTypeConnectivity = connRaw;
+      }
       else
       {
-        // Check if all cells are the same type
-        bool singleType = true;
-        int firstType = ugrid->GetCellType(0);
-        for (vtkIdType c = 1; c < nCells; c++)
+        // Mixed cell types
+        pi.Cells = PartitionInfo::CellType::Explicit;
+
+        // Cell types
+        auto typesRaw = AllocateRawArray<uint8_t>(static_cast<size_t>(nCells), 1);
+        uint8_t* typesBuf = typesRaw.GetWritePointer<uint8_t>();
+
+        // Num verts
+        auto nVertsRaw = AllocateRawArray<int32_t>(static_cast<size_t>(nCells), 1);
+        int32_t* nVertsBuf = nVertsRaw.GetWritePointer<int32_t>();
+
+        // Count total connectivity
+        size_t totalConn = 0;
+        vtkCellArray* cells = ugrid->GetCells();
+        for (vtkIdType c = 0; c < nCells; c++)
         {
-          if (ugrid->GetCellType(c) != firstType)
+          vtkIdType npts;
+          const vtkIdType* pts;
+          cells->GetCellAtId(c, npts, pts);
+          totalConn += static_cast<size_t>(npts);
+
+          int vtkCellType = ugrid->GetCellType(c);
+          CellShape shape = ConvertVTKCellType(vtkCellType);
+          typesBuf[c] = static_cast<uint8_t>(shape);
+          nVertsBuf[c] = static_cast<int32_t>(npts);
+        }
+
+        // Connectivity
+        auto connRaw = AllocateRawArray<int64_t>(totalConn, 1);
+        int64_t* connBuf = connRaw.GetWritePointer<int64_t>();
+        size_t connOffset = 0;
+        for (vtkIdType c = 0; c < nCells; c++)
+        {
+          vtkIdType npts;
+          const vtkIdType* pts;
+          cells->GetCellAtId(c, npts, pts);
+          for (vtkIdType v = 0; v < npts; v++)
           {
-            singleType = false;
-            break;
+            connBuf[connOffset++] = static_cast<int64_t>(pts[v]);
           }
         }
 
-        if (singleType)
-        {
-          pi.Cells = PartitionInfo::CellType::SingleType;
-          pi.SingleCellShape = ConvertVTKCellType(firstType);
-          pi.VertsPerCell = ugrid->GetCell(0)->GetNumberOfPoints();
-
-          // Extract connectivity
-          size_t totalConn = static_cast<size_t>(nCells) * static_cast<size_t>(pi.VertsPerCell);
-          auto connRaw = AllocateRawArray<int64_t>(totalConn, 1);
-          int64_t* connBuf = connRaw.GetWritePointer<int64_t>();
-
-          vtkCellArray* cells = ugrid->GetCells();
-          vtkIdType offset = 0;
-          for (vtkIdType c = 0; c < nCells; c++)
-          {
-            vtkIdType npts;
-            const vtkIdType* pts;
-            cells->GetCellAtId(c, npts, pts);
-            for (vtkIdType v = 0; v < npts; v++)
-            {
-              connBuf[offset++] = static_cast<int64_t>(pts[v]);
-            }
-          }
-          pi.SingleTypeConnectivity = connRaw;
-        }
-        else
-        {
-          pi.Cells = PartitionInfo::CellType::Explicit;
-
-          // Cell types
-          auto typesRaw = AllocateRawArray<uint8_t>(static_cast<size_t>(nCells), 1);
-          uint8_t* typesBuf = typesRaw.GetWritePointer<uint8_t>();
-
-          // Num verts
-          auto nVertsRaw = AllocateRawArray<int32_t>(static_cast<size_t>(nCells), 1);
-          int32_t* nVertsBuf = nVertsRaw.GetWritePointer<int32_t>();
-
-          // Count total connectivity
-          size_t totalConn = 0;
-          vtkCellArray* cells = ugrid->GetCells();
-          for (vtkIdType c = 0; c < nCells; c++)
-          {
-            vtkIdType npts;
-            const vtkIdType* pts;
-            cells->GetCellAtId(c, npts, pts);
-            totalConn += static_cast<size_t>(npts);
-
-            int vtkCellType = ugrid->GetCellType(c);
-            CellShape shape = ConvertVTKCellType(vtkCellType);
-            typesBuf[c] = static_cast<uint8_t>(shape);
-            nVertsBuf[c] = static_cast<int32_t>(npts);
-          }
-
-          // Connectivity
-          auto connRaw = AllocateRawArray<int64_t>(totalConn, 1);
-          int64_t* connBuf = connRaw.GetWritePointer<int64_t>();
-          size_t connOffset = 0;
-          for (vtkIdType c = 0; c < nCells; c++)
-          {
-            vtkIdType npts;
-            const vtkIdType* pts;
-            cells->GetCellAtId(c, npts, pts);
-            for (vtkIdType v = 0; v < npts; v++)
-            {
-              connBuf[connOffset++] = static_cast<int64_t>(pts[v]);
-            }
-          }
-
-          pi.ExplicitCellTypes = typesRaw;
-          pi.ExplicitNumVerts = nVertsRaw;
-          pi.ExplicitConnectivity = connRaw;
-        }
+        pi.ExplicitCellTypes = typesRaw;
+        pi.ExplicitNumVerts = nVertsRaw;
+        pi.ExplicitConnectivity = connRaw;
       }
     }
     else
     {
-      throw std::runtime_error("VTKDataSetWriter: unsupported VTK dataset type");
+      throw std::runtime_error("FidesDataSetWriter: unsupported VTK dataset type");
     }
 
     // Extract fields
-    ExtractFields(ds, pi.Fields, fieldsToWrite, filterFields);
+    ExtractFields(ds, pi.Fields, fieldsToWrite);
     result.push_back(std::move(pi));
   }
 
   return result;
 }
 
-} // end anon namespace
-
-VTKDataSetWriter::VTKDataSetWriter(const std::string& outputFile, const std::string& outputMode)
-  : Writer(new FidesWriter(outputFile, outputMode))
-{
-}
-
-#if FIDES_USE_MPI
-VTKDataSetWriter::VTKDataSetWriter(const std::string& outputFile,
-                                   MPI_Comm comm,
-                                   const std::string& outputMode)
-  : Writer(new FidesWriter(outputFile, comm, outputMode))
-{
-}
-#endif
-
-VTKDataSetWriter::~VTKDataSetWriter() = default;
-
-void VTKDataSetWriter::Write(vtkPartitionedDataSet* dataSets)
-{
-  auto partitions = this->ExtractFromVTK(dataSets);
-  if (this->FilterFields)
-  {
-    this->Writer->SetWriteFields(this->FieldsToWrite);
-  }
-  this->Writer->BeginStep();
-  this->Writer->Write(partitions);
-  this->Writer->EndStep();
-  this->Writer->Close();
-}
-
-void VTKDataSetWriter::BeginStep()
-{
-  this->Writer->BeginStep();
-}
-
-void VTKDataSetWriter::WriteStep(vtkPartitionedDataSet* dataSets)
-{
-  auto partitions = this->ExtractFromVTK(dataSets);
-  if (this->FilterFields)
-  {
-    this->Writer->SetWriteFields(this->FieldsToWrite);
-  }
-  this->Writer->Write(partitions);
-}
-
-void VTKDataSetWriter::EndStep()
-{
-  this->Writer->EndStep();
-}
-
-void VTKDataSetWriter::Close()
-{
-  this->Writer->Close();
-}
-
-void VTKDataSetWriter::SetWriteFields(const std::vector<std::string>& fields)
-{
-  this->FieldsToWrite.clear();
-  for (const auto& f : fields)
-  {
-    this->FieldsToWrite.insert(f);
-  }
-  this->FilterFields = !this->FieldsToWrite.empty();
-}
-
-std::vector<PartitionInfo> VTKDataSetWriter::ExtractFromVTK(vtkPartitionedDataSet* dataSets)
-{
-  return ExtractPartitionInfoFromVTK(dataSets, this->FieldsToWrite, this->FilterFields);
-}
-
-std::string VTKDataSetWriter::GenerateSchema(vtkPartitionedDataSet* dataSets)
-{
-  std::set<std::string> noFilter;
-  auto partitions = ExtractPartitionInfoFromVTK(dataSets, noFilter, false);
-  return FidesWriter::GenerateSchema(partitions);
-}
-
-} // namespace io
 } // namespace fides

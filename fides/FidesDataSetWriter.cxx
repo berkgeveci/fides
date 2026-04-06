@@ -1,0 +1,116 @@
+//============================================================================
+//  Copyright (c) Kitware, Inc.
+//  All rights reserved.
+//  See LICENSE.txt for details.
+//  This software is distributed WITHOUT ANY WARRANTY; without even
+//  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+//  PURPOSE.  See the above copyright notice for more information.
+//
+//============================================================================
+
+#include <fides/FidesDataSetWriter.h>
+#include <fides/FidesWriter.h>
+
+#if FIDES_USE_VTK
+#include <fides/vtk/FidesDataSetWriterVTK.h>
+#include <vtkPartitionedDataSet.h>
+#include <vtkSmartPointer.h>
+#endif
+
+#if FIDES_USE_VISKORES
+#include <viskores/cont/PartitionedDataSet.h>
+#endif
+
+#include <map>
+#include <set>
+#include <stdexcept>
+
+namespace fides
+{
+namespace io
+{
+
+FidesDataSetWriter::FidesDataSetWriter(const std::string& outputFile, const std::string& outputMode)
+  : Writer(new FidesWriter(outputFile, outputMode))
+{
+}
+
+#if FIDES_USE_MPI
+FidesDataSetWriter::FidesDataSetWriter(const std::string& outputFile,
+                                       MPI_Comm comm,
+                                       const std::string& outputMode)
+  : Writer(new FidesWriter(outputFile, comm, outputMode))
+{
+}
+#endif
+
+FidesDataSetWriter::~FidesDataSetWriter() = default;
+
+void FidesDataSetWriter::SetAdiosConfigFile(const std::string& adiosConfigPath)
+{
+  this->Writer->SetAdiosConfigFile(adiosConfigPath);
+}
+
+void FidesDataSetWriter::SetEngineParameters(
+  const std::unordered_map<std::string, std::string>& params)
+{
+  // FidesWriter::SetEngineParameters takes std::map; convert.
+  std::map<std::string, std::string> m(params.begin(), params.end());
+  this->Writer->SetEngineParameters(m);
+}
+
+void FidesDataSetWriter::SetWriteFields(const std::vector<std::string>& fieldNames)
+{
+  std::set<std::string> s(fieldNames.begin(), fieldNames.end());
+  this->Writer->SetWriteFields(s);
+}
+
+void FidesDataSetWriter::BeginStep()
+{
+  this->Writer->BeginStep();
+}
+
+void FidesDataSetWriter::SetCurrentTime(double t)
+{
+  this->Writer->SetCurrentTime(t);
+}
+
+void FidesDataSetWriter::Write(const fides::VTKCollection& dataSets)
+{
+#if FIDES_USE_VTK
+  auto partitions = fides::ExtractVTKPartitions(dataSets.Get(), std::set<std::string>());
+  this->Writer->Write(partitions);
+#else
+  (void)dataSets;
+  throw std::runtime_error("Fides was not built with VTK support");
+#endif
+}
+
+void FidesDataSetWriter::Write(const fides::ViskoresCollection& dataSets)
+{
+#if FIDES_USE_VISKORES
+  (void)dataSets;
+  throw std::runtime_error("Viskores write support is not yet implemented");
+#else
+  (void)dataSets;
+  throw std::runtime_error("Fides was not built with Viskores support");
+#endif
+}
+
+void FidesDataSetWriter::EndStep()
+{
+  this->Writer->EndStep();
+}
+
+void FidesDataSetWriter::Close()
+{
+  this->Writer->Close();
+}
+
+bool FidesDataSetWriter::IsStepOpen() const
+{
+  return this->Writer->IsStepOpen();
+}
+
+} // namespace io
+} // namespace fides

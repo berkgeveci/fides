@@ -19,6 +19,7 @@ set(fides_srcs
   DataSetReader.cxx
   DataSourceFactory.cxx
   ExternalDataRegistry.cxx
+  FidesDataSetWriter.cxx
   FidesTypes.cxx
   FidesWriter.cxx
   Keys.cxx
@@ -50,8 +51,8 @@ if(FIDES_USE_VISKORES)
 endif()
 
 if(FIDES_USE_VTK)
-  list(APPEND fides_srcs vtk/VTKBuilder.cxx vtk/VTKDataSetWriter.cxx)
-  list(APPEND private_headers vtk/VTKBuilder.h)
+  list(APPEND fides_srcs vtk/VTKBuilder.cxx vtk/FidesDataSetWriterVTK.cxx)
+  list(APPEND private_headers vtk/VTKBuilder.h vtk/FidesDataSetWriterVTK.h)
 endif()
 
 set(headers
@@ -64,6 +65,7 @@ set(headers
   DataSourceFactory.h
   Deprecated.h
   ExternalDataRegistry.h
+  FidesDataSetWriter.h
   FidesTypes.h
   FidesWriter.h
   Keys.h
