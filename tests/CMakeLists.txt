@@ -33,6 +33,12 @@ target_link_libraries(test-partition-info PRIVATE fides adios2::adios2 ${MPI_LIB
 add_test(NAME test-partition-info
   COMMAND test-partition-info)
 
+add_executable(test-fides-writer-features test-fides-writer-features.cxx)
+target_compile_definitions(test-fides-writer-features PRIVATE ${MPI_DEFS})
+target_link_libraries(test-fides-writer-features PRIVATE fides adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-fides-writer-features
+  COMMAND test-fides-writer-features)
+
 add_executable(validate-schema validate-schema.cxx)
 target_link_libraries(validate-schema PRIVATE fides_rapidjson)
 add_test(NAME validate-vtk-uns-grid-2
