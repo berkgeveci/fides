@@ -16,7 +16,7 @@
 #include <fides/internal/DataModel.h>
 #include <fides/internal/Value.h>
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 #include <fides/xgc/XGCCommon.h>
 #include <viskores/cont/ArrayHandleSOA.h>
 #include <viskores/cont/PartitionedDataSet.h>
@@ -59,14 +59,14 @@ struct ArrayBase : public DataModelBase
   virtual ~ArrayBase(){};
 
 protected:
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   virtual void ProcessViskores(std::vector<viskores::cont::DataSet>& vec,
                                const fides::metadata::MetaData& selections)
   {
   }
 #endif
 
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
   virtual void ProcessVTK(fides::VTKCollection& vtkData,
                           const fides::metadata::MetaData& selections)
   {
@@ -207,7 +207,7 @@ struct ArrayUniformPointCoordinates : public ArrayBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
                        const fides::metadata::MetaData& selections) override;
 #endif
@@ -273,7 +273,7 @@ struct ArrayComposite : public ArrayCartesianProduct
                            OutputBuilder& builder) override;
 };
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 
 /// \brief Class for handling XGC data and contains common functionality
 /// for handling both XGC coordinates and fields.
@@ -520,7 +520,7 @@ private:
   fides::RawArray PhiRawData;
 };
 
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
 }
 }

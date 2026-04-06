@@ -11,6 +11,7 @@
 #ifndef fides_FidesTypes_H_
 #define fides_FidesTypes_H_
 
+#include <FidesOptions.h>
 #include <fides/DataContainer.h>
 
 #include <cstddef>
@@ -48,7 +49,7 @@
   FIDES_FOREACH_PRIMITIVE_STDTYPE_1ARG(MACRO)
 
 // Forward declarations for aliases
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 namespace viskores
 {
 namespace cont
@@ -58,7 +59,7 @@ class PartitionedDataSet;
 }
 #endif
 
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
 template <typename T>
 class vtkSmartPointer;
 class vtkPartitionedDataSet;
@@ -68,7 +69,7 @@ namespace fides
 {
 
 // Depending on support, use either type aliasing or opaque stubs
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 using ViskoresCollection = viskores::cont::PartitionedDataSet;
 #else
 struct ViskoresMissingStub
@@ -80,7 +81,7 @@ using ViskoresCollection = ViskoresMissingStub;
 /// Convenience helper to unwrap vector of datasets
 ViskoresCollection GetAsViskoresPDS(DataContainer& container);
 
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
 using VTKCollection = vtkSmartPointer<vtkPartitionedDataSet>;
 #else
 struct VTKMissingStub

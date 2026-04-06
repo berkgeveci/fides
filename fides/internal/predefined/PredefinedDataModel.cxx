@@ -39,7 +39,7 @@ std::shared_ptr<PredefinedDataModel> CreateUniform(std::shared_ptr<InternalMetad
   return std::shared_ptr<PredefinedDataModel>(new UniformDataModel(source));
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 std::shared_ptr<PredefinedDataModel> CreateUniformFromDataSet(
   const viskores::cont::DataSet& dataSet)
 {
@@ -84,7 +84,7 @@ std::shared_ptr<PredefinedDataModel> CreateUnstructuredSingleType(
   return std::shared_ptr<PredefinedDataModel>(new UnstructuredSingleTypeDataModel(source));
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 std::shared_ptr<PredefinedDataModel> CreateXGC(std::shared_ptr<InternalMetadataSource> source)
 {
   return std::shared_ptr<PredefinedDataModel>(new XGCDataModel(source));
@@ -102,7 +102,7 @@ const bool unstructuredRegistered =
 const bool unstructuredSingleRegistered =
   DataModelFactory::GetInstance().RegisterDataModel(DataModelTypes::UNSTRUCTURED_SINGLE,
                                                     CreateUnstructuredSingleType);
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 const bool xgcRegistered =
   DataModelFactory::GetInstance().RegisterDataModel(DataModelTypes::XGC, CreateXGC);
 
@@ -216,7 +216,7 @@ PredefinedDataModel::PredefinedDataModel(std::shared_ptr<InternalMetadataSource>
 {
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 PredefinedDataModel::PredefinedDataModel(const viskores::cont::DataSet& dataSet)
   : MetadataSource(nullptr)
   , DataSetSource(dataSet)
@@ -286,7 +286,7 @@ void PredefinedDataModel::AddStepInformation(rapidjson::Value& parent)
   parent.AddMember("step_information", stepInfo, this->Doc.GetAllocator());
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 void PredefinedDataModel::AddFieldAttributes(
   std::unordered_map<std::string, std::vector<std::string>>& attrMap)
 {
@@ -339,7 +339,7 @@ void PredefinedDataModel::AddFieldAttributes(
 
 void PredefinedDataModel::CreateFields(rapidjson::Value& parent)
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   if (this->MetadataSource == nullptr)
   {
     viskores::Id numFields = this->DataSetSource.GetNumberOfFields();
@@ -433,7 +433,7 @@ UniformDataModel::UniformDataModel(std::shared_ptr<InternalMetadataSource> sourc
 {
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 UniformDataModel::UniformDataModel(const viskores::cont::DataSet& dataSet)
   : PredefinedDataModel(dataSet)
 {
@@ -447,7 +447,7 @@ std::unordered_map<std::string, std::vector<std::string>> UniformDataModel::GetA
   attrMap[OriginAttrName] = std::vector<std::string>(1, "origin");
   attrMap[SpacingAttrName] = std::vector<std::string>(1, "spacing");
   attrMap[DimensionsAttrName] = std::vector<std::string>(1, "dims");
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   this->AddFieldAttributes(attrMap);
 #endif
   return attrMap;
@@ -455,7 +455,7 @@ std::unordered_map<std::string, std::vector<std::string>> UniformDataModel::GetA
 
 void UniformDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   if (this->MetadataSource == nullptr)
   {
     auto dcellSet = this->DataSetSource.GetCellSet();
@@ -495,7 +495,7 @@ void UniformDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
 
 void UniformDataModel::CreateCellSet(rapidjson::Value& parent)
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   if (this->MetadataSource == nullptr)
   {
     CreateStructuredCellset(this->Doc.GetAllocator(), parent, "dims");
@@ -520,7 +520,7 @@ RectilinearDataModel::RectilinearDataModel(std::shared_ptr<InternalMetadataSourc
 {
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 RectilinearDataModel::RectilinearDataModel(const viskores::cont::DataSet& dataSet)
   : PredefinedDataModel(dataSet)
 {
@@ -535,7 +535,7 @@ std::unordered_map<std::string, std::vector<std::string>> RectilinearDataModel::
   attrMap[YVarAttrName] = std::vector<std::string>(1, "y_array");
   attrMap[ZVarAttrName] = std::vector<std::string>(1, "z_array");
   attrMap[DimensionsAttrName] = std::vector<std::string>(1, "dims");
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   this->AddFieldAttributes(attrMap);
 #endif
   return attrMap;
@@ -543,7 +543,7 @@ std::unordered_map<std::string, std::vector<std::string>> RectilinearDataModel::
 
 void RectilinearDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   if (this->MetadataSource == nullptr)
   {
     auto dcellSet = this->DataSetSource.GetCellSet();
@@ -568,7 +568,7 @@ void RectilinearDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
 
 void RectilinearDataModel::CreateCellSet(rapidjson::Value& parent)
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   if (this->MetadataSource == nullptr)
   {
     CreateStructuredCellset(this->Doc.GetAllocator(), parent, "dims");
@@ -594,7 +594,7 @@ UnstructuredDataModel::UnstructuredDataModel(std::shared_ptr<InternalMetadataSou
 {
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 UnstructuredDataModel::UnstructuredDataModel(const viskores::cont::DataSet& dataSet)
   : PredefinedDataModel(dataSet)
 {
@@ -609,7 +609,7 @@ std::unordered_map<std::string, std::vector<std::string>> UnstructuredDataModel:
   attrMap[ConnectivityAttrName] = std::vector<std::string>(1, "connectivity");
   attrMap[CellTypesAttrName] = std::vector<std::string>(1, "cell_types");
   attrMap[NumVertsAttrName] = std::vector<std::string>(1, "num_verts");
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   this->AddFieldAttributes(attrMap);
 #endif
   return attrMap;
@@ -617,7 +617,7 @@ std::unordered_map<std::string, std::vector<std::string>> UnstructuredDataModel:
 
 void UnstructuredDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   if (this->MetadataSource == nullptr)
   {
     auto dcellSet = this->DataSetSource.GetCellSet();
@@ -677,7 +677,7 @@ UnstructuredSingleTypeDataModel::UnstructuredSingleTypeDataModel(
 {
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 UnstructuredSingleTypeDataModel::UnstructuredSingleTypeDataModel(
   const viskores::cont::DataSet& dataSet)
   : UnstructuredDataModel(dataSet)
@@ -743,7 +743,7 @@ UnstructuredSingleTypeDataModel::GetAttributes()
   attrMap[CoordinatesAttrName] = std::vector<std::string>(1, "coordinates");
   attrMap[ConnectivityAttrName] = std::vector<std::string>(1, "connectivity");
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   this->DataSetSource.GetCellSet().CastAndCallForTypes<CellSetSingleTypeList>(
     ProcessCellSetSingleTypeAttributesFunctor{}, attrMap);
   this->AddFieldAttributes(attrMap);
@@ -753,7 +753,7 @@ UnstructuredSingleTypeDataModel::GetAttributes()
 
 void UnstructuredSingleTypeDataModel::CreateCellSet(rapidjson::Value& parent)
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   if (this->MetadataSource == nullptr)
   {
     auto dcellSet = this->DataSetSource.GetCellSet();
@@ -791,7 +791,7 @@ void UnstructuredSingleTypeDataModel::AddRootToDocument(rapidjson::Value& root)
   this->Doc.AddMember("unstructured_grid_single_cell_type", root, this->Doc.GetAllocator());
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 //-----------------------------------------------------------------------------
 XGCDataModel::XGCDataModel(std::shared_ptr<InternalMetadataSource> source)
   : PredefinedDataModel(source)

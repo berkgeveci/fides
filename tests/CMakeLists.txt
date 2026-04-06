@@ -1,8 +1,8 @@
-if(FIDES_HAS_VISKORES)
+if(FIDES_USE_VISKORES)
   include(tests.viskores.cmake)
 endif()
 
-if(FIDES_HAS_VTK)
+if(FIDES_USE_VTK)
   include(tests.vtk.cmake)
 endif()
 

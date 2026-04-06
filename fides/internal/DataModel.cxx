@@ -12,7 +12,7 @@
 
 #include <fides/DataSource.h>
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 #include <viskores/cont/ArrayHandle.h>
 #include <viskores/cont/CastAndCall.h>
 #include <viskores/cont/Storage.h>
@@ -97,7 +97,7 @@ void DataModelBase::ProcessJSON(const rapidjson::Value& json, DataSourcesType& s
   }
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 struct ArrayHandleWithoutDataOwnership
 {
 public:
@@ -176,7 +176,7 @@ viskores::cont::UnknownArrayHandle make_ArrayHandleWithoutDataOwnership(
   viskores::cont::CastAndCall(uah, ownerlessAHBuilder);
   return ownerlessAHBuilder.Handle;
 }
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
 }
 }

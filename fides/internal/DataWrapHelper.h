@@ -17,13 +17,13 @@
 #include <memory>
 #include <utility>
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 #include <viskores/cont/ArrayHandle.h>
 #include <viskores/cont/ArrayHandleUniformPointCoordinates.h>
 #include <viskores/cont/DataSet.h>
 #endif
 
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
 #include "vtkPartitionedDataSet.h"
 #include "vtkSmartPointer.h"
 #endif
@@ -34,7 +34,7 @@ namespace fides
 namespace internal
 {
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 using UniformCoordType = viskores::cont::ArrayHandleUniformPointCoordinates;
 
 /// For the Viskores data type backed, we chose to wrap the vector of DataSets
@@ -73,7 +73,7 @@ std::string FIDES_EXPORT ConvertViskoresCellTypeToFides(viskores::UInt8 cellShap
 viskores::UInt8 FIDES_EXPORT ConvertFidesCellTypeToViskores(const std::string& cellShapeName);
 #endif
 
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
 /// For the VTK data type backend, since vtkPartitionedDataSet allows mutable access,
 /// we can wrap the vtkSmartPointer directly
 inline std::unique_ptr<DataContainer> Wrap(vtkPartitionedDataSet* ds)

@@ -10,7 +10,7 @@
 
 #include <fides/internal/DataWrapHelper.h>
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 #include <viskores/cont/Field.h>
 #endif
 
@@ -19,7 +19,7 @@ namespace fides
 namespace internal
 {
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 
 viskores::cont::Field::Association ConvertToViskoresFieldAssociation(fides::FieldAssociation assoc)
 {
@@ -201,7 +201,7 @@ viskores::UInt8 ConvertFidesCellTypeToViskores(const std::string& cellShapeName)
   return cellType;
 }
 
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
 }
 }

@@ -10,7 +10,7 @@
 
 #include <fides/internal/Array.h>
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 #include <viskores/Math.h>
 #include <viskores/cont/ArrayHandleCounting.h>
 #include <viskores/cont/ArrayHandleSOA.h>
@@ -21,9 +21,9 @@
 #include <viskores/Version.h>
 #include <viskores/cont/Invoker.h>
 #include <viskores/worklet/WorkletMapField.h>
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
 #include <vtkPartitionedDataSet.h>
 #include <vtkSmartPointer.h>
 #endif
@@ -33,7 +33,7 @@ namespace fides
 namespace datamodel
 {
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 
 VISKORES_EXEC static void Index1d_3d(const viskores::Id& idx,
                                      const viskores::Id& fidesNotUsed(nx),
@@ -304,7 +304,7 @@ private:
 
 } // namespace fusionutil
 
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
 void ArrayPlaceholder::ProcessJSON(const rapidjson::Value& json, DataSourcesType&)
 {
@@ -346,7 +346,7 @@ std::set<std::string> ArrayPlaceholder::GetGroupNames(
 void ArrayBase::PostRead(fides::DataContainer& container,
                          const fides::metadata::MetaData& selections)
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   // Try unwrapping Viskores
   if (auto* vec = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(container))
   {
@@ -355,7 +355,7 @@ void ArrayBase::PostRead(fides::DataContainer& container,
   }
 #endif
 
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
   // Try unwrapping VTK
   if (auto* vtkPtr = fides::GetDataAs<fides::VTKCollection>(container))
   {
@@ -418,7 +418,7 @@ void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     this->ArrayImpl.reset(new ArrayComposite());
   }
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   else if (arrayType == "gtc_coordinates")
   {
     this->ArrayImpl.reset(new ArrayGTCCoordinates());
@@ -439,7 +439,7 @@ void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     this->ArrayImpl.reset(new ArrayGXCoordinates());
   }
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
   else
   {
     throw std::runtime_error(arrayType + " is not a valid array type.");
@@ -673,7 +673,7 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
   return ret;
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 void ArrayUniformPointCoordinates::ProcessViskores(
   std::vector<viskores::cont::DataSet>& partitions,
   const fides::metadata::MetaData& fidesNotUsed(selections))
@@ -704,7 +704,7 @@ void ArrayUniformPointCoordinates::ProcessViskores(
     }
   }
 }
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
 size_t ArrayUniformPointCoordinates::GetNumberOfBlocks(
   const std::unordered_map<std::string, std::string>& paths,
@@ -800,7 +800,7 @@ std::vector<size_t> ArrayComposite::Read(const std::unordered_map<std::string, s
   return retVal;
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 
 namespace
 {
@@ -1987,7 +1987,7 @@ void ArrayGXCoordinates::ProcessViskores(std::vector<viskores::cont::DataSet>& d
   dataSet.AddPointField("Lambda", LambdaArrayGlobal);
 }
 
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
 }
 }

@@ -13,10 +13,10 @@ endif()
 if(FIDES_PACKAGE_IN_BUILD)
   # we can hint on where to find dependencies as we are in the build directory
   set(ADIOS2_DIR "@ADIOS2_DIR@")
-  if(@FIDES_HAS_VISKORES@) # FIDES_HAS_VISKORES
+  if(@FIDES_USE_VISKORES@) # FIDES_USE_VISKORES
     set(Viskores_DIR "@Viskores_DIR@")
   endif()
-  if(@FIDES_HAS_VTK@) # FIDES_HAS_VTK
+  if(@FIDES_USE_VTK@) # FIDES_USE_VTK
     set(VTK_DIR "@VTK_DIR@")
   endif()
 endif()
@@ -24,12 +24,12 @@ endif()
 # lets see if we can cache the ADIOS2 location
 find_package(ADIOS2 REQUIRED QUIET)
 
-if(@FIDES_HAS_VISKORES@) # FIDES_HAS_VISKORES
+if(@FIDES_USE_VISKORES@) # FIDES_USE_VISKORES
   # lets see if we can cache the Viskores location
   find_package(Viskores REQUIRED QUIET)
 endif()
 
-if(@FIDES_HAS_VTK@) # FIDES_HAS_VTK
+if(@FIDES_USE_VTK@) # FIDES_USE_VTK
   find_package(VTK REQUIRED QUIET COMPONENTS CommonCore CommonDataModel)
 endif()
 

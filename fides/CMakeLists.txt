@@ -36,12 +36,12 @@ set(private_headers
   internal/predefined/SupportedDataModels.h
 )
 
-if(FIDES_HAS_VISKORES)
+if(FIDES_USE_VISKORES)
   list(APPEND core_srcs viskores/ViskoresBuilder.cxx xgc/XGCCommon.cxx)
   list(APPEND private_headers viskores/ViskoresBuilder.h xgc/XGCCommon.h)
 endif()
 
-if(FIDES_HAS_VTK)
+if(FIDES_USE_VTK)
   list(APPEND core_srcs vtk/VTKBuilder.cxx vtk/VTKDataSetWriter.cxx)
   list(APPEND private_headers vtk/VTKBuilder.h)
 endif()
@@ -62,6 +62,12 @@ set(headers
   Value.h
 )
 
+configure_file(
+  ${CMAKE_CURRENT_SOURCE_DIR}/FidesOptions.h.in
+  ${CMAKE_CURRENT_BINARY_DIR}/FidesOptions.h
+  @ONLY
+)
+
 include(${FIDES_SOURCE_DIR}/cmake/fides_generate_export_header.cmake)
 add_library(fides_core ${core_srcs} ${private_headers})
 
@@ -80,7 +86,7 @@ configure_file(
   ${CMAKE_CURRENT_BINARY_DIR}/fides_export.h
   @ONLY)
 
-target_compile_definitions(fides_core PUBLIC ${MPI_DEFS} PRIVATE ${ADIOS_DEFS})
+target_compile_definitions(fides_core PRIVATE ${ADIOS_DEFS})
 target_link_libraries(fides_core PUBLIC adios2::adios2 PRIVATE fides_rapidjson)
 target_include_directories(fides_core
   PUBLIC
@@ -94,11 +100,21 @@ target_include_directories(fides_core
     ${CMAKE_CURRENT_SOURCE_DIR}/internal/predefined
 )
 
-# Always define FIDES_HAS_VISKORES so we can use #if instead of #ifdef
-target_compile_definitions(fides_core PUBLIC
-  FIDES_HAS_VISKORES=$<IF:$<BOOL:${FIDES_HAS_VISKORES}>,1,0>)
+# Always warn about undefined macros
+target_compile_options(fides_core PRIVATE -Wundef)
 
-if(FIDES_HAS_VISKORES)
+# Create an option to make undefined macros an error
+option(FIDES_ENABLE_STRICT_WARNINGS "Treat warnings as errors (e.g. to use inUSE)" OFF)
+
+if(FIDES_ENABLE_STRICT_WARNINGS)
+  if(MSVC)
+    target_compile_options(fides_core PRIVATE /we4668)
+  else()
+    target_compile_options(fides_core PRIVATE -Werror=undef)
+  endif()
+endif()
+
+if(FIDES_USE_VISKORES)
   target_link_libraries(fides_core PUBLIC viskores::cont viskores::filter_clean_grid)
   viskores_add_target_information(fides_core
     DROP_UNUSED_SYMBOLS
@@ -111,16 +127,12 @@ if(FIDES_HAS_VISKORES)
   endif()
 endif()
 
-# Always define FIDES_HAS_VTK so we can use #if instead of #ifdef
-target_compile_definitions(fides_core PUBLIC
-  FIDES_HAS_VTK=$<IF:$<BOOL:${FIDES_HAS_VTK}>,1,0>)
-
-if(FIDES_HAS_VTK)
+if(FIDES_USE_VTK)
   target_link_libraries(fides_core PUBLIC VTK::CommonCore VTK::CommonDataModel)
 endif()
 
 # --- fides_viskores: only when Viskores is found ---
-if(FIDES_HAS_VISKORES)
+if(FIDES_USE_VISKORES)
   set(viskores_srcs DataSetWriter.cxx)
   add_library(fides_viskores ${viskores_srcs})
   set_target_properties(fides_viskores PROPERTIES DEFINE_SYMBOL fides_EXPORTS)
@@ -138,7 +150,7 @@ if(FIDES_HAS_VISKORES)
 endif()
 
 # --- backward-compatible alias ---
-if(FIDES_HAS_VISKORES)
+if(FIDES_USE_VISKORES)
   add_library(fides ALIAS fides_viskores)
 else()
   add_library(fides ALIAS fides_core)
@@ -158,7 +170,7 @@ install(FILES "${FIDES_BINARY_DIR}/FidesConfig.cmake" DESTINATION lib/cmake/fide
 
 install(TARGETS fides_core DESTINATION lib
   EXPORT ${FIDES_EXPORT_NAME})
-if(FIDES_HAS_VISKORES)
+if(FIDES_USE_VISKORES)
   install(TARGETS fides_viskores DESTINATION lib
     EXPORT ${FIDES_EXPORT_NAME})
 endif()
@@ -169,5 +181,9 @@ export(EXPORT ${FIDES_EXPORT_NAME}
   FILE FidesTargets.cmake
   )
 
-install(FILES ${headers} ${CMAKE_CURRENT_BINARY_DIR}/fides_export.h
+install(
+  FILES
+    ${headers}
+    ${CMAKE_CURRENT_BINARY_DIR}/fides_export.h
+    ${CMAKE_CURRENT_BINARY_DIR}/FidesOptions.h
   DESTINATION ${FIDES_INSTALL_INCLUDE_DIR})

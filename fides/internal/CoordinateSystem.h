@@ -15,7 +15,7 @@
 #include <fides/internal/Array.h>
 #include <fides/internal/DataModel.h>
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 #include <viskores/cont/CoordinateSystem.h>
 #include <viskores/cont/PartitionedDataSet.h>
 #endif

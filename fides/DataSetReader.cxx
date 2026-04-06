@@ -25,7 +25,7 @@
 #include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
 // clang-format on
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 #include <viskores/cont/DataSet.h>
 #include <viskores/cont/PartitionedDataSet.h>
 #include <fides/viskores/ViskoresBuilder.h>
@@ -35,7 +35,7 @@
 #include <viskores/cont/UnknownCellSet.h>
 #endif
 
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
 #include <fides/vtk/VTKBuilder.h>
 #include <vtkSmartPointer.h>
 #include <vtkPartitionedDataSet.h>
@@ -589,7 +589,7 @@ public:
     }
     this->ProcessDataSources(obj["data_sources"].GetArray());
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
     if (obj.HasMember("number_of_planes"))
     {
       auto& nPlanes = obj["number_of_planes"];
@@ -811,7 +811,7 @@ public:
   {
     if (dsType == fides::DataSetType::Viskores)
     {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
       return std::make_unique<ViskoresBuilder>();
 #else
       throw std::runtime_error(
@@ -820,7 +820,7 @@ public:
     }
     else if (dsType == fides::DataSetType::VTK)
     {
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
       return std::make_unique<VTKBuilder>();
 #else
       throw std::runtime_error("Cannot create VTKBuilder, VTK was not enabled at configure time");
@@ -836,7 +836,7 @@ public:
   std::unique_ptr<fides::DataContainer> WrapBuilderOutput(OutputBuilder& builder)
   {
     // Try to cast to ViskoresBuilder
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
     if (auto* ptr = dynamic_cast<fides::ViskoresBuilder*>(&builder))
     {
       return fides::internal::Wrap(std::move(ptr->GetDataSets()));
@@ -844,7 +844,7 @@ public:
 #endif
 
     // Try to cast to VTKBuilder
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
     if (auto* ptr = dynamic_cast<fides::VTKBuilder*>(&builder))
     {
       return fides::internal::Wrap(std::move(ptr->GetResult()));

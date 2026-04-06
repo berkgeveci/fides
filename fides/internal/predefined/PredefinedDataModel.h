@@ -18,7 +18,7 @@
 #include FIDES_RAPIDJSON(rapidjson/document.h)
 // clang-format on
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 #include <viskores/cont/DataSet.h>
 #endif
 
@@ -43,7 +43,7 @@ class PredefinedDataModel
 {
 public:
   PredefinedDataModel(std::shared_ptr<InternalMetadataSource> source);
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   PredefinedDataModel(const viskores::cont::DataSet& dataSet);
 #endif
   virtual ~PredefinedDataModel() = default;
@@ -92,7 +92,7 @@ protected:
   /// DOM with the name of the data model
   virtual void AddRootToDocument(rapidjson::Value& root) = 0;
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   virtual void AddFieldAttributes(
     std::unordered_map<std::string, std::vector<std::string>>& attrMap);
 #endif
@@ -101,7 +101,7 @@ protected:
   std::string DataSourceName = "source";
   std::shared_ptr<InternalMetadataSource> MetadataSource;
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   viskores::cont::DataSet DataSetSource;
 #endif
   bool FieldsToWriteSet;
@@ -116,7 +116,7 @@ protected:
 /// Fides_Spacing.
 class UniformDataModel : public PredefinedDataModel
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   using StructuredCell3DType = viskores::cont::CellSetStructured<3>;
   using StructuredCell2DType = viskores::cont::CellSetStructured<2>;
   using StructuredCell1DType = viskores::cont::CellSetStructured<1>;
@@ -124,7 +124,7 @@ class UniformDataModel : public PredefinedDataModel
 
 public:
   UniformDataModel(std::shared_ptr<InternalMetadataSource> source);
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   UniformDataModel(const viskores::cont::DataSet& dataSet);
 #endif
 
@@ -143,7 +143,7 @@ protected:
 /// Fides_Data_Model should be set to 'rectilinear'.
 class RectilinearDataModel : public PredefinedDataModel
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   using RectilinearCoordType = viskores::cont::ArrayHandleCartesianProduct<
     viskores::cont::ArrayHandle<viskores::FloatDefault>,
     viskores::cont::ArrayHandle<viskores::FloatDefault>,
@@ -155,7 +155,7 @@ class RectilinearDataModel : public PredefinedDataModel
 
 public:
   RectilinearDataModel(std::shared_ptr<InternalMetadataSource> source);
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   RectilinearDataModel(const viskores::cont::DataSet& dataSet);
 #endif
 
@@ -173,7 +173,7 @@ protected:
 /// Fides_Data_Model should be set to 'unstructured'.
 class UnstructuredDataModel : public PredefinedDataModel
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   using UnstructuredCoordType = viskores::cont::ArrayHandle<viskores::Vec3f>;
   using UnstructuredSingleType = viskores::cont::CellSetSingleType<>;
   using UnstructuredType = viskores::cont::CellSetExplicit<>;
@@ -181,7 +181,7 @@ class UnstructuredDataModel : public PredefinedDataModel
 
 public:
   UnstructuredDataModel(std::shared_ptr<InternalMetadataSource> source);
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   UnstructuredDataModel(const viskores::cont::DataSet& dataSet);
 #endif
 
@@ -201,7 +201,7 @@ protected:
 /// attribute with the name Fides_Cell_Type to specify the  cell type.
 class UnstructuredSingleTypeDataModel : public UnstructuredDataModel
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   using UnstructuredCoordType = viskores::cont::ArrayHandle<viskores::Vec3f>;
   using UnstructuredSingleType = viskores::cont::CellSetSingleType<>;
   using UnstructuredType = viskores::cont::CellSetExplicit<>;
@@ -209,7 +209,7 @@ class UnstructuredSingleTypeDataModel : public UnstructuredDataModel
 
 public:
   UnstructuredSingleTypeDataModel(std::shared_ptr<InternalMetadataSource> source);
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   UnstructuredSingleTypeDataModel(const viskores::cont::DataSet& dataSet);
 #endif
 
@@ -220,7 +220,7 @@ protected:
   void AddRootToDocument(rapidjson::Value& root) override;
 };
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 /// Creates an XGC data model with data sources 'mesh' and '3d'.
 /// Fides_Data_Model should be set to 'xgc'.
 class XGCDataModel : public PredefinedDataModel

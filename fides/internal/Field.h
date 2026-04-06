@@ -17,7 +17,7 @@
 #include <fides/internal/DataModel.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 #include <viskores/cont/Field.h>
 #endif
 

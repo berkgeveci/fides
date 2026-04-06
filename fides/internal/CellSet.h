@@ -16,7 +16,7 @@
 #include <fides/internal/DataModel.h>
 #include <fides/internal/Value.h>
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 #include <fides/xgc/XGCCommon.h>
 
 #include <viskores/cont/ArrayHandleSOA.h>
@@ -52,14 +52,14 @@ struct CellSetBase : public DataModelBase
   virtual ~CellSetBase(){};
 
 protected:
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   virtual void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
                                const fides::metadata::MetaData& selections)
   {
   }
 #endif
 
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
   virtual void ProcessVTK(fides::VTKCollection& vtkData,
                           const fides::metadata::MetaData& selections)
   {
@@ -115,7 +115,7 @@ struct CellSetSingleType : public CellSetBase
                            OutputBuilder& builder) override;
 
 protected:
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data. In this case, it is necessary to know the number
@@ -147,7 +147,7 @@ struct CellSetExplicit : public CellSetBase
                            OutputBuilder& builder) override;
 
 protected:
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data. In this case, it is necessary to know the number
@@ -183,7 +183,7 @@ struct CellSetStructured : public CellSetBase
                            OutputBuilder& builder) override;
 
 protected:
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data. In this case, the dimensions, origin, and spacing
@@ -197,7 +197,7 @@ private:
   std::vector<fides::RawArray> DimensionArrays;
 };
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 
 /// \brief Class to read XGC 2.5D cell set.
 ///
@@ -318,7 +318,7 @@ private:
                                 const std::string& fieldNm) const;
 };
 
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
 }
 }

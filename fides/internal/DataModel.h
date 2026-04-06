@@ -13,7 +13,7 @@
 
 #include <fides/DataSource.h>
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 #include <viskores/cont/UnknownArrayHandle.h>
 #endif
 
@@ -81,7 +81,7 @@ protected:
   std::vector<fides::RawArray> Cache;
 };
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 /// Utility function that returns an ArrayHandle with the data from `uah`.
 /// However, the returned ArrayHandle does not own data. The deleter of the Buffer is a no-op.
 /// Kept temporarily for XGC/GTC/GX code that still uses Viskores types directly.

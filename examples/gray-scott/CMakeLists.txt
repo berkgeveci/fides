@@ -1,4 +1,4 @@
-if (NOT FIDES_HAS_VISKORES)
+if (NOT FIDES_USE_VISKORES)
   return ()
 endif ()
 

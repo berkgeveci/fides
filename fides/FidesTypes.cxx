@@ -11,11 +11,11 @@
 #include <fides/DataContainer.h>
 #include <fides/FidesTypes.h>
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 #include <viskores/cont/PartitionedDataSet.h>
 #endif
 
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
 #include <vtkPartitionedDataSet.h>
 #include <vtkSmartPointer.h>
 #endif
@@ -146,7 +146,7 @@ int GetCellShapeNumberOfPoints(CellShape shape)
 // User facing unwrapper helper
 fides::ViskoresCollection GetAsViskoresPDS(fides::DataContainer& container)
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   if (auto* vec = GetDataAs<std::vector<viskores::cont::DataSet>>(container))
   {
     return viskores::cont::PartitionedDataSet(*vec);
@@ -157,7 +157,7 @@ fides::ViskoresCollection GetAsViskoresPDS(fides::DataContainer& container)
 
 fides::VTKCollection GetAsVTKPDS(fides::DataContainer& container)
 {
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
   if (auto* vec = GetDataAs<vtkSmartPointer<vtkPartitionedDataSet>>(container))
   {
     return *vec;

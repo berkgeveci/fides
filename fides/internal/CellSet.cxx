@@ -11,7 +11,7 @@
 #include <fides/internal/CellSet.h>
 #include <fides/internal/DataWrapHelper.h>
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 #include <viskores/CellShape.h>
 #include <viskores/VectorAnalysis.h>
 #include <viskores/cont/Algorithm.h>
@@ -25,9 +25,9 @@
 #include <viskores/cont/Invoker.h>
 #include <viskores/worklet/WorkletMapField.h>
 #include <viskores/worklet/WorkletMapTopology.h>
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
 #include <vtkPartitionedDataSet.h>
 #include <vtkSmartPointer.h>
 #endif
@@ -37,7 +37,7 @@ namespace fides
 namespace datamodel
 {
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 namespace fusionutil
 {
 
@@ -238,7 +238,7 @@ viskores::cont::UnknownArrayHandle RawArrayToUnknownArrayHandle(const fides::Raw
   }
 }
 } // anonymous namespace
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
 void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -259,7 +259,7 @@ void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources
   {
     this->CellSetImpl.reset(new CellSetExplicit());
   }
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   else if (cellSetType == "xgc")
   {
     this->CellSetImpl.reset(new CellSetXGC());
@@ -272,7 +272,7 @@ void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources
   {
     this->CellSetImpl.reset(new CellSetGX());
   }
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
   else
   {
     throw std::runtime_error(cellSetType + " is not a valid cell_set type.");
@@ -296,7 +296,7 @@ void CellSet::PostRead(fides::DataContainer& container, const fides::metadata::M
 void CellSetBase::PostRead(fides::DataContainer& container,
                            const fides::metadata::MetaData& selections)
 {
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
   // Try unwrapping Viskores
   if (auto* vec = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(container))
   {
@@ -305,7 +305,7 @@ void CellSetBase::PostRead(fides::DataContainer& container,
   }
 #endif
 
-#if FIDES_HAS_VTK
+#if FIDES_USE_VTK
   // Try unwrapping VTK
   if (auto* vtkPtr = fides::GetDataAs<fides::VTKCollection>(container))
   {
@@ -370,7 +370,7 @@ std::vector<size_t> CellSetSingleType::Read(
   return cellSets;
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 void CellSetSingleType::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
                                         const fides::metadata::MetaData& fidesNotUsed(selections))
 {
@@ -401,7 +401,7 @@ void CellSetSingleType::ProcessViskores(std::vector<viskores::cont::DataSet>& pa
     this->ConnectivityArrays.clear();
   }
 }
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
 void CellSetExplicit::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -500,7 +500,7 @@ std::vector<size_t> CellSetExplicit::Read(const std::unordered_map<std::string, 
   return cellSets;
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 void CellSetExplicit::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
                                       const fides::metadata::MetaData& fidesNotUsed(selections))
 {
@@ -549,7 +549,7 @@ void CellSetExplicit::ProcessViskores(std::vector<viskores::cont::DataSet>& part
     this->CellTypesArrays.clear();
   }
 }
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
 void CellSetStructured::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -612,7 +612,7 @@ std::vector<size_t> CellSetStructured::Read(
   return ret;
 }
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 void CellSetStructured::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
                                         const fides::metadata::MetaData& fidesNotUsed(selections))
 {
@@ -646,10 +646,10 @@ void CellSetStructured::ProcessViskores(std::vector<viskores::cont::DataSet>& pa
     ds.SetCellSet(cellSet);
   }
 }
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
 
-#if FIDES_HAS_VISKORES
+#if FIDES_USE_VISKORES
 
 void CellSetXGC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -1353,7 +1353,7 @@ void CellSetGX::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions
   ds = cleaner.Execute(ds);
 }
 
-#endif // FIDES_HAS_VISKORES
+#endif // FIDES_USE_VISKORES
 
 }
 }
