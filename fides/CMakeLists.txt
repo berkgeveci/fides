@@ -79,6 +79,27 @@ fides_generate_export_header(fides)
 target_link_libraries(fides PUBLIC adios2::adios2 PRIVATE fides_rapidjson)
 target_compile_definitions(fides PRIVATE ${ADIOS_DEFS})
 
+if(FIDES_USE_MPI)
+  # Fides directly includes <mpi.h>, so we need to explicitly link MPI to make sure
+  # include directories are always available
+  target_link_libraries(fides PUBLIC ${MPI_LIBS})
+
+  # Currently, possibly due to how Fides includes <mpi.h> from C++ files,
+  # OpenMPI/MPICH automatically seem to inject the deprecated MPI-2 C++ bindings
+  # (MPI::Comm, etc.) into Fides object files. This creates a hidden ABI dependency
+  # on the libmpi_cxx.so library. Defining OMPI_SKIP_MPICXX=1 and MPICH_SKIP_MPICXX=1
+  # disables these deprecated bindings (ensuring Fides strictly relies only on the
+  # MPI C interface and stripping unused symbols from the Fides binary), and it
+  # prevents downstream linking errors when users consume Fides with non-mpi
+  # compilers.
+  target_compile_definitions(fides PUBLIC
+    OMPI_SKIP_MPICXX=1
+    MPICH_SKIP_MPICXX=1
+  )
+endif()
+
+
+
 # Set up include dirs with appropriate visibility
 target_include_directories(fides
   PUBLIC

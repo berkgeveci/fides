@@ -56,7 +56,12 @@ option(FIDES_ENABLE_EXAMPLES "Build Fides Examples" ON)
 if(ADIOS2_HAVE_MPI)
   set(FIDES_USE_MPI TRUE)
   set(MPI_DEFS FIDES_USE_MPI)
-  set(MPI_LIBS MPI::MPI_CXX)
+
+  # Fides explicitly includes <mpi.h> so we need to find it ourselves
+  find_package(MPI REQUIRED COMPONENTS C)
+
+  # Link against the modern C target instead of the deprecated CXX target
+  set(MPI_LIBS MPI::MPI_C)
 endif()
 
 option(FIDES_USE_EXTERNAL_RAPIDJSON "Use external RapidJSON" OFF)
