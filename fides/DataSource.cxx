@@ -16,7 +16,7 @@
 
 #include <iostream>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -75,12 +75,12 @@ namespace io
 
 DataSource::DataSource()
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   this->Comm = MPI_COMM_WORLD;
 #endif
 }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 DataSource::DataSource(MPI_Comm comm)
 {
   this->Comm = comm;
@@ -250,7 +250,7 @@ void DataSource::OpenSource(const std::string& fname, bool useMPI /* = true */)
     {
       //if the factory pointer and the specific IO is empty
       //reset the implementation
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
       if (useMPI)
       {
         this->Adios.reset(new adios2::ADIOS(this->Comm));

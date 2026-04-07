@@ -116,13 +116,13 @@ public:
                     bool createSharedPoints)
     : StreamingMode(streamSteps)
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     this->Comm = MPI_COMM_WORLD;
 #endif
     this->SetupReader(dataModel, inputType, params, createSharedPoints);
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   DataSetReaderImpl(const std::string& dataModel,
                     DataModelInput inputType,
                     bool streamSteps,
@@ -232,7 +232,7 @@ public:
     // once we've processed the json, then we can set this source to the actual data source
     // and get rid of this temporary holder for it. Note that it will still be the same
     // DataSource object, because in cases like SST, we don't want to have to open another reader.
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     this->InternalSource = std::make_shared<DataSourceType>(this->Comm);
 #else
     this->InternalSource = std::make_shared<DataSourceType>();
@@ -425,7 +425,7 @@ public:
       {
         throw std::runtime_error("data_source filename_mode must be a non-empty string.");
       }
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
       auto source = std::make_shared<DataSourceType>(this->Comm);
 #else
       auto source = std::make_shared<DataSourceType>();
@@ -948,7 +948,7 @@ public:
     }
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Comm Comm;
 #endif
 
@@ -1018,7 +1018,7 @@ DataSetReader::DataSetReader(const std::string& dataModel,
 {
 }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 DataSetReader::DataSetReader(const std::string& dataModel,
                              DataModelInput inputType,
                              bool streamSteps,

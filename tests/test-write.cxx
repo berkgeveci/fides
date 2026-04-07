@@ -27,7 +27,7 @@
 #include <string>
 #include <vector>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -936,7 +936,7 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
         auto pds2 = ReadData(numBlocks, rank, fname);
         retVal = ValidateDataSets(pds1, pds2, wf);
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
         MPI_Barrier(MPI_COMM_WORLD);
 #endif
         if (rank == 0)
@@ -998,7 +998,7 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
       {
         //Need to remove file BEFORE create the writer. Otherwise the engine close when
         //the reader destructs will fail.
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
         MPI_Barrier(MPI_COMM_WORLD);
 #endif
         if (rank == 0)
@@ -1063,7 +1063,7 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
 int main(int argc, char** argv)
 {
   int rank = 0, numRanks = 1;
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &numRanks);
@@ -1088,7 +1088,7 @@ int main(int argc, char** argv)
     RunAppendTests(numBlocks, "explicit", rank, numRanks, randomNumbers);
     //RunTests(numBlocks, "uniform", rank, numRanks, randomNumbers);
   }
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return 0;
@@ -1117,7 +1117,7 @@ int main(int argc, char** argv)
     {
       retVal = 1;
       // If the test fails here, you can't continue in MPI mode for some reason:
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
       return MPI_Abort(MPI_COMM_WORLD, 1);
 #endif
     }
@@ -1131,13 +1131,13 @@ int main(int argc, char** argv)
     {
       retVal = 1;
       // If the test fails here, you can't continue in MPI mode for some reason:
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
       return MPI_Abort(MPI_COMM_WORLD, 1);
 #endif
     }
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
 

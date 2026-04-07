@@ -25,7 +25,7 @@
 #include <stdexcept>
 #include <vector>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -394,7 +394,7 @@ DataSetWriter::DataSetWriter(const std::string& outputFile)
 {
 }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 DataSetWriter::DataSetWriter(const std::string& outputFile, MPI_Comm comm)
   : OutputFile(outputFile)
   , WriteFieldSet(false)
@@ -472,7 +472,7 @@ unsigned char DataSetWriter::GetDataSetType(const viskores::cont::DataSet& ds)
 void DataSetWriter::SetDataSetType(const viskores::cont::PartitionedDataSet& dataSets)
 {
   int rank = 0, numRanks = 1;
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Comm_rank(this->Comm, &rank);
   MPI_Comm_size(this->Comm, &numRanks);
 #endif
@@ -498,7 +498,7 @@ void DataSetWriter::SetDataSetType(const viskores::cont::PartitionedDataSet& dat
 
   std::vector<unsigned char> allDataSetTypes(numRanks, DATASET_TYPE_NONE);
   allDataSetTypes[rank] = dataSetType;
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Allreduce(
     MPI_IN_PLACE, allDataSetTypes.data(), numRanks, MPI_UNSIGNED_CHAR, MPI_BOR, this->Comm);
 #endif
@@ -548,7 +548,7 @@ void DataSetWriter::WriteImpl(const viskores::cont::PartitionedDataSet& dataSets
   auto partitions = ExtractFromViskores(dataSets, this->FieldsToWrite, this->WriteFieldSet);
 
   std::string mode = outputMode.empty() ? "BPFile" : outputMode;
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   FidesWriter writer(this->OutputFile, this->Comm, mode, this->AdiosConfigFile);
 #else
   FidesWriter writer(this->OutputFile, mode, this->AdiosConfigFile);
@@ -570,7 +570,7 @@ DataSetAppendWriter::DataSetAppendWriter(const std::string& outputFile)
 {
 }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 DataSetAppendWriter::DataSetAppendWriter(const std::string& outputFile, MPI_Comm comm)
   : DataSetWriter(outputFile, comm)
   , IsInitialized(false)
@@ -611,7 +611,7 @@ void DataSetAppendWriter::Initialize(const viskores::cont::PartitionedDataSet& d
   this->SetDataSetType(dataSets);
 
   std::string mode = outputMode.empty() ? "BPFile" : outputMode;
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   this->InternalWriter.reset(
     new FidesWriter(this->OutputFile, this->Comm, mode, this->AdiosConfigFile));
 #else

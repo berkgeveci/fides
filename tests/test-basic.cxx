@@ -23,7 +23,7 @@
 #include <viskores/worklet/ScatterPermutation.h>
 #include <viskores/worklet/WorkletMapTopology.h>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -54,7 +54,7 @@ public:
 
 int main(int argc, char** argv)
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -148,7 +148,7 @@ int main(int argc, char** argv)
     retVal = 1;
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
 

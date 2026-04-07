@@ -27,7 +27,7 @@
 
 #include "SchemaValidator.h"
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -98,7 +98,7 @@ void validateSchema(const std::string& dir,
 
 int main(int argc, char** argv)
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -137,7 +137,7 @@ int main(int argc, char** argv)
       throw std::runtime_error("Not a supported data model");
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return 0;

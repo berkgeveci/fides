@@ -24,7 +24,7 @@
 #endif
 #include <viskores/io/VTKDataSetWriter.h>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -42,7 +42,7 @@ int main(int argc, char** argv)
   int readerRank = 0, readerRanks = 1;
   const unsigned int color = 2;
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
   MPI_Comm_rank(MPI_COMM_WORLD, &globalRank);
   MPI_Comm_size(MPI_COMM_WORLD, &totalRanks);
@@ -86,7 +86,7 @@ int main(int argc, char** argv)
   fides::Params params;
   params["source"] = sourceParams;
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   fides::io::DataSetReader reader(
     fname, fides::io::DataSetReader::DataModelInput::BPFile, true, readerComm, params);
 #else
@@ -139,7 +139,7 @@ int main(int argc, char** argv)
   }
   reader.Close();
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
 

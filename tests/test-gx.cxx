@@ -10,7 +10,7 @@
 
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 #include <string>
@@ -58,7 +58,7 @@ int main(int argc, char** argv)
     return 0;
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
   bool writeVTK = false;
@@ -120,7 +120,7 @@ int main(int argc, char** argv)
     viskores::io::VTKDataSetWriter writer("gx-output.vtk");
     writer.WriteDataSet(outputData);
   }
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return retVal;

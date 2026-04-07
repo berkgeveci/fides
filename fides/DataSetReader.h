@@ -23,7 +23,7 @@
 
 #include "fides_export.h"
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -85,7 +85,7 @@ public:
                 const Params& params = Params(),
                 bool createSharedPoints = false);
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   /// Constructor to set up the Fides reader
   /// \param dataModel the value should be 1) a path
   /// to a JSON file describing the data model to be used by the reader,

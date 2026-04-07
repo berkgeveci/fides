@@ -24,7 +24,7 @@
 #endif
 #include <viskores/io/VTKDataSetWriter.h>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -47,7 +47,7 @@ int main(int argc, char** argv)
     return 1;
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -155,7 +155,7 @@ int main(int argc, char** argv)
 #endif
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return 0;

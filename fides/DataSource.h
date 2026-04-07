@@ -19,7 +19,7 @@
 #include <set>
 #include <vector>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -84,7 +84,7 @@ struct DataSource
 
   DataSource();
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   DataSource(MPI_Comm comm);
 #endif
 
@@ -240,7 +240,7 @@ struct DataSource
   void Close();
 
 private:
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Comm Comm;
 #endif
 

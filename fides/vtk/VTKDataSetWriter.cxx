@@ -407,7 +407,7 @@ VTKDataSetWriter::VTKDataSetWriter(const std::string& outputFile, const std::str
 {
 }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 VTKDataSetWriter::VTKDataSetWriter(const std::string& outputFile,
                                    MPI_Comm comm,
                                    const std::string& outputMode)

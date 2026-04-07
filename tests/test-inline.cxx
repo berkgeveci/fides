@@ -11,7 +11,7 @@
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 #include <adios2.h>
@@ -102,7 +102,7 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
 
 int main(int argc, char** argv)
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
   adios2::ADIOS adios(MPI_COMM_WORLD);
 #else
@@ -150,7 +150,7 @@ int main(int argc, char** argv)
   }
 
   writer.Close();
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return 0;

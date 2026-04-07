@@ -23,7 +23,7 @@
 
 #include "fides_export.h"
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -40,7 +40,7 @@ class FIDES_EXPORT VTKDataSetWriter
 {
 public:
   VTKDataSetWriter(const std::string& outputFile, const std::string& outputMode = "BPFile");
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   VTKDataSetWriter(const std::string& outputFile,
                    MPI_Comm comm,
                    const std::string& outputMode = "BPFile");

@@ -13,7 +13,7 @@
 #include <viskores/Version.h>
 #include <viskores/cont/PartitionedDataSet.h>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 #include <string>
@@ -21,7 +21,7 @@
 
 int main(int argc, char** argv)
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
   int retVal = 0;
@@ -139,7 +139,7 @@ int main(int argc, char** argv)
       }
     }
   }
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return retVal;

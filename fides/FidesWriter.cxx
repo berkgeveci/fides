@@ -28,7 +28,7 @@
 #include <string>
 #include <vector>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -300,20 +300,20 @@ struct FidesWriter::Impl
     : OutputFile(outputFile)
     , OutputMode(outputMode)
     , AdiosConfig(adiosConfig)
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     , Comm(MPI_COMM_WORLD)
     , Adios(adiosConfig.empty() ? adios2::ADIOS(Comm) : adios2::ADIOS(adiosConfig, Comm))
 #else
     , Adios(adiosConfig.empty() ? adios2::ADIOS() : adios2::ADIOS(adiosConfig))
 #endif
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     MPI_Comm_rank(this->Comm, &this->Rank);
     MPI_Comm_size(this->Comm, &this->NumRanks);
 #endif
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   Impl(const std::string& outputFile,
        MPI_Comm comm,
        const std::string& outputMode,
@@ -363,7 +363,7 @@ struct FidesWriter::Impl
     this->DataSetsPerRank.resize(static_cast<size_t>(this->NumRanks), 0);
     this->DataSetsPerRank[static_cast<size_t>(this->Rank)] = this->NumberOfDataSets;
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     MPI_Allreduce(MPI_IN_PLACE,
                   this->DataSetsPerRank.data(),
                   this->NumRanks,
@@ -391,7 +391,7 @@ struct FidesWriter::Impl
       numCells[static_cast<size_t>(this->Rank)] += p.NumberOfCells();
     }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     MPI_Allreduce(
       MPI_IN_PLACE, numPoints.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
     MPI_Allreduce(
@@ -458,7 +458,7 @@ struct FidesWriter::Impl
     numCoords[static_cast<size_t>(this->Rank) * 3 + 1] = this->NumYCoords;
     numCoords[static_cast<size_t>(this->Rank) * 3 + 2] = this->NumZCoords;
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     MPI_Allreduce(
       MPI_IN_PLACE, numCoords.data(), this->NumRanks * 3, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
 #endif
@@ -511,7 +511,7 @@ struct FidesWriter::Impl
     numPtsInCell[static_cast<size_t>(this->Rank)] = this->GlobalVertsPerCell;
     cellShape[static_cast<size_t>(this->Rank)] = static_cast<size_t>(this->GlobalCellShape);
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     MPI_Allreduce(
       MPI_IN_PLACE, numCoords.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
     MPI_Allreduce(
@@ -565,7 +565,7 @@ struct FidesWriter::Impl
     numCells[static_cast<size_t>(this->Rank)] = localCells;
     numConns[static_cast<size_t>(this->Rank)] = localConns;
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     MPI_Allreduce(
       MPI_IN_PLACE, numCoords.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
     MPI_Allreduce(
@@ -1195,7 +1195,7 @@ struct FidesWriter::Impl
   std::string OutputMode;
   std::string AdiosConfig;
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Comm Comm;
 #endif
   adios2::ADIOS Adios;
@@ -1269,7 +1269,7 @@ FidesWriter::FidesWriter(const std::string& outputFile,
 {
 }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 FidesWriter::FidesWriter(const std::string& outputFile,
                          MPI_Comm comm,
                          const std::string& outputMode,

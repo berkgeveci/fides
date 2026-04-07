@@ -20,7 +20,7 @@
 #include <viskores/cont/ArrayRangeCompute.h>
 #include <viskores/cont/PartitionedDataSet.h>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -95,7 +95,7 @@ int check_reader(fides::io::DataSetReader& reader,
 
 int main(int argc, char** argv)
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -319,7 +319,7 @@ int main(int argc, char** argv)
     retVal |= check_reader(reader, paths, true);
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
 
