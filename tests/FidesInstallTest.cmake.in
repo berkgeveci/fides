@@ -48,6 +48,11 @@ if(@FIDES_USE_MPI@)
     if(NOT "@MPI_CXX_COMPILER@" STREQUAL "")
         list(APPEND INSTALL_TEST_ARGS "-DMPI_CXX_COMPILER=@MPI_CXX_COMPILER@")
     endif()
+
+    # Forward the specific MPI C compiler wrapper (required for system ADIOS2)
+    if(NOT "@MPI_C_COMPILER@" STREQUAL "")
+        list(APPEND INSTALL_TEST_ARGS "-DMPI_C_COMPILER=@MPI_C_COMPILER@")
+    endif()
 endif()
 
 message(STATUS "--- Step 2: Configuring clean room app with args: ${INSTALL_TEST_ARGS} ---")
