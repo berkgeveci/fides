@@ -793,11 +793,6 @@ public:
 
   void PostRead(DataContainer& container, const fides::metadata::MetaData& selections)
   {
-    // TODO: This method contains bridging logic needed during the single
-    // code-path test only. Clean up before merging!
-    std::cout << "DataSetReaderImpl::PostRead: About to try out the CoordinateSystem "
-              << "code path with the type erased PostRead method" << std::endl;
-
     this->CoordinateSystem->PostRead(container, selections);
 
     this->CellSet->PostRead(container, selections);

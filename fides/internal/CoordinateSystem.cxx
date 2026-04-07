@@ -61,7 +61,6 @@ std::vector<size_t> CoordinateSystem::Read(
 void CoordinateSystem::PostRead(fides::DataContainer& partitions,
                                 const fides::metadata::MetaData& selections)
 {
-  std::cout << "CoordinateSystem::PostRead wrapped data version" << std::endl;
   this->Array->PostRead(partitions, selections);
 }
 
