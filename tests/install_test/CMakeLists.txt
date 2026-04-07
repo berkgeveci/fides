@@ -12,4 +12,4 @@ find_package(Fides REQUIRED)
 add_executable(install_test main.cxx)
 
 # Link against the imported target created by FidesConfig.cmake
-target_link_libraries(install_test PRIVATE fides::fides_core)
+target_link_libraries(install_test PRIVATE fides::fides)

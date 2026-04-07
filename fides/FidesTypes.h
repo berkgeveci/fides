@@ -79,7 +79,7 @@ using ViskoresCollection = ViskoresMissingStub;
 #endif
 
 /// Convenience helper to unwrap vector of datasets
-ViskoresCollection GetAsViskoresPDS(DataContainer& container);
+FIDES_EXPORT ViskoresCollection GetAsViskoresPDS(DataContainer& container);
 
 #if FIDES_USE_VTK
 using VTKCollection = vtkSmartPointer<vtkPartitionedDataSet>;
@@ -91,7 +91,7 @@ using VTKCollection = VTKMissingStub;
 #endif
 
 /// Convenience helper to unwrap smart pointer to partitioned dataset
-VTKCollection GetAsVTKPDS(DataContainer& container);
+FIDES_EXPORT VTKCollection GetAsVTKPDS(DataContainer& container);
 
 /// Parameters for an individual data source, e.g., Parameters needed
 /// by ADIOS for configuring an Engine.
