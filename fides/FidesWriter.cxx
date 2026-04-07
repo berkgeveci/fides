@@ -603,7 +603,7 @@ struct FidesWriter::Impl
     }
 
     // Get a representative partition (from any rank that has one)
-    const PartitionInfo* rep = partitions.empty() ? nullptr : &partitions[0];
+    const PartitionInfo* rep = partitions.empty() ? nullptr : partitions.data();
 
     if (this->GlobalCoordType == PartitionInfo::CoordType::Uniform)
     {

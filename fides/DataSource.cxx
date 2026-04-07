@@ -483,15 +483,14 @@ fides::RawArray ReadVariableInternal(std::shared_ptr<adios2::Engine> reader,
     reader->Get(varADIOS2, blocksInfo[blockId]);
     reader->PerformGets();
 
-    // Get pointer to the data buffer we want to share access to, as
-    // well as a shared handle to the engine, which we need to keep alive
-    // at least until the RawArray we're handing back goes out of scope.
+    // Get pointer to the data buffer we want to share access to
     const VariableType* vecData = blocksInfo[blockId].Data();
-    auto engineHandle = reader;
 
-    // For inline engine, wrap the ADIOS2-owned pointer with a no-op deleter
+    // For inline engine, wrap the ADIOS2-owned pointer with a no-op deleter,
+    // and also copy a shared handle to the engine so we keep it alive at
+    // least until the RawArray we're handing back goes out of scope.
     std::shared_ptr<void> buf(
-      const_cast<VariableType*>(vecData), [engineHandle, blocksInfo](void*) {
+      const_cast<VariableType*>(vecData), [engineHandle = reader, blocksInfo](void*) {
         // Even though we don't actually need to do anything in the custom
         // deleter, we need it so that, via its captured context, we keep the
         // buffer and the engine around until the last shared_ptr goes away.

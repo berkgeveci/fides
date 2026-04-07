@@ -31,7 +31,6 @@
 #include <fides/viskores/ViskoresBuilder.h>
 #include <fides/xgc/XGCCommon.h>
 #include <viskores/cont/CoordinateSystem.h>
-#include <viskores/cont/DataSet.h>
 #include <viskores/cont/UnknownCellSet.h>
 #endif
 

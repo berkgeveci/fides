@@ -809,7 +809,7 @@ namespace
 /// Used by XGC/GTC/GX code that still operates on Viskores types directly.
 /// Uses CopyFlag::On so the returned ArrayHandle owns its data (the RawArray
 /// may go out of scope before the ArrayHandle is consumed).
-static viskores::cont::UnknownArrayHandle RawArrayToUnknownArrayHandle(const fides::RawArray& raw)
+viskores::cont::UnknownArrayHandle RawArrayToUnknownArrayHandle(const fides::RawArray& raw)
 {
   switch (raw.Type)
   {
@@ -881,7 +881,7 @@ static viskores::cont::UnknownArrayHandle RawArrayToUnknownArrayHandle(const fid
 
 /// Helper to read a single variable from a data source and return as UnknownArrayHandle.
 /// Used by GTC/GX code that still operates on Viskores types directly in PostRead.
-static viskores::cont::UnknownArrayHandle ReadVariableAsUnknownArrayHandle(
+viskores::cont::UnknownArrayHandle ReadVariableAsUnknownArrayHandle(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const std::string& dataSourceName,
