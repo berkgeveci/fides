@@ -11,30 +11,35 @@ if(CMAKE_CURRENT_LIST_DIR STREQUAL "@FIDES_BINARY_DIR@")
 endif()
 
 if(FIDES_PACKAGE_IN_BUILD)
-  # we can hint on where to find dependencies as we are in the build directory
+  # We can hint on where to find dependencies since we are in the build directory.
+  # This makes it easy for developers consuming Fides directly from its build tree!
   set(ADIOS2_DIR "@ADIOS2_DIR@")
-  if(@FIDES_USE_VISKORES@) # FIDES_USE_VISKORES
+  if(@FIDES_USE_VISKORES@)
     set(Viskores_DIR "@Viskores_DIR@")
   endif()
-  if(@FIDES_USE_VTK@) # FIDES_USE_VTK
+  if(@FIDES_USE_VTK@)
     set(VTK_DIR "@VTK_DIR@")
   endif()
 endif()
 
-# lets see if we can cache the ADIOS2 location
-find_package(ADIOS2 REQUIRED QUIET)
+# Use the modern dependency forwarder to respect user's REQUIRED/QUIET flags
+include(CMakeFindDependencyMacro)
 
-if(@FIDES_USE_VISKORES@) # FIDES_USE_VISKORES
-  # lets see if we can cache the Viskores location
-  find_package(Viskores REQUIRED QUIET)
+# Find core dependency
+find_dependency(ADIOS2)
+
+# Find conditional dependencies based on how Fides was built
+if(@FIDES_USE_VISKORES@)
+  find_dependency(Viskores)
 endif()
 
-if(@FIDES_USE_VTK@) # FIDES_USE_VTK
-  find_package(VTK REQUIRED QUIET COMPONENTS CommonCore CommonDataModel)
+if(@FIDES_USE_VTK@)
+  find_dependency(VTK COMPONENTS CommonCore CommonDataModel)
 endif()
 
+# Include the exported targets
 if(FIDES_PACKAGE_IN_BUILD)
-  include ( "${CMAKE_CURRENT_LIST_DIR}/fides/FidesTargets.cmake" )
+  include("${CMAKE_CURRENT_LIST_DIR}/fides/FidesTargets.cmake")
 else()
-  include ( "${CMAKE_CURRENT_LIST_DIR}/FidesTargets.cmake" )
+  include("${CMAKE_CURRENT_LIST_DIR}/FidesTargets.cmake")
 endif()

@@ -11,7 +11,7 @@
 #ifndef fides_FidesTypes_H_
 #define fides_FidesTypes_H_
 
-#include <FidesOptions.h>
+#include "FidesOptions.h"
 #include <fides/DataContainer.h>
 
 #include <cstddef>

@@ -1,0 +1,73 @@
+cmake_minimum_required(VERSION 3.9)
+
+set(FIDES_BUILD_DIR "@CMAKE_BINARY_DIR@")
+set(SOURCE_DIR "@CMAKE_CURRENT_SOURCE_DIR@/install_test")
+set(BUILD_DIR ${CMAKE_CURRENT_BINARY_DIR}/clean_room_build)
+set(TMP_INSTALL_DIR ${CMAKE_CURRENT_BINARY_DIR}/clean_room_install)
+
+message(STATUS "--- Step 1: Installing Fides to Temporary Directory ---")
+execute_process(
+    COMMAND ${CMAKE_COMMAND} --install ${FIDES_BUILD_DIR} --prefix ${TMP_INSTALL_DIR}
+    RESULT_VARIABLE install_res
+)
+if(NOT install_res EQUAL 0)
+    message(FATAL_ERROR "Fides install failed!")
+endif()
+
+# Step 1-b is to build up the configure arguments the test application
+# will need to configure and build correctly against the installed Fides
+
+# Start with fides itself
+#    TODO: do we need lib64/cmake/fides or share/fides/cmake instead?
+set(INSTALL_TEST_ARGS "-DCMAKE_PREFIX_PATH=${TMP_INSTALL_DIR}")
+
+# When we build the install test, use the same compiler that built Fides
+list(APPEND CLEAN_ROOM_ARGS "-DCMAKE_CXX_COMPILER=@CMAKE_CXX_COMPILER@")
+
+# ADIOS is required by Fides, forward it's dependency path
+list(APPEND INSTALL_TEST_ARGS "-DADIOS2_DIR=@ADIOS2_DIR@")
+
+# forward viskores dep path if Fides was built with viskores
+if(@FIDES_USE_VISKORES@)
+    list(APPEND INSTALL_TEST_ARGS "-DViskores_DIR=@Viskores_DIR@")
+endif()
+
+# forward vtk dep path if Fides was built with viskorvtkes
+if(@FIDES_USE_VTK@)
+    list(APPEND INSTALL_TEST_ARGS "-DVTK_DIR=@VTK_DIR@")
+endif()
+
+# forward mpi paths if necessary
+if(@FIDES_USE_MPI@)
+    # Forward the MPI installation directory if it exists
+    if(NOT "@MPI_DIR@" STREQUAL "")
+        list(APPEND INSTALL_TEST_ARGS "-DMPI_DIR=@MPI_DIR@")
+    endif()
+
+    # Forward the specific MPI C++ compiler wrapper to guarantee a match
+    if(NOT "@MPI_CXX_COMPILER@" STREQUAL "")
+        list(APPEND INSTALL_TEST_ARGS "-DMPI_CXX_COMPILER=@MPI_CXX_COMPILER@")
+    endif()
+endif()
+
+message(STATUS "--- Step 2: Configuring clean room app with args: ${INSTALL_TEST_ARGS} ---")
+execute_process(
+    COMMAND ${CMAKE_COMMAND} -S ${SOURCE_DIR}
+                             -B ${BUILD_DIR}
+                             ${INSTALL_TEST_ARGS}
+    RESULT_VARIABLE config_result
+)
+if(NOT config_result EQUAL 0)
+    message(FATAL_ERROR "Clean room configuration failed!")
+endif()
+
+message(STATUS "--- Step 3: Building Clean Room Project ---")
+execute_process(
+    COMMAND ${CMAKE_COMMAND} --build ${BUILD_DIR}
+    RESULT_VARIABLE build_res
+)
+if(NOT build_res EQUAL 0)
+    message(FATAL_ERROR "Clean Room build failed! (Is a library failing to link?)")
+endif()
+
+message(STATUS "Clean Room Test Passed Successfully!")

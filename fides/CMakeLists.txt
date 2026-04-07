@@ -59,7 +59,6 @@ set(headers
   MetaData.h
   OutputBuilder.h
   PartitionInfo.h
-  Value.h
 )
 
 configure_file(
@@ -175,7 +174,11 @@ if(FIDES_USE_VISKORES)
     EXPORT ${FIDES_EXPORT_NAME})
 endif()
 
-install(EXPORT ${FIDES_EXPORT_NAME} FILE FidesTargets.cmake DESTINATION lib/cmake/fides)
+install(
+  EXPORT ${FIDES_EXPORT_NAME}
+  NAMESPACE fides::
+  FILE FidesTargets.cmake
+  DESTINATION lib/cmake/fides)
 
 export(EXPORT ${FIDES_EXPORT_NAME}
   FILE FidesTargets.cmake

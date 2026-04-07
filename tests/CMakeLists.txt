@@ -48,4 +48,20 @@ target_link_libraries(test-deprecated PRIVATE fides ${MPI_LIBS})
 add_test(NAME test-deprecated
   COMMAND test-deprecated)
 
+# To test a Fides installation, we will build a tiny consumer project against
+# an installed version of Fides. The test cmake script will install fides
+# (whatever the current build configuration is), then configure the tiny
+# consumer project, then build it. So first we configure the test script with
+# values from the current build configuration, then we can add the configured
+# test.
+configure_file(
+  ${CMAKE_CURRENT_SOURCE_DIR}/FidesInstallTest.cmake.in
+  ${CMAKE_CURRENT_BINARY_DIR}/FidesInstallTest.cmake
+  @ONLY
+)
+add_test(NAME test-fides-install
+  COMMAND ${CMAKE_COMMAND}
+    -P ${CMAKE_CURRENT_BINARY_DIR}/FidesInstallTest.cmake
+)
+
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)
