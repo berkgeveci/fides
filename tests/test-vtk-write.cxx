@@ -33,34 +33,47 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 
-static int RetVal = 0;
 
-void Check(bool condition, const std::string& msg)
+struct BPCleanupGuard
+{
+  explicit BPCleanupGuard(const std::string& p)
+    : BPFilePath(p)
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(this->BPFilePath, ec);
+  }
+
+  ~BPCleanupGuard()
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(this->BPFilePath, ec);
+  }
+
+  std::string BPFilePath;
+};
+
+bool Check(bool condition, const std::string& msg)
 {
   if (!condition)
   {
     std::cerr << "FAIL: " << msg << std::endl;
-    RetVal = 1;
   }
+  return condition;
 }
 
 // --------------------------------------------------------------------------
 // Test uniform (vtkImageData) round-trip
 // --------------------------------------------------------------------------
-void RemoveBP(const std::string& filename)
-{
-  std::string cmd = "rm -rf " + filename;
-  system(cmd.c_str());
-}
-
-void TestUniform()
+bool TestUniform()
 {
   std::string filename = "test-vtk-write-uniform.bp";
-  RemoveBP(filename);
+  BPCleanupGuard guard(filename);
 
   // Create a 4x3x2 image data
   vtkNew<vtkImageData> img;
@@ -110,69 +123,84 @@ void TestUniform()
   auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
   auto output = fides::GetAsVTKPDS(*container);
 
-  Check(output->GetNumberOfPartitions() == 1,
-        "uniform: expected 1 partition, got " + std::to_string(output->GetNumberOfPartitions()));
+  bool result =
+    Check(output->GetNumberOfPartitions() == 1,
+          "uniform: expected 1 partition, got " + std::to_string(output->GetNumberOfPartitions()));
 
   auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
-  Check(ds != nullptr, "uniform: expected vtkImageData");
+  result = result && Check(ds != nullptr, "uniform: expected vtkImageData");
   if (!ds)
   {
-    return;
+    return result;
   }
 
   int dims[3];
   ds->GetDimensions(dims);
-  Check(dims[0] == 4 && dims[1] == 3 && dims[2] == 2,
-        "uniform: wrong dimensions " + std::to_string(dims[0]) + "x" + std::to_string(dims[1]) +
-          "x" + std::to_string(dims[2]));
+  result = result &&
+    Check(dims[0] == 4 && dims[1] == 3 && dims[2] == 2,
+          "uniform: wrong dimensions " + std::to_string(dims[0]) + "x" + std::to_string(dims[1]) +
+            "x" + std::to_string(dims[2]));
 
   double origin[3];
   ds->GetOrigin(origin);
-  Check(std::abs(origin[0] - 1.0) < 1e-6 && std::abs(origin[1] - 2.0) < 1e-6 &&
-          std::abs(origin[2] - 3.0) < 1e-6,
-        "uniform: wrong origin");
+  result = result &&
+    Check(std::abs(origin[0] - 1.0) < 1e-6 && std::abs(origin[1] - 2.0) < 1e-6 &&
+            std::abs(origin[2] - 3.0) < 1e-6,
+          "uniform: wrong origin");
 
   double spacing[3];
   ds->GetSpacing(spacing);
-  Check(std::abs(spacing[0] - 0.5) < 1e-6 && std::abs(spacing[1] - 0.75) < 1e-6 &&
-          std::abs(spacing[2] - 1.0) < 1e-6,
-        "uniform: wrong spacing");
+  result = result &&
+    Check(std::abs(spacing[0] - 0.5) < 1e-6 && std::abs(spacing[1] - 0.75) < 1e-6 &&
+            std::abs(spacing[2] - 1.0) < 1e-6,
+          "uniform: wrong spacing");
 
-  Check(ds->GetNumberOfPoints() == nPts,
-        "uniform: wrong number of points " + std::to_string(ds->GetNumberOfPoints()));
+  result = result &&
+    Check(ds->GetNumberOfPoints() == nPts,
+          "uniform: wrong number of points " + std::to_string(ds->GetNumberOfPoints()));
 
   auto* tempArr = ds->GetPointData()->GetArray("temperature");
-  Check(tempArr != nullptr, "uniform: missing temperature field");
+  result = result && Check(tempArr != nullptr, "uniform: missing temperature field");
   if (tempArr)
   {
-    Check(tempArr->GetNumberOfTuples() == nPts, "uniform: wrong temperature tuple count");
+    result = result &&
+      Check(tempArr->GetNumberOfTuples() == nPts, "uniform: wrong temperature tuple count");
     // Check first and last values
-    Check(std::abs(tempArr->GetComponent(0, 0) - 0.0) < 1e-6, "uniform: wrong temperature[0]");
-    Check(std::abs(tempArr->GetComponent(nPts - 1, 0) - (nPts - 1) * 1.5) < 1e-6,
-          "uniform: wrong temperature[last]");
+    result = result &&
+      Check(std::abs(tempArr->GetComponent(0, 0) - 0.0) < 1e-6, "uniform: wrong temperature[0]");
+    result = result &&
+      Check(std::abs(tempArr->GetComponent(nPts - 1, 0) - (nPts - 1) * 1.5) < 1e-6,
+            "uniform: wrong temperature[last]");
   }
 
   auto* pressArr = ds->GetCellData()->GetArray("pressure");
-  Check(pressArr != nullptr, "uniform: missing pressure field");
+  result = result && Check(pressArr != nullptr, "uniform: missing pressure field");
   if (pressArr)
   {
-    Check(pressArr->GetNumberOfTuples() == nCells, "uniform: wrong pressure tuple count");
-    Check(std::abs(pressArr->GetComponent(0, 0) - 0.0) < 1e-6, "uniform: wrong pressure[0]");
-    Check(std::abs(pressArr->GetComponent(nCells - 1, 0) - (nCells - 1) * 2.5) < 1e-6,
-          "uniform: wrong pressure[last]");
+    result = result &&
+      Check(pressArr->GetNumberOfTuples() == nCells, "uniform: wrong pressure tuple count");
+    result = result &&
+      Check(std::abs(pressArr->GetComponent(0, 0) - 0.0) < 1e-6, "uniform: wrong pressure[0]");
+    result = result &&
+      Check(std::abs(pressArr->GetComponent(nCells - 1, 0) - (nCells - 1) * 2.5) < 1e-6,
+            "uniform: wrong pressure[last]");
   }
 
-  RemoveBP(filename);
-  std::cout << "TestUniform passed" << std::endl;
+  if (result)
+  {
+    std::cout << "TestUniform passed" << std::endl;
+  }
+
+  return result;
 }
 
 // --------------------------------------------------------------------------
 // Test rectilinear (vtkRectilinearGrid) round-trip
 // --------------------------------------------------------------------------
-void TestRectilinear()
+bool TestRectilinear()
 {
   std::string filename = "test-vtk-write-rectilinear.bp";
-  RemoveBP(filename);
+  BPCleanupGuard guard(filename);
 
   vtkNew<vtkRectilinearGrid> rgrid;
   rgrid->SetDimensions(3, 4, 2);
@@ -230,46 +258,54 @@ void TestRectilinear()
   auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
   auto output = fides::GetAsVTKPDS(*container);
 
-  Check(output->GetNumberOfPartitions() == 1, "rectilinear: expected 1 partition");
+  bool result = Check(output->GetNumberOfPartitions() == 1, "rectilinear: expected 1 partition");
 
   auto* ds = vtkRectilinearGrid::SafeDownCast(output->GetPartition(0));
-  Check(ds != nullptr, "rectilinear: expected vtkRectilinearGrid");
+  result = result && Check(ds != nullptr, "rectilinear: expected vtkRectilinearGrid");
   if (!ds)
   {
-    return;
+    return result;
   }
 
   int dims[3];
   ds->GetDimensions(dims);
-  Check(dims[0] == 3 && dims[1] == 4 && dims[2] == 2,
-        "rectilinear: wrong dimensions " + std::to_string(dims[0]) + "x" + std::to_string(dims[1]) +
-          "x" + std::to_string(dims[2]));
+  result = result &&
+    Check(dims[0] == 3 && dims[1] == 4 && dims[2] == 2,
+          "rectilinear: wrong dimensions " + std::to_string(dims[0]) + "x" +
+            std::to_string(dims[1]) + "x" + std::to_string(dims[2]));
 
   auto* xc = ds->GetXCoordinates();
-  Check(xc != nullptr && xc->GetNumberOfTuples() == 3, "rectilinear: wrong x coords");
+  result =
+    result && Check(xc != nullptr && xc->GetNumberOfTuples() == 3, "rectilinear: wrong x coords");
   if (xc)
   {
-    Check(std::abs(xc->GetComponent(2, 0) - 3.0) < 1e-4, "rectilinear: wrong x[2]");
+    result =
+      result && Check(std::abs(xc->GetComponent(2, 0) - 3.0) < 1e-4, "rectilinear: wrong x[2]");
   }
 
   auto* densArr = ds->GetPointData()->GetArray("density");
-  Check(densArr != nullptr, "rectilinear: missing density field");
+  result = result && Check(densArr != nullptr, "rectilinear: missing density field");
   if (densArr)
   {
-    Check(densArr->GetNumberOfTuples() == nPts, "rectilinear: wrong density tuple count");
+    result = result &&
+      Check(densArr->GetNumberOfTuples() == nPts, "rectilinear: wrong density tuple count");
   }
 
-  RemoveBP(filename);
-  std::cout << "TestRectilinear passed" << std::endl;
+  if (result)
+  {
+    std::cout << "TestRectilinear passed" << std::endl;
+  }
+
+  return result;
 }
 
 // --------------------------------------------------------------------------
 // Test unstructured single-type (all triangles) round-trip
 // --------------------------------------------------------------------------
-void TestUnstructuredSingleType()
+bool TestUnstructuredSingleType()
 {
   std::string filename = "test-vtk-write-single.bp";
-  RemoveBP(filename);
+  BPCleanupGuard guard(filename);
 
   vtkNew<vtkUnstructuredGrid> ugrid;
 
@@ -327,52 +363,62 @@ void TestUnstructuredSingleType()
   auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
   auto output = fides::GetAsVTKPDS(*container);
 
-  Check(output->GetNumberOfPartitions() == 1, "single-type: expected 1 partition");
+  bool result = Check(output->GetNumberOfPartitions() == 1, "single-type: expected 1 partition");
 
   auto* ds = vtkUnstructuredGrid::SafeDownCast(output->GetPartition(0));
-  Check(ds != nullptr, "single-type: expected vtkUnstructuredGrid");
+  result = result && Check(ds != nullptr, "single-type: expected vtkUnstructuredGrid");
   if (!ds)
   {
-    return;
+    return result;
   }
 
-  Check(ds->GetNumberOfPoints() == 4,
-        "single-type: expected 4 points, got " + std::to_string(ds->GetNumberOfPoints()));
-  Check(ds->GetNumberOfCells() == 2,
-        "single-type: expected 2 cells, got " + std::to_string(ds->GetNumberOfCells()));
+  result = result &&
+    Check(ds->GetNumberOfPoints() == 4,
+          "single-type: expected 4 points, got " + std::to_string(ds->GetNumberOfPoints()));
+  result = result &&
+    Check(ds->GetNumberOfCells() == 2,
+          "single-type: expected 2 cells, got " + std::to_string(ds->GetNumberOfCells()));
 
   // Check point coordinates
   double pt[3];
   ds->GetPoint(1, pt);
-  Check(std::abs(pt[0] - 1.0) < 1e-6 && std::abs(pt[1]) < 1e-6 && std::abs(pt[2]) < 1e-6,
-        "single-type: wrong point[1] coords");
+  result = result &&
+    Check(std::abs(pt[0] - 1.0) < 1e-6 && std::abs(pt[1]) < 1e-6 && std::abs(pt[2]) < 1e-6,
+          "single-type: wrong point[1] coords");
 
   auto* velArr = ds->GetPointData()->GetArray("velocity");
-  Check(velArr != nullptr, "single-type: missing velocity field");
+  result = result && Check(velArr != nullptr, "single-type: missing velocity field");
   if (velArr)
   {
-    Check(velArr->GetNumberOfComponents() == 3, "single-type: velocity should have 3 components");
-    Check(velArr->GetNumberOfTuples() == 4, "single-type: velocity wrong tuple count");
+    result = result &&
+      Check(velArr->GetNumberOfComponents() == 3, "single-type: velocity should have 3 components");
+    result =
+      result && Check(velArr->GetNumberOfTuples() == 4, "single-type: velocity wrong tuple count");
   }
 
   auto* areaArr = ds->GetCellData()->GetArray("area");
-  Check(areaArr != nullptr, "single-type: missing area field");
+  result = result && Check(areaArr != nullptr, "single-type: missing area field");
   if (areaArr)
   {
-    Check(std::abs(areaArr->GetComponent(0, 0) - 0.5) < 1e-6, "single-type: wrong area[0]");
+    result = result &&
+      Check(std::abs(areaArr->GetComponent(0, 0) - 0.5) < 1e-6, "single-type: wrong area[0]");
   }
 
-  RemoveBP(filename);
-  std::cout << "TestUnstructuredSingleType passed" << std::endl;
+  if (result)
+  {
+    std::cout << "TestUnstructuredSingleType passed" << std::endl;
+  }
+
+  return result;
 }
 
 // --------------------------------------------------------------------------
 // Test unstructured explicit (mixed cell types) round-trip
 // --------------------------------------------------------------------------
-void TestUnstructuredExplicit()
+bool TestUnstructuredExplicit()
 {
   std::string filename = "test-vtk-write-explicit.bp";
-  RemoveBP(filename);
+  BPCleanupGuard guard(filename);
 
   vtkNew<vtkUnstructuredGrid> ugrid;
 
@@ -422,38 +468,45 @@ void TestUnstructuredExplicit()
   auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
   auto output = fides::GetAsVTKPDS(*container);
 
-  Check(output->GetNumberOfPartitions() == 1, "explicit: expected 1 partition");
+  bool result = Check(output->GetNumberOfPartitions() == 1, "explicit: expected 1 partition");
 
   auto* ds = vtkUnstructuredGrid::SafeDownCast(output->GetPartition(0));
-  Check(ds != nullptr, "explicit: expected vtkUnstructuredGrid");
+  result = result && Check(ds != nullptr, "explicit: expected vtkUnstructuredGrid");
   if (!ds)
   {
-    return;
+    return result;
   }
 
-  Check(ds->GetNumberOfPoints() == 5,
-        "explicit: expected 5 points, got " + std::to_string(ds->GetNumberOfPoints()));
-  Check(ds->GetNumberOfCells() == 2,
-        "explicit: expected 2 cells, got " + std::to_string(ds->GetNumberOfCells()));
+  result = result &&
+    Check(ds->GetNumberOfPoints() == 5,
+          "explicit: expected 5 points, got " + std::to_string(ds->GetNumberOfPoints()));
+  result = result &&
+    Check(ds->GetNumberOfCells() == 2,
+          "explicit: expected 2 cells, got " + std::to_string(ds->GetNumberOfCells()));
 
   auto* scalarArr = ds->GetPointData()->GetArray("scalar");
-  Check(scalarArr != nullptr, "explicit: missing scalar field");
+  result = result && Check(scalarArr != nullptr, "explicit: missing scalar field");
   if (scalarArr)
   {
-    Check(std::abs(scalarArr->GetComponent(4, 0) - 40.0) < 1e-6, "explicit: wrong scalar[4]");
+    result = result &&
+      Check(std::abs(scalarArr->GetComponent(4, 0) - 40.0) < 1e-6, "explicit: wrong scalar[4]");
   }
 
-  RemoveBP(filename);
-  std::cout << "TestUnstructuredExplicit passed" << std::endl;
+  if (result)
+  {
+    std::cout << "TestUnstructuredExplicit passed" << std::endl;
+  }
+
+  return result;
 }
 
 // --------------------------------------------------------------------------
 // Test append mode (multi-step write)
 // --------------------------------------------------------------------------
-void TestAppendMode()
+bool TestAppendMode()
 {
   std::string filename = "test-vtk-write-append.bp";
-  RemoveBP(filename);
+  BPCleanupGuard guard(filename);
 
   // Write 3 steps of a 3x3x1 uniform dataset
   {
@@ -503,8 +556,8 @@ void TestAppendMode()
 
   auto metaData = reader.ReadMetaData(paths);
   const auto& nSteps = metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS());
-  Check(nSteps.NumberOfItems == 3,
-        "append: expected 3 steps, got " + std::to_string(nSteps.NumberOfItems));
+  bool result = Check(nSteps.NumberOfItems == 3,
+                      "append: expected 3 steps, got " + std::to_string(nSteps.NumberOfItems));
 
   for (size_t step = 0; step < nSteps.NumberOfItems; step++)
   {
@@ -514,35 +567,43 @@ void TestAppendMode()
 
     auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
     auto output = fides::GetAsVTKPDS(*container);
-    Check(output->GetNumberOfPartitions() == 1,
-          "append step " + std::to_string(step) + ": expected 1 partition");
+    result = result &&
+      Check(output->GetNumberOfPartitions() == 1,
+            "append step " + std::to_string(step) + ": expected 1 partition");
 
     auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
-    Check(ds != nullptr, "append step " + std::to_string(step) + ": expected vtkImageData");
+    result = result &&
+      Check(ds != nullptr, "append step " + std::to_string(step) + ": expected vtkImageData");
     if (ds)
     {
       auto* arr = ds->GetPointData()->GetArray("time_data");
-      Check(arr != nullptr, "append step " + std::to_string(step) + ": missing time_data");
+      result = result &&
+        Check(arr != nullptr, "append step " + std::to_string(step) + ": missing time_data");
       if (arr)
       {
         double expected = static_cast<double>(step * 100);
-        Check(std::abs(arr->GetComponent(0, 0) - expected) < 1e-6,
-              "append step " + std::to_string(step) + ": wrong time_data[0]");
+        result = result &&
+          Check(std::abs(arr->GetComponent(0, 0) - expected) < 1e-6,
+                "append step " + std::to_string(step) + ": wrong time_data[0]");
       }
     }
   }
 
-  RemoveBP(filename);
-  std::cout << "TestAppendMode passed" << std::endl;
+  if (result)
+  {
+    std::cout << "TestAppendMode passed" << std::endl;
+  }
+
+  return result;
 }
 
 // --------------------------------------------------------------------------
 // Test multi-block (multiple partitions) round-trip
 // --------------------------------------------------------------------------
-void TestMultiBlock()
+bool TestMultiBlock()
 {
   std::string filename = "test-vtk-write-multiblock.bp";
-  RemoveBP(filename);
+  BPCleanupGuard guard(filename);
 
   // Create 2 unstructured grid partitions, each with triangles
   // Partition 0: 3 points, 1 triangle
@@ -629,76 +690,91 @@ void TestMultiBlock()
   auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
   auto output = fides::GetAsVTKPDS(*container);
 
-  Check(output->GetNumberOfPartitions() == 2,
-        "multiblock: expected 2 partitions, got " +
-          std::to_string(output->GetNumberOfPartitions()));
+  bool result = Check(output->GetNumberOfPartitions() == 2,
+                      "multiblock: expected 2 partitions, got " +
+                        std::to_string(output->GetNumberOfPartitions()));
 
   // Check partition 0
   auto* ds0 = vtkUnstructuredGrid::SafeDownCast(output->GetPartition(0));
-  Check(ds0 != nullptr, "multiblock: partition 0 should be vtkUnstructuredGrid");
+  result = result && Check(ds0 != nullptr, "multiblock: partition 0 should be vtkUnstructuredGrid");
   if (ds0)
   {
-    Check(ds0->GetNumberOfPoints() == 3,
-          "multiblock: partition 0 expected 3 points, got " +
-            std::to_string(ds0->GetNumberOfPoints()));
-    Check(ds0->GetNumberOfCells() == 1,
-          "multiblock: partition 0 expected 1 cell, got " +
-            std::to_string(ds0->GetNumberOfCells()));
+    result = result &&
+      Check(ds0->GetNumberOfPoints() == 3,
+            "multiblock: partition 0 expected 3 points, got " +
+              std::to_string(ds0->GetNumberOfPoints()));
+    result = result &&
+      Check(ds0->GetNumberOfCells() == 1,
+            "multiblock: partition 0 expected 1 cell, got " +
+              std::to_string(ds0->GetNumberOfCells()));
 
     auto* valArr = ds0->GetPointData()->GetArray("value");
-    Check(valArr != nullptr, "multiblock: partition 0 missing 'value' field");
+    result = result && Check(valArr != nullptr, "multiblock: partition 0 missing 'value' field");
     if (valArr)
     {
-      Check(std::abs(valArr->GetComponent(0, 0) - 10.0) < 1e-6,
-            "multiblock: partition 0 wrong value[0]");
-      Check(std::abs(valArr->GetComponent(2, 0) - 30.0) < 1e-6,
-            "multiblock: partition 0 wrong value[2]");
+      result = result &&
+        Check(std::abs(valArr->GetComponent(0, 0) - 10.0) < 1e-6,
+              "multiblock: partition 0 wrong value[0]");
+      result = result &&
+        Check(std::abs(valArr->GetComponent(2, 0) - 30.0) < 1e-6,
+              "multiblock: partition 0 wrong value[2]");
     }
 
     auto* cidArr = ds0->GetCellData()->GetArray("cell_id");
-    Check(cidArr != nullptr, "multiblock: partition 0 missing 'cell_id' field");
+    result = result && Check(cidArr != nullptr, "multiblock: partition 0 missing 'cell_id' field");
     if (cidArr)
     {
-      Check(std::abs(cidArr->GetComponent(0, 0) - 100.0) < 1e-6,
-            "multiblock: partition 0 wrong cell_id[0]");
+      result = result &&
+        Check(std::abs(cidArr->GetComponent(0, 0) - 100.0) < 1e-6,
+              "multiblock: partition 0 wrong cell_id[0]");
     }
   }
 
   // Check partition 1
   auto* ds1 = vtkUnstructuredGrid::SafeDownCast(output->GetPartition(1));
-  Check(ds1 != nullptr, "multiblock: partition 1 should be vtkUnstructuredGrid");
+  result = result && Check(ds1 != nullptr, "multiblock: partition 1 should be vtkUnstructuredGrid");
   if (ds1)
   {
-    Check(ds1->GetNumberOfPoints() == 4,
-          "multiblock: partition 1 expected 4 points, got " +
-            std::to_string(ds1->GetNumberOfPoints()));
-    Check(ds1->GetNumberOfCells() == 2,
-          "multiblock: partition 1 expected 2 cells, got " +
-            std::to_string(ds1->GetNumberOfCells()));
+    result = result &&
+      Check(ds1->GetNumberOfPoints() == 4,
+            "multiblock: partition 1 expected 4 points, got " +
+              std::to_string(ds1->GetNumberOfPoints()));
+    result = result &&
+      Check(ds1->GetNumberOfCells() == 2,
+            "multiblock: partition 1 expected 2 cells, got " +
+              std::to_string(ds1->GetNumberOfCells()));
 
     auto* valArr = ds1->GetPointData()->GetArray("value");
-    Check(valArr != nullptr, "multiblock: partition 1 missing 'value' field");
+    result = result && Check(valArr != nullptr, "multiblock: partition 1 missing 'value' field");
     if (valArr)
     {
-      Check(std::abs(valArr->GetComponent(0, 0) - 40.0) < 1e-6,
-            "multiblock: partition 1 wrong value[0]");
-      Check(std::abs(valArr->GetComponent(3, 0) - 70.0) < 1e-6,
-            "multiblock: partition 1 wrong value[3]");
+      result = result &&
+        Check(std::abs(valArr->GetComponent(0, 0) - 40.0) < 1e-6,
+              "multiblock: partition 1 wrong value[0]");
+      result = result &&
+        Check(std::abs(valArr->GetComponent(3, 0) - 70.0) < 1e-6,
+              "multiblock: partition 1 wrong value[3]");
     }
 
     auto* cidArr = ds1->GetCellData()->GetArray("cell_id");
-    Check(cidArr != nullptr, "multiblock: partition 1 missing 'cell_id' field");
+    result = result && Check(cidArr != nullptr, "multiblock: partition 1 missing 'cell_id' field");
     if (cidArr)
     {
-      Check(std::abs(cidArr->GetComponent(0, 0) - 200.0) < 1e-6,
-            "multiblock: partition 1 wrong cell_id[0]");
-      Check(std::abs(cidArr->GetComponent(1, 0) - 300.0) < 1e-6,
-            "multiblock: partition 1 wrong cell_id[1]");
+      result = result &&
+        Check(std::abs(cidArr->GetComponent(0, 0) - 200.0) < 1e-6,
+              "multiblock: partition 1 wrong cell_id[0]");
+      result = result &&
+        Check(std::abs(cidArr->GetComponent(1, 0) - 300.0) < 1e-6,
+              "multiblock: partition 1 wrong cell_id[1]");
     }
   }
 
-  RemoveBP(filename);
-  std::cout << "TestMultiBlock passed" << std::endl;
+  if (result)
+  {
+    std::cout << "TestMultiBlock passed" << std::endl;
+  }
+
+  return result;
 }
 
 int main(int argc, char** argv)
@@ -709,20 +785,20 @@ int main(int argc, char** argv)
   (void)argc;
   (void)argv;
 
-  TestUniform();
-  TestRectilinear();
-  TestUnstructuredSingleType();
-  TestUnstructuredExplicit();
-  TestAppendMode();
-  TestMultiBlock();
+  bool result = TestUniform();
+  result = result && TestRectilinear();
+  result = result && TestUnstructuredSingleType();
+  result = result && TestUnstructuredExplicit();
+  result = result && TestAppendMode();
+  result = result && TestMultiBlock();
 
 #if FIDES_USE_MPI
   MPI_Finalize();
 #endif
 
-  if (RetVal == 0)
+  if (result)
   {
     std::cout << "All VTK write tests passed." << std::endl;
   }
-  return RetVal;
+  return result ? 0 : 1;
 }
