@@ -12,15 +12,18 @@
 
 #include <fides/vtk/FidesDataSetWriterVTK.h>
 
+#include <vtkArrayDispatch.h>
 #include <vtkCellArray.h>
 #include <vtkCellData.h>
 #include <vtkCellTypes.h>
 #include <vtkDataArray.h>
+#include <vtkDataArrayRange.h>
 #include <vtkImageData.h>
 #include <vtkPartitionedDataSet.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
 #include <vtkRectilinearGrid.h>
+#include <vtkSmartPointer.h>
 #include <vtkStructuredGrid.h>
 #include <vtkUnsignedCharArray.h>
 #include <vtkUnstructuredGrid.h>
@@ -35,33 +38,13 @@ namespace
 {
 
 /// Convert VTK cell type to fides CellShape.
+/// CellShape enum values match VTK cell type constants directly.
 CellShape ConvertVTKCellType(int vtkType)
 {
-  switch (vtkType)
-  {
-    case 1: // VTK_VERTEX
-      return CellShape::Vertex;
-    case 3: // VTK_LINE
-      return CellShape::Line;
-    case 5: // VTK_TRIANGLE
-      return CellShape::Triangle;
-    case 9: // VTK_QUAD
-      return CellShape::Quad;
-    case 10: // VTK_TETRA
-      return CellShape::Tetra;
-    case 12: // VTK_HEXAHEDRON
-      return CellShape::Hexahedron;
-    case 13: // VTK_WEDGE
-      return CellShape::Wedge;
-    case 14: // VTK_PYRAMID
-      return CellShape::Pyramid;
-    default:
-      throw std::runtime_error("ConvertVTKCellType: unsupported VTK cell type " +
-                               std::to_string(vtkType));
-  }
+  return static_cast<CellShape>(vtkType);
 }
 
-/// Wrap a VTK data array into a RawArray (copies data).
+/// Wrap a VTK data array into a RawArray (zero-copy; keeps the vtkDataArray alive).
 RawArray WrapVTKArray(vtkDataArray* arr)
 {
   if (!arr)
@@ -73,66 +56,56 @@ RawArray WrapVTKArray(vtkDataArray* arr)
   vtkIdType numTuples = arr->GetNumberOfTuples();
 
   DataType dtype;
-  size_t elemSize;
   int vtkElemType = arr->GetDataType();
 
   switch (vtkElemType)
   {
     case VTK_FLOAT:
       dtype = DataType::Float32;
-      elemSize = sizeof(float);
       break;
     case VTK_DOUBLE:
       dtype = DataType::Float64;
-      elemSize = sizeof(double);
       break;
     case VTK_INT:
       dtype = DataType::Int32;
-      elemSize = sizeof(int32_t);
       break;
     case VTK_LONG_LONG:
       dtype = DataType::Int64;
-      elemSize = sizeof(int64_t);
       break;
     case VTK_SHORT:
       dtype = DataType::Int16;
-      elemSize = sizeof(int16_t);
       break;
     case VTK_SIGNED_CHAR:
     case VTK_CHAR:
       dtype = DataType::Int8;
-      elemSize = sizeof(int8_t);
       break;
     case VTK_UNSIGNED_CHAR:
       dtype = DataType::UInt8;
-      elemSize = sizeof(uint8_t);
       break;
     case VTK_UNSIGNED_SHORT:
       dtype = DataType::UInt16;
-      elemSize = sizeof(uint16_t);
       break;
     case VTK_UNSIGNED_INT:
       dtype = DataType::UInt32;
-      elemSize = sizeof(uint32_t);
       break;
     case VTK_UNSIGNED_LONG_LONG:
       dtype = DataType::UInt64;
-      elemSize = sizeof(uint64_t);
       break;
     default:
       throw std::runtime_error("WrapVTKArray: unsupported VTK data type " +
                                std::to_string(vtkElemType));
   }
 
-  size_t totalElems = static_cast<size_t>(numTuples) * static_cast<size_t>(numComp);
-  std::shared_ptr<void> buf(new char[totalElems * elemSize],
-                            [](void* p) { delete[] static_cast<char*>(p); });
-  std::memcpy(buf.get(), arr->GetVoidPointer(0), totalElems * elemSize);
+  // Zero-copy: the shared_ptr custom deleter holds a vtkSmartPointer to keep
+  // the VTK array alive as long as the RawArray exists.
+  vtkSmartPointer<vtkDataArray> ref = arr;
+  std::shared_ptr<void> buf(arr->GetVoidPointer(0), [ref](void*) {});
 
   return RawArray(std::move(buf), static_cast<size_t>(numTuples), numComp, dtype);
 }
 
 /// Extract coordinates from a VTK points array as an explicit RawArray (Nx3 interleaved).
+/// Zero-copy: delegates to WrapVTKArray which keeps the underlying vtkDataArray alive.
 RawArray ExtractPoints(vtkPoints* points)
 {
   if (!points || points->GetNumberOfPoints() == 0)
@@ -140,32 +113,7 @@ RawArray ExtractPoints(vtkPoints* points)
     return RawArray();
   }
 
-  vtkDataArray* data = points->GetData();
-  vtkIdType nPts = points->GetNumberOfPoints();
-
-  // Points are always 3-component
-  if (data->GetDataType() == VTK_FLOAT)
-  {
-    auto raw = AllocateRawArray<float>(static_cast<size_t>(nPts), 3);
-    std::memcpy(
-      raw.Data.get(), data->GetVoidPointer(0), static_cast<size_t>(nPts) * 3 * sizeof(float));
-    return raw;
-  }
-  else
-  {
-    // Convert to double
-    auto raw = AllocateRawArray<double>(static_cast<size_t>(nPts), 3);
-    double* dst = raw.GetWritePointer<double>();
-    for (vtkIdType i = 0; i < nPts; i++)
-    {
-      double pt[3];
-      points->GetPoint(i, pt);
-      dst[i * 3 + 0] = pt[0];
-      dst[i * 3 + 1] = pt[1];
-      dst[i * 3 + 2] = pt[2];
-    }
-    return raw;
-  }
+  return WrapVTKArray(points->GetData());
 }
 
 /// Returns true if the array name is a VTK ghost array that should be skipped.
@@ -325,72 +273,55 @@ std::vector<PartitionInfo> ExtractVTKPartitions(vtkPartitionedDataSet* dataSets,
         pi.SingleCellShape = ConvertVTKCellType(firstType);
         pi.VertsPerCell = ugrid->GetCell(0)->GetNumberOfPoints();
 
-        // Extract connectivity
-        size_t totalConn = static_cast<size_t>(nCells) * static_cast<size_t>(pi.VertsPerCell);
-        auto connRaw = AllocateRawArray<int64_t>(totalConn, 1);
-        int64_t* connBuf = connRaw.GetWritePointer<int64_t>();
-
+        // Zero-copy connectivity from the VTK cell array
         vtkCellArray* cells = ugrid->GetCells();
-        vtkIdType offset = 0;
-        for (vtkIdType c = 0; c < nCells; c++)
-        {
-          vtkIdType npts;
-          const vtkIdType* pts;
-          cells->GetCellAtId(c, npts, pts);
-          for (vtkIdType v = 0; v < npts; v++)
-          {
-            connBuf[offset++] = static_cast<int64_t>(pts[v]);
-          }
-        }
-        pi.SingleTypeConnectivity = connRaw;
+        pi.SingleTypeConnectivity = WrapVTKArray(cells->GetConnectivityArray());
       }
       else
       {
         // Mixed cell types
         pi.Cells = PartitionInfo::CellType::Explicit;
 
-        // Cell types
-        auto typesRaw = AllocateRawArray<uint8_t>(static_cast<size_t>(nCells), 1);
-        uint8_t* typesBuf = typesRaw.GetWritePointer<uint8_t>();
+        vtkCellArray* cells = ugrid->GetCells();
 
-        // Num verts
+        // Cell types: zero-copy since CellShape enum values match VTK constants.
+        pi.ExplicitCellTypes = WrapVTKArray(ugrid->GetCellTypes());
+
+        // Num verts: derived from VTK's offsets array (offsets[c+1] - offsets[c]).
+        // TODO: The fides schema currently stores per-cell vertex counts, but
+        // both VTK and Viskores natively store offsets (cumulative indices into
+        // the connectivity array). This forces a conversion here on write, and
+        // the inverse conversion on read for both backends (VTKBuilder does a
+        // prefix sum, and the Viskores reader calls ScanExtended). If the schema
+        // were extended to also support an "offsets" array, this loop and the
+        // corresponding ones on the read side could be eliminated, allowing a
+        // zero-copy of cells->GetOffsetsArray() instead.
+        vtkDataArray* offsetsArr = cells->GetOffsetsArray();
         auto nVertsRaw = AllocateRawArray<int32_t>(static_cast<size_t>(nCells), 1);
         int32_t* nVertsBuf = nVertsRaw.GetWritePointer<int32_t>();
 
-        // Count total connectivity
-        size_t totalConn = 0;
-        vtkCellArray* cells = ugrid->GetCells();
-        for (vtkIdType c = 0; c < nCells; c++)
-        {
-          vtkIdType npts;
-          const vtkIdType* pts;
-          cells->GetCellAtId(c, npts, pts);
-          totalConn += static_cast<size_t>(npts);
-
-          int vtkCellType = ugrid->GetCellType(c);
-          CellShape shape = ConvertVTKCellType(vtkCellType);
-          typesBuf[c] = static_cast<uint8_t>(shape);
-          nVertsBuf[c] = static_cast<int32_t>(npts);
-        }
-
-        // Connectivity
-        auto connRaw = AllocateRawArray<int64_t>(totalConn, 1);
-        int64_t* connBuf = connRaw.GetWritePointer<int64_t>();
-        size_t connOffset = 0;
-        for (vtkIdType c = 0; c < nCells; c++)
-        {
-          vtkIdType npts;
-          const vtkIdType* pts;
-          cells->GetCellAtId(c, npts, pts);
-          for (vtkIdType v = 0; v < npts; v++)
+        auto computeNumVerts = [&](auto* typedOffsets) {
+          auto offsets = vtk::DataArrayValueRange<1>(typedOffsets);
+          for (vtkIdType c = 0; c < nCells; c++)
           {
-            connBuf[connOffset++] = static_cast<int64_t>(pts[v]);
+            nVertsBuf[c] = static_cast<int32_t>(offsets[c + 1] - offsets[c]);
+          }
+        };
+
+        using Dispatcher = vtkArrayDispatch::DispatchByValueType<vtkArrayDispatch::Integrals>;
+        if (!Dispatcher::Execute(offsetsArr, computeNumVerts))
+        {
+          // Fallback for unexpected types
+          for (vtkIdType c = 0; c < nCells; c++)
+          {
+            nVertsBuf[c] = static_cast<int32_t>(offsetsArr->GetComponent(c + 1, 0) -
+                                                offsetsArr->GetComponent(c, 0));
           }
         }
-
-        pi.ExplicitCellTypes = typesRaw;
         pi.ExplicitNumVerts = nVertsRaw;
-        pi.ExplicitConnectivity = connRaw;
+
+        // Connectivity: zero-copy from VTK cell array.
+        pi.ExplicitConnectivity = WrapVTKArray(cells->GetConnectivityArray());
       }
     }
     else

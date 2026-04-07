@@ -10,6 +10,8 @@
 
 #include <fides/vtk/VTKBuilder.h>
 
+#include <cstring>
+
 #include <vtkCellArray.h>
 #include <vtkCellData.h>
 #include <vtkCellType.h>
@@ -161,29 +163,10 @@ OutT ReadRawValue(const RawArray& raw, size_t index)
   }
 }
 
+/// CellShape enum values match VTK cell type constants directly.
 int ConvertCellShapeToVTK(CellShape shape)
 {
-  switch (shape)
-  {
-    case CellShape::Vertex:
-      return VTK_VERTEX;
-    case CellShape::Line:
-      return VTK_LINE;
-    case CellShape::Triangle:
-      return VTK_TRIANGLE;
-    case CellShape::Quad:
-      return VTK_QUAD;
-    case CellShape::Tetra:
-      return VTK_TETRA;
-    case CellShape::Hexahedron:
-      return VTK_HEXAHEDRON;
-    case CellShape::Wedge:
-      return VTK_WEDGE;
-    case CellShape::Pyramid:
-      return VTK_PYRAMID;
-    default:
-      throw std::runtime_error("ConvertCellShapeToVTK: unsupported cell shape");
-  }
+  return static_cast<int>(shape);
 }
 
 } // end anon namespace
@@ -483,15 +466,11 @@ void VTKBuilder::Finalize()
 
           vtkIdType nCells = static_cast<vtkIdType>(typesRaw.NumValues);
 
-          // Pass 1: Build cell types array
+          // Cell types: CellShape values match VTK constants, so use directly.
           auto cellTypes = vtkSmartPointer<vtkUnsignedCharArray>::New();
           cellTypes->SetNumberOfValues(nCells);
-          for (vtkIdType c = 0; c < nCells; c++)
-          {
-            uint8_t fidesType = ReadRawValue<uint8_t>(typesRaw, static_cast<size_t>(c));
-            int vtkCT = ConvertCellShapeToVTK(static_cast<CellShape>(fidesType));
-            cellTypes->SetValue(c, static_cast<unsigned char>(vtkCT));
-          }
+          std::memcpy(
+            cellTypes->GetPointer(0), typesRaw.GetPointer<uint8_t>(), static_cast<size_t>(nCells));
 
           // Pass 2: Build offsets array via prefix sum over nVerts.
           // Use the same integer width as connectivity for typed storage.
