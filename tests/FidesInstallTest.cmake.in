@@ -22,7 +22,8 @@ endif()
 set(INSTALL_TEST_ARGS "-DCMAKE_PREFIX_PATH=${TMP_INSTALL_DIR}")
 
 # When we build the install test, use the same compiler that built Fides
-list(APPEND CLEAN_ROOM_ARGS "-DCMAKE_CXX_COMPILER=@CMAKE_CXX_COMPILER@")
+list(APPEND INSTALL_TEST_ARGS "-DCMAKE_CXX_COMPILER=@CMAKE_CXX_COMPILER@")
+list(APPEND INSTALL_TEST_ARGS "-DCMAKE_C_COMPILER=@CMAKE_C_COMPILER@")
 
 # ADIOS is required by Fides, forward it's dependency path
 list(APPEND INSTALL_TEST_ARGS "-DADIOS2_DIR=@ADIOS2_DIR@")
