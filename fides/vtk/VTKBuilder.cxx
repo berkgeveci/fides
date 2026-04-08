@@ -306,9 +306,9 @@ void VTKBuilder::Finalize()
         {
           throw std::runtime_error("VTKBuilder::Finalize: invalid rectilinear coord tokens");
         }
-        auto xArr = this->MakeVTKArray(xIt->second);
-        auto yArr = this->MakeVTKArray(yIt->second);
-        auto zArr = this->MakeVTKArray(zIt->second);
+        auto xArr = VTKBuilder::MakeVTKArray(xIt->second);
+        auto yArr = VTKBuilder::MakeVTKArray(yIt->second);
+        auto zArr = VTKBuilder::MakeVTKArray(zIt->second);
         rectGrid->SetDimensions(static_cast<int>(xIt->second.NumValues),
                                 static_cast<int>(yIt->second.NumValues),
                                 static_cast<int>(zIt->second.NumValues));
@@ -359,7 +359,7 @@ void VTKBuilder::Finalize()
           auto arrIt = this->StoredArrays.find(coordIt->second);
           if (arrIt != this->StoredArrays.end())
           {
-            auto vtkArr = this->MakeVTKArray(arrIt->second);
+            auto vtkArr = VTKBuilder::MakeVTKArray(arrIt->second);
             vtkArr->SetNumberOfComponents(3);
             points->SetData(vtkArr);
           }
@@ -415,7 +415,7 @@ void VTKBuilder::Finalize()
         auto arrIt = this->StoredArrays.find(coordIt->second);
         if (arrIt != this->StoredArrays.end())
         {
-          auto vtkArr = this->MakeVTKArray(arrIt->second);
+          auto vtkArr = VTKBuilder::MakeVTKArray(arrIt->second);
           vtkArr->SetNumberOfComponents(3);
           points->SetData(vtkArr);
         }
@@ -527,7 +527,7 @@ void VTKBuilder::Finalize()
       continue;
     }
 
-    auto vtkArr = this->MakeVTKArray(arrIt->second);
+    auto vtkArr = VTKBuilder::MakeVTKArray(arrIt->second);
     vtkArr->SetName(df.Name.c_str());
 
     auto& ds = this->DataSetsVec[dsIt->second];

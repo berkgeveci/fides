@@ -48,7 +48,7 @@ private:
   std::vector<vtkSmartPointer<vtkDataSet>> DataSetsVec;
 
   /// Create a vtkDataArray from a RawArray using zero-copy when possible.
-  vtkSmartPointer<vtkDataArray> MakeVTKArray(const RawArray& raw);
+  static vtkSmartPointer<vtkDataArray> MakeVTKArray(const RawArray& raw);
 };
 
 } // namespace fides
