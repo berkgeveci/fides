@@ -15,7 +15,6 @@
 #include <fides/Deprecated.h>
 #include <fides/FidesTypes.h>
 #include <fides/MetaData.h>
-#include <fides/OutputBuilder.h>
 
 #include <memory>
 #include <string>
@@ -35,9 +34,9 @@ namespace io
 /// \brief General purpose reader for data described by an Fides data model.
 ///
 /// \c fides::io::DataSetReader reads data described by an Fides data model
-/// and creates datasets via an OutputBuilder. See the Fides schema definition
-/// for the supported data model. \c DataSetReader also supports reading
-/// meta-data.
+/// and creates datasets in a backend-agnostic manner. See the Fides schema
+/// definitionfor the supported data model. \c DataSetReader also supports
+/// reading meta-data.
 ///
 class FIDES_EXPORT DataSetReader
 {
@@ -149,9 +148,8 @@ public:
     const std::unordered_map<std::string, std::string>& paths = {},
     const std::string& groupName = "");
 
-  /// Proposed backend-agnostic api to read a dataset
-  /// Read heavy-data into the provided OutputBuilder. This is the
-  /// backend-neutral reading method.
+  /// Read heavy-data and return an opaque wrapper containing the backend-
+  /// specific dataset.
   /// \param paths a map that provides
   /// the paths (filenames usually) corresponding to each data source.
   /// \param selections provides support for reading a subset of
@@ -164,7 +162,7 @@ public:
     const fides::metadata::MetaData& selections,
     fides::DataSetType dsType = fides::DataSetType::Viskores);
 
-  /// Read and return heavy-data as a VTK PartitionedDataSet.
+  /// Read and return heavy-data.
   /// \param selections provides support for reading a subset of
   /// the data by providing choices for things such as time and blocks.
   std::unique_ptr<fides::DataContainer> ReadDataSet(
@@ -192,10 +190,6 @@ public:
 private:
   class DataSetReaderImpl;
   std::unique_ptr<DataSetReaderImpl> Impl;
-
-  void ReadDataSetInternal(const std::unordered_map<std::string, std::string>& paths,
-                           const fides::metadata::MetaData& selections,
-                           fides::OutputBuilder& builder);
 };
 
 } // end namespace io

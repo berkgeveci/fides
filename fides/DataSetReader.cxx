@@ -9,6 +9,7 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
+#include <fides/OutputBuilder.h>
 #include <fides/internal/predefined/DataModelFactory.h>
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
@@ -942,6 +943,82 @@ public:
     }
   }
 
+  // Core orchestration: reads data model objects into the OutputBuilder
+  void ReadDataSetInternal(const std::unordered_map<std::string, std::string>& paths,
+                           const fides::metadata::MetaData& selections,
+                           fides::OutputBuilder& builder)
+  {
+    if (!this->CoordinateSystem)
+    {
+      throw std::runtime_error("Cannot read missing coordinate system.");
+    }
+    if (!this->CellSet)
+    {
+      throw std::runtime_error("Cannot read missing cell set.");
+    }
+
+    std::vector<size_t> coordTokens =
+      this->CoordinateSystem->Read(paths, this->DataSources, selections, builder);
+    std::vector<size_t> cellSetTokens =
+      this->CellSet->Read(paths, this->DataSources, selections, builder);
+
+    // Determine number of partitions from whichever is larger
+    size_t nPartitions = std::max(coordTokens.size(), cellSetTokens.size());
+
+    // Create datasets and assemble coordinates + cell sets
+    std::vector<size_t> dsTokens(nPartitions);
+    for (size_t i = 0; i < nPartitions; i++)
+    {
+      dsTokens[i] = builder.CreateDataSet();
+      if (i < coordTokens.size())
+      {
+        builder.SetCoordinateSystem(dsTokens[i], coordTokens[i]);
+      }
+      if (i < cellSetTokens.size())
+      {
+        builder.SetCellSet(dsTokens[i], cellSetTokens[i]);
+      }
+    }
+
+    // Read fields
+    auto readFieldsInto = [&](const std::shared_ptr<fides::datamodel::Field>& field) {
+      auto fieldTokens = field->Read(paths, this->DataSources, selections, builder);
+      for (size_t i = 0; i < nPartitions; i++)
+      {
+        if (i < fieldTokens.size())
+        {
+          builder.AddField(dsTokens[i], field->Name, field->Association, fieldTokens[i]);
+        }
+      }
+    };
+
+    if (selections.Has(fides::keys::FIELDS()))
+    {
+      using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
+      const auto& fields = selections.Get<FieldInfoType>(fides::keys::FIELDS());
+      for (const auto& field : fields.Data)
+      {
+        auto itr = this->Fields.find(std::make_pair(field.Name, field.Association));
+        if (itr != this->Fields.end())
+        {
+          readFieldsInto(itr->second);
+        }
+      }
+    }
+    else
+    {
+      for (auto& field : this->Fields)
+      {
+        readFieldsInto(field.second);
+      }
+    }
+
+    for (size_t i = 0; i < nPartitions; i++)
+    {
+      builder.AddPartition(dsTokens[i]);
+    }
+  }
+
 #if FIDES_USE_MPI
   MPI_Comm Comm;
 #endif
@@ -1041,7 +1118,7 @@ std::unique_ptr<fides::DataContainer> DataSetReader::ReadDataSet(
 {
   std::unique_ptr<OutputBuilder> builder = this->Impl->CreateBuilder(dsType);
 
-  this->ReadDataSetInternal(paths, selections, *builder);
+  this->Impl->ReadDataSetInternal(paths, selections, *builder);
 
   if (this->Impl->StreamingMode)
   {
@@ -1068,82 +1145,6 @@ std::unique_ptr<fides::DataContainer> DataSetReader::ReadDataSet(
   fides::DataSetType dsType)
 {
   return this->ReadDataSet(std::unordered_map<std::string, std::string>{}, selections, dsType);
-}
-
-// Core orchestration: reads data model objects into the OutputBuilder
-void DataSetReader::ReadDataSetInternal(const std::unordered_map<std::string, std::string>& paths,
-                                        const fides::metadata::MetaData& selections,
-                                        fides::OutputBuilder& builder)
-{
-  if (!this->Impl->CoordinateSystem)
-  {
-    throw std::runtime_error("Cannot read missing coordinate system.");
-  }
-  if (!this->Impl->CellSet)
-  {
-    throw std::runtime_error("Cannot read missing cell set.");
-  }
-
-  std::vector<size_t> coordTokens =
-    this->Impl->CoordinateSystem->Read(paths, this->Impl->DataSources, selections, builder);
-  std::vector<size_t> cellSetTokens =
-    this->Impl->CellSet->Read(paths, this->Impl->DataSources, selections, builder);
-
-  // Determine number of partitions from whichever is larger
-  size_t nPartitions = std::max(coordTokens.size(), cellSetTokens.size());
-
-  // Create datasets and assemble coordinates + cell sets
-  std::vector<size_t> dsTokens(nPartitions);
-  for (size_t i = 0; i < nPartitions; i++)
-  {
-    dsTokens[i] = builder.CreateDataSet();
-    if (i < coordTokens.size())
-    {
-      builder.SetCoordinateSystem(dsTokens[i], coordTokens[i]);
-    }
-    if (i < cellSetTokens.size())
-    {
-      builder.SetCellSet(dsTokens[i], cellSetTokens[i]);
-    }
-  }
-
-  // Read fields
-  auto readFieldsInto = [&](const std::shared_ptr<fides::datamodel::Field>& field) {
-    auto fieldTokens = field->Read(paths, this->Impl->DataSources, selections, builder);
-    for (size_t i = 0; i < nPartitions; i++)
-    {
-      if (i < fieldTokens.size())
-      {
-        builder.AddField(dsTokens[i], field->Name, field->Association, fieldTokens[i]);
-      }
-    }
-  };
-
-  if (selections.Has(fides::keys::FIELDS()))
-  {
-    using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
-    const auto& fields = selections.Get<FieldInfoType>(fides::keys::FIELDS());
-    for (const auto& field : fields.Data)
-    {
-      auto itr = this->Impl->Fields.find(std::make_pair(field.Name, field.Association));
-      if (itr != this->Impl->Fields.end())
-      {
-        readFieldsInto(itr->second);
-      }
-    }
-  }
-  else
-  {
-    for (auto& field : this->Impl->Fields)
-    {
-      readFieldsInto(field.second);
-    }
-  }
-
-  for (size_t i = 0; i < nPartitions; i++)
-  {
-    builder.AddPartition(dsTokens[i]);
-  }
 }
 
 void DataSetReader::SetDataSourceParameters(const std::string& source,
