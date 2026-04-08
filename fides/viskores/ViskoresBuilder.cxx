@@ -33,8 +33,22 @@ template <typename T>
 viskores::cont::UnknownArrayHandle ViskoresBuilder::MakeViskoresArrayHandle(const RawArray& raw)
 {
   size_t totalElements = raw.NumValues * static_cast<size_t>(raw.NumComponents);
-  auto flatAH = viskores::cont::make_ArrayHandle(
-    raw.GetPointer<T>(), static_cast<viskores::Id>(totalElements), viskores::CopyFlag::On);
+
+  // Viskores requires a mutable T*, const_cast is the only way to achieve it
+  T* ptr = const_cast<T*>(raw.GetPointer<T>());
+
+  // Allocate a copy of the shared_ptr itself on the heap (not the heavy data),
+  // so that we increment the reference count of the underlying data buffer.
+  auto* owner = new std::shared_ptr<void>(raw.Data);
+  auto flatAH = viskores::cont::ArrayHandleBasic<T>(
+    ptr,
+    // Hide the heap-allocated shared_ptr behind a void* so Viskores can hold it
+    static_cast<void*>(owner),
+    static_cast<viskores::Id>(totalElements),
+    // When Viskores is done with the array handle, it calls this deleter. We cast
+    // back to shared_ptr<void>* and delete it, decrementing the reference count of
+    // the underlying buffer.
+    [](void* container) { delete static_cast<std::shared_ptr<void>*>(container); });
 
   if (raw.NumComponents > 1)
   {
