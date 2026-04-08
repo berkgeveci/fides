@@ -48,25 +48,25 @@ viskores::cont::UnknownArrayHandle ViskoresBuilder::MakeHandle(const RawArray& r
   switch (raw.Type)
   {
     case DataType::Float32:
-      return this->MakeViskoresArrayHandle<float>(raw);
+      return ViskoresBuilder::MakeViskoresArrayHandle<float>(raw);
     case DataType::Float64:
-      return this->MakeViskoresArrayHandle<double>(raw);
+      return ViskoresBuilder::MakeViskoresArrayHandle<double>(raw);
     case DataType::Int8:
-      return this->MakeViskoresArrayHandle<int8_t>(raw);
+      return ViskoresBuilder::MakeViskoresArrayHandle<int8_t>(raw);
     case DataType::Int16:
-      return this->MakeViskoresArrayHandle<int16_t>(raw);
+      return ViskoresBuilder::MakeViskoresArrayHandle<int16_t>(raw);
     case DataType::Int32:
-      return this->MakeViskoresArrayHandle<int32_t>(raw);
+      return ViskoresBuilder::MakeViskoresArrayHandle<int32_t>(raw);
     case DataType::Int64:
-      return this->MakeViskoresArrayHandle<int64_t>(raw);
+      return ViskoresBuilder::MakeViskoresArrayHandle<int64_t>(raw);
     case DataType::UInt8:
-      return this->MakeViskoresArrayHandle<uint8_t>(raw);
+      return ViskoresBuilder::MakeViskoresArrayHandle<uint8_t>(raw);
     case DataType::UInt16:
-      return this->MakeViskoresArrayHandle<uint16_t>(raw);
+      return ViskoresBuilder::MakeViskoresArrayHandle<uint16_t>(raw);
     case DataType::UInt32:
-      return this->MakeViskoresArrayHandle<uint32_t>(raw);
+      return ViskoresBuilder::MakeViskoresArrayHandle<uint32_t>(raw);
     case DataType::UInt64:
-      return this->MakeViskoresArrayHandle<uint64_t>(raw);
+      return ViskoresBuilder::MakeViskoresArrayHandle<uint64_t>(raw);
     default:
       throw std::runtime_error("ViskoresBuilder::MakeHandle: unknown DataType");
   }
@@ -131,22 +131,22 @@ void ViskoresBuilder::Finalize()
         viskores::cont::UnknownArrayHandle result;
         if (xIt->second.Type == DataType::Float32)
         {
-          auto xAH =
-            this->MakeHandle(xIt->second).AsArrayHandle<viskores::cont::ArrayHandle<float>>();
-          auto yAH =
-            this->MakeHandle(yIt->second).AsArrayHandle<viskores::cont::ArrayHandle<float>>();
-          auto zAH =
-            this->MakeHandle(zIt->second).AsArrayHandle<viskores::cont::ArrayHandle<float>>();
+          auto xAH = ViskoresBuilder::MakeHandle(xIt->second)
+                       .AsArrayHandle<viskores::cont::ArrayHandle<float>>();
+          auto yAH = ViskoresBuilder::MakeHandle(yIt->second)
+                       .AsArrayHandle<viskores::cont::ArrayHandle<float>>();
+          auto zAH = ViskoresBuilder::MakeHandle(zIt->second)
+                       .AsArrayHandle<viskores::cont::ArrayHandle<float>>();
           result = viskores::cont::make_ArrayHandleCartesianProduct(xAH, yAH, zAH);
         }
         else
         {
-          auto xAH =
-            this->MakeHandle(xIt->second).AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-          auto yAH =
-            this->MakeHandle(yIt->second).AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-          auto zAH =
-            this->MakeHandle(zIt->second).AsArrayHandle<viskores::cont::ArrayHandle<double>>();
+          auto xAH = ViskoresBuilder::MakeHandle(xIt->second)
+                       .AsArrayHandle<viskores::cont::ArrayHandle<double>>();
+          auto yAH = ViskoresBuilder::MakeHandle(yIt->second)
+                       .AsArrayHandle<viskores::cont::ArrayHandle<double>>();
+          auto zAH = ViskoresBuilder::MakeHandle(zIt->second)
+                       .AsArrayHandle<viskores::cont::ArrayHandle<double>>();
           result = viskores::cont::make_ArrayHandleCartesianProduct(xAH, yAH, zAH);
         }
         ds.AddCoordinateSystem(viskores::cont::CoordinateSystem("coords", result));
@@ -164,22 +164,22 @@ void ViskoresBuilder::Finalize()
         viskores::cont::UnknownArrayHandle result;
         if (xIt->second.Type == DataType::Float32)
         {
-          auto xAH =
-            this->MakeHandle(xIt->second).AsArrayHandle<viskores::cont::ArrayHandle<float>>();
-          auto yAH =
-            this->MakeHandle(yIt->second).AsArrayHandle<viskores::cont::ArrayHandle<float>>();
-          auto zAH =
-            this->MakeHandle(zIt->second).AsArrayHandle<viskores::cont::ArrayHandle<float>>();
+          auto xAH = ViskoresBuilder::MakeHandle(xIt->second)
+                       .AsArrayHandle<viskores::cont::ArrayHandle<float>>();
+          auto yAH = ViskoresBuilder::MakeHandle(yIt->second)
+                       .AsArrayHandle<viskores::cont::ArrayHandle<float>>();
+          auto zAH = ViskoresBuilder::MakeHandle(zIt->second)
+                       .AsArrayHandle<viskores::cont::ArrayHandle<float>>();
           result = viskores::cont::ArrayHandleSOA<viskores::Vec3f_32>{ xAH, yAH, zAH };
         }
         else
         {
-          auto xAH =
-            this->MakeHandle(xIt->second).AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-          auto yAH =
-            this->MakeHandle(yIt->second).AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-          auto zAH =
-            this->MakeHandle(zIt->second).AsArrayHandle<viskores::cont::ArrayHandle<double>>();
+          auto xAH = ViskoresBuilder::MakeHandle(xIt->second)
+                       .AsArrayHandle<viskores::cont::ArrayHandle<double>>();
+          auto yAH = ViskoresBuilder::MakeHandle(yIt->second)
+                       .AsArrayHandle<viskores::cont::ArrayHandle<double>>();
+          auto zAH = ViskoresBuilder::MakeHandle(zIt->second)
+                       .AsArrayHandle<viskores::cont::ArrayHandle<double>>();
           result = viskores::cont::ArrayHandleSOA<viskores::Vec3f_64>{ xAH, yAH, zAH };
         }
         ds.AddCoordinateSystem(viskores::cont::CoordinateSystem("coords", result));
@@ -192,7 +192,7 @@ void ViskoresBuilder::Finalize()
     if (arrIt != this->StoredArrays.end())
     {
       ds.AddCoordinateSystem(
-        viskores::cont::CoordinateSystem("coords", this->MakeHandle(arrIt->second)));
+        viskores::cont::CoordinateSystem("coords", ViskoresBuilder::MakeHandle(arrIt->second)));
     }
   }
 
@@ -216,7 +216,7 @@ void ViskoresBuilder::Finalize()
     }
 
     auto viskoresAssoc = fides::internal::ConvertToViskoresFieldAssociation(df.Assoc);
-    auto handle = this->MakeHandle(arrIt->second);
+    auto handle = ViskoresBuilder::MakeHandle(arrIt->second);
     this->DataSetsVec[dsIt->second].AddField(viskores::cont::Field(df.Name, viskoresAssoc, handle));
   }
 }

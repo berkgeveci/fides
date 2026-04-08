@@ -50,9 +50,9 @@ private:
   std::vector<viskores::cont::DataSet> DataSetsVec;
 
   template <typename T>
-  viskores::cont::UnknownArrayHandle MakeViskoresArrayHandle(const RawArray& raw);
+  static viskores::cont::UnknownArrayHandle MakeViskoresArrayHandle(const RawArray& raw);
 
-  viskores::cont::UnknownArrayHandle MakeHandle(const RawArray& raw);
+  static viskores::cont::UnknownArrayHandle MakeHandle(const RawArray& raw);
 };
 
 } // namespace fides
