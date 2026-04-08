@@ -931,6 +931,82 @@ bool TestZeroCopyExtraction()
   return result;
 }
 
+// --------------------------------------------------------------------------
+// Test SetWriteFields filtering: only listed fields are written
+// --------------------------------------------------------------------------
+bool TestSetWriteFields()
+{
+  std::string filename = "test-vtk-write-filter-fields.bp";
+  RemoveBP(filename);
+
+  vtkNew<vtkImageData> img;
+  img->SetDimensions(3, 3, 2);
+  img->SetOrigin(0.0, 0.0, 0.0);
+  img->SetSpacing(1.0, 1.0, 1.0);
+
+  vtkIdType nPts = img->GetNumberOfPoints();
+  vtkNew<vtkDoubleArray> keepArr;
+  keepArr->SetName("temperature");
+  keepArr->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    keepArr->SetValue(i, static_cast<double>(i));
+  }
+  img->GetPointData()->AddArray(keepArr);
+
+  vtkNew<vtkDoubleArray> dropArr;
+  dropArr->SetName("density");
+  dropArr->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    dropArr->SetValue(i, static_cast<double>(i) * 2.0);
+  }
+  img->GetPointData()->AddArray(dropArr);
+
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, img);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.SetWriteFields({ "temperature" });
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  bool result = Check(output->GetNumberOfPartitions() == 1, "filter: expected 1 partition");
+  auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
+  result = result && Check(ds != nullptr, "filter: expected vtkImageData");
+  if (!ds)
+  {
+    return result;
+  }
+
+  result = result &&
+    Check(ds->GetPointData()->GetArray("temperature") != nullptr,
+          "filter: temperature should be present");
+  result = result &&
+    Check(ds->GetPointData()->GetArray("density") == nullptr,
+          "filter: density should have been filtered out");
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestSetWriteFields passed" << std::endl;
+  }
+  return result;
+}
+
 int main(int argc, char** argv)
 {
 #if FIDES_USE_MPI
@@ -946,6 +1022,7 @@ int main(int argc, char** argv)
   result = result && TestMultiStepWrite();
   result = result && TestMultiBlock();
   result = result && TestZeroCopyExtraction();
+  result = result && TestSetWriteFields();
 
 #if FIDES_USE_MPI
   MPI_Finalize();

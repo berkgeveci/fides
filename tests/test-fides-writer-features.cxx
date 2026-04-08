@@ -16,6 +16,7 @@
 #include <adios2.h>
 
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -511,6 +512,67 @@ int TestMalformedPartitionInfo()
   return 0;
 }
 
+// ---------------------------------------------------------------------------
+// Step lifecycle error cases
+// ---------------------------------------------------------------------------
+
+int TestStepLifecycleErrors()
+{
+  const std::string fname = "test-fw-lifecycle-errors.bp";
+  std::vector<fides::PartitionInfo> partitions;
+  partitions.push_back(MakeUniformPartition());
+
+  // Case 1: Write() before BeginStep() must throw std::logic_error.
+  {
+    fides::FidesWriter writer(fname);
+    try
+    {
+      writer.Write(partitions);
+      std::cerr << "FAIL TestStepLifecycleErrors(write-before-begin): expected logic_error\n";
+      return 1;
+    }
+    catch (const std::logic_error&)
+    {
+      // expected
+    }
+    catch (const std::exception& e)
+    {
+      std::cerr << "FAIL TestStepLifecycleErrors(write-before-begin): unexpected exception: "
+                << e.what() << "\n";
+      return 1;
+    }
+  }
+  std::remove(fname.c_str());
+
+  // Case 2: Close() with a step still open must throw std::logic_error.
+  {
+    fides::FidesWriter writer(fname);
+    writer.BeginStep();
+    writer.Write(partitions);
+    try
+    {
+      writer.Close();
+      std::cerr << "FAIL TestStepLifecycleErrors(close-with-step-open): expected logic_error\n";
+      return 1;
+    }
+    catch (const std::logic_error&)
+    {
+      // expected
+    }
+    catch (const std::exception& e)
+    {
+      std::cerr << "FAIL TestStepLifecycleErrors(close-with-step-open): unexpected exception: "
+                << e.what() << "\n";
+      return 1;
+    }
+    // Destructor should silently end the step and close.
+  }
+  std::remove(fname.c_str());
+
+  std::cout << "PASS TestStepLifecycleErrors\n";
+  return 0;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -527,6 +589,7 @@ int main(int argc, char** argv)
   ret += TestSetCurrentTime();
   ret += TestMixedPartitionTypeError();
   ret += TestMalformedPartitionInfo();
+  ret += TestStepLifecycleErrors();
 
 #ifdef FIDES_USE_MPI
   MPI_Finalize();

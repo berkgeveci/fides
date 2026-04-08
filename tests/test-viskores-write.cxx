@@ -1170,6 +1170,70 @@ bool TestWrapFlatArrayFallback()
   return result;
 }
 
+// --------------------------------------------------------------------------
+// Test SetWriteFields filtering: only listed fields are written
+// --------------------------------------------------------------------------
+bool TestSetWriteFields()
+{
+  std::string filename = "test-viskores-write-filter-fields.bp";
+  RemoveBP(filename);
+
+  viskores::Id3 dims(3, 3, 2);
+  viskores::Vec3f origin(0.0f, 0.0f, 0.0f);
+  viskores::Vec3f spacing(1.0f, 1.0f, 1.0f);
+  auto ds = viskores::cont::DataSetBuilderUniform::Create(dims, origin, spacing);
+
+  size_t nPts = static_cast<size_t>(ds.GetNumberOfPoints());
+  std::vector<viskores::FloatDefault> keepVals(nPts);
+  std::vector<viskores::FloatDefault> dropVals(nPts);
+  for (size_t i = 0; i < nPts; i++)
+  {
+    keepVals[i] = static_cast<viskores::FloatDefault>(i);
+    dropVals[i] = static_cast<viskores::FloatDefault>(i) * 2.0f;
+  }
+  ds.AddPointField("temperature", keepVals);
+  ds.AddPointField("density", dropVals);
+
+  {
+    viskores::cont::PartitionedDataSet pds;
+    pds.AppendPartition(ds);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.SetWriteFields({ "temperature" });
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections);
+  auto output = fides::GetAsViskoresPDS(*container);
+
+  bool result = Check(output.GetNumberOfPartitions() == 1, "filter: expected 1 partition");
+  if (output.GetNumberOfPartitions() != 1)
+  {
+    return result;
+  }
+
+  const auto& outDs = output.GetPartition(0);
+  result =
+    result && Check(outDs.HasPointField("temperature"), "filter: temperature should be present");
+  result = result &&
+    Check(!outDs.HasPointField("density"), "filter: density should have been filtered out");
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestSetWriteFields passed" << std::endl;
+  }
+  return result;
+}
+
 int main(int argc, char** argv)
 {
 #ifdef FIDES_USE_MPI
@@ -1188,6 +1252,7 @@ int main(int argc, char** argv)
   result = result && TestZeroCopyExtraction();
   result = result && TestExtractionLifetime();
   result = result && TestWrapFlatArrayFallback();
+  result = result && TestSetWriteFields();
 
 #ifdef FIDES_USE_MPI
   MPI_Finalize();
