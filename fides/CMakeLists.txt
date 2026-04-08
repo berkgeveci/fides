@@ -18,6 +18,7 @@ set(fides_srcs
   FidesWriter.cxx
   Keys.cxx
   MetaData.cxx
+  OutputBuilder.cxx
 )
 
 # These headers are private and will not be installed
