@@ -18,6 +18,7 @@
 #endif
 
 #if FIDES_USE_VISKORES
+#include <fides/viskores/FidesDataSetWriterViskores.h>
 #include <viskores/cont/PartitionedDataSet.h>
 #endif
 
@@ -89,8 +90,8 @@ void FidesDataSetWriter::Write(const fides::VTKCollection& dataSets)
 void FidesDataSetWriter::Write(const fides::ViskoresCollection& dataSets)
 {
 #if FIDES_USE_VISKORES
-  (void)dataSets;
-  throw std::runtime_error("Viskores write support is not yet implemented");
+  auto partitions = fides::ExtractViskoresPartitions(dataSets, std::set<std::string>());
+  this->Writer->Write(partitions);
 #else
   (void)dataSets;
   throw std::runtime_error("Fides was not built with Viskores support");

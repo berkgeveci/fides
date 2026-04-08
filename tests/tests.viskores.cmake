@@ -81,6 +81,17 @@ add_test(NAME test-cartesian
     ${CMAKE_CURRENT_SOURCE_DIR}/cartesian.json
 )
 
+add_executable(test-viskores-write test-viskores-write.cxx)
+viskores_add_target_information(test-viskores-write
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-viskores-write.cxx)
+target_compile_definitions(test-viskores-write PRIVATE ${MPI_DEFS})
+target_link_libraries(test-viskores-write PRIVATE fides adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-viskores-write
+  COMMAND test-viskores-write
+)
+
 add_executable(test-write test-write.cxx)
 viskores_add_target_information(test-write
                             DROP_UNUSED_SYMBOLS

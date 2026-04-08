@@ -46,8 +46,15 @@ set(private_headers
 )
 
 if(FIDES_USE_VISKORES)
-  list(APPEND fides_srcs viskores/ViskoresBuilder.cxx xgc/XGCCommon.cxx DataSetWriter.cxx)
-  list(APPEND private_headers viskores/ViskoresBuilder.h xgc/XGCCommon.h)
+  list(APPEND fides_srcs
+    viskores/FidesDataSetWriterViskores.cxx
+    viskores/ViskoresBuilder.cxx
+    xgc/XGCCommon.cxx
+    DataSetWriter.cxx)
+  list(APPEND private_headers
+    viskores/FidesDataSetWriterViskores.h
+    viskores/ViskoresBuilder.h
+    xgc/XGCCommon.h )
 endif()
 
 if(FIDES_USE_VTK)
