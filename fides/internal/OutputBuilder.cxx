@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <fides/OutputBuilder.h>
+#include <fides/internal/OutputBuilder.h>
 
 namespace fides
 {

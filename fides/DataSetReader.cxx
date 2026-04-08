@@ -9,7 +9,7 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
-#include <fides/OutputBuilder.h>
+#include <fides/internal/OutputBuilder.h>
 #include <fides/internal/predefined/DataModelFactory.h>
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>

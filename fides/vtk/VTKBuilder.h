@@ -11,7 +11,7 @@
 #ifndef fides_VTKBuilder_H_
 #define fides_VTKBuilder_H_
 
-#include <fides/OutputBuilder.h>
+#include <fides/internal/OutputBuilder.h>
 
 #include <vtkDataSet.h>
 #include <vtkPartitionedDataSet.h>

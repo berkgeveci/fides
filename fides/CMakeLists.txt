@@ -6,6 +6,7 @@ set(fides_srcs
   internal/DataModel.cxx
   internal/DataWrapHelper.cxx
   internal/Field.cxx
+  internal/OutputBuilder.cxx
   internal/Value.cxx
   internal/predefined/DataModelHelperFunctions.cxx
   internal/predefined/DataModelFactory.cxx
@@ -18,7 +19,6 @@ set(fides_srcs
   FidesWriter.cxx
   Keys.cxx
   MetaData.cxx
-  OutputBuilder.cxx
 )
 
 # These headers are private and will not be installed
@@ -29,6 +29,7 @@ set(private_headers
   internal/DataModel.h
   internal/DataWrapHelper.h
   internal/Field.h
+  internal/OutputBuilder.h
   internal/Value.h
   internal/predefined/DataModelHelperFunctions.h
   internal/predefined/DataModelFactory.h
@@ -58,7 +59,6 @@ set(headers
   FidesWriter.h
   Keys.h
   MetaData.h
-  OutputBuilder.h
   PartitionInfo.h
 )
 

@@ -11,7 +11,7 @@
 #ifndef fides_ViskoresBuilder_H_
 #define fides_ViskoresBuilder_H_
 
-#include <fides/OutputBuilder.h>
+#include <fides/internal/OutputBuilder.h>
 
 #include <viskores/cont/DataSet.h>
 #include <viskores/cont/PartitionedDataSet.h>

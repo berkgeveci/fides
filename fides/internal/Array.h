@@ -12,8 +12,8 @@
 #define fides_datamodel_Array_H_
 
 #include <fides/DataContainer.h>
-#include <fides/OutputBuilder.h>
 #include <fides/internal/DataModel.h>
+#include <fides/internal/OutputBuilder.h>
 #include <fides/internal/Value.h>
 
 #if FIDES_USE_VISKORES
