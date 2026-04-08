@@ -16,6 +16,15 @@ if(FIDES_USE_CONDUIT)
   endif()
 endif()
 
+# Helper: give a test its own output directory under the build tree. The test
+# itself is responsible for cleaning up files from prior runs (via
+# std::filesystem::remove_all) so that .bp output persists between runs and
+# can be inspected manually (e.g. opened in ParaView).
+function(fides_test_workdir test_name)
+  set(_wd ${CMAKE_CURRENT_BINARY_DIR}/${test_name}-output)
+  file(MAKE_DIRECTORY ${_wd})
+  set_tests_properties(${test_name} PROPERTIES WORKING_DIRECTORY ${_wd})
+endfunction()
 
 if(FIDES_USE_VISKORES)
   include(tests.viskores.cmake)

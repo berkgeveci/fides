@@ -32,7 +32,6 @@
 
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <string>
@@ -49,6 +48,8 @@ bool Check(bool condition, const std::string& msg)
   return condition;
 }
 
+// Helper: remove any leftover .bp output from a previous run so the writer
+// starts fresh. Uses std::filesystem so it works on Windows as well as POSIX.
 void RemoveBP(const std::string& filename)
 {
   std::error_code ec;

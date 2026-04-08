@@ -87,10 +87,11 @@ viskores_add_target_information(test-viskores-write
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-viskores-write.cxx)
 target_compile_definitions(test-viskores-write PRIVATE ${MPI_DEFS})
-target_link_libraries(test-viskores-write PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-viskores-write PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-viskores-write
   COMMAND test-viskores-write
 )
+fides_test_workdir(test-viskores-write)
 
 add_executable(test-write test-write.cxx)
 viskores_add_target_information(test-write
@@ -102,6 +103,7 @@ target_link_libraries(test-write PRIVATE fides adios2::adios2 fides_rapidjson ${
 add_test(NAME test-write
   COMMAND test-write
 )
+fides_test_workdir(test-write)
 
 add_executable(test-write-with-config test-write-with-config.cxx)
 viskores_add_target_information(test-write-with-config

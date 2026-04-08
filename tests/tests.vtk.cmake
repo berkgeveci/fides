@@ -29,3 +29,4 @@ target_link_libraries(test-vtk-write PRIVATE fides ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-vtk-write
   COMMAND test-vtk-write
 )
+fides_test_workdir(test-vtk-write)

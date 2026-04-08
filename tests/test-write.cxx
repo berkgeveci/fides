@@ -22,6 +22,7 @@
 #include <viskores/cont/DataSetBuilderUniform.h>
 #include <viskores/cont/PartitionedDataSet.h>
 
+#include <filesystem>
 #include <numeric>
 #include <random>
 #include <string>
@@ -908,8 +909,6 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
 {
   int retVal = 0;
   const std::string fname = "test.bp";
-  std::stringstream ss;
-  ss << "rm -rf ./" << fname;
 
   for (const auto& numBlocks : numBlocksArray)
   {
@@ -941,10 +940,11 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
 #endif
         if (rank == 0)
         {
-          int result = system(ss.str().c_str());
-          if (result != 0)
+          std::error_code ec;
+          std::filesystem::remove_all(fname, ec);
+          if (ec)
           {
-            std::cout << "rm command failed!\n";
+            std::cout << "remove_all failed: " << ec.message() << "\n";
           }
         }
 
@@ -967,8 +967,6 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
 {
   int retVal = 0;
   const std::string fname = "test.bp";
-  std::stringstream ss;
-  ss << "rm -rf ./" << fname;
 
   for (const auto& numBlocks : numBlocksArray)
   {
@@ -1003,10 +1001,11 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
 #endif
         if (rank == 0)
         {
-          int result = system(ss.str().c_str());
-          if (result != 0)
+          std::error_code ec;
+          std::filesystem::remove_all(fname, ec);
+          if (ec)
           {
-            std::cout << "rm command failed!\n";
+            std::cout << "remove_all failed: " << ec.message() << "\n";
           }
         }
 
