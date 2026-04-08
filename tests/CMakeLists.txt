@@ -50,15 +50,44 @@ add_test(NAME test-deprecated
 
 # To test a Fides installation, we will build a tiny consumer project against
 # an installed version of Fides. The test cmake script will install fides
-# (whatever the current build configuration is), then configure the tiny
-# consumer project, then build it. So first we configure the test script with
-# values from the current build configuration, then we can add the configured
-# test.
+# (whatever the current build configuration is), then configure, build and run
+# the tiny consumer project.
+
+# To run the test, we need to tell the linker where to find any possible
+# dep libs at runtime. To build the list of paths, we extract the /lib
+# directories from the CMake config paths. To add a new optional dependency
+# to this search path, simply append the NAME of its directory variable
+# (e.g., NewPackage_DIR) to the OPTIONAL_DEP_VARIABLES list below.
+set(OPTIONAL_DEP_VARIABLES
+  ADIOS2_DIR
+  Viskores_DIR
+  VTK_DIR
+)
+set(CLEAN_ROOM_LIB_DIRS "")
+set(CLEAN_ROOM_PROGRAM_ARGS "${CMAKE_CURRENT_SOURCE_DIR}/structured.json")
+
+foreach(DEP_VAR_NAME IN LISTS OPTIONAL_DEP_VARIABLES)
+  # Check if the variable contains a value (the package was found)
+  if(${DEP_VAR_NAME})
+    # Double-dereference ${${...}} to extract the actual path string
+    get_filename_component(CONFIG_DIR "${${DEP_VAR_NAME}}" DIRECTORY)
+    get_filename_component(LIB_DIR "${CONFIG_DIR}" DIRECTORY)
+    list(APPEND CLEAN_ROOM_LIB_DIRS "${LIB_DIR}")
+  endif()
+endforeach()
+
+# Convert the CMake list to a colon-separated string for Linux
+string(REPLACE ";" ":" CLEAN_ROOM_CONFIGURED_LD_PATH "${CLEAN_ROOM_LIB_DIRS}")
+
+# Now configure the test script with values from the current build
+# configuration, the built-up library path, and program args
 configure_file(
   ${CMAKE_CURRENT_SOURCE_DIR}/FidesInstallTest.cmake.in
   ${CMAKE_CURRENT_BINARY_DIR}/FidesInstallTest.cmake
   @ONLY
 )
+
+# Tinally we can add the test
 add_test(NAME test-fides-install
   COMMAND ${CMAKE_COMMAND}
     -P ${CMAKE_CURRENT_BINARY_DIR}/FidesInstallTest.cmake

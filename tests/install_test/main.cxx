@@ -15,19 +15,21 @@
 
 #include <iostream>
 
-int main()
+int main(int argc, char** argv)
 {
   std::cout << "Testing Fides downstream linkage..." << std::endl;
 
   // Make sure the headers are found and we can use the Fides namespace
   fides::DataContainer container;
 
-  // Ensure we can link against the compiled library symbols. We can pass
-  // a fake path, because we won't actually call ReadDataSet(), so it doesn't
-  // matter that the file doesn't exist.
-  fides::io::DataSetReader reader("dummy_path.json");
+  if (argc >= 2)
+  {
+    std::string filepath(argv[1]);
+    std::cout << "Reading metadata from " << filepath.c_str() << std::endl;
+    fides::io::DataSetReader reader(filepath);
+  }
 
-  std::cout << "Successfully compiled and linked against Fides!" << std::endl;
+  std::cout << "Successfully compiled, linked and ran a Fides-based application." << std::endl;
 
   return 0;
 }
