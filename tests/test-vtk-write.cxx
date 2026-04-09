@@ -486,6 +486,14 @@ bool TestUnstructuredExplicit()
     Check(ds->GetNumberOfCells() == 2,
           "explicit: expected 2 cells, got " + std::to_string(ds->GetNumberOfCells()));
 
+  result = result &&
+    Check(ds->GetCellType(0) == VTK_TRIANGLE,
+          "explicit: expected cell 0 to be VTK_TRIANGLE, got " +
+            std::to_string(ds->GetCellType(0)));
+  result = result &&
+    Check(ds->GetCellType(1) == VTK_QUAD,
+          "explicit: expected cell 1 to be VTK_QUAD, got " + std::to_string(ds->GetCellType(1)));
+
   auto* scalarArr = ds->GetPointData()->GetArray("scalar");
   result = result && Check(scalarArr != nullptr, "explicit: missing scalar field");
   if (scalarArr)

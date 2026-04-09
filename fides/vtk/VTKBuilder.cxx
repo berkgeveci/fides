@@ -10,8 +10,6 @@
 
 #include <fides/vtk/VTKBuilder.h>
 
-#include <cstring>
-
 #include <vtkCellArray.h>
 #include <vtkCellData.h>
 #include <vtkCellType.h>
@@ -466,11 +464,8 @@ void VTKBuilder::Finalize()
 
           vtkIdType nCells = static_cast<vtkIdType>(typesRaw.NumValues);
 
-          // Cell types: CellShape values match VTK constants, so use directly.
-          auto cellTypes = vtkSmartPointer<vtkUnsignedCharArray>::New();
-          cellTypes->SetNumberOfValues(nCells);
-          std::memcpy(
-            cellTypes->GetPointer(0), typesRaw.GetPointer<uint8_t>(), static_cast<size_t>(nCells));
+          // Cell types: zero-copy since CellShape values match VTK constants.
+          auto cellTypes = MakeZeroCopyVTKArrayImpl<unsigned char>(typesRaw);
 
           // Pass 2: Build offsets array via prefix sum over nVerts.
           // Use the same integer width as connectivity for typed storage.
