@@ -9,12 +9,14 @@
 //============================================================================
 
 #include <fides/ConduitDataSource.h>
-#include <fides/ConduitNodeRegistry.h>
+#include <fides/ExternalDataRegistry.h>
 
 #include <algorithm>
 #include <numeric>
 
 #include <iostream>
+
+#include "conduit.hpp"
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
@@ -134,7 +136,9 @@ void ConduitDataSource::OpenSource(const std::string& token, bool useMPI /* = tr
     this->Internals->token = token;
 
     // Retrieve the conduit node from the registry and store for other methods
-    this->Internals->Node = fides::io::ConduitNodeRegistry::Instance().Get(token);
+    std::shared_ptr<DataContainer> container =
+      fides::io::ExternalDataRegistry::Instance().Get(token);
+    this->Internals->Node = fides::GetAsConduit(*container);
 
     std::cout << "ConduitDataSource got the node:" << std::endl;
     this->Internals->Node->print();

@@ -76,11 +76,11 @@ configure_file(
 if (FIDES_HAS_CONDUIT)
   list(APPEND headers
     ConduitDataSource.h
-    ConduitNodeRegistry.h
+    ExternalDataRegistry.h
   )
   list(APPEND fides_srcs
     ConduitDataSource.cxx
-    ConduitNodeRegistry.cxx
+    ExternalDataRegistry.cxx
   )
 endif()
 
@@ -107,7 +107,7 @@ if (FIDES_HAS_CONDUIT)
   if (FIDES_USE_MPI)
     list(APPEND CONDUIT_LIBS conduit::conduit_mpi)
   endif()
-  target_link_libraries(fides PUBLIC ${CONDUIT_LIBS})
+  target_link_libraries(fides PRIVATE ${CONDUIT_LIBS})
 endif()
 
 # Set up include dirs with appropriate visibility

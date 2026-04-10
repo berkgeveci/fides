@@ -12,8 +12,9 @@
 #error ConfigError: Please, reconfigure with -DFIDES_CONDUIT_DIR=<path/to/conduit>
 #endif
 
-#include <fides/ConduitNodeRegistry.h>
 #include <fides/DataSetReader.h>
+#include <fides/ExternalDataRegistry.h>
+#include <fides/FidesTypes.h>
 
 #include "conduit.hpp"
 
@@ -164,7 +165,8 @@ int main(int argc, char** argv)
   std::vector<std::string> tokens;
   for (auto nodePtr : nodes)
   {
-    std::string token = fides::io::ConduitNodeRegistry::Instance().RegisterExternal(nodePtr);
+    auto wrappedNode = fides::WrapExternal(nodePtr);
+    std::string token = fides::io::ExternalDataRegistry::Instance().Register(wrappedNode);
     std::cout << "Got a token: " << token << std::endl;
     tokens.push_back(token);
   }
@@ -294,6 +296,10 @@ int main(int argc, char** argv)
     stepCount++;
   }
 
+  for (auto token : tokens)
+  {
+    fides::io::ExternalDataRegistry::Instance().Unregister(token);
+  }
 
 #ifdef FIDES_USE_MPI
   MPI_Finalize();

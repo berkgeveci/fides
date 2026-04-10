@@ -12,9 +12,10 @@
 #error ConfigError: Please, reconfigure with -DFIDES_CONDUIT_DIR=<path/to/conduit>
 #endif
 
-#include <fides/ConduitNodeRegistry.h>
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/ExternalDataRegistry.h>
+#include <fides/FidesTypes.h>
 
 #include <viskores/cont/Algorithm.h>
 #include <viskores/cont/ArrayRangeCompute.h>
@@ -61,7 +62,8 @@ int main(int argc, char** argv)
 
   node.parse(yamlContents);
 
-  std::string token = fides::io::ConduitNodeRegistry::Instance().RegisterExternal(&node);
+  auto wrappedNode = fides::WrapExternal(&node);
+  std::string token = fides::io::ExternalDataRegistry::Instance().Register(wrappedNode);
 
   std::cout << "Got a token: " << token << std::endl;
 
@@ -110,7 +112,7 @@ int main(int argc, char** argv)
 
   std::cout << "Unregistering the token I got: " << token << std::endl;
 
-  fides::io::ConduitNodeRegistry::Instance().Unregister(token);
+  fides::io::ExternalDataRegistry::Instance().Unregister(token);
 
 #ifdef FIDES_USE_MPI
   MPI_Finalize();

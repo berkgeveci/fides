@@ -20,6 +20,9 @@
 #include <vtkSmartPointer.h>
 #endif
 
+#if FIDES_USE_CONDUIT
+#include <conduit/conduit.hpp>
+#endif
 
 namespace fides
 {
@@ -143,30 +146,6 @@ int GetCellShapeNumberOfPoints(CellShape shape)
   }
 }
 
-// User facing unwrapper helper
-fides::ViskoresCollection GetAsViskoresPDS(fides::DataContainer& container)
-{
-#if FIDES_USE_VISKORES
-  if (auto* vec = GetDataAs<std::vector<viskores::cont::DataSet>>(container))
-  {
-    return viskores::cont::PartitionedDataSet(*vec);
-  }
-#endif
-  return fides::ViskoresCollection();
-}
-
-fides::VTKCollection GetAsVTKPDS(fides::DataContainer& container)
-{
-#if FIDES_USE_VTK
-  if (auto* vec = GetDataAs<vtkSmartPointer<vtkPartitionedDataSet>>(container))
-  {
-    return *vec;
-  }
-  return nullptr;
-#endif
-  return fides::VTKCollection();
-}
-
 // Runtime backend support detection methods
 
 bool HasVTKSupport()
@@ -184,6 +163,107 @@ bool HasViskoresSupport()
   return true;
 #else
   return false;
+#endif
+}
+
+//-----------------------------------------------------------------------------
+// The container should hold a std::vector<viskores::cont::DataSet, we extract
+// that and use it create and return  a viskores::cont::PartitionedDataSet
+fides::ViskoresCollection GetAsViskoresPDS(fides::DataContainer& container)
+{
+#if FIDES_USE_VISKORES
+  if (auto* vec = GetDataAs<std::vector<viskores::cont::DataSet>>(container))
+  {
+    return viskores::cont::PartitionedDataSet(*vec);
+  }
+  throw std::runtime_error("Container does not hold a std::vector<viskores::cont::DataSet>");
+#endif
+  (void)container;
+  throw std::runtime_error("Fides was not compiled with Viskores support.");
+}
+
+//-----------------------------------------------------------------------------
+// The container should hold a vtkSmartPointer<vtkPartitionedDataSet> which we
+// just extract and return
+fides::VTKCollection GetAsVTKPDS(fides::DataContainer& container)
+{
+#if FIDES_USE_VTK
+  if (auto* vec = GetDataAs<vtkSmartPointer<vtkPartitionedDataSet>>(container))
+  {
+    return *vec;
+  }
+  throw std::runtime_error("Container does not hold a vtkSmartPointer<vtkPartitionedDataSet>");
+#endif
+  (void)container;
+  throw std::runtime_error("Fides was not compiled with VTK support.");
+}
+
+//-----------------------------------------------------------------------------
+// The container should hold a std::shared_ptr<conduit::Node>, since that is
+// what we put in, regardless of which method (Wrap vs WrapExternal) was used
+// to wrap it.
+fides::ConduitCollection GetAsConduit(fides::DataContainer& container)
+{
+#if FIDES_USE_CONDUIT
+  if (auto* nodePtr = GetDataAs<fides::ConduitCollection>(container))
+  {
+    return *nodePtr;
+  }
+  throw std::runtime_error("Container does not hold a std::shared_ptr<conduit::Node>.");
+#else
+  (void)container;
+  throw std::runtime_error("Fides was not compiled with Conduit support.");
+#endif
+}
+
+//-----------------------------------------------------------------------------
+std::shared_ptr<fides::DataContainer> Wrap(const fides::VTKCollection& dataset)
+{
+#if FIDES_USE_VTK
+  // Copy the smart pointer into the wrapper to increment the ref count
+  return std::make_shared<ConcreteDataWrapper<fides::VTKCollection>>(dataset);
+#else
+  (void)dataset;
+  throw std::runtime_error("Fides was not compiled with VTK support.");
+#endif
+}
+
+//-----------------------------------------------------------------------------
+std::shared_ptr<fides::DataContainer> Wrap(const fides::ViskoresCollection& dataset)
+{
+#if FIDES_USE_VISKORES
+  // Shallow the Viskores handle into the wrapper
+  return std::make_shared<ConcreteDataWrapper<fides::ViskoresCollection>>(dataset);
+#else
+  (void)dataset;
+  throw std::runtime_error("Fides was not compiled with Viskores support.");
+#endif
+}
+
+//-----------------------------------------------------------------------------
+std::shared_ptr<fides::DataContainer> Wrap(const fides::ConduitCollection& node)
+{
+#if FIDES_USE_CONDUIT
+  // Just copythe shared_ptr into the wrapper
+  return std::make_shared<ConcreteDataWrapper<fides::ConduitCollection>>(node);
+#else
+  (void)node;
+  throw std::runtime_error("Fides was not compiled with Conduit support.");
+#endif
+}
+
+//-----------------------------------------------------------------------------
+std::shared_ptr<fides::DataContainer> WrapExternal(fides::ConduitNode* node)
+{
+#if FIDES_USE_CONDUIT
+  // Wrap the raw pointer in the collection type (shared_ptr) with a no-op deleter
+  fides::ConduitCollection shared_node(node, [](conduit::Node*) {});
+
+  // Now store it like Wrap does
+  return std::make_shared<ConcreteDataWrapper<fides::ConduitCollection>>(shared_node);
+#else
+  (void)node;
+  throw std::runtime_error("Fides was not compiled with Conduit support.");
 #endif
 }
 
