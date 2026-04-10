@@ -77,24 +77,22 @@ public:
 
   std::set<std::string> GetGroupNames(const std::string& name) const override;
 
-  std::vector<viskores::cont::UnknownArrayHandle> ReadVariable(
-    const std::string& varName,
-    const fides::metadata::MetaData& selections,
-    IsVector isit = IsVector::Auto) override;
+  std::vector<fides::RawArray> ReadVariable(const std::string& varName,
+                                            const fides::metadata::MetaData& selections,
+                                            IsVector isit = IsVector::Auto) override;
 
-  std::vector<viskores::cont::UnknownArrayHandle> ReadMultiBlockVariable(
-    const std::string& varName,
-    const fides::metadata::MetaData& selections) override;
-
-  std::vector<viskores::cont::UnknownArrayHandle> GetScalarVariable(
+  std::vector<fides::RawArray> ReadMultiBlockVariable(
     const std::string& varName,
     const fides::metadata::MetaData& selections) override;
 
-  std::vector<viskores::cont::UnknownArrayHandle> GetTimeArray(
+  std::vector<fides::RawArray> GetScalarVariable(
     const std::string& varName,
     const fides::metadata::MetaData& selections) override;
 
-  std::vector<viskores::cont::UnknownArrayHandle> GetVariableDimensions(
+  std::vector<fides::RawArray> GetTimeArray(const std::string& varName,
+                                            const fides::metadata::MetaData& selections) override;
+
+  std::vector<fides::RawArray> GetVariableDimensions(
     const std::string& varName,
     const fides::metadata::MetaData& selections) override;
 
@@ -165,7 +163,7 @@ private:
 
   std::unique_ptr<adios2::ADIOS> Adios = nullptr;
   adios2::IO AdiosIO;
-  adios2::Engine Reader;
+  std::shared_ptr<adios2::Engine> Reader;
   EngineType AdiosEngineType = EngineType::BPFile;
   DataSourceParams SourceParams;
   std::string ReaderID = "inline-reader"; // Only used for Inline Engine

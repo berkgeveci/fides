@@ -16,7 +16,6 @@ set(fides_srcs
   internal/predefined/SupportedDataModels.cxx
   ADIOSDataSource.cxx
   DataSetReader.cxx
-  DataSource.cxx
   DataSourceFactory.cxx
   FidesTypes.cxx
   FidesWriter.cxx

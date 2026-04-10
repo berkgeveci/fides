@@ -35,7 +35,7 @@ cmake -DFIDES_USE_EXTERNAL_RAPIDJSON=ON  # use system RapidJSON
 
 ## Code Formatting
 
-- Uses clang-format with Mozilla-based style, 100-column limit, Allman braces, C++11 standard
+- Uses clang-format with Mozilla-based style, 100-column limit, Allman braces, C++17 standard
 - Config in `.clang-format` at repo root
 - CI enforces formatting via Kitware Robot checks; format violations block merge
 
@@ -63,7 +63,7 @@ The JSON data model is parsed into a hierarchy of C++ objects that each know how
 - **`Value`** — handles scalar values and dimensions
 - **`DataSource`** — wraps ADIOS2 IO/Engine; handles opening files, reading variables, streaming
 
-### Predefined Data Models (`fides/predefined/`)
+### Predefined Data Models (`fides/internal/predefined/`)
 
 For common simulation codes, Fides can auto-generate data models from ADIOS2 file attributes instead of requiring a separate JSON file:
 
@@ -81,6 +81,7 @@ Special handling for XGC fusion simulation data, which has unique mesh structure
 - `Params` — maps data source names to engine parameter maps
 - `DataSourceParams` — key-value parameter map for a single data source
 - `StepStatus` — streaming step status (OK, NotReady, EndOfStream)
+- `DataContainer` - Type-erasing container for passing backend-specific types through public API
 
 ## Git Workflow
 

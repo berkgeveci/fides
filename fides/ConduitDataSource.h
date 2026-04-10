@@ -20,7 +20,6 @@
 #include <memory>
 #include <set>
 #include <vector>
-#include <viskores/cont/UnknownArrayHandle.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>
@@ -50,24 +49,22 @@ public:
 
   void OpenSource(const std::string& token, bool useMPI = true) override;
 
-  std::vector<viskores::cont::UnknownArrayHandle> ReadVariable(
-    const std::string& varName,
-    const fides::metadata::MetaData& selections,
-    IsVector isit = IsVector::Auto) override;
+  std::vector<fides::RawArray> ReadVariable(const std::string& varName,
+                                            const fides::metadata::MetaData& selections,
+                                            IsVector isit = IsVector::Auto) override;
 
-  std::vector<viskores::cont::UnknownArrayHandle> ReadMultiBlockVariable(
-    const std::string& varName,
-    const fides::metadata::MetaData& selections) override;
-
-  std::vector<viskores::cont::UnknownArrayHandle> GetScalarVariable(
+  std::vector<fides::RawArray> ReadMultiBlockVariable(
     const std::string& varName,
     const fides::metadata::MetaData& selections) override;
 
-  std::vector<viskores::cont::UnknownArrayHandle> GetTimeArray(
+  std::vector<fides::RawArray> GetScalarVariable(
     const std::string& varName,
     const fides::metadata::MetaData& selections) override;
 
-  std::vector<viskores::cont::UnknownArrayHandle> GetVariableDimensions(
+  std::vector<fides::RawArray> GetTimeArray(const std::string& varName,
+                                            const fides::metadata::MetaData& selections) override;
+
+  std::vector<fides::RawArray> GetVariableDimensions(
     const std::string& varName,
     const fides::metadata::MetaData& selections) override;
 

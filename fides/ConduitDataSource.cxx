@@ -11,10 +11,6 @@
 #include <fides/ConduitDataSource.h>
 #include <fides/ConduitNodeRegistry.h>
 
-#include <viskores/cont/ArrayHandle.h>
-#include <viskores/cont/ArrayHandleRuntimeVec.h>
-#include <viskores/cont/Storage.h>
-
 #include <algorithm>
 #include <numeric>
 
@@ -146,12 +142,17 @@ void ConduitDataSource::OpenSource(const std::string& token, bool useMPI /* = tr
   }
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDimensions(
+std::vector<fides::RawArray> ConduitDataSource::GetVariableDimensions(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
   // TODO: use selections
   std::string shapePath = GetConduitPath(ConduitNodeType::Shape, varName, this->SchemaDocument);
+
+  if (!this->Internals->Node)
+  {
+    throw std::runtime_error("Conduit node pointer is null for variable " + varName);
+  }
 
   conduit::Node& n = *this->Internals->Node;
 
@@ -161,27 +162,36 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDi
                              varName);
   }
 
-  std::vector<size_t> dimensions; // expects [dim0, dim1, ..., start0, start1, ...]
-
   conduit::Node& nodeShape = n[shapePath];
   if (nodeShape.dtype().is_empty())
   {
-    return std::vector<viskores::cont::UnknownArrayHandle>();
+    // Return an empty RawArray if there is no shape data
+    return std::vector<fides::RawArray>();
   }
+
+  size_t numShapeElements = nodeShape.dtype().number_of_elements();
+  // expects [dim0, dim1, ..., start0, start1, ...]
+  size_t totalElements = numShapeElements * 2;
+
+  // Allocate a 1D RawArray of size_t to hold shapes and starts
+  auto raw = fides::AllocateRawArray<size_t>(totalElements, 1);
+  size_t* buffer = raw.template GetWritePointer<size_t>();
 
   conduit::int64* shape = nodeShape.value();
-  for (int i = 0; i < nodeShape.dtype().number_of_elements(); ++i)
+
+  // Fill the first half with dimensions
+  for (size_t i = 0; i < numShapeElements; ++i)
   {
-    dimensions.push_back(static_cast<size_t>(shape[i]));
-  }
-  for (int i = 0; i < nodeShape.dtype().number_of_elements(); ++i)
-  {
-    dimensions.push_back(0); // start is always 0 for conduit
+    buffer[i] = static_cast<size_t>(shape[i]);
   }
 
-  std::vector<viskores::cont::UnknownArrayHandle> arrays;
-  arrays.push_back(viskores::cont::make_ArrayHandle(dimensions, viskores::CopyFlag::On));
-  return arrays;
+  // Fill the second half with starts (always 0 for Conduit)
+  for (size_t i = 0; i < numShapeElements; ++i)
+  {
+    buffer[numShapeElements + i] = 0;
+  }
+
+  return std::vector<fides::RawArray>{ std::move(raw) };
 }
 
 #define conduitTemplateMacro(call) \
@@ -377,31 +387,45 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetVariableDi
 
 
 template <typename ConduitType, typename VariableType>
-std::vector<viskores::cont::UnknownArrayHandle> GetScalarVariableInternal(
-  const std::string& varName,
-  conduit::Node& root,
-  const std::string& dataPath,
-  const fides::metadata::MetaData& selections)
+std::vector<fides::RawArray> GetScalarVariableInternal(const std::string& varName,
+                                                       std::shared_ptr<conduit::Node> rootNode,
+                                                       const std::string& dataPath,
+                                                       const fides::metadata::MetaData& selections)
 {
+  if (!rootNode)
+  {
+    throw std::runtime_error("Invalid Conduit node pointer provided to GetScalarVariableInternal.");
+  }
+
+  conduit::Node& root = *rootNode;
   conduit::Node& nodeData = root[dataPath];
-  const std::string& type = nodeData.dtype().name();
 
-  viskores::cont::ArrayHandleBasic<VariableType> basicArray;
   const ConduitType* vecData = nodeData.value();
-  const VariableType vecDataCast = static_cast<VariableType>(*vecData);
-  basicArray = viskores::cont::make_ArrayHandle(&vecDataCast, 1, viskores::CopyFlag::On);
 
-  return std::vector<viskores::cont::UnknownArrayHandle>{ basicArray };
+  // A scalar is just an array with 1 element and 1 component.
+  auto raw = fides::AllocateRawArray<VariableType>(1, 1);
+  VariableType* buffer = raw.template GetWritePointer<VariableType>();
+
+  // Directly assign the casted value into the allocated RawArray buffer
+  *buffer = static_cast<VariableType>(*vecData);
+
+  return std::vector<fides::RawArray>{ std::move(raw) };
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetScalarVariable(
+std::vector<fides::RawArray> ConduitDataSource::GetScalarVariable(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
-  conduit::Node& n = (*this->Internals->Node);
   std::string dataPath = GetConduitPath(ConduitNodeType::Data, varName, this->SchemaDocument);
   std::string dataTypePath =
     GetConduitPath(ConduitNodeType::DataType, varName, this->SchemaDocument);
+
+  if (!this->Internals->Node)
+  {
+    throw std::runtime_error("Conduit node pointer is null for variable " + varName);
+  }
+
+  conduit::Node& n = (*this->Internals->Node);
 
   if (!n.has_path(dataPath))
   {
@@ -420,13 +444,13 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetScalarVari
   const std::string& conduitType = nodeData.dtype().name();
   const std::string& type = nodeDataType.as_string();
 
-  fidesTemplateMacro(
-    (GetScalarVariableInternal<conduit_TT, fides_TT>(varName, n, dataPath, selections)));
+  fidesTemplateMacro((GetScalarVariableInternal<conduit_TT, fides_TT>(
+    varName, this->Internals->Node, dataPath, selections)));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetTimeArray(
+std::vector<fides::RawArray> ConduitDataSource::GetTimeArray(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
@@ -436,14 +460,20 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::GetTimeArray(
 }
 
 template <typename ConduitType, typename VariableType>
-std::vector<viskores::cont::UnknownArrayHandle> ReadVariableInternal(
-  const std::string& varName,
-  conduit::Node& root,
-  const std::string& shapePath,
-  const std::string& dataPath,
-  const fides::metadata::MetaData& selections,
-  IsVector isit)
+std::vector<fides::RawArray> ReadVariableInternal(const std::string& varName,
+                                                  std::shared_ptr<conduit::Node> rootNode,
+                                                  const std::string& shapePath,
+                                                  const std::string& dataPath,
+                                                  const fides::metadata::MetaData& selections,
+                                                  IsVector isit)
 {
+  if (!rootNode)
+  {
+    throw std::runtime_error("Invalid Conduit node pointer provided to ReadVariableInternal.");
+  }
+
+  conduit::Node& root = *rootNode;
+
   conduit::Node& nodeShape = root[shapePath];
   std::vector<size_t> shape;
   if (!nodeShape.dtype().is_empty())
@@ -453,58 +483,61 @@ std::vector<viskores::cont::UnknownArrayHandle> ReadVariableInternal(
   }
 
   conduit::Node& nodeData = root[dataPath];
-  viskores::cont::ArrayHandleBasic<VariableType> basicArray;
-  const ConduitType* vecData = nodeData.value();
-  if constexpr (std::is_same_v<ConduitType, VariableType>)
-  {
-    basicArray = viskores::cont::make_ArrayHandle(
-      vecData, nodeData.dtype().number_of_elements(), viskores::CopyFlag::Off);
-  }
-  else
-  {
-    std::vector<VariableType> vecDataCast(nodeData.dtype().number_of_elements());
-    std::transform(vecData,
-                   vecData + nodeData.dtype().number_of_elements(),
-                   vecDataCast.begin(),
-                   [](ConduitType val) { return static_cast<VariableType>(val); });
-    basicArray = viskores::cont::make_ArrayHandle(
-      vecDataCast.data(), vecDataCast.size(), viskores::CopyFlag::On);
-  }
+  size_t totalElements = nodeData.dtype().number_of_elements();
 
+  // Determine vector detection
   bool isVector;
   if (isit == IsVector::Auto)
   {
-    // If we are in auto mode, assume all 2D variables are
-    // vectors. This is the default.
     isVector = shape.size() == 2;
   }
   else
   {
-    // Otherwise, use what the data model says.
     isVector = isit == IsVector::Yes;
   }
 
-  std::vector<viskores::cont::UnknownArrayHandle> arrays;
-
-  if (!isVector)
+  // Calculate components and values based on shape
+  int numComponents = 1;
+  size_t numValues = totalElements;
+  if (isVector && !shape.empty())
   {
-    // Scalar: can be returned as the basic array.
-    arrays.push_back(basicArray);
-    return arrays;
+    const size_t nDims = shape.size();
+    numComponents = static_cast<int>(shape[nDims - 1]);
+    numValues = totalElements / static_cast<size_t>(numComponents);
+  }
+
+  const ConduitType* vecData = nodeData.value();
+
+  if constexpr (std::is_same_v<ConduitType, VariableType>)
+  {
+    // Zero-copy path: The requested type matches the Conduit memory type.
+    // We wrap the Conduit pointer in a shared_ptr with a custom deleter
+    // that captures rootNode to extend its lifetime
+    std::shared_ptr<void> buf(const_cast<VariableType*>(vecData), [rootNode](void*) {
+      // We do not delete the raw memory pointer here because it is owned
+      // by the Conduit Node. The only point of the deleter is to capture
+      // rootNode in this lambda, to guarantee the Conduit node stays alive
+      // as long as this RawArray does.
+    });
+
+    return std::vector<fides::RawArray>{ fides::RawArray(
+      std::move(buf), numValues, numComponents, fides::GetDataType<VariableType>()) };
   }
   else
   {
-    // Vector: the last dimension is assumed to be the vector
-    // components. Previous dimensions are collapsed together.
-    // Need to wrap the data in a runtime vec.
-    const size_t nDims = shape.size();
-    const viskores::IdComponent nComponents = shape[nDims - 1];
-    arrays.push_back(viskores::cont::make_ArrayHandleRuntimeVec(nComponents, basicArray));
-    return arrays;
+    // Type mismatch path: Allocate a new buffer and perform the cast/copy.
+    auto raw = fides::AllocateRawArray<VariableType>(numValues, numComponents);
+    VariableType* buffer = raw.template GetWritePointer<VariableType>();
+
+    std::transform(vecData, vecData + totalElements, buffer, [](ConduitType val) {
+      return static_cast<VariableType>(val);
+    });
+
+    return std::vector<fides::RawArray>{ std::move(raw) };
   }
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
+std::vector<fides::RawArray> ConduitDataSource::ReadVariable(
   const std::string& varName,
   const fides::metadata::MetaData& selections,
   IsVector isit)
@@ -513,6 +546,12 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
   std::string dataPath = GetConduitPath(ConduitNodeType::Data, varName, this->SchemaDocument);
   std::string dataTypePath =
     GetConduitPath(ConduitNodeType::DataType, varName, this->SchemaDocument);
+
+  // It's an error if the shared_ptr is empty
+  if (!this->Internals->Node)
+  {
+    throw std::runtime_error("Conduit node pointer is null for variable " + varName);
+  }
 
   conduit::Node& n = (*this->Internals->Node);
 
@@ -539,13 +578,13 @@ std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadVariable(
   const std::string& conduitType = nodeData.dtype().name();
   const std::string& type = nodeDataType.as_string();
 
-  fidesTemplateMacro((
-    ReadVariableInternal<conduit_TT, fides_TT>(varName, n, shapePath, dataPath, selections, isit)));
+  fidesTemplateMacro((ReadVariableInternal<conduit_TT, fides_TT>(
+    varName, this->Internals->Node, shapePath, dataPath, selections, isit)));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> ConduitDataSource::ReadMultiBlockVariable(
+std::vector<fides::RawArray> ConduitDataSource::ReadMultiBlockVariable(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
