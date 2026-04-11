@@ -873,6 +873,152 @@ bool TestPartitionedDataSet()
 }
 
 // --------------------------------------------------------------------------
+// Test that a partitioned dataset with an empty partition round-trips
+// --------------------------------------------------------------------------
+bool TestEmptyPartition()
+{
+  bool result = true;
+  std::string filename = "test-viskores-write-empty-partition.bp";
+  RemoveBP(filename);
+
+  // Partition 0: 3 points, 1 triangle
+  viskores::cont::DataSet ds0;
+  {
+    std::vector<viskores::Vec3f> coordsVec = { { 0.0f, 0.0f, 0.0f },
+                                               { 1.0f, 0.0f, 0.0f },
+                                               { 0.5f, 1.0f, 0.0f } };
+    auto coordsArr = viskores::cont::make_ArrayHandle(coordsVec, viskores::CopyFlag::On);
+    std::vector<viskores::Id> conn = { 0, 1, 2 };
+    auto connArr = viskores::cont::make_ArrayHandle(conn, viskores::CopyFlag::On);
+    ds0 = viskores::cont::DataSetBuilderExplicit::Create(
+      coordsArr, viskores::CellShapeTagTriangle{}, 3, connArr);
+
+    std::vector<viskores::FloatDefault> pf = { 10.0f, 20.0f, 30.0f };
+    ds0.AddPointField("value", pf);
+  }
+
+  // Partition 1: empty dataset
+  viskores::cont::DataSet dsEmpty;
+
+  // Partition 2: 4 points, 2 triangles
+  viskores::cont::DataSet ds2;
+  {
+    std::vector<viskores::Vec3f> coordsVec = {
+      { 2.0f, 0.0f, 0.0f }, { 3.0f, 0.0f, 0.0f }, { 3.0f, 1.0f, 0.0f }, { 2.0f, 1.0f, 0.0f }
+    };
+    auto coordsArr = viskores::cont::make_ArrayHandle(coordsVec, viskores::CopyFlag::On);
+    std::vector<viskores::Id> conn = { 0, 1, 2, 0, 2, 3 };
+    auto connArr = viskores::cont::make_ArrayHandle(conn, viskores::CopyFlag::On);
+    ds2 = viskores::cont::DataSetBuilderExplicit::Create(
+      coordsArr, viskores::CellShapeTagTriangle{}, 3, connArr);
+
+    std::vector<viskores::FloatDefault> pf = { 40.0f, 50.0f, 60.0f, 70.0f };
+    ds2.AddPointField("value", pf);
+  }
+
+  // Write with 3 partitions (middle one empty)
+  {
+    viskores::cont::PartitionedDataSet pds;
+    pds.AppendPartition(ds0);
+    pds.AppendPartition(dsEmpty);
+    pds.AppendPartition(ds2);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  // Read back
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections);
+  auto output = fides::GetAsViskoresPDS(*container);
+
+  // The empty partition may be skipped or preserved depending on the writer.
+  // Check that the non-empty partitions survived correctly.
+  viskores::Id nParts = output.GetNumberOfPartitions();
+  result = result &&
+    Check(nParts >= 2,
+          "empty-partition: expected at least 2 partitions, got " + std::to_string(nParts));
+
+  // Find the non-empty partitions and verify them
+  std::vector<viskores::Id> nonEmptyIdx;
+  for (viskores::Id i = 0; i < nParts; i++)
+  {
+    const auto& ds = output.GetPartition(i);
+    if (ds.GetNumberOfPoints() > 0)
+    {
+      nonEmptyIdx.push_back(i);
+    }
+  }
+  result = result &&
+    Check(nonEmptyIdx.size() == 2,
+          "empty-partition: expected 2 non-empty partitions, got " +
+            std::to_string(nonEmptyIdx.size()));
+  if (nonEmptyIdx.size() != 2)
+  {
+    return result;
+  }
+
+  // Check first non-empty partition
+  {
+    const auto& outDs = output.GetPartition(nonEmptyIdx[0]);
+    result = result &&
+      Check(outDs.GetNumberOfPoints() == 3,
+            "empty-partition: partition 0 expected 3 points, got " +
+              std::to_string(outDs.GetNumberOfPoints()));
+    result = result &&
+      Check(outDs.GetNumberOfCells() == 1, "empty-partition: partition 0 expected 1 cell");
+
+    if (outDs.HasPointField("value"))
+    {
+      auto vals = ReadScalarField(outDs, "value");
+      result = result &&
+        Check(vals.size() == 3 && std::abs(vals[0] - 10.0f) < 1e-5f,
+              "empty-partition: partition 0 wrong 'value' contents");
+    }
+    else
+    {
+      result = result && Check(false, "empty-partition: partition 0 missing 'value' field");
+    }
+  }
+
+  // Check second non-empty partition
+  {
+    const auto& outDs = output.GetPartition(nonEmptyIdx[1]);
+    result = result &&
+      Check(outDs.GetNumberOfPoints() == 4,
+            "empty-partition: partition 2 expected 4 points, got " +
+              std::to_string(outDs.GetNumberOfPoints()));
+    result = result &&
+      Check(outDs.GetNumberOfCells() == 2, "empty-partition: partition 2 expected 2 cells");
+
+    if (outDs.HasPointField("value"))
+    {
+      auto vals = ReadScalarField(outDs, "value");
+      result = result &&
+        Check(vals.size() == 4 && std::abs(vals[0] - 40.0f) < 1e-5f,
+              "empty-partition: partition 2 wrong 'value' contents");
+    }
+    else
+    {
+      result = result && Check(false, "empty-partition: partition 2 missing 'value' field");
+    }
+  }
+
+  if (result)
+  {
+    std::cout << "TestEmptyPartition passed" << std::endl;
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
 // Verify that ExtractViskoresPartitions zero-copies field data:
 // after the source vectors are dropped, the values still read back
 // correctly through the RawArray, because the shared_ptr deleter holds
@@ -1250,6 +1396,7 @@ int main(int argc, char** argv)
   result = result && TestUnstructuredExplicit();
   result = result && TestMultiStepWrite();
   result = result && TestPartitionedDataSet();
+  result = result && TestEmptyPartition();
   result = result && TestZeroCopyExtraction();
   result = result && TestExtractionLifetime();
   result = result && TestWrapFlatArrayFallback();

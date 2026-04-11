@@ -296,6 +296,142 @@ bool TestRectilinear()
 }
 
 // --------------------------------------------------------------------------
+// Test structured grid (curvilinear) round-trip
+// --------------------------------------------------------------------------
+bool TestStructuredGrid()
+{
+  std::string filename = "test-vtk-write-structured.bp";
+  RemoveBP(filename);
+
+  // 3x2x2 logical grid with warped (non-uniform) coordinates so the dataset
+  // is genuinely curvilinear rather than something the writer could mistake
+  // for a uniform/rectilinear case.
+  const int nx = 3, ny = 2, nz = 2;
+  const vtkIdType nPts = nx * ny * nz;
+
+  vtkNew<vtkStructuredGrid> sgrid;
+  sgrid->SetDimensions(nx, ny, nz);
+
+  vtkNew<vtkPoints> points;
+  points->SetDataTypeToDouble();
+  for (int k = 0; k < nz; k++)
+  {
+    for (int j = 0; j < ny; j++)
+    {
+      for (int i = 0; i < nx; i++)
+      {
+        // Warp x by k so the grid is not axis-aligned.
+        double x = static_cast<double>(i) + 0.1 * static_cast<double>(k);
+        double y = static_cast<double>(j);
+        double z = static_cast<double>(k);
+        points->InsertNextPoint(x, y, z);
+      }
+    }
+  }
+  sgrid->SetPoints(points);
+
+  // Add a point field
+  vtkNew<vtkDoubleArray> pointField;
+  pointField->SetName("temperature");
+  pointField->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    pointField->SetValue(i, static_cast<double>(i) * 1.25);
+  }
+  sgrid->GetPointData()->AddArray(pointField);
+
+  // Add a cell field
+  const vtkIdType nCells = (nx - 1) * (ny - 1) * (nz - 1);
+  vtkNew<vtkDoubleArray> cellField;
+  cellField->SetName("pressure");
+  cellField->SetNumberOfTuples(nCells);
+  for (vtkIdType i = 0; i < nCells; i++)
+  {
+    cellField->SetValue(i, static_cast<double>(i) + 0.5);
+  }
+  sgrid->GetCellData()->AddArray(cellField);
+
+  // Write
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, sgrid);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  // Read back
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  bool result = Check(output->GetNumberOfPartitions() == 1, "structured: expected 1 partition");
+
+  auto* ds = vtkStructuredGrid::SafeDownCast(output->GetPartition(0));
+  result = result && Check(ds != nullptr, "structured: expected vtkStructuredGrid");
+  if (!ds)
+  {
+    return result;
+  }
+
+  int dims[3];
+  ds->GetDimensions(dims);
+  result = result &&
+    Check(dims[0] == nx && dims[1] == ny && dims[2] == nz,
+          "structured: wrong dimensions " + std::to_string(dims[0]) + "x" +
+            std::to_string(dims[1]) + "x" + std::to_string(dims[2]));
+
+  result = result &&
+    Check(ds->GetNumberOfPoints() == nPts,
+          "structured: wrong number of points " + std::to_string(ds->GetNumberOfPoints()));
+  result = result &&
+    Check(ds->GetNumberOfCells() == nCells,
+          "structured: wrong number of cells " + std::to_string(ds->GetNumberOfCells()));
+
+  auto* tempArr = ds->GetPointData()->GetArray("temperature");
+  result = result && Check(tempArr != nullptr, "structured: missing temperature field");
+  if (tempArr)
+  {
+    result = result &&
+      Check(tempArr->GetNumberOfTuples() == nPts, "structured: wrong temperature tuple count");
+    result = result &&
+      Check(std::abs(tempArr->GetComponent(0, 0) - 0.0) < 1e-6, "structured: wrong temperature[0]");
+    result = result &&
+      Check(std::abs(tempArr->GetComponent(nPts - 1, 0) - (nPts - 1) * 1.25) < 1e-4,
+            "structured: wrong temperature[last]");
+  }
+
+  auto* pressArr = ds->GetCellData()->GetArray("pressure");
+  result = result && Check(pressArr != nullptr, "structured: missing pressure field");
+  if (pressArr)
+  {
+    result = result &&
+      Check(pressArr->GetNumberOfTuples() == nCells, "structured: wrong pressure tuple count");
+    result = result &&
+      Check(std::abs(pressArr->GetComponent(0, 0) - 0.5) < 1e-6, "structured: wrong pressure[0]");
+    result = result &&
+      Check(std::abs(pressArr->GetComponent(nCells - 1, 0) - ((nCells - 1) + 0.5)) < 1e-4,
+            "structured: wrong pressure[last]");
+  }
+
+  if (result)
+  {
+    std::cout << "TestStructuredGrid passed" << std::endl;
+  }
+
+  return result;
+}
+
+// --------------------------------------------------------------------------
 // Test unstructured single-type (all triangles) round-trip
 // --------------------------------------------------------------------------
 bool TestUnstructuredSingleType()
@@ -782,6 +918,165 @@ bool TestMultiBlock()
 }
 
 // --------------------------------------------------------------------------
+// Test that a partitioned dataset with an empty partition round-trips
+// --------------------------------------------------------------------------
+bool TestEmptyPartition()
+{
+  std::string filename = "test-vtk-write-empty-partition.bp";
+  RemoveBP(filename);
+
+  // Partition 0: 3 points, 1 triangle
+  vtkNew<vtkUnstructuredGrid> ugrid0;
+  {
+    vtkNew<vtkPoints> pts;
+    pts->SetDataTypeToDouble();
+    pts->InsertNextPoint(0.0, 0.0, 0.0);
+    pts->InsertNextPoint(1.0, 0.0, 0.0);
+    pts->InsertNextPoint(0.5, 1.0, 0.0);
+    ugrid0->SetPoints(pts);
+
+    vtkIdType tri[3] = { 0, 1, 2 };
+    ugrid0->Allocate(1);
+    ugrid0->InsertNextCell(VTK_TRIANGLE, 3, tri);
+
+    vtkNew<vtkDoubleArray> pf;
+    pf->SetName("value");
+    pf->SetNumberOfTuples(3);
+    pf->SetValue(0, 10.0);
+    pf->SetValue(1, 20.0);
+    pf->SetValue(2, 30.0);
+    ugrid0->GetPointData()->AddArray(pf);
+  }
+
+  // Partition 1: empty unstructured grid
+  vtkNew<vtkUnstructuredGrid> ugridEmpty;
+
+  // Partition 2: 4 points, 2 triangles
+  vtkNew<vtkUnstructuredGrid> ugrid2;
+  {
+    vtkNew<vtkPoints> pts;
+    pts->SetDataTypeToDouble();
+    pts->InsertNextPoint(2.0, 0.0, 0.0);
+    pts->InsertNextPoint(3.0, 0.0, 0.0);
+    pts->InsertNextPoint(3.0, 1.0, 0.0);
+    pts->InsertNextPoint(2.0, 1.0, 0.0);
+    ugrid2->SetPoints(pts);
+
+    vtkIdType tri1[3] = { 0, 1, 2 };
+    vtkIdType tri2[3] = { 0, 2, 3 };
+    ugrid2->Allocate(2);
+    ugrid2->InsertNextCell(VTK_TRIANGLE, 3, tri1);
+    ugrid2->InsertNextCell(VTK_TRIANGLE, 3, tri2);
+
+    vtkNew<vtkDoubleArray> pf;
+    pf->SetName("value");
+    pf->SetNumberOfTuples(4);
+    pf->SetValue(0, 40.0);
+    pf->SetValue(1, 50.0);
+    pf->SetValue(2, 60.0);
+    pf->SetValue(3, 70.0);
+    ugrid2->GetPointData()->AddArray(pf);
+  }
+
+  // Write with 3 partitions (middle one empty)
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(3);
+    pds->SetPartition(0, ugrid0);
+    pds->SetPartition(1, ugridEmpty);
+    pds->SetPartition(2, ugrid2);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  // Read back
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  // The empty partition may be skipped or preserved depending on the writer.
+  // Check that the non-empty partitions survived correctly.
+  unsigned int nParts = output->GetNumberOfPartitions();
+  bool result = Check(
+    nParts >= 2, "empty-partition: expected at least 2 partitions, got " + std::to_string(nParts));
+
+  // Find the non-empty partitions and verify them
+  std::vector<vtkUnstructuredGrid*> nonEmpty;
+  for (unsigned int i = 0; i < nParts; i++)
+  {
+    auto* ds = vtkUnstructuredGrid::SafeDownCast(output->GetPartition(i));
+    if (ds && ds->GetNumberOfPoints() > 0)
+    {
+      nonEmpty.push_back(ds);
+    }
+  }
+  result = result &&
+    Check(nonEmpty.size() == 2,
+          "empty-partition: expected 2 non-empty partitions, got " +
+            std::to_string(nonEmpty.size()));
+  if (nonEmpty.size() != 2)
+  {
+    return result;
+  }
+
+  // Check first non-empty partition
+  result = result &&
+    Check(nonEmpty[0]->GetNumberOfPoints() == 3,
+          "empty-partition: partition 0 expected 3 points, got " +
+            std::to_string(nonEmpty[0]->GetNumberOfPoints()));
+  result = result &&
+    Check(nonEmpty[0]->GetNumberOfCells() == 1,
+          "empty-partition: partition 0 expected 1 cell, got " +
+            std::to_string(nonEmpty[0]->GetNumberOfCells()));
+
+  auto* valArr0 = nonEmpty[0]->GetPointData()->GetArray("value");
+  result =
+    result && Check(valArr0 != nullptr, "empty-partition: partition 0 missing 'value' field");
+  if (valArr0)
+  {
+    result = result &&
+      Check(std::abs(valArr0->GetComponent(0, 0) - 10.0) < 1e-6,
+            "empty-partition: partition 0 wrong value[0]");
+  }
+
+  // Check second non-empty partition
+  result = result &&
+    Check(nonEmpty[1]->GetNumberOfPoints() == 4,
+          "empty-partition: partition 2 expected 4 points, got " +
+            std::to_string(nonEmpty[1]->GetNumberOfPoints()));
+  result = result &&
+    Check(nonEmpty[1]->GetNumberOfCells() == 2,
+          "empty-partition: partition 2 expected 2 cells, got " +
+            std::to_string(nonEmpty[1]->GetNumberOfCells()));
+
+  auto* valArr2 = nonEmpty[1]->GetPointData()->GetArray("value");
+  result =
+    result && Check(valArr2 != nullptr, "empty-partition: partition 2 missing 'value' field");
+  if (valArr2)
+  {
+    result = result &&
+      Check(std::abs(valArr2->GetComponent(0, 0) - 40.0) < 1e-6,
+            "empty-partition: partition 2 wrong value[0]");
+  }
+
+  if (result)
+  {
+    std::cout << "TestEmptyPartition passed" << std::endl;
+  }
+
+  return result;
+}
+
+// --------------------------------------------------------------------------
 // Verify that ExtractVTKPartitions zero-copies VTK array data:
 //  1. The RawArray.Data pointer must equal the original VTK array's raw buffer.
 //  2. The RawArray must keep the underlying VTK array alive after all our
@@ -1024,10 +1319,12 @@ int main(int argc, char** argv)
 
   bool result = TestUniform();
   result = result && TestRectilinear();
+  result = result && TestStructuredGrid();
   result = result && TestUnstructuredSingleType();
   result = result && TestUnstructuredExplicit();
   result = result && TestMultiStepWrite();
   result = result && TestMultiBlock();
+  result = result && TestEmptyPartition();
   result = result && TestZeroCopyExtraction();
   result = result && TestSetWriteFields();
 
