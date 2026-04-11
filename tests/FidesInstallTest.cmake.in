@@ -40,6 +40,11 @@ if(@FIDES_USE_VTK@)
     list(APPEND INSTALL_TEST_ARGS "-DVTK_DIR=@VTK_DIR@")
 endif()
 
+# forward conduit dep path if Fides was built with conduit
+if(@FIDES_USE_CONDUIT@)
+    list(APPEND INSTALL_TEST_ARGS "-DConduit_DIR=@Conduit_DIR@")
+endif()
+
 # forward mpi paths if necessary
 if(@FIDES_USE_MPI@)
     # Forward the MPI installation directory if it exists
@@ -98,6 +103,7 @@ if(NOT build_res EQUAL 0)
 endif()
 
 message(STATUS "--- Step 3: Running Clean Room Project ---")
+message(STATUS "LD_LIBRARY_PATH=${CUSTOM_LD_LIBRARY_PATH}")
 execute_process(
     COMMAND ${CMAKE_COMMAND} -E env "LD_LIBRARY_PATH=${CUSTOM_LD_LIBRARY_PATH}"
             ${BUILD_DIR}/install_test ${RUN_ARGUMENTS}

@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#ifndef FIDES_USE_CONDUIT
+#if !FIDES_USE_CONDUIT
 #error ConfigError: Please, reconfigure with -DFIDES_CONDUIT_DIR=<path/to/conduit>
 #endif
 

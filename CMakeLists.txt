@@ -32,6 +32,7 @@ endif()
 
 option(FIDES_USE_VISKORES "Build with Viskores support" ON)
 option(FIDES_USE_VTK "Build with VTK support" OFF)
+option(FIDES_USE_CONDUIT "Build with Conduit support" OFF)
 
 if(NOT FIDES_USE_VISKORES AND NOT FIDES_USE_VTK)
   message(FATAL_ERROR "At least one of FIDES_USE_VISKORES or FIDES_USE_VTK must be enabled.")
@@ -48,19 +49,14 @@ if(FIDES_USE_VTK)
   find_package(VTK REQUIRED COMPONENTS CommonCore CommonDataModel)
 endif()
 
-# If we were given a place to look for Conduit, require that it be found
-if (FIDES_CONDUIT_DIR)
+if (FIDES_USE_CONDUIT)
   message(STATUS "Looking for Conduit using FIDES_CONDUIT_DIR = ${FIDES_CONDUIT_DIR}")
 
   # set(Conduit_FIND_QUIETLY True)
   find_package( Conduit REQUIRED
                 NO_DEFAULT_PATH
                 PATHS ${FIDES_CONDUIT_DIR})
-
-  set(FIDES_HAS_CONDUIT TRUE CACHE BOOL "")
-  set(CONDUIT_DEFS FIDES_USE_CONDUIT=1)
-else()
-  message(STATUS "Conduit support is OFF")
+  set(CONDUIT_DEFS FIDES_USE_CONDUIT)
 endif()
 
 option(BUILD_SHARED_LIBS "Build fides with shared libraries" ON)

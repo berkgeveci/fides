@@ -50,6 +50,10 @@ if(@FIDES_USE_VTK@) # FIDES_USE_VTK
   find_dependency(VTK COMPONENTS CommonCore CommonDataModel)
 endif()
 
+if (@FIDES_USE_CONDUIT@)
+  find_dependency(Conduit)
+endif()
+
 # Include the exported targets
 if(FIDES_PACKAGE_IN_BUILD)
   include("${CMAKE_CURRENT_LIST_DIR}/fides/FidesTargets.cmake")

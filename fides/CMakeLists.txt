@@ -73,7 +73,7 @@ configure_file(
   @ONLY
 )
 
-if (FIDES_HAS_CONDUIT)
+if (FIDES_USE_CONDUIT)
   list(APPEND headers
     ConduitDataSource.h
     ExternalDataRegistry.h
@@ -83,6 +83,9 @@ if (FIDES_HAS_CONDUIT)
     ExternalDataRegistry.cxx
   )
 endif()
+
+# Tell CMake to keep external library paths (eg Conduit) in the RPATH upon install
+set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 
 # The sole target
 add_library(fides ${fides_srcs} ${private_headers})
@@ -101,7 +104,7 @@ if(FIDES_USE_MPI)
   target_link_libraries(fides PUBLIC ${MPI_LIBS})
 endif()
 
-if (FIDES_HAS_CONDUIT)
+if (FIDES_USE_CONDUIT)
   target_compile_definitions(fides PUBLIC ${CONDUIT_DEFS})
   set(CONDUIT_LIBS conduit::conduit)
   if (FIDES_USE_MPI)
@@ -138,7 +141,7 @@ endif()
 
 # Backend specific settings
 if(FIDES_USE_VISKORES)
-  target_link_libraries(fides PUBLIC viskores::cont viskores::filter_clean_grid)
+  target_link_libraries(fides PRIVATE viskores::cont viskores::filter_clean_grid)
 
   viskores_add_target_information(fides
     DROP_UNUSED_SYMBOLS
@@ -154,7 +157,7 @@ if(FIDES_USE_VISKORES)
 endif()
 
 if(FIDES_USE_VTK)
-  target_link_libraries(fides PUBLIC VTK::CommonCore VTK::CommonDataModel)
+  target_link_libraries(fides PRIVATE VTK::CommonCore VTK::CommonDataModel)
 endif()
 
 # Packaging and installation logic

@@ -26,7 +26,7 @@ std::unique_ptr<DataSource> MakeDataSource(const std::string& dsType)
   {
     return std::make_unique<ADIOSDataSource>();
   }
-#ifdef FIDES_USE_CONDUIT
+#if FIDES_USE_CONDUIT
   else if (dsType == "conduit")
   {
     return std::make_unique<ConduitDataSource>();
@@ -45,7 +45,7 @@ std::unique_ptr<DataSource> MakeDataSource(const std::string& dsType, MPI_Comm c
   {
     return std::make_unique<ADIOSDataSource>(comm);
   }
-#ifdef FIDES_USE_CONDUIT
+#if FIDES_USE_CONDUIT
   else if (dsType == "conduit")
   {
     return std::make_unique<ConduitDataSource>(comm);

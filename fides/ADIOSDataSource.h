@@ -20,7 +20,6 @@
 #include <map>
 #include <set>
 #include <vector>
-#include <viskores/cont/UnknownArrayHandle.h>
 
 #ifdef FIDES_USE_MPI
 #include <mpi.h>

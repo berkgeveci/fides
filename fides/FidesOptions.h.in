@@ -14,5 +14,6 @@
 #cmakedefine01 FIDES_USE_VISKORES
 #cmakedefine01 FIDES_USE_VTK
 #cmakedefine01 FIDES_USE_MPI
+#cmakedefine01 FIDES_USE_CONDUIT
 
 #endif
