@@ -252,7 +252,8 @@ void ValidatePartitionInfo(const PartitionInfo& info)
 std::string GenerateSchemaJSON(const PartitionInfo& info,
                                const std::set<std::string>& fieldsToWrite,
                                size_t totalNumberOfBlocks,
-                               bool hasTime = false)
+                               bool hasTime = false,
+                               bool writeAll = true)
 {
   rapidjson::Document doc;
   doc.SetObject();
@@ -333,7 +334,7 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
   rapidjson::Value fieldsArr(rapidjson::kArrayType);
   for (const auto& field : info.Fields)
   {
-    if (!fieldsToWrite.empty() && fieldsToWrite.find(field.Name) == fieldsToWrite.end())
+    if (!writeAll && fieldsToWrite.find(field.Name) == fieldsToWrite.end())
     {
       continue;
     }
@@ -926,8 +927,11 @@ struct FidesWriter::Impl
 
     if (this->Rank == rankWithDS && !partitions.empty())
     {
-      std::string schema = GenerateSchemaJSON(
-        partitions[0], this->FieldsToWrite, this->TotalNumberOfDataSets, this->TimeEverSet);
+      std::string schema = GenerateSchemaJSON(partitions[0],
+                                              this->FieldsToWrite,
+                                              this->TotalNumberOfDataSets,
+                                              this->TimeEverSet,
+                                              this->WriteAll);
       this->IO.DefineAttribute<std::string>("fides/schema", schema);
 
       // Also write the data model type as an attribute
@@ -1255,7 +1259,7 @@ struct FidesWriter::Impl
 
   bool ShouldWriteField(const std::string& name) const
   {
-    if (this->FieldsToWrite.empty())
+    if (this->WriteAll)
     {
       return true;
     }
@@ -1364,6 +1368,7 @@ struct FidesWriter::Impl
 
   // Field filtering
   std::set<std::string> FieldsToWrite;
+  bool WriteAll = true;
 
   // Time support
   double CurrentTime = 0.0;
@@ -1519,6 +1524,17 @@ void FidesWriter::SetWriteFields(const std::set<std::string>& fields)
     throw std::logic_error("SetWriteFields() must be called before the first BeginStep().");
   }
   this->PImpl->FieldsToWrite = fields;
+  this->PImpl->WriteAll = false;
+}
+
+void FidesWriter::SetWriteAllFields(bool writeAll)
+{
+  if (this->PImpl->EngineOpen)
+  {
+    throw std::logic_error("SetWriteAllFields() must be called before the first BeginStep().");
+  }
+  this->PImpl->FieldsToWrite.clear();
+  this->PImpl->WriteAll = writeAll;
 }
 
 std::string FidesWriter::GenerateSchema(const std::vector<PartitionInfo>& partitions)
@@ -1528,7 +1544,7 @@ std::string FidesWriter::GenerateSchema(const std::vector<PartitionInfo>& partit
     return "{}";
   }
   std::set<std::string> noFilter;
-  return GenerateSchemaJSON(partitions[0], noFilter, partitions.size());
+  return GenerateSchemaJSON(partitions[0], noFilter, partitions.size(), false, true);
 }
 
 } // namespace fides

@@ -1381,6 +1381,191 @@ bool TestSetWriteFields()
   return result;
 }
 
+// --------------------------------------------------------------------------
+// Test SetWriteAllFields(false): geometry only, no fields written
+// --------------------------------------------------------------------------
+bool TestSetWriteAllFieldsFalse()
+{
+  std::string filename = "test-viskores-write-no-fields.bp";
+  RemoveBP(filename);
+
+  viskores::Id3 dims(3, 3, 2);
+  viskores::Vec3f origin(0.0f, 0.0f, 0.0f);
+  viskores::Vec3f spacing(1.0f, 1.0f, 1.0f);
+  auto ds = viskores::cont::DataSetBuilderUniform::Create(dims, origin, spacing);
+
+  size_t nPts = static_cast<size_t>(ds.GetNumberOfPoints());
+  std::vector<viskores::FloatDefault> vals(nPts);
+  for (size_t i = 0; i < nPts; i++)
+  {
+    vals[i] = static_cast<viskores::FloatDefault>(i);
+  }
+  ds.AddPointField("temperature", vals);
+  ds.AddPointField("density", vals);
+
+  {
+    viskores::cont::PartitionedDataSet pds;
+    pds.AppendPartition(ds);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.SetWriteAllFields(false);
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections);
+  auto output = fides::GetAsViskoresPDS(*container);
+
+  bool result = Check(output.GetNumberOfPartitions() == 1, "no-fields: expected 1 partition");
+  if (output.GetNumberOfPartitions() != 1)
+  {
+    return result;
+  }
+
+  const auto& outDs = output.GetPartition(0);
+  result = result &&
+    Check(!outDs.HasPointField("temperature"), "no-fields: temperature should not be present");
+  result =
+    result && Check(!outDs.HasPointField("density"), "no-fields: density should not be present");
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestSetWriteAllFieldsFalse passed" << std::endl;
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Test SetWriteFields({}) with empty set: geometry only, no fields written
+// --------------------------------------------------------------------------
+bool TestSetWriteFieldsEmpty()
+{
+  std::string filename = "test-viskores-write-empty-fields.bp";
+  RemoveBP(filename);
+
+  viskores::Id3 dims(3, 3, 2);
+  viskores::Vec3f origin(0.0f, 0.0f, 0.0f);
+  viskores::Vec3f spacing(1.0f, 1.0f, 1.0f);
+  auto ds = viskores::cont::DataSetBuilderUniform::Create(dims, origin, spacing);
+
+  size_t nPts = static_cast<size_t>(ds.GetNumberOfPoints());
+  std::vector<viskores::FloatDefault> vals(nPts);
+  for (size_t i = 0; i < nPts; i++)
+  {
+    vals[i] = static_cast<viskores::FloatDefault>(i);
+  }
+  ds.AddPointField("temperature", vals);
+
+  {
+    viskores::cont::PartitionedDataSet pds;
+    pds.AppendPartition(ds);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.SetWriteFields({});
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections);
+  auto output = fides::GetAsViskoresPDS(*container);
+
+  bool result = Check(output.GetNumberOfPartitions() == 1, "empty-fields: expected 1 partition");
+  if (output.GetNumberOfPartitions() != 1)
+  {
+    return result;
+  }
+
+  const auto& outDs = output.GetPartition(0);
+  result = result &&
+    Check(!outDs.HasPointField("temperature"), "empty-fields: temperature should not be present");
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestSetWriteFieldsEmpty passed" << std::endl;
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Test SetWriteAllFields(true) after SetWriteFields: re-enables all fields
+// --------------------------------------------------------------------------
+bool TestSetWriteAllFieldsTrue()
+{
+  std::string filename = "test-viskores-write-all-fields-reset.bp";
+  RemoveBP(filename);
+
+  viskores::Id3 dims(3, 3, 2);
+  viskores::Vec3f origin(0.0f, 0.0f, 0.0f);
+  viskores::Vec3f spacing(1.0f, 1.0f, 1.0f);
+  auto ds = viskores::cont::DataSetBuilderUniform::Create(dims, origin, spacing);
+
+  size_t nPts = static_cast<size_t>(ds.GetNumberOfPoints());
+  std::vector<viskores::FloatDefault> vals(nPts);
+  for (size_t i = 0; i < nPts; i++)
+  {
+    vals[i] = static_cast<viskores::FloatDefault>(i);
+  }
+  ds.AddPointField("temperature", vals);
+  ds.AddPointField("density", vals);
+
+  {
+    viskores::cont::PartitionedDataSet pds;
+    pds.AppendPartition(ds);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.SetWriteFields({ "temperature" });
+    writer.SetWriteAllFields(true);
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections);
+  auto output = fides::GetAsViskoresPDS(*container);
+
+  bool result =
+    Check(output.GetNumberOfPartitions() == 1, "all-fields-reset: expected 1 partition");
+  if (output.GetNumberOfPartitions() != 1)
+  {
+    return result;
+  }
+
+  const auto& outDs = output.GetPartition(0);
+  result = result &&
+    Check(outDs.HasPointField("temperature"), "all-fields-reset: temperature should be present");
+  result =
+    result && Check(outDs.HasPointField("density"), "all-fields-reset: density should be present");
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestSetWriteAllFieldsTrue passed" << std::endl;
+  }
+  return result;
+}
+
 int main(int argc, char** argv)
 {
 #ifdef FIDES_USE_MPI
@@ -1401,6 +1586,9 @@ int main(int argc, char** argv)
   result = result && TestExtractionLifetime();
   result = result && TestWrapFlatArrayFallback();
   result = result && TestSetWriteFields();
+  result = result && TestSetWriteAllFieldsFalse();
+  result = result && TestSetWriteFieldsEmpty();
+  result = result && TestSetWriteAllFieldsTrue();
 
 #ifdef FIDES_USE_MPI
   MPI_Finalize();

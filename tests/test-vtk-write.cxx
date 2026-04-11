@@ -1311,6 +1311,224 @@ bool TestSetWriteFields()
 }
 
 // --------------------------------------------------------------------------
+// Test SetWriteAllFields(false): geometry only, no fields written
+// --------------------------------------------------------------------------
+bool TestSetWriteAllFieldsFalse()
+{
+  std::string filename = "test-vtk-write-no-fields.bp";
+  RemoveBP(filename);
+
+  vtkNew<vtkImageData> img;
+  img->SetDimensions(3, 3, 2);
+  img->SetOrigin(0.0, 0.0, 0.0);
+  img->SetSpacing(1.0, 1.0, 1.0);
+
+  vtkIdType nPts = img->GetNumberOfPoints();
+  vtkNew<vtkDoubleArray> arr1;
+  arr1->SetName("temperature");
+  arr1->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    arr1->SetValue(i, static_cast<double>(i));
+  }
+  img->GetPointData()->AddArray(arr1);
+
+  vtkNew<vtkDoubleArray> arr2;
+  arr2->SetName("density");
+  arr2->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    arr2->SetValue(i, static_cast<double>(i) * 2.0);
+  }
+  img->GetPointData()->AddArray(arr2);
+
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, img);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.SetWriteAllFields(false);
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  bool result = Check(output->GetNumberOfPartitions() == 1, "no-fields: expected 1 partition");
+  auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
+  result = result && Check(ds != nullptr, "no-fields: expected vtkImageData");
+  if (!ds)
+  {
+    return result;
+  }
+
+  result = result &&
+    Check(ds->GetPointData()->GetArray("temperature") == nullptr,
+          "no-fields: temperature should not be present");
+  result = result &&
+    Check(ds->GetPointData()->GetArray("density") == nullptr,
+          "no-fields: density should not be present");
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestSetWriteAllFieldsFalse passed" << std::endl;
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Test SetWriteFields({}) with empty set: geometry only, no fields written
+// --------------------------------------------------------------------------
+bool TestSetWriteFieldsEmpty()
+{
+  std::string filename = "test-vtk-write-empty-fields.bp";
+  RemoveBP(filename);
+
+  vtkNew<vtkImageData> img;
+  img->SetDimensions(3, 3, 2);
+  img->SetOrigin(0.0, 0.0, 0.0);
+  img->SetSpacing(1.0, 1.0, 1.0);
+
+  vtkIdType nPts = img->GetNumberOfPoints();
+  vtkNew<vtkDoubleArray> arr;
+  arr->SetName("temperature");
+  arr->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    arr->SetValue(i, static_cast<double>(i));
+  }
+  img->GetPointData()->AddArray(arr);
+
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, img);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.SetWriteFields({});
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  bool result = Check(output->GetNumberOfPartitions() == 1, "empty-fields: expected 1 partition");
+  auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
+  result = result && Check(ds != nullptr, "empty-fields: expected vtkImageData");
+  if (!ds)
+  {
+    return result;
+  }
+
+  result = result &&
+    Check(ds->GetPointData()->GetArray("temperature") == nullptr,
+          "empty-fields: temperature should not be present");
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestSetWriteFieldsEmpty passed" << std::endl;
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Test SetWriteAllFields(true) after SetWriteFields: re-enables all fields
+// --------------------------------------------------------------------------
+bool TestSetWriteAllFieldsTrue()
+{
+  std::string filename = "test-vtk-write-all-fields-reset.bp";
+  RemoveBP(filename);
+
+  vtkNew<vtkImageData> img;
+  img->SetDimensions(3, 3, 2);
+  img->SetOrigin(0.0, 0.0, 0.0);
+  img->SetSpacing(1.0, 1.0, 1.0);
+
+  vtkIdType nPts = img->GetNumberOfPoints();
+  vtkNew<vtkDoubleArray> arr1;
+  arr1->SetName("temperature");
+  arr1->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    arr1->SetValue(i, static_cast<double>(i));
+  }
+  img->GetPointData()->AddArray(arr1);
+
+  vtkNew<vtkDoubleArray> arr2;
+  arr2->SetName("density");
+  arr2->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    arr2->SetValue(i, static_cast<double>(i) * 2.0);
+  }
+  img->GetPointData()->AddArray(arr2);
+
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, img);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.SetWriteFields({ "temperature" });
+    writer.SetWriteAllFields(true);
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  bool result =
+    Check(output->GetNumberOfPartitions() == 1, "all-fields-reset: expected 1 partition");
+  auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
+  result = result && Check(ds != nullptr, "all-fields-reset: expected vtkImageData");
+  if (!ds)
+  {
+    return result;
+  }
+
+  result = result &&
+    Check(ds->GetPointData()->GetArray("temperature") != nullptr,
+          "all-fields-reset: temperature should be present");
+  result = result &&
+    Check(ds->GetPointData()->GetArray("density") != nullptr,
+          "all-fields-reset: density should be present");
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestSetWriteAllFieldsTrue passed" << std::endl;
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
 // Test writing a vtkPartitionedDataSetCollection (PDSC) by splitting each
 // PDS into its own file.  Fides does not yet support writing a PDSC to a
 // single file natively, so the current approach is for the caller to iterate
@@ -1504,6 +1722,9 @@ int main(int argc, char** argv)
   result = result && TestEmptyPartition();
   result = result && TestZeroCopyExtraction();
   result = result && TestSetWriteFields();
+  result = result && TestSetWriteAllFieldsFalse();
+  result = result && TestSetWriteFieldsEmpty();
+  result = result && TestSetWriteAllFieldsTrue();
   result = result && TestPDSCWritePerFile();
 
 #if FIDES_USE_MPI

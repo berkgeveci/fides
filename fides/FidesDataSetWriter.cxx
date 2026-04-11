@@ -66,6 +66,11 @@ void FidesDataSetWriter::SetWriteFields(const std::vector<std::string>& fieldNam
   this->Writer->SetWriteFields(s);
 }
 
+void FidesDataSetWriter::SetWriteAllFields(bool writeAll)
+{
+  this->Writer->SetWriteAllFields(writeAll);
+}
+
 void FidesDataSetWriter::BeginStep()
 {
   this->Writer->BeginStep();

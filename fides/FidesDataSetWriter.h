@@ -64,9 +64,14 @@ public:
   /// Set ADIOS2 engine parameters.
   void SetEngineParameters(const std::unordered_map<std::string, std::string>& params);
 
-  /// Set which fields to write. An empty vector means "write all".
+  /// Set which fields to write. An empty vector means "write no fields" (geometry only).
   /// Duplicate entries are silently deduplicated.
   void SetWriteFields(const std::vector<std::string>& fieldNames);
+
+  /// Set whether to write all fields. When true (the default), all fields are
+  /// written regardless of any previous SetWriteFields filter. When false,
+  /// no fields are written (geometry only).
+  void SetWriteAllFields(bool writeAll);
 
   // --- write (always explicit step lifecycle) ---
 

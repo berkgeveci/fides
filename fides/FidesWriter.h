@@ -86,9 +86,15 @@ public:
   void SetCurrentTime(double t);
 
   /// Set the field filter. Only fields whose names are in this set will be
-  /// written. An empty set means "write all fields".
+  /// written. An empty set means "write no fields" (geometry only).
   /// Must be called before the first BeginStep().
   void SetWriteFields(const std::set<std::string>& fields);
+
+  /// Set whether to write all fields. When true (the default), all fields are
+  /// written regardless of any previous SetWriteFields filter. When false,
+  /// no fields are written (geometry only).
+  /// Must be called before the first BeginStep().
+  void SetWriteAllFields(bool writeAll);
 
   /// Generate a Fides JSON schema string from PartitionInfo metadata,
   /// without writing any file. Useful for inspecting the data layout.
