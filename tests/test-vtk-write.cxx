@@ -1704,6 +1704,89 @@ bool TestPDSCWritePerFile()
   return result;
 }
 
+// --------------------------------------------------------------------------
+// Test Write(DataContainer&) overload
+// --------------------------------------------------------------------------
+bool TestWriteDataContainer()
+{
+  std::string filename = "test-vtk-write-datacontainer.bp";
+  RemoveBP(filename);
+
+  // Create a simple 4x3x2 image data
+  vtkNew<vtkImageData> img;
+  img->SetDimensions(4, 3, 2);
+  img->SetOrigin(0.0, 0.0, 0.0);
+  img->SetSpacing(1.0, 1.0, 1.0);
+
+  vtkIdType nPts = img->GetNumberOfPoints();
+  vtkNew<vtkDoubleArray> pointField;
+  pointField->SetName("field");
+  pointField->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    pointField->SetValue(i, static_cast<double>(i) * 0.5);
+  }
+  img->GetPointData()->AddArray(pointField);
+
+  // Wrap in a DataContainer (same type the reader produces)
+  vtkSmartPointer<vtkPartitionedDataSet> pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
+  pds->SetNumberOfPartitions(1);
+  pds->SetPartition(0, img);
+  fides::ConcreteDataWrapper<vtkSmartPointer<vtkPartitionedDataSet>> wrapper(pds);
+
+  // Write using the DataContainer overload
+  {
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
+    writer.Write(wrapper);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  // Read back and validate
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  bool result = Check(output != nullptr && output->GetNumberOfPartitions() == 1,
+                      "datacontainer: expected 1 partition");
+
+  auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
+  result = result && Check(ds != nullptr, "datacontainer: expected vtkImageData");
+  if (!ds)
+  {
+    return result;
+  }
+
+  result =
+    result && Check(ds->GetNumberOfPoints() == nPts, "datacontainer: wrong number of points");
+
+  auto* fieldArr = ds->GetPointData()->GetArray("field");
+  result = result && Check(fieldArr != nullptr, "datacontainer: missing field");
+  if (fieldArr)
+  {
+    result = result &&
+      Check(fieldArr->GetNumberOfTuples() == nPts, "datacontainer: wrong field tuple count");
+    result = result &&
+      Check(std::abs(fieldArr->GetComponent(0, 0) - 0.0) < 1e-6, "datacontainer: wrong field[0]");
+    result = result &&
+      Check(std::abs(fieldArr->GetComponent(nPts - 1, 0) - (nPts - 1) * 0.5) < 1e-6,
+            "datacontainer: wrong field[last]");
+  }
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestWriteDataContainer passed" << std::endl;
+  }
+  return result;
+}
+
 int main(int argc, char** argv)
 {
 #if FIDES_USE_MPI
@@ -1726,6 +1809,7 @@ int main(int argc, char** argv)
   result = result && TestSetWriteFieldsEmpty();
   result = result && TestSetWriteAllFieldsTrue();
   result = result && TestPDSCWritePerFile();
+  result = result && TestWriteDataContainer();
 
 #if FIDES_USE_MPI
   MPI_Finalize();

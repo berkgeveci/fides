@@ -87,6 +87,10 @@ public:
   /// Write Viskores datasets for the current step.
   void Write(const fides::ViskoresCollection& dataSets);
 
+  /// Write datasets from a DataContainer (e.g., output from a reader).
+  /// The container must hold a VTK or Viskores collection.
+  void Write(fides::DataContainer& container);
+
   /// Close the current step.
   void EndStep();
 

@@ -1566,6 +1566,89 @@ bool TestSetWriteAllFieldsTrue()
   return result;
 }
 
+// --------------------------------------------------------------------------
+// Test Write(DataContainer&) overload
+// --------------------------------------------------------------------------
+bool TestWriteDataContainer()
+{
+  std::string filename = "test-viskores-write-datacontainer.bp";
+  RemoveBP(filename);
+
+  // Build a simple 4x3x2 uniform dataset
+  viskores::Id3 dims(4, 3, 2);
+  viskores::Vec3f origin(0.0f, 0.0f, 0.0f);
+  viskores::Vec3f spacing(1.0f, 1.0f, 1.0f);
+  auto ds = viskores::cont::DataSetBuilderUniform::Create(dims, origin, spacing);
+
+  size_t nPts = static_cast<size_t>(ds.GetNumberOfPoints());
+  std::vector<viskores::FloatDefault> pointVals(nPts);
+  for (size_t i = 0; i < nPts; i++)
+  {
+    pointVals[i] = static_cast<viskores::FloatDefault>(i) * 0.5f;
+  }
+  ds.AddPointField("field", pointVals);
+
+  // Wrap in a DataContainer (same type the reader produces)
+  std::vector<viskores::cont::DataSet> dsVec;
+  dsVec.push_back(ds);
+  fides::ConcreteDataWrapper<std::vector<viskores::cont::DataSet>> wrapper(std::move(dsVec));
+
+  // Write using the DataContainer overload
+  {
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
+    writer.Write(wrapper);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  // Read back and validate
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections);
+  auto output = fides::GetAsViskoresPDS(*container);
+
+  bool result = Check(output.GetNumberOfPartitions() == 1,
+                      "datacontainer: expected 1 partition, got " +
+                        std::to_string(output.GetNumberOfPartitions()));
+  if (output.GetNumberOfPartitions() != 1)
+  {
+    return result;
+  }
+
+  const auto& outDs = output.GetPartition(0);
+  result = result &&
+    Check(static_cast<size_t>(outDs.GetNumberOfPoints()) == nPts,
+          "datacontainer: wrong number of points");
+  result = result && Check(outDs.HasPointField("field"), "datacontainer: missing field");
+
+  if (outDs.HasPointField("field"))
+  {
+    auto vals = ReadScalarField(outDs, "field");
+    result = result && Check(vals.size() == nPts, "datacontainer: wrong field size");
+    if (vals.size() == nPts)
+    {
+      for (size_t i = 0; i < nPts; i++)
+      {
+        viskores::FloatDefault expected = static_cast<viskores::FloatDefault>(i) * 0.5f;
+        result = result &&
+          Check(std::abs(vals[i] - expected) < 1e-5,
+                "datacontainer: wrong field value at " + std::to_string(i));
+      }
+    }
+  }
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestWriteDataContainer passed" << std::endl;
+  }
+  return result;
+}
+
 int main(int argc, char** argv)
 {
 #ifdef FIDES_USE_MPI
@@ -1589,6 +1672,7 @@ int main(int argc, char** argv)
   result = result && TestSetWriteAllFieldsFalse();
   result = result && TestSetWriteFieldsEmpty();
   result = result && TestSetWriteAllFieldsTrue();
+  result = result && TestWriteDataContainer();
 
 #ifdef FIDES_USE_MPI
   MPI_Finalize();

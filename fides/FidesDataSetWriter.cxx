@@ -103,6 +103,27 @@ void FidesDataSetWriter::Write(const fides::ViskoresCollection& dataSets)
 #endif
 }
 
+void FidesDataSetWriter::Write(fides::DataContainer& container)
+{
+#if FIDES_USE_VTK
+  auto vtk = fides::GetAsVTKPDS(container);
+  if (vtk)
+  {
+    this->Write(vtk);
+    return;
+  }
+#endif
+#if FIDES_USE_VISKORES
+  auto vis = fides::GetAsViskoresPDS(container);
+  if (vis.GetNumberOfPartitions() > 0)
+  {
+    this->Write(vis);
+    return;
+  }
+#endif
+  throw std::runtime_error("DataContainer does not hold a supported VTK or Viskores collection");
+}
+
 void FidesDataSetWriter::EndStep()
 {
   this->Writer->EndStep();
