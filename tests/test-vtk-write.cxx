@@ -20,6 +20,7 @@
 #include <vtkImageData.h>
 #include <vtkNew.h>
 #include <vtkPartitionedDataSet.h>
+#include <vtkPartitionedDataSetCollection.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
 #include <vtkRectilinearGrid.h>
@@ -1309,6 +1310,182 @@ bool TestSetWriteFields()
   return result;
 }
 
+// --------------------------------------------------------------------------
+// Test writing a vtkPartitionedDataSetCollection (PDSC) by splitting each
+// PDS into its own file.  Fides does not yet support writing a PDSC to a
+// single file natively, so the current approach is for the caller to iterate
+// the collection and write each PDS separately.
+// --------------------------------------------------------------------------
+bool TestPDSCWritePerFile()
+{
+  // -- Build a PDSC with two PDS objects of different types --
+
+  vtkNew<vtkPartitionedDataSetCollection> pdsc;
+
+  // PDS 0: uniform (vtkImageData), 1 partition
+  {
+    vtkNew<vtkImageData> img;
+    img->SetDimensions(4, 3, 2);
+    img->SetOrigin(1.0, 2.0, 3.0);
+    img->SetSpacing(0.5, 0.75, 1.0);
+
+    vtkIdType nPts = img->GetNumberOfPoints();
+    vtkNew<vtkDoubleArray> pf;
+    pf->SetName("temperature");
+    pf->SetNumberOfTuples(nPts);
+    for (vtkIdType i = 0; i < nPts; i++)
+    {
+      pf->SetValue(i, static_cast<double>(i) * 1.5);
+    }
+    img->GetPointData()->AddArray(pf);
+
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, img);
+    pdsc->SetPartitionedDataSet(0, pds);
+  }
+
+  // PDS 1: unstructured (triangles), 1 partition
+  {
+    vtkNew<vtkUnstructuredGrid> ugrid;
+
+    vtkNew<vtkPoints> points;
+    points->SetDataTypeToDouble();
+    points->InsertNextPoint(0.0, 0.0, 0.0);
+    points->InsertNextPoint(1.0, 0.0, 0.0);
+    points->InsertNextPoint(1.0, 1.0, 0.0);
+    points->InsertNextPoint(0.0, 1.0, 0.0);
+    ugrid->SetPoints(points);
+
+    vtkIdType tri1[3] = { 0, 1, 2 };
+    vtkIdType tri2[3] = { 0, 2, 3 };
+    ugrid->Allocate(2);
+    ugrid->InsertNextCell(VTK_TRIANGLE, 3, tri1);
+    ugrid->InsertNextCell(VTK_TRIANGLE, 3, tri2);
+
+    vtkNew<vtkDoubleArray> pf;
+    pf->SetName("velocity");
+    pf->SetNumberOfComponents(3);
+    pf->SetNumberOfTuples(4);
+    for (int i = 0; i < 4; i++)
+    {
+      pf->SetTuple3(i, i * 1.0, i * 2.0, i * 3.0);
+    }
+    ugrid->GetPointData()->AddArray(pf);
+
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, ugrid);
+    pdsc->SetPartitionedDataSet(1, pds);
+  }
+
+  // -- Write each PDS to its own file --
+
+  unsigned int numPDS = pdsc->GetNumberOfPartitionedDataSets();
+  std::vector<std::string> filenames;
+  for (unsigned int p = 0; p < numPDS; p++)
+  {
+    std::string filename = "test-vtk-write-pdsc-" + std::to_string(p) + ".bp";
+    filenames.push_back(filename);
+    RemoveBP(filename);
+
+    auto* pds = pdsc->GetPartitionedDataSet(p);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
+    writer.Write(vtkSmartPointer<vtkPartitionedDataSet>(pds));
+    writer.EndStep();
+    writer.Close();
+  }
+
+  // -- Read back each file and verify --
+
+  bool result = true;
+
+  // Verify PDS 0: uniform
+  {
+    fides::io::DataSetReader reader(filenames[0], fides::io::DataSetReader::DataModelInput::BPFile);
+    std::unordered_map<std::string, std::string> paths;
+    paths["source"] = filenames[0];
+
+    auto metaData = reader.ReadMetaData(paths);
+    fides::metadata::MetaData selections;
+    auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+    auto output = fides::GetAsVTKPDS(*container);
+
+    result = result && Check(output->GetNumberOfPartitions() == 1, "pdsc[0]: expected 1 partition");
+
+    auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
+    result = result && Check(ds != nullptr, "pdsc[0]: expected vtkImageData");
+    if (ds)
+    {
+      int dims[3];
+      ds->GetDimensions(dims);
+      result =
+        result && Check(dims[0] == 4 && dims[1] == 3 && dims[2] == 2, "pdsc[0]: wrong dimensions");
+
+      double origin[3];
+      ds->GetOrigin(origin);
+      result = result &&
+        Check(std::abs(origin[0] - 1.0) < 1e-6 && std::abs(origin[1] - 2.0) < 1e-6 &&
+                std::abs(origin[2] - 3.0) < 1e-6,
+              "pdsc[0]: wrong origin");
+
+      auto* tempArr = ds->GetPointData()->GetArray("temperature");
+      result = result && Check(tempArr != nullptr, "pdsc[0]: missing temperature");
+      if (tempArr)
+      {
+        vtkIdType nPts = ds->GetNumberOfPoints();
+        result = result &&
+          Check(std::abs(tempArr->GetComponent(nPts - 1, 0) - (nPts - 1) * 1.5) < 1e-6,
+                "pdsc[0]: wrong temperature[last]");
+      }
+    }
+  }
+
+  // Verify PDS 1: unstructured
+  {
+    fides::io::DataSetReader reader(filenames[1], fides::io::DataSetReader::DataModelInput::BPFile);
+    std::unordered_map<std::string, std::string> paths;
+    paths["source"] = filenames[1];
+
+    auto metaData = reader.ReadMetaData(paths);
+    fides::metadata::MetaData selections;
+    auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+    auto output = fides::GetAsVTKPDS(*container);
+
+    result = result && Check(output->GetNumberOfPartitions() == 1, "pdsc[1]: expected 1 partition");
+
+    auto* ds = vtkUnstructuredGrid::SafeDownCast(output->GetPartition(0));
+    result = result && Check(ds != nullptr, "pdsc[1]: expected vtkUnstructuredGrid");
+    if (ds)
+    {
+      result = result && Check(ds->GetNumberOfPoints() == 4, "pdsc[1]: expected 4 points");
+      result = result && Check(ds->GetNumberOfCells() == 2, "pdsc[1]: expected 2 cells");
+
+      auto* velArr = ds->GetPointData()->GetArray("velocity");
+      result = result && Check(velArr != nullptr, "pdsc[1]: missing velocity");
+      if (velArr)
+      {
+        result = result &&
+          Check(velArr->GetNumberOfComponents() == 3, "pdsc[1]: velocity should have 3 components");
+        result = result &&
+          Check(std::abs(velArr->GetComponent(2, 0) - 2.0) < 1e-6 &&
+                  std::abs(velArr->GetComponent(2, 1) - 4.0) < 1e-6 &&
+                  std::abs(velArr->GetComponent(2, 2) - 6.0) < 1e-6,
+                "pdsc[1]: wrong velocity[2]");
+      }
+    }
+  }
+
+  if (result)
+  {
+    std::cout << "TestPDSCWritePerFile passed" << std::endl;
+  }
+
+  return result;
+}
+
 int main(int argc, char** argv)
 {
 #if FIDES_USE_MPI
@@ -1327,6 +1504,7 @@ int main(int argc, char** argv)
   result = result && TestEmptyPartition();
   result = result && TestZeroCopyExtraction();
   result = result && TestSetWriteFields();
+  result = result && TestPDSCWritePerFile();
 
 #if FIDES_USE_MPI
   MPI_Finalize();
