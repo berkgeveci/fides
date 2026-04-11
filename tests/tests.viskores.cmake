@@ -93,6 +93,20 @@ add_test(NAME test-viskores-write
 )
 fides_test_workdir(test-viskores-write)
 
+if(FIDES_USE_MPI)
+  add_executable(test-viskores-write-mpi test-viskores-write-mpi.cxx)
+  viskores_add_target_information(test-viskores-write-mpi
+                              DROP_UNUSED_SYMBOLS
+                              MODIFY_CUDA_FLAGS
+                              DEVICE_SOURCES test-viskores-write-mpi.cxx)
+  target_link_libraries(test-viskores-write-mpi PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
+  add_test(NAME test-viskores-write-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 2 $<TARGET_FILE:test-viskores-write-mpi>
+  )
+  fides_test_workdir(test-viskores-write-mpi)
+endif()
+
 add_executable(test-write test-write.cxx)
 viskores_add_target_information(test-write
                             DROP_UNUSED_SYMBOLS

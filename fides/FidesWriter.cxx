@@ -516,19 +516,36 @@ struct FidesWriter::Impl
     }
 
 #if FIDES_USE_MPI
-    // Validate that all ranks agree on coord/cell types
+    // Validate that all ranks agree on coord/cell types.
+    // Empty ranks (no partitions) use sentinel values so they don't
+    // affect the MIN/MAX comparison, then adopt the consensus type.
     {
-      int localCoord = static_cast<int>(this->GlobalCoordType);
-      int localCell = static_cast<int>(this->GlobalCellType);
-      int minCoord = localCoord, maxCoord = localCoord;
-      int minCell = localCell, maxCell = localCell;
+      bool hasData = !partitions.empty();
+      int localCoord = hasData ? static_cast<int>(this->GlobalCoordType) : INT_MAX;
+      int localCell = hasData ? static_cast<int>(this->GlobalCellType) : INT_MAX;
+
+      int minCoord, maxCoord, minCell, maxCell;
       MPI_Allreduce(&localCoord, &minCoord, 1, MPI_INT, MPI_MIN, this->Comm);
       MPI_Allreduce(&localCoord, &maxCoord, 1, MPI_INT, MPI_MAX, this->Comm);
       MPI_Allreduce(&localCell, &minCell, 1, MPI_INT, MPI_MIN, this->Comm);
       MPI_Allreduce(&localCell, &maxCell, 1, MPI_INT, MPI_MAX, this->Comm);
+
+      // Filter out sentinel values from empty ranks before comparing
+      if (maxCoord == INT_MAX)
+        maxCoord = minCoord;
+      if (maxCell == INT_MAX)
+        maxCell = minCell;
+
       if (minCoord != maxCoord || minCell != maxCell)
       {
         throw std::runtime_error("All ranks must have the same CoordType and CellType.");
+      }
+
+      // Empty ranks adopt the consensus type from ranks that have data
+      if (!hasData && minCoord != INT_MAX)
+      {
+        this->GlobalCoordType = static_cast<PartitionInfo::CoordType>(minCoord);
+        this->GlobalCellType = static_cast<PartitionInfo::CellType>(minCell);
       }
     }
 #endif
