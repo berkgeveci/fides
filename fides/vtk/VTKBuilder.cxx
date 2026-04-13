@@ -217,6 +217,31 @@ vtkSmartPointer<vtkDataArray> VTKBuilder::MakeVTKArray(const RawArray& raw)
   }
 }
 
+size_t VTKBuilder::CreateUniformCoordinates(const int64_t dims[3],
+                                            const double origin[3],
+                                            const double spacing[3])
+{
+  if (dims[0] < 0 || dims[0] > INT_MAX || dims[1] < 0 || dims[1] > INT_MAX || dims[2] < 0 ||
+      dims[2] > INT_MAX)
+  {
+    throw std::invalid_argument("VTKBuilder::CreateUniformCoordinates: VTK uniform grid dimensions "
+                                "must be between 0 and INT_MAX.");
+  }
+  return OutputBuilder::CreateUniformCoordinates(dims, origin, spacing);
+}
+
+size_t VTKBuilder::CreateStructuredCellSet(const int64_t dims[3])
+{
+
+  if (dims[0] < 0 || dims[0] > INT_MAX || dims[1] < 0 || dims[1] > INT_MAX || dims[2] < 0 ||
+      dims[2] > INT_MAX)
+  {
+    throw std::invalid_argument("VTKBuilder::CreateStructuredCellSet: VTK structured grid "
+                                "dimensions must be between 0 and INT_MAX.");
+  }
+  return OutputBuilder::CreateStructuredCellSet(dims);
+}
+
 void VTKBuilder::Reset()
 {
   OutputBuilder::Reset();

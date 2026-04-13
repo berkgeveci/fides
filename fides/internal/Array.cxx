@@ -605,9 +605,9 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
     for (const auto& dimRaw : dims)
     {
       const size_t* dimsPtr = dimRaw.GetPointer<size_t>();
-      int dimValues[3] = { static_cast<int>(dimsPtr[0]),
-                           static_cast<int>(dimsPtr[1]),
-                           static_cast<int>(dimsPtr[2]) };
+      int64_t dimValues[3] = { static_cast<int64_t>(dimsPtr[0]),
+                               static_cast<int64_t>(dimsPtr[1]),
+                               static_cast<int64_t>(dimsPtr[2]) };
       double originA[3] = { 0.0, 0.0, 0.0 };
       double spacingA[3] = { 1.0, 1.0, 1.0 };
       if (this->Origin)
@@ -655,9 +655,9 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
       const double* oPtr = originRaw.GetPointer<double>();
       const double* sPtr = spacingRaw.GetPointer<double>();
 
-      int dimValues[3] = { static_cast<int>(dPtr[0]),
-                           static_cast<int>(dPtr[1]),
-                           static_cast<int>(dPtr[2]) };
+      int64_t dimValues[3] = { static_cast<int64_t>(dPtr[0]),
+                               static_cast<int64_t>(dPtr[1]),
+                               static_cast<int64_t>(dPtr[2]) };
       double originA[3] = { oPtr[0], oPtr[1], oPtr[2] };
       double spacingA[3] = { sPtr[0], sPtr[1], sPtr[2] };
 

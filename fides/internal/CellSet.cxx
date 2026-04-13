@@ -576,35 +576,35 @@ std::vector<size_t> CellSetStructured::Read(
   for (std::size_t i = 0; i < nArrays; i++)
   {
     const auto& raw = this->DimensionArrays[i];
-    int dims[3] = { 0, 0, 0 };
+    int64_t dims[3] = { 0, 0, 0 };
     if (raw.Type == fides::DataType::UInt64)
     {
       const auto* ptr = raw.GetPointer<std::size_t>();
-      dims[0] = static_cast<int>(ptr[0]);
-      dims[1] = static_cast<int>(ptr[1]);
-      dims[2] = static_cast<int>(ptr[2]);
+      dims[0] = static_cast<int64_t>(ptr[0]);
+      dims[1] = static_cast<int64_t>(ptr[1]);
+      dims[2] = static_cast<int64_t>(ptr[2]);
     }
     else if (raw.Type == fides::DataType::Int64)
     {
       const auto* ptr = raw.GetPointer<int64_t>();
-      dims[0] = static_cast<int>(ptr[0]);
-      dims[1] = static_cast<int>(ptr[1]);
-      dims[2] = static_cast<int>(ptr[2]);
+      dims[0] = static_cast<int64_t>(ptr[0]);
+      dims[1] = static_cast<int64_t>(ptr[1]);
+      dims[2] = static_cast<int64_t>(ptr[2]);
     }
     else if (raw.Type == fides::DataType::Int32)
     {
       const auto* ptr = raw.GetPointer<int32_t>();
-      dims[0] = static_cast<int>(ptr[0]);
-      dims[1] = static_cast<int>(ptr[1]);
-      dims[2] = static_cast<int>(ptr[2]);
+      dims[0] = static_cast<int64_t>(ptr[0]);
+      dims[1] = static_cast<int64_t>(ptr[1]);
+      dims[2] = static_cast<int64_t>(ptr[2]);
     }
     else
     {
       // Fallback: assume size_t
       const auto* ptr = raw.GetPointer<std::size_t>();
-      dims[0] = static_cast<int>(ptr[0]);
-      dims[1] = static_cast<int>(ptr[1]);
-      dims[2] = static_cast<int>(ptr[2]);
+      dims[0] = static_cast<int64_t>(ptr[0]);
+      dims[1] = static_cast<int64_t>(ptr[1]);
+      dims[2] = static_cast<int64_t>(ptr[2]);
     }
     ret[i] = builder.CreateStructuredCellSet(dims);
   }

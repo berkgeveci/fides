@@ -35,6 +35,10 @@ class VTKBuilder : public OutputBuilder
 {
 public:
   // --- OutputBuilder interface ---
+  size_t CreateUniformCoordinates(const int64_t dims[3],
+                                  const double origin[3],
+                                  const double spacing[3]) override;
+  size_t CreateStructuredCellSet(const int64_t dims[3]) override;
   void Reset() override;
   void Finalize() override;
 

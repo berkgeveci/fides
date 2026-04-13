@@ -25,7 +25,7 @@ size_t OutputBuilder::CreateArray(const RawArray& raw)
   return token;
 }
 
-size_t OutputBuilder::CreateUniformCoordinates(const int dims[3],
+size_t OutputBuilder::CreateUniformCoordinates(const int64_t dims[3],
                                                const double origin[3],
                                                const double spacing[3])
 {
@@ -66,7 +66,7 @@ size_t OutputBuilder::CreateCompositeCoordinates(size_t xToken, size_t yToken, s
   return token;
 }
 
-size_t OutputBuilder::CreateStructuredCellSet(const int dims[3])
+size_t OutputBuilder::CreateStructuredCellSet(const int64_t dims[3])
 {
   size_t token = this->AllocToken();
   CellSetEntry entry;

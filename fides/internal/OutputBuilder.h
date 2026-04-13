@@ -43,7 +43,7 @@ public:
   virtual size_t CreateArray(const RawArray& raw);
 
   /// Create uniform (image) coordinates. Returns token.
-  virtual size_t CreateUniformCoordinates(const int dims[3],
+  virtual size_t CreateUniformCoordinates(const int64_t dims[3],
                                           const double origin[3],
                                           const double spacing[3]);
 
@@ -62,7 +62,7 @@ public:
   // --- CellSet creation ---
 
   /// Create a structured cell set from point dimensions. Returns token.
-  virtual size_t CreateStructuredCellSet(const int dims[3]);
+  virtual size_t CreateStructuredCellSet(const int64_t dims[3]);
 
   /// Create a single-type unstructured cell set. Returns token.
   virtual size_t CreateSingleTypeCellSet(CellShape shape,
@@ -129,7 +129,7 @@ protected:
     };
     Type EntryType = Type::Array;
     // Uniform:
-    int Dims[3] = { 0, 0, 0 };
+    int64_t Dims[3] = { 0, 0, 0 };
     double Origin[3] = { 0, 0, 0 };
     double Spacing[3] = { 1, 1, 1 };
     // Rectilinear and Composite:
@@ -151,7 +151,7 @@ protected:
     };
     Type EntryType;
     // Structured:
-    int Dims[3] = { 0, 0, 0 };
+    int64_t Dims[3] = { 0, 0, 0 };
     // SingleType:
     CellShape Shape = CellShape::Triangle;
     int VertsPerCell = 0;
