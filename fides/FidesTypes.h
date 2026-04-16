@@ -298,7 +298,10 @@ struct FIDES_EXPORT RawArray
   }
 
   /// Total size in bytes.
-  size_t GetNumberOfBytes() const { return NumValues * NumComponents * SizeOfDataType(Type); }
+  size_t GetNumberOfBytes() const
+  {
+    return NumValues * static_cast<size_t>(NumComponents) * SizeOfDataType(Type);
+  }
 
   /// Whether this RawArray has data.
   bool IsValid() const { return Data != nullptr && NumValues > 0; }

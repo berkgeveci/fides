@@ -400,7 +400,7 @@ FidesArrayMemoryRequirements GetVariableMemoryRequirements(
         {
           // grow by one index for all blocks whose start > 0
           const bool extendDimensions = blockInfo.Start[dim] > 0;
-          const int indexDelta = static_cast<int>(extendDimensions);
+          const size_t indexDelta = static_cast<size_t>(extendDimensions);
           memoryRequirements.Start[dim] -= indexDelta;
           memoryRequirements.Count[dim] += indexDelta;
           memoryRequirements.HasSharedPoints |= extendDimensions;
