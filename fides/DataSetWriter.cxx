@@ -512,7 +512,7 @@ public:
                 const bool& appendMode = false)
     : DataSets(dataSets)
     , OutputFileName(fname)
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     // leaving in this FIDES_USE_MPI check, as you could still use this ctor even if building with MPI
     , Comm(MPI_COMM_WORLD)
     , Adios(adiosConfig, Comm)
@@ -521,7 +521,7 @@ public:
 #endif
     , FieldsToWriteSet(false)
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     MPI_Comm_rank(this->Comm, &this->Rank);
     MPI_Comm_size(this->Comm, &this->NumRanks);
 #endif
@@ -529,7 +529,7 @@ public:
     this->SetupAdios(outputMode, adiosConfig, appendMode);
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   GenericWriter(const viskores::cont::PartitionedDataSet& dataSets,
                 const std::string& fname,
                 const std::string& outputMode,
@@ -836,7 +836,7 @@ protected:
     this->DataSetsPerRank.resize(static_cast<size_t>(this->NumRanks), 0);
     this->DataSetsPerRank[static_cast<size_t>(this->Rank)] = this->NumberOfDataSets;
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     MPI_Allreduce(MPI_IN_PLACE,
                   this->DataSetsPerRank.data(),
                   this->NumRanks,
@@ -865,7 +865,7 @@ protected:
       numCells[static_cast<size_t>(this->Rank)] += ds.GetCellSet().GetNumberOfCells();
     }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     MPI_Allreduce(
       MPI_IN_PLACE, numPoints.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
     MPI_Allreduce(
@@ -892,7 +892,7 @@ protected:
   viskores::cont::PartitionedDataSet DataSets;
   std::string OutputFileName;
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Comm Comm;
 #endif
   adios2::ADIOS Adios;
@@ -933,7 +933,7 @@ public:
   {
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   UniformDataSetWriter(const viskores::cont::PartitionedDataSet& dataSets,
                        const std::string& fname,
                        const std::string& outputMode,
@@ -1028,7 +1028,7 @@ public:
   {
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   RectilinearDataSetWriter(const viskores::cont::PartitionedDataSet& dataSets,
                            const std::string& fname,
                            const std::string& outputMode,
@@ -1151,7 +1151,7 @@ protected:
     numCoordinates[this->Rank * 3 + 1] = this->NumYCoords;
     numCoordinates[this->Rank * 3 + 2] = this->NumZCoords;
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     MPI_Allreduce(MPI_IN_PLACE,
                   numCoordinates.data(),
                   this->NumRanks * 3,
@@ -1206,7 +1206,7 @@ public:
   {
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   UnstructuredSingleTypeDataSetWriter(const viskores::cont::PartitionedDataSet& dataSets,
                                       const std::string& fname,
                                       const std::string& outputMode,
@@ -1320,7 +1320,7 @@ protected:
     numPtsInCell[this->Rank] = this->NumPointsInCell;
     cellShape[this->Rank] = static_cast<int>(this->CellShape);
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     MPI_Allreduce(
       MPI_IN_PLACE, numCoordinates.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
     MPI_Allreduce(
@@ -1391,7 +1391,7 @@ public:
     this->ValidatePartitionTypes(dataSets);
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   UnstructuredExplicitDataSetWriter(const viskores::cont::PartitionedDataSet& dataSets,
                                     const std::string& fname,
                                     const std::string& outputMode,
@@ -1519,7 +1519,7 @@ protected:
     numCoordinates[this->Rank] = this->NumCoords;
     numCells[this->Rank] = this->NumCells;
     numConns[this->Rank] = this->NumConns;
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     MPI_Allreduce(
       MPI_IN_PLACE, numCoordinates.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
     MPI_Allreduce(
@@ -1566,7 +1566,7 @@ DataSetWriter::DataSetWriter(const std::string& outputFile)
 {
 }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 DataSetWriter::DataSetWriter(const std::string& outputFile, MPI_Comm comm)
   : OutputFile(outputFile)
   , WriteFieldSet(false)
@@ -1624,7 +1624,7 @@ unsigned char DataSetWriter::GetDataSetType(const viskores::cont::DataSet& ds)
 void DataSetWriter::SetDataSetType(const viskores::cont::PartitionedDataSet& dataSets)
 {
   int rank = 0, numRanks = 1;
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Comm_rank(this->Comm, &rank);
   MPI_Comm_size(this->Comm, &numRanks);
 #endif
@@ -1652,7 +1652,7 @@ void DataSetWriter::SetDataSetType(const viskores::cont::PartitionedDataSet& dat
 
   std::vector<unsigned char> allDataSetTypes(numRanks, DATASET_TYPE_NONE);
   allDataSetTypes[rank] = dataSetType;
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Allreduce(
     MPI_IN_PLACE, allDataSetTypes.data(), numRanks, MPI_UNSIGNED_CHAR, MPI_BOR, this->Comm);
 #endif
@@ -1700,7 +1700,7 @@ void DataSetWriter::WriteImpl(const viskores::cont::PartitionedDataSet& dataSets
   }
   else if (this->DataSetType == DATASET_TYPE_UNIFORM)
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     UniformDataSetWriter writeImpl(
       dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm);
 #else
@@ -1714,7 +1714,7 @@ void DataSetWriter::WriteImpl(const viskores::cont::PartitionedDataSet& dataSets
   }
   else if (this->DataSetType == DATASET_TYPE_RECTILINEAR)
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     RectilinearDataSetWriter writeImpl(
       dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm);
 #else
@@ -1728,7 +1728,7 @@ void DataSetWriter::WriteImpl(const viskores::cont::PartitionedDataSet& dataSets
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED_SINGLE)
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     UnstructuredSingleTypeDataSetWriter writeImpl(
       dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm);
 #else
@@ -1742,7 +1742,7 @@ void DataSetWriter::WriteImpl(const viskores::cont::PartitionedDataSet& dataSets
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED)
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     UnstructuredExplicitDataSetWriter writeImpl(
       dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm);
 #else
@@ -1767,7 +1767,7 @@ DataSetAppendWriter::DataSetAppendWriter(const std::string& outputFile)
 {
 }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 DataSetAppendWriter::DataSetAppendWriter(const std::string& outputFile, MPI_Comm comm)
   : DataSetWriter(outputFile, comm)
   , IsInitialized(false)
@@ -1814,7 +1814,7 @@ void DataSetAppendWriter::Initialize(const viskores::cont::PartitionedDataSet& d
   this->SetDataSetType(dataSets);
   if (this->DataSetType == DATASET_TYPE_UNIFORM)
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     this->Writer.reset(new DataSetWriter::UniformDataSetWriter(
       dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm, true));
 #else
@@ -1824,7 +1824,7 @@ void DataSetAppendWriter::Initialize(const viskores::cont::PartitionedDataSet& d
   }
   else if (this->DataSetType == DATASET_TYPE_RECTILINEAR)
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     this->Writer.reset(new DataSetWriter::RectilinearDataSetWriter(
       dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm, true));
 #else
@@ -1834,7 +1834,7 @@ void DataSetAppendWriter::Initialize(const viskores::cont::PartitionedDataSet& d
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED_SINGLE)
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     this->Writer.reset(new UnstructuredSingleTypeDataSetWriter(
       dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm, true));
 #else
@@ -1844,7 +1844,7 @@ void DataSetAppendWriter::Initialize(const viskores::cont::PartitionedDataSet& d
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED)
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     this->Writer.reset(new UnstructuredExplicitDataSetWriter(
       dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm, true));
 #else
