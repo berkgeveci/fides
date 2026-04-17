@@ -41,7 +41,21 @@ namespace
 /// CellShape enum values match VTK cell type constants directly.
 CellShape ConvertVTKCellType(int vtkType)
 {
-  return static_cast<CellShape>(vtkType);
+  switch (vtkType)
+  {
+    case 1:  // VTK_VERTEX
+    case 3:  // VTK_LINE
+    case 5:  // VTK_TRIANGLE
+    case 9:  // VTK_QUAD
+    case 10: // VTK_TETRA
+    case 12: // VTK_HEXAHEDRON
+    case 13: // VTK_WEDGE
+    case 14: // VTK_PYRAMID
+      return static_cast<CellShape>(vtkType);
+    default:
+      throw std::runtime_error("ConvertVTKCellType: VTK cell type " + std::to_string(vtkType) +
+                               " is not yet supported by Fides");
+  }
 }
 
 /// Wrap a VTK data array into a RawArray (zero-copy; keeps the vtkDataArray alive).
@@ -87,6 +101,12 @@ RawArray WrapVTKArray(vtkDataArray* arr)
       break;
     case VTK_UNSIGNED_INT:
       dtype = DataType::UInt32;
+      break;
+    case VTK_LONG:
+      dtype = (sizeof(long) == 8) ? DataType::Int64 : DataType::Int32;
+      break;
+    case VTK_UNSIGNED_LONG:
+      dtype = (sizeof(long) == 8) ? DataType::UInt64 : DataType::UInt32;
       break;
     case VTK_UNSIGNED_LONG_LONG:
       dtype = DataType::UInt64;
