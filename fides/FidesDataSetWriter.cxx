@@ -63,11 +63,18 @@ void FidesDataSetWriter::SetEngineParameters(
 void FidesDataSetWriter::SetWriteFields(const std::vector<std::string>& fieldNames)
 {
   std::set<std::string> s(fieldNames.begin(), fieldNames.end());
+  this->FieldsToWrite = s;
+  this->WriteAll = false;
   this->Writer->SetWriteFields(s);
 }
 
 void FidesDataSetWriter::SetWriteAllFields(bool writeAll)
 {
+  this->WriteAll = writeAll;
+  if (writeAll)
+  {
+    this->FieldsToWrite.clear();
+  }
   this->Writer->SetWriteAllFields(writeAll);
 }
 
@@ -84,7 +91,8 @@ void FidesDataSetWriter::SetCurrentTime(double t)
 void FidesDataSetWriter::Write(const fides::VTKCollection& dataSets)
 {
 #if FIDES_USE_VTK
-  auto partitions = fides::ExtractVTKPartitions(dataSets.Get(), std::set<std::string>());
+  auto partitions = fides::ExtractVTKPartitions(
+    dataSets.Get(), this->WriteAll ? std::set<std::string>() : this->FieldsToWrite);
   this->Writer->Write(partitions);
 #else
   (void)dataSets;
@@ -95,7 +103,8 @@ void FidesDataSetWriter::Write(const fides::VTKCollection& dataSets)
 void FidesDataSetWriter::Write(const fides::ViskoresCollection& dataSets)
 {
 #if FIDES_USE_VISKORES
-  auto partitions = fides::ExtractViskoresPartitions(dataSets, std::set<std::string>());
+  auto partitions = fides::ExtractViskoresPartitions(
+    dataSets, this->WriteAll ? std::set<std::string>() : this->FieldsToWrite);
   this->Writer->Write(partitions);
 #else
   (void)dataSets;

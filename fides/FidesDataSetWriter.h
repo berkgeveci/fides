@@ -18,6 +18,7 @@
 #endif
 
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -102,6 +103,8 @@ public:
 
 private:
   std::unique_ptr<FidesWriter> Writer;
+  std::set<std::string> FieldsToWrite;
+  bool WriteAll = true;
 };
 
 } // namespace io
