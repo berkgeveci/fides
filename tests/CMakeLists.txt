@@ -210,4 +210,14 @@ if(FIDES_USE_CONDUIT)
   endif()
 endif()
 
+if(FIDES_USE_MPI)
+  add_executable(test-mpi-type-validation test-mpi-type-validation.cxx)
+  target_link_libraries(test-mpi-type-validation PRIVATE fides adios2::adios2 ${MPI_LIBS})
+  add_test(NAME test-mpi-type-validation
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-mpi-type-validation>
+  )
+  fides_test_workdir(test-mpi-type-validation)
+endif()
+
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)

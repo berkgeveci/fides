@@ -521,20 +521,18 @@ struct FidesWriter::Impl
     // affect the MIN/MAX comparison, then adopt the consensus type.
     {
       bool hasData = !partitions.empty();
-      int localCoord = hasData ? static_cast<int>(this->GlobalCoordType) : INT_MAX;
-      int localCell = hasData ? static_cast<int>(this->GlobalCellType) : INT_MAX;
+      // Empty ranks use INT_MAX for MIN and INT_MIN for MAX so they
+      // don't affect either reduction among non-empty ranks.
+      int localCoordForMin = hasData ? static_cast<int>(this->GlobalCoordType) : INT_MAX;
+      int localCellForMin = hasData ? static_cast<int>(this->GlobalCellType) : INT_MAX;
+      int localCoordForMax = hasData ? static_cast<int>(this->GlobalCoordType) : INT_MIN;
+      int localCellForMax = hasData ? static_cast<int>(this->GlobalCellType) : INT_MIN;
 
       int minCoord, maxCoord, minCell, maxCell;
-      MPI_Allreduce(&localCoord, &minCoord, 1, MPI_INT, MPI_MIN, this->Comm);
-      MPI_Allreduce(&localCoord, &maxCoord, 1, MPI_INT, MPI_MAX, this->Comm);
-      MPI_Allreduce(&localCell, &minCell, 1, MPI_INT, MPI_MIN, this->Comm);
-      MPI_Allreduce(&localCell, &maxCell, 1, MPI_INT, MPI_MAX, this->Comm);
-
-      // Filter out sentinel values from empty ranks before comparing
-      if (maxCoord == INT_MAX)
-        maxCoord = minCoord;
-      if (maxCell == INT_MAX)
-        maxCell = minCell;
+      MPI_Allreduce(&localCoordForMin, &minCoord, 1, MPI_INT, MPI_MIN, this->Comm);
+      MPI_Allreduce(&localCoordForMax, &maxCoord, 1, MPI_INT, MPI_MAX, this->Comm);
+      MPI_Allreduce(&localCellForMin, &minCell, 1, MPI_INT, MPI_MIN, this->Comm);
+      MPI_Allreduce(&localCellForMax, &maxCell, 1, MPI_INT, MPI_MAX, this->Comm);
 
       if (minCoord != maxCoord || minCell != maxCell)
       {
