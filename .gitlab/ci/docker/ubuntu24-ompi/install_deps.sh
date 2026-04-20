@@ -11,6 +11,7 @@ apt-get install build-essential sudo curl \
                 clang clang-tidy \
                 libbz2-dev \
                 python3-dev \
+                python3-numpy \
                 python3-pip \
                 -y
 git lfs install

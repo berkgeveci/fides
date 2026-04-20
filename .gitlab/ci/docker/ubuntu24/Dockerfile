@@ -16,3 +16,6 @@ RUN sh /root/install_viskores.sh
 
 COPY install_vtk.sh /root/install_vtk.sh
 RUN sh /root/install_vtk.sh nompi
+
+COPY install_conduit.sh /root/install_conduit.sh
+RUN sh /root/install_conduit.sh nompi
