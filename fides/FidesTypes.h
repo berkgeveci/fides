@@ -93,6 +93,11 @@ using VTKCollection = VTKMissingStub;
 /// Convenience helper to unwrap smart pointer to partitioned dataset
 FIDES_EXPORT VTKCollection GetAsVTKPDS(DataContainer& container);
 
+/// Methods returning whether Fides was compiled with support for the
+/// various optional backends
+bool HasVTKSupport();
+bool HasViskoresSupport();
+
 /// Parameters for an individual data source, e.g., Parameters needed
 /// by ADIOS for configuring an Engine.
 using DataSourceParams = std::unordered_map<std::string, std::string>;

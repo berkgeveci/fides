@@ -166,4 +166,25 @@ fides::VTKCollection GetAsVTKPDS(fides::DataContainer& container)
 #endif
   return fides::VTKCollection();
 }
+
+// Runtime backend support detection methods
+
+bool HasVTKSupport()
+{
+#if FIDES_USE_VTK
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool HasViskoresSupport()
+{
+#if FIDES_USE_VISKORES
+  return true;
+#else
+  return false;
+#endif
+}
+
 }
