@@ -116,6 +116,7 @@ option(FIDES_ENABLE_STRICT_WARNINGS "Treat warnings as errors" OFF)
 
 if(FIDES_ENABLE_STRICT_WARNINGS)
   if(MSVC)
+    # C4668 warns if an undefined macro is evaluated in an #if directive
     target_compile_options(fides PRIVATE /we4668)
   else()
     target_compile_options(fides PRIVATE -Werror=undef)
