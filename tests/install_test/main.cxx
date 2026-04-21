@@ -19,6 +19,32 @@ int main(int argc, char** argv)
 {
   std::cout << "Testing Fides downstream linkage..." << std::endl;
 
+  // Ensure the shared library's runtime state matches the compiled header state
+
+  bool headerHasVtk = false;
+#if FIDES_USE_VTK
+  headerHasVtk = true;
+#endif
+
+  if (fides::HasVTKSupport() != headerHasVtk)
+  {
+    std::cerr << "FATAL: VTK runtime state (" << fides::HasVTKSupport()
+              << ") does not match header macro (" << headerHasVtk << ")!" << std::endl;
+    return 1;
+  }
+
+  bool headerHasViskores = false;
+#if FIDES_USE_VISKORES
+  headerHasViskores = true;
+#endif
+
+  if (fides::HasViskoresSupport() != headerHasViskores)
+  {
+    std::cerr << "FATAL: Viskores runtime state (" << fides::HasViskoresSupport()
+              << ") does not match header macro (" << headerHasViskores << ")!" << std::endl;
+    return 1;
+  }
+
   // Make sure the headers are found and we can use the Fides namespace
   fides::DataContainer container;
 

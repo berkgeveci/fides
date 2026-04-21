@@ -27,3 +27,14 @@ To keep the API free of any backend types, `fides::DataContainer` and
 `fides::ConcreteDataWrapper` are used as an opaque wrapper to hold parameters or
 return values. Use `fides::GetDataAs<type>()` or the convenience methods
 `GetAsViskoresPDS()` / `GetAsVTKPDS()`to unwrap the data from the opaque wrapper.
+
+Application developers can request a Fides install built with specific backend
+support using the `COMPONENTS` argument to `find_package()`:
+
+```
+find_package(Fides REQUIRED COMPONENTS VTK)
+```
+
+Fides also provides runtime backend support detection methods, `fides::HasVTKSupport()`
+and `fides::HasViskoresSupport()`, so that applications can check how the library
+they're linked against was built.
