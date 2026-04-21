@@ -7,14 +7,14 @@ options:
 
 ```
     -DFIDES_USE_VISKORES=ON \
-    -DViskores_DIR=<viskores-install-dir>/lib/cmake/viskores-<version> \
+    -DViskores_ROOT=<viskores-install-dir> \
 ```
 
 To enable VTK, include these cmake options:
 
 ```
     -DFIDES_USE_VTK=ON \
-    -DVTK_DIR=<vtk-install-dir>/lib/cmake/vtk-<version> \
+    -DVTK_ROOT=<vtk-install-dir> \
 
 ```
 

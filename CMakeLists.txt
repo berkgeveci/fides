@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.9)
+cmake_minimum_required(VERSION 3.21)
 project(FIDES LANGUAGES C CXX VERSION 0.1)
 
 # Fides uses C++17 language features
