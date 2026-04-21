@@ -153,7 +153,6 @@ configure_package_config_file(${FIDES_SOURCE_DIR}/cmake/Config.cmake.in
   "${FIDES_BINARY_DIR}/FidesConfig.cmake"
   INSTALL_DESTINATION lib/cmake/fides
   NO_SET_AND_CHECK_MACRO
-  NO_CHECK_REQUIRED_COMPONENTS_MACRO
 )
 
 install(FILES "${FIDES_BINARY_DIR}/FidesConfig.cmake" DESTINATION lib/cmake/fides)
