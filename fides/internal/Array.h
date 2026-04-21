@@ -348,12 +348,6 @@ struct ArrayXGCField : public ArrayXGC
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
-  /// Special handling for reading 3D variables.
-  viskores::cont::UnknownArrayHandle Read3DVariable(
-    const std::unordered_map<std::string, std::string>& paths,
-    DataSourcesType& sources,
-    const fides::metadata::MetaData& selections);
-
   void ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
                        const fides::metadata::MetaData& metaData) override;
 

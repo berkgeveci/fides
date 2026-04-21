@@ -1153,21 +1153,6 @@ std::vector<size_t> ArrayXGCField::Read(const std::unordered_map<std::string, st
   return std::vector<size_t>(blocksInfo.size(), token);
 }
 
-viskores::cont::UnknownArrayHandle ArrayXGCField::Read3DVariable(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections)
-{
-  const auto& ds = sources[this->DataSourceName];
-  ds->OpenSource(paths, this->DataSourceName);
-  auto rawArrays = ds->ReadMultiBlockVariable(this->VariableName, selections);
-  if (rawArrays.size() != 1)
-  {
-    throw std::runtime_error("3d field should be read into a single ArrayHandle");
-  }
-  return RawArrayToUnknownArrayHandle(rawArrays[0]);
-}
-
 void ArrayXGCField::ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
                                     const fides::metadata::MetaData& metaData)
 {
