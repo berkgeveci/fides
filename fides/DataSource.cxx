@@ -17,7 +17,7 @@
 #include <iostream>
 
 #if FIDES_USE_MPI
-#include <mpi.h>
+#include <fides/fides_mpi.h>
 #endif
 
 template <typename T>

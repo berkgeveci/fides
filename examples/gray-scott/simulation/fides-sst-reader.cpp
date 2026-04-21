@@ -1,6 +1,5 @@
-#include <mpi.h>
-#include <adios2.h>
-#include <thread>
+// Fides headers MUST be included before <mpi.h> to prevent legacy MPI C++
+// binding linker errors (e.g., undefined reference to MPI::Comm).
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
@@ -17,6 +16,9 @@
 #include <viskores/filter/contour/Contour.h>
 #include <viskores/cont/ColorTable.h>
 
+#include <mpi.h>
+#include <adios2.h>
+#include <thread>
 
 using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
 

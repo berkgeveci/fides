@@ -8,6 +8,8 @@
 //
 //============================================================================
 
+// Fides headers MUST be included before <mpi.h> to prevent legacy MPI C++
+// binding linker errors (e.g., undefined reference to MPI::Comm).
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
 

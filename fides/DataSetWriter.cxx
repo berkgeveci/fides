@@ -26,7 +26,7 @@
 #include <vector>
 
 #if FIDES_USE_MPI
-#include <mpi.h>
+#include <fides/fides_mpi.h>
 #endif
 
 namespace fides

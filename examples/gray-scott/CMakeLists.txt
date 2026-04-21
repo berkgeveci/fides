@@ -9,7 +9,13 @@ if (FIDES_USE_MPI)
     simulation/settings.cpp
     simulation/writer.cpp
   )
-  target_link_libraries(gray-scott adios2::adios2 ${MPI_LIBS} fides)
+  target_link_libraries(gray-scott adios2::adios2 ${MPI_LIBS})
+  target_compile_definitions(gray-scott PRIVATE
+    OMPI_SKIP_MPICXX=1
+    MPICH_SKIP_MPICXX=1
+    MPI_NO_CPPBIND=1
+    _MPICC_H=1
+  )
 
   add_executable(fides-sst-reader simulation/fides-sst-reader.cpp)
   viskores_add_target_information(fides-sst-reader
