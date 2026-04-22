@@ -458,14 +458,21 @@ fides::RawArray ReadVariableInternal(std::shared_ptr<adios2::Engine> reader,
 
   PrepareVariableSelection(varADIOS2, memoryRequirements, blockId);
 
-  // Determine vector detection
+  // This logic is used to determine if a variable is a
+  // vector (in which case we need to read it as 2D) or
+  // not (in which case we need to read it as 1D even when
+  // it is a multi-dimensional variable because Viskores expects
+  // it as such)
   bool isVector;
   if (isit == IsVector::Auto)
   {
+    // If we are in auto mode, assume all 2D variables are
+    // vectors. This is the default.
     isVector = shape.size() == 2;
   }
   else
   {
+    // Otherwise, use what the data model says.
     isVector = isit == IsVector::Yes;
   }
 
@@ -712,6 +719,9 @@ std::vector<fides::RawArray> GetScalarVariableInternal(
   auto raw = fides::AllocateRawArray<VariableType>(1);
   VariableType* buffer = raw.template GetWritePointer<VariableType>();
   // because we're getting a single value, we can use sync mode here
+  // I think for most engines, it doesn't actually matter to specify this for
+  // a single value (it will still be performed in sync),
+  // but for Inline engine, you'll get an error if you don't specify sync mode
   reader->Get(varADIOS2, buffer, adios2::Mode::Sync);
 
   std::vector<fides::RawArray> retVal;
@@ -866,6 +876,8 @@ std::vector<fides::RawArray> DataSource::GetVariableDimensions(
   auto itr = this->FindVariable(varName, selections);
   if (itr == this->AvailVars.end())
   {
+    // previously we were throwing an error if the variable could not be found,
+    // but it's possible that a variable may just not be available on a certain timestep.
     return std::vector<fides::RawArray>();
   }
 
@@ -877,6 +889,9 @@ std::vector<fides::RawArray> DataSource::GetVariableDimensions(
 
   if (this->AdiosEngineType == EngineType::Inline)
   {
+    // in the inline case, Fides can't read from other blocks,
+    // so we'll just set to false so we don't end up with junk
+    // data.
     this->CreateSharedPoints = false;
   }
 
@@ -897,6 +912,8 @@ std::vector<fides::RawArray> DataSource::GetScalarVariable(
   auto itr = this->FindVariable(varName, selections);
   if (itr == this->AvailVars.end())
   {
+    // previously we were throwing an error if the variable could not be found,
+    // but it's possible that a variable may just not be available on a certain timestep.
     return std::vector<fides::RawArray>();
   }
 
@@ -928,6 +945,8 @@ std::vector<fides::RawArray> DataSource::GetTimeArray(const std::string& varName
   auto itr = this->FindVariable(varName, selections);
   if (itr == this->AvailVars.end())
   {
+    // previously we were throwing an error if the variable could not be found,
+    // but it's possible that a variable may just not be available on a certain timestep.
     return std::vector<fides::RawArray>();
   }
 
@@ -954,6 +973,8 @@ std::vector<fides::RawArray> DataSource::ReadVariable(const std::string& varName
   auto itr = this->FindVariable(varName, selections);
   if (itr == this->AvailVars.end())
   {
+    // previously we were throwing an error if the variable could not be found,
+    // but it's possible that a variable may just not be available on a certain timestep.
     return std::vector<fides::RawArray>();
   }
   const std::string& type = itr->second["Type"];
@@ -964,6 +985,9 @@ std::vector<fides::RawArray> DataSource::ReadVariable(const std::string& varName
 
   if (this->AdiosEngineType == EngineType::Inline)
   {
+    // in the inline case, Fides can't read from other blocks,
+    // so we'll just set to false so we don't end up with junk
+    // data.
     this->CreateSharedPoints = false;
   }
 
@@ -990,6 +1014,8 @@ std::vector<fides::RawArray> DataSource::ReadMultiBlockVariable(
   auto itr = this->FindVariable(varName, selections);
   if (itr == this->AvailVars.end())
   {
+    // previously we were throwing an error if the variable could not be found,
+    // but it's possible that a variable may just not be available on a certain timestep.
     return std::vector<fides::RawArray>();
   }
   const std::string& type = itr->second["Type"];
@@ -1092,6 +1118,12 @@ StepStatus DataSource::BeginStep()
   {
     if (this->DoNotCallNextBeginStep)
     {
+      // this is necessary so we can appropriately handle BP5/SST when streaming and
+      // the json info is in the adios file. if streaming, we have to call BeginStep
+      // before we can read the json info. We'll handle this internally to try not to
+      // complicate things for the user, so we need to make sure that when the user
+      // calls PrepareNextStep that we don't call it on that source again or we'll
+      // get an error about BeginStep being called twice.
       this->DoNotCallNextBeginStep = false;
       return this->MostRecentStepStatus;
     }

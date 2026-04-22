@@ -140,6 +140,9 @@ struct Array : public DataModelBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder);
 
+  /// This is called after all data is read from disk/buffers,
+  /// enabling any work that needs to access array values and other
+  /// dataset data.
   virtual void PostRead(fides::DataContainer&, const fides::metadata::MetaData&);
 
   /// Returns the number of blocks in the underlying variable inside the given group.
@@ -168,6 +171,9 @@ struct ArrayBasic : public ArrayBase
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
   /// Reads data via DataSource, creates arrays via OutputBuilder. Returns tokens.
+  /// The heavy-lifting is handled by the \c DataModelBase \c ReadSelf() method.
+  /// The paths are passed to the \c DataSources to create file paths.
+  /// \c selections restrict the data that is loaded.
   std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
                            DataSourcesType& sources,
                            const fides::metadata::MetaData& selections,
@@ -202,12 +208,19 @@ struct ArrayUniformPointCoordinates : public ArrayBase
 
   /// Reads dimensions, origin, spacing values and creates uniform coordinates
   /// via the OutputBuilder. Returns tokens.
+  /// This class depends on a number of Value objects to obtain dimensions (per block),
+  /// origin and spacing. The origin of each block is computed based on spacing and
+  /// additional values provided by the Dimensions Value object (start indices for
+  /// each block).
   std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
                            DataSourcesType& sources,
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
 #if FIDES_USE_VISKORES
+  /// This is called after all data is read from disk/buffers,
+  /// enabling any work that needs to access array values and other
+  /// dataset data.
   void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
                        const fides::metadata::MetaData& selections) override;
 #endif
@@ -239,7 +252,8 @@ struct ArrayCartesianProduct : public ArrayBase
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
   /// Reads X/Y/Z arrays and creates rectilinear coordinates via OutputBuilder.
-  /// Returns tokens.
+  /// Returns tokens. This class depends on three separate (basic) array  objects
+  /// that form the cartesian product.
   std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
                            DataSourcesType& sources,
                            const fides::metadata::MetaData& selections,
@@ -266,7 +280,8 @@ protected:
 struct ArrayComposite : public ArrayCartesianProduct
 {
   /// Reads X/Y/Z arrays and creates composite (SOA Vec3) coordinates
-  /// via OutputBuilder. Returns tokens.
+  /// via OutputBuilder. Returns tokens. This class depends on three
+  /// separate (basic) array  objects that form the cartesian product.
   std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
                            DataSourcesType& sources,
                            const fides::metadata::MetaData& selections,

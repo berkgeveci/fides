@@ -731,6 +731,9 @@ public:
       // for streaming PrepareNextStep has to be called before ReadMetaData anyway
       if (this->StreamingMode)
       {
+        // assumes time value is defined globally in this step, i.e for all groups.
+        // if the time value is defined inside the group, then metadata::MetaData() will
+        // need to set GROUP_SELECTION
         auto timeVec = ds->GetScalarVariable(this->TimeVariable, metadata::MetaData());
         if (!timeVec.empty())
         {
@@ -745,6 +748,9 @@ public:
       }
       else
       {
+        // assumes time array is defined globally, i.e for all groups.
+        // if the time array is defined inside the group, then metadata::MetaData() will
+        // need to set GROUP_SELECTION
         auto timeVec = ds->GetTimeArray(this->TimeVariable, metadata::MetaData());
         if (!timeVec.empty())
         {
