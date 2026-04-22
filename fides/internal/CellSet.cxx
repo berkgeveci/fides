@@ -155,89 +155,6 @@ private:
 };
 } //namespace fides::datamodel::fusionutil
 
-namespace
-{
-/// Helper to convert a fides::RawArray to a viskores::cont::UnknownArrayHandle.
-/// The returned ArrayHandle shares the same memory buffer as the RawArray
-/// (via the shared_ptr). Used by XGC/GTC/GX code that still works with Viskores types.
-viskores::cont::UnknownArrayHandle RawArrayToUnknownArrayHandle(const fides::RawArray& raw)
-{
-  switch (raw.Type)
-  {
-    case fides::DataType::Int8:
-    {
-      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<int8_t>(),
-                                                 static_cast<viskores::Id>(raw.NumValues),
-                                                 viskores::CopyFlag::Off);
-      return ah;
-    }
-    case fides::DataType::Int16:
-    {
-      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<int16_t>(),
-                                                 static_cast<viskores::Id>(raw.NumValues),
-                                                 viskores::CopyFlag::Off);
-      return ah;
-    }
-    case fides::DataType::Int32:
-    {
-      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<int32_t>(),
-                                                 static_cast<viskores::Id>(raw.NumValues),
-                                                 viskores::CopyFlag::Off);
-      return ah;
-    }
-    case fides::DataType::Int64:
-    {
-      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<int64_t>(),
-                                                 static_cast<viskores::Id>(raw.NumValues),
-                                                 viskores::CopyFlag::Off);
-      return ah;
-    }
-    case fides::DataType::UInt8:
-    {
-      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<uint8_t>(),
-                                                 static_cast<viskores::Id>(raw.NumValues),
-                                                 viskores::CopyFlag::Off);
-      return ah;
-    }
-    case fides::DataType::UInt16:
-    {
-      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<uint16_t>(),
-                                                 static_cast<viskores::Id>(raw.NumValues),
-                                                 viskores::CopyFlag::Off);
-      return ah;
-    }
-    case fides::DataType::UInt32:
-    {
-      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<uint32_t>(),
-                                                 static_cast<viskores::Id>(raw.NumValues),
-                                                 viskores::CopyFlag::Off);
-      return ah;
-    }
-    case fides::DataType::UInt64:
-    {
-      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<uint64_t>(),
-                                                 static_cast<viskores::Id>(raw.NumValues),
-                                                 viskores::CopyFlag::Off);
-      return ah;
-    }
-    case fides::DataType::Float32:
-    {
-      auto ah = viskores::cont::make_ArrayHandle(
-        raw.GetPointer<float>(), static_cast<viskores::Id>(raw.NumValues), viskores::CopyFlag::Off);
-      return ah;
-    }
-    case fides::DataType::Float64:
-    {
-      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<double>(),
-                                                 static_cast<viskores::Id>(raw.NumValues),
-                                                 viskores::CopyFlag::Off);
-      return ah;
-    }
-    default:
-      throw std::runtime_error("Unsupported DataType in RawArrayToUnknownArrayHandle");
-  }
-}
-} // anonymous namespace
 #endif // FIDES_USE_VISKORES
 
 void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
@@ -380,8 +297,8 @@ void CellSetSingleType::ProcessViskores(std::vector<viskores::cont::DataSet>& pa
     auto& pds = partitions[i];
     // Deep copy connectivity so the cell set owns its data (RawArrays may be cleared below)
     viskores::cont::ArrayHandle<viskores::Id> connCasted;
-    viskores::cont::ArrayCopy(RawArrayToUnknownArrayHandle(this->ConnectivityArrays[i]),
-                              connCasted);
+    viskores::cont::ArrayCopy(
+      fides::internal::RawArrayToUnknownArrayHandle(this->ConnectivityArrays[i]), connCasted);
 
     viskores::UInt8 cellShapeViskores = fides::internal::ConvertCellShapeToViskores(
       static_cast<fides::CellShape>(this->CellInformation.first));
@@ -514,7 +431,7 @@ void CellSetExplicit::ProcessViskores(std::vector<viskores::cont::DataSet>& part
     viskores::cont::UnknownArrayHandle nVertsUnknown =
       viskores::cont::ArrayHandle<viskores::IdComponent>{};
     nVertsUnknown.CopyShallowIfPossible(
-      RawArrayToUnknownArrayHandle(this->NumberOfVerticesArrays[i]));
+      fides::internal::RawArrayToUnknownArrayHandle(this->NumberOfVerticesArrays[i]));
     viskores::cont::ArrayHandle<viskores::IdComponent> nVertsCasted =
       nVertsUnknown.AsArrayHandle<viskores::cont::ArrayHandle<viskores::IdComponent>>();
     viskores::cont::ArrayHandle<viskores::Id> offsets;
@@ -527,11 +444,12 @@ void CellSetExplicit::ProcessViskores(std::vector<viskores::cont::DataSet>& part
     // Deep copy connectivity and types so the cell set owns its data
     // (RawArrays may be cleared below)
     viskores::cont::ArrayHandle<viskores::Id> connCasted;
-    viskores::cont::ArrayCopy(RawArrayToUnknownArrayHandle(this->ConnectivityArrays[i]),
-                              connCasted);
+    viskores::cont::ArrayCopy(
+      fides::internal::RawArrayToUnknownArrayHandle(this->ConnectivityArrays[i]), connCasted);
 
     viskores::cont::ArrayHandle<viskores::UInt8> typesCasted;
-    viskores::cont::ArrayCopy(RawArrayToUnknownArrayHandle(this->CellTypesArrays[i]), typesCasted);
+    viskores::cont::ArrayCopy(
+      fides::internal::RawArrayToUnknownArrayHandle(this->CellTypesArrays[i]), typesCasted);
 
     viskores::cont::CellSetExplicit<> cellSet;
     if (pds.GetCellSet().IsValid())
@@ -716,48 +634,55 @@ std::vector<size_t> CellSetXGC::Read(const std::unordered_map<std::string, std::
     const auto& ds = sources[this->CellConnectivity->DataSourceName];
     ds->OpenSource(paths, this->CellConnectivity->DataSourceName);
   }
+
+  // Pass IsVector::No so the connectivity is read as a flat 1D array
   std::vector<fides::RawArray> connectivityRaw =
     sources[this->CellConnectivity->DataSourceName]->ReadVariable(
-      this->CellConnectivity->VariableName, newSelections);
+      this->CellConnectivity->VariableName, newSelections, fides::io::IsVector::No);
+
   if (connectivityRaw.size() != 1)
   {
     throw std::runtime_error("XGC CellConnectivity should have one Array");
   }
 
-  // Deep copy connectivity into owned ArrayHandle (RawArray goes out of scope when Read returns,
-  // but the CellSetExtrude stored in CellSetCache needs the data to survive)
   using intType = viskores::cont::ArrayHandle<viskores::Int32>;
-  intType connectivityAH;
+
+  // Ask the helper to deep-copy the data so it survives scope
+  auto connUnknown =
+    fides::internal::RawArrayToUnknownArrayHandle(connectivityRaw[0], viskores::CopyFlag::On);
+
+  if (!connUnknown.IsType<intType>())
   {
-    auto connUnknown = RawArrayToUnknownArrayHandle(connectivityRaw[0]);
-    if (!connUnknown.IsType<intType>())
-    {
-      throw std::runtime_error("Only int arrays are supported for XGC cell connectivity.");
-    }
-    viskores::cont::ArrayCopy(connUnknown, connectivityAH);
+    throw std::runtime_error("Only int arrays are supported for XGC cell connectivity.");
   }
+
+  intType connectivityAH = connUnknown.AsArrayHandle<intType>();
 
   {
     const auto& ds = sources[this->PlaneConnectivity->DataSourceName];
     ds->OpenSource(paths, this->PlaneConnectivity->DataSourceName);
   }
+
+  // Pass IsVector::No here as well
   std::vector<fides::RawArray> planeConnectivityRaw =
     sources[this->PlaneConnectivity->DataSourceName]->ReadVariable(
-      this->PlaneConnectivity->VariableName, newSelections);
+      this->PlaneConnectivity->VariableName, newSelections, fides::io::IsVector::No);
 
   if (planeConnectivityRaw.size() > 1)
   {
     throw std::runtime_error("xgc nextNode is supposed to be included in one array.");
   }
-  intType planeConnectivityAH;
+
+  // Ask the helper to deep-copy the data
+  auto planeConnUnknown =
+    fides::internal::RawArrayToUnknownArrayHandle(planeConnectivityRaw[0], viskores::CopyFlag::On);
+
+  if (!planeConnUnknown.IsType<intType>())
   {
-    auto planeConnUnknown = RawArrayToUnknownArrayHandle(planeConnectivityRaw[0]);
-    if (!planeConnUnknown.IsType<intType>())
-    {
-      throw std::runtime_error("Only int arrays are supported for XGC plane connectivity.");
-    }
-    viskores::cont::ArrayCopy(planeConnUnknown, planeConnectivityAH);
+    throw std::runtime_error("Only int arrays are supported for XGC plane connectivity.");
   }
+
+  intType planeConnectivityAH = planeConnUnknown.AsArrayHandle<intType>();
 
   auto numPointsPerPlane = planeConnectivityRaw[0].NumValues;
   // blocks info doesn't need to be added to the selection for CellSet, since
@@ -964,7 +889,7 @@ std::vector<size_t> CellSetGTC::Read(const std::unordered_map<std::string, std::
     this->IGridArrays.clear();
     {
       viskores::cont::ArrayHandle<int> owned;
-      viskores::cont::ArrayCopy(RawArrayToUnknownArrayHandle(igridRaw[0]), owned);
+      viskores::cont::ArrayCopy(fides::internal::RawArrayToUnknownArrayHandle(igridRaw[0]), owned);
       this->IGridArrays.push_back(owned);
     }
 
@@ -982,7 +907,8 @@ std::vector<size_t> CellSetGTC::Read(const std::unordered_map<std::string, std::
     this->IndexShiftArrays.clear();
     {
       viskores::cont::ArrayHandle<int> owned;
-      viskores::cont::ArrayCopy(RawArrayToUnknownArrayHandle(indexShiftRaw[0]), owned);
+      viskores::cont::ArrayCopy(fides::internal::RawArrayToUnknownArrayHandle(indexShiftRaw[0]),
+                                owned);
       this->IndexShiftArrays.push_back(owned);
     }
 

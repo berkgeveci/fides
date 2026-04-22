@@ -9,6 +9,7 @@
 //============================================================================
 
 #include <fides/internal/Array.h>
+#include <fides/internal/DataWrapHelper.h>
 
 #if FIDES_USE_VISKORES
 #include <viskores/Math.h>
@@ -805,80 +806,6 @@ std::vector<size_t> ArrayComposite::Read(const std::unordered_map<std::string, s
 namespace
 {
 
-/// Helper to convert a fides::RawArray to a viskores::cont::UnknownArrayHandle.
-/// Used by XGC/GTC/GX code that still operates on Viskores types directly.
-/// Uses CopyFlag::On so the returned ArrayHandle owns its data (the RawArray
-/// may go out of scope before the ArrayHandle is consumed).
-viskores::cont::UnknownArrayHandle RawArrayToUnknownArrayHandle(const fides::RawArray& raw)
-{
-  switch (raw.Type)
-  {
-    case fides::DataType::Float32:
-    {
-      if (raw.NumComponents == 1)
-      {
-        auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<float>(),
-                                                   static_cast<viskores::Id>(raw.NumValues),
-                                                   viskores::CopyFlag::On);
-        return ah;
-      }
-      else
-      {
-        auto ah = viskores::cont::make_ArrayHandleRuntimeVec(
-          raw.NumComponents,
-          viskores::cont::make_ArrayHandle(
-            raw.GetPointer<float>(),
-            static_cast<viskores::Id>(raw.NumValues * raw.NumComponents),
-            viskores::CopyFlag::On));
-        return ah;
-      }
-    }
-    case fides::DataType::Float64:
-    {
-      if (raw.NumComponents == 1)
-      {
-        auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<double>(),
-                                                   static_cast<viskores::Id>(raw.NumValues),
-                                                   viskores::CopyFlag::On);
-        return ah;
-      }
-      else
-      {
-        auto ah = viskores::cont::make_ArrayHandleRuntimeVec(
-          raw.NumComponents,
-          viskores::cont::make_ArrayHandle(
-            raw.GetPointer<double>(),
-            static_cast<viskores::Id>(raw.NumValues * raw.NumComponents),
-            viskores::CopyFlag::On));
-        return ah;
-      }
-    }
-    case fides::DataType::Int32:
-    {
-      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<int32_t>(),
-                                                 static_cast<viskores::Id>(raw.NumValues),
-                                                 viskores::CopyFlag::On);
-      return ah;
-    }
-    case fides::DataType::Int64:
-    {
-      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<int64_t>(),
-                                                 static_cast<viskores::Id>(raw.NumValues),
-                                                 viskores::CopyFlag::On);
-      return ah;
-    }
-    case fides::DataType::UInt64:
-    {
-      auto ah = viskores::cont::make_ArrayHandle(raw.GetPointer<uint64_t>(),
-                                                 static_cast<viskores::Id>(raw.NumValues),
-                                                 viskores::CopyFlag::On);
-      return ah;
-    }
-    default:
-      throw std::runtime_error("RawArrayToUnknownArrayHandle: unsupported data type");
-  }
-}
-
 /// Helper to read a single variable from a data source and return as UnknownArrayHandle.
 /// Used by GTC/GX code that still operates on Viskores types directly in PostRead.
 viskores::cont::UnknownArrayHandle ReadVariableAsUnknownArrayHandle(
@@ -896,7 +823,7 @@ viskores::cont::UnknownArrayHandle ReadVariableAsUnknownArrayHandle(
   {
     throw std::runtime_error("Failed to read variable: " + variableName);
   }
-  return RawArrayToUnknownArrayHandle(rawArrays[0]);
+  return fides::internal::RawArrayToUnknownArrayHandle(rawArrays[0]);
 }
 
 } // anonymous namespace
@@ -1044,7 +971,7 @@ void ArrayXGCCoordinates::ProcessViskores(std::vector<viskores::cont::DataSet>& 
                                           const fides::metadata::MetaData&)
 {
   // Now data is filled (DoAllReads has been called). Convert to Viskores ArrayHandle.
-  auto coordsAH = RawArrayToUnknownArrayHandle(this->StoredCoordsRawArray);
+  auto coordsAH = fides::internal::RawArrayToUnknownArrayHandle(this->StoredCoordsRawArray);
 
   // Create ArrayHandleXGCCoordinates for each block
   this->StoredCoordArrays.clear();
@@ -1798,13 +1725,13 @@ void ArrayGXCoordinates::ProcessViskores(std::vector<viskores::cont::DataSet>& d
 
   // Convert stored RawArrays to Viskores ArrayHandles.
   // Data is now filled (DoAllReads has been called).
-  this->XMArrayHandle = RawArrayToUnknownArrayHandle(this->XMRaw);
-  this->XNArrayHandle = RawArrayToUnknownArrayHandle(this->XNRaw);
-  this->RMNCArrayHandle = RawArrayToUnknownArrayHandle(this->RMNCRaw);
-  this->ZMNSArrayHandle = RawArrayToUnknownArrayHandle(this->ZMNSRaw);
-  this->LMNSArrayHandle = RawArrayToUnknownArrayHandle(this->LMNSRaw);
-  this->NFPArrayHandle = RawArrayToUnknownArrayHandle(this->NFPRawData);
-  this->PhiArrayHandle = RawArrayToUnknownArrayHandle(this->PhiRawData);
+  this->XMArrayHandle = fides::internal::RawArrayToUnknownArrayHandle(this->XMRaw);
+  this->XNArrayHandle = fides::internal::RawArrayToUnknownArrayHandle(this->XNRaw);
+  this->RMNCArrayHandle = fides::internal::RawArrayToUnknownArrayHandle(this->RMNCRaw);
+  this->ZMNSArrayHandle = fides::internal::RawArrayToUnknownArrayHandle(this->ZMNSRaw);
+  this->LMNSArrayHandle = fides::internal::RawArrayToUnknownArrayHandle(this->LMNSRaw);
+  this->NFPArrayHandle = fides::internal::RawArrayToUnknownArrayHandle(this->NFPRawData);
+  this->PhiArrayHandle = fides::internal::RawArrayToUnknownArrayHandle(this->PhiRawData);
 
   auto& dataSet = dataSets[0];
 

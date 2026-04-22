@@ -11,7 +11,9 @@
 #include <fides/internal/DataWrapHelper.h>
 
 #if FIDES_USE_VISKORES
+#include <viskores/cont/ArrayHandleRuntimeVec.h>
 #include <viskores/cont/Field.h>
+#include <viskores/cont/UnknownArrayHandle.h>
 #endif
 
 namespace fides
@@ -199,6 +201,50 @@ viskores::UInt8 ConvertFidesCellTypeToViskores(const std::string& cellShapeName)
   }
 
   return cellType;
+}
+
+viskores::cont::UnknownArrayHandle RawArrayToUnknownArrayHandle(const fides::RawArray& raw,
+                                                                viskores::CopyFlag copy)
+{
+  // Local macro to generate the cases for each data type, handling
+  // both flat arrays and multi-component vectors automatically.
+#define FIDES_GENERATE_VISKORES_ARRAY(FIDES_TYPE, C_TYPE)                          \
+  case fides::DataType::FIDES_TYPE:                                                \
+  {                                                                                \
+    if (raw.NumComponents == 1)                                                    \
+    {                                                                              \
+      return viskores::cont::make_ArrayHandle(                                     \
+        raw.GetPointer<C_TYPE>(), static_cast<viskores::Id>(raw.NumValues), copy); \
+    }                                                                              \
+    else                                                                           \
+    {                                                                              \
+      return viskores::cont::make_ArrayHandleRuntimeVec(                           \
+        raw.NumComponents,                                                         \
+        viskores::cont::make_ArrayHandle(                                          \
+          raw.GetPointer<C_TYPE>(),                                                \
+          static_cast<viskores::Id>(raw.NumValues * raw.NumComponents),            \
+          copy));                                                                  \
+    }                                                                              \
+  }
+
+  switch (raw.Type)
+  {
+    FIDES_GENERATE_VISKORES_ARRAY(Int8, int8_t)
+    FIDES_GENERATE_VISKORES_ARRAY(Int16, int16_t)
+    FIDES_GENERATE_VISKORES_ARRAY(Int32, int32_t)
+    FIDES_GENERATE_VISKORES_ARRAY(Int64, int64_t)
+    FIDES_GENERATE_VISKORES_ARRAY(UInt8, uint8_t)
+    FIDES_GENERATE_VISKORES_ARRAY(UInt16, uint16_t)
+    FIDES_GENERATE_VISKORES_ARRAY(UInt32, uint32_t)
+    FIDES_GENERATE_VISKORES_ARRAY(UInt64, uint64_t)
+    FIDES_GENERATE_VISKORES_ARRAY(Float32, float)
+    FIDES_GENERATE_VISKORES_ARRAY(Float64, double)
+
+    default:
+      throw std::runtime_error("RawArrayToUnknownArrayHandle: unsupported data type");
+  }
+
+#undef FIDES_GENERATE_VISKORES_ARRAY
 }
 
 #endif // FIDES_USE_VISKORES

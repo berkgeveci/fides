@@ -71,6 +71,14 @@ std::string FIDES_EXPORT ConvertViskoresCellTypeToFides(viskores::UInt8 cellShap
 /// Converts a fides cell name to Viskores cell shape type.
 /// Throws a runtime error for unsupported cell types.
 viskores::UInt8 FIDES_EXPORT ConvertFidesCellTypeToViskores(const std::string& cellShapeName);
+
+// Converts a Fides RawArray into a Viskores UnknownArrayHandle.
+// Safely handles both single-component and multi-component (RuntimeVec) data.
+// Memory ownership defaults to CopyFlag::Off (Zero-Copy) assuming Fides
+// outlives the Viskores pipeline execution.
+viskores::cont::UnknownArrayHandle RawArrayToUnknownArrayHandle(
+  const fides::RawArray& raw,
+  viskores::CopyFlag copy = viskores::CopyFlag::Off);
 #endif
 
 #if FIDES_USE_VTK
