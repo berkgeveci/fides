@@ -10,15 +10,15 @@
 
 #include <fides/DataSource.h>
 
+#if FIDES_USE_MPI
+#include <fides/fides_mpi.h>
+#endif
+
 #include <algorithm>
 #include <iterator>
 #include <numeric>
 
 #include <iostream>
-
-#if FIDES_USE_MPI
-#include <fides/fides_mpi.h>
-#endif
 
 template <typename T>
 std::ostream& operator<<(std::ostream& out, const std::vector<T>& v)

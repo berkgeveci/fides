@@ -1,3 +1,11 @@
+#ifndef fides_fides_mpi_h
+#define fides_fides_mpi_h
+
+#ifdef MPI_VERSION
+#error \
+  "Headers included out of order. <fides/fides_mpi.h> must be included before ANY header that pulls in <mpi.h>."
+#endif
+
 // Skip MPICH's C++ support.
 #ifndef MPICH_SKIP_MPICXX
 #define MPICH_SKIP_MPICXX
@@ -44,4 +52,6 @@
 #ifdef _vtk_mpi_sgi
 #undef MPI_NO_CPPBIND
 #undef _vtk_mpi_sgi
+#endif
+
 #endif

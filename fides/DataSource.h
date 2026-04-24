@@ -12,16 +12,17 @@
 #define fides_datamodel_DataSource_H_
 
 #include <fides/FidesTypes.h>
+
+#if FIDES_USE_MPI
+#include <fides/fides_mpi.h>
+#endif
+
 #include <fides/MetaData.h>
 
 #include <adios2.h>
 #include <map>
 #include <set>
 #include <vector>
-
-#if FIDES_USE_MPI
-#include <fides/fides_mpi.h>
-#endif
 
 namespace fides
 {

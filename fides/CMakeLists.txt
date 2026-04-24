@@ -85,16 +85,6 @@ if(FIDES_USE_MPI)
   # Fides directly includes <mpi.h>, so we need to explicitly link MPI to make sure
   # include directories are always available
   target_link_libraries(fides PUBLIC ${MPI_LIBS})
-
-  # Apply skip macros strictly to Fides internal compilation to strip deprecated
-  # C++ bindings from libfides.so, but do so PRIVATEly to prevent them from
-  # leaking to downstream consumers. (See fides_mpi.h)
-  target_compile_definitions(fides PRIVATE
-    OMPI_SKIP_MPICXX=1
-    MPICH_SKIP_MPICXX=1
-    MPI_NO_CPPBIND=1
-    _MPICC_H=1
-  )
 endif()
 
 # Set up include dirs with appropriate visibility

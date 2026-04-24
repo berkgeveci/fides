@@ -11,6 +11,12 @@
 #ifndef fides_FidesWriter_H_
 #define fides_FidesWriter_H_
 
+#include <fides/FidesTypes.h>
+
+#if FIDES_USE_MPI
+#include <fides/fides_mpi.h>
+#endif
+
 #include <fides/PartitionInfo.h>
 
 #include <memory>
@@ -19,10 +25,6 @@
 #include <vector>
 
 #include "fides_export.h"
-
-#if FIDES_USE_MPI
-#include <fides/fides_mpi.h>
-#endif
 
 namespace fides
 {

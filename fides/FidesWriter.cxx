@@ -9,6 +9,11 @@
 //============================================================================
 
 #include <fides/FidesWriter.h>
+
+#if FIDES_USE_MPI
+#include <fides/fides_mpi.h>
+#endif
+
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
 
 #include <adios2.h>
@@ -27,10 +32,6 @@
 #include <stdexcept>
 #include <string>
 #include <vector>
-
-#if FIDES_USE_MPI
-#include <fides/fides_mpi.h>
-#endif
 
 #if SIZE_MAX == UCHAR_MAX
 #define FIDES_MPI_SIZE_T MPI_UNSIGNED_CHAR
