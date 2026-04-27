@@ -164,3 +164,35 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/FidesOptions.h
   DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}
 )
+
+# The following list of headers was made private by !199. Generate and install
+# empty/error headers to prevent developers from wasting time trying to figure
+# out why their build is broken. We only need to keep these around until our
+# versioning rules allow us to remove them.
+set(deprecated_headers
+  Array.h
+  CellSet.h
+  CoordinateSystem.h
+  DataModel.h
+  Field.h
+  Value.h
+  predefined/DataModelFactory.h
+  predefined/DataModelHelperFunctions.h
+  predefined/InternalMetadataSource.h
+  predefined/PredefinedDataModel.h
+  predefined/SupportedDataModels.h
+)
+
+# Generate empty/error headers for each now-private header
+foreach(dep_hdr IN LISTS deprecated_headers)
+  set(gen_file_path "${CMAKE_CURRENT_BINARY_DIR}/deprecated_api/${dep_hdr}")
+  file(WRITE "${gen_file_path}"
+    "#error \"fides/${dep_hdr} is no longer part of the public API. It has been moved to fides/internal/ and is for internal use only. Please see changelog for details.\"\n"
+  )
+endforeach()
+
+# Install the directory containing the generate empty/error headers,
+# preserving the directory structure of the original headers
+install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/deprecated_api/"
+  DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}
+)

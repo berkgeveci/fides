@@ -19,6 +19,7 @@
             - build/tests/FidesInstallTest.cmake
             - build/cmake_install.cmake
             - build/**/cmake_install.cmake
+            - build/fides/deprecated_api/
             - build/FidesConfig.cmake
             - build/fides/CMakeFiles/Export/*/FidesTargets*.cmake
             - build/thirdparty/rapidjson/fides_rapidjson.h
