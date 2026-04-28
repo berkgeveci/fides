@@ -21,10 +21,6 @@
 #include <set>
 #include <vector>
 
-#ifdef FIDES_USE_MPI
-#include <mpi.h>
-#endif
-
 namespace fides
 {
 namespace io
@@ -48,7 +44,7 @@ class ADIOSDataSource : public DataSource
 public:
   ADIOSDataSource();
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   ADIOSDataSource(MPI_Comm comm);
 #endif
 
@@ -156,7 +152,7 @@ public:
   bool StreamingMode = true;
 
 private:
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Comm Comm;
 #endif
 

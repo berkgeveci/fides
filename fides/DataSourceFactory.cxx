@@ -8,12 +8,9 @@
 //
 //============================================================================
 
-#include "fides/DataSourceFactory.h"
-#include "fides/ADIOSDataSource.h"
-
-#ifdef FIDES_USE_CONDUIT
-#include "fides/ConduitDataSource.h"
-#endif
+#include <fides/ADIOSDataSource.h>
+#include <fides/ConduitDataSource.h>
+#include <fides/DataSourceFactory.h>
 
 namespace fides
 {
@@ -38,7 +35,7 @@ std::unique_ptr<DataSource> MakeDataSource(const std::string& dsType)
   }
 }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 std::unique_ptr<DataSource> MakeDataSource(const std::string& dsType, MPI_Comm comm)
 {
   if (dsType == "adios")

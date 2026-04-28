@@ -18,10 +18,6 @@
 
 #include "conduit.hpp"
 
-#ifdef FIDES_USE_MPI
-#include <mpi.h>
-#endif
-
 namespace
 {
 enum class ConduitNodeType
@@ -104,12 +100,12 @@ public:
 ConduitDataSource::ConduitDataSource()
   : Internals(std::make_unique<InternalImpl>())
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   this->Comm = MPI_COMM_WORLD;
 #endif
 }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 ConduitDataSource::ConduitDataSource(MPI_Comm comm)
   : Internals(std::make_unique<InternalImpl>())
 {

@@ -21,10 +21,6 @@
 #include <set>
 #include <vector>
 
-#ifdef FIDES_USE_MPI
-#include <mpi.h>
-#endif
-
 namespace fides
 {
 namespace io
@@ -35,7 +31,7 @@ class ConduitDataSource : public DataSource
 public:
   ConduitDataSource();
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   ConduitDataSource(MPI_Comm comm);
 #endif
 
@@ -73,7 +69,7 @@ public:
   std::vector<size_t> GetVariableShape(std::string& varName, const std::string& group) override;
 
 private:
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Comm Comm;
 #endif
 

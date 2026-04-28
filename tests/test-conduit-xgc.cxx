@@ -23,7 +23,7 @@
 
 #include <viskores/io/VTKDataSetWriter.h>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -126,7 +126,7 @@ static void CheckField(const viskores::cont::DataSet& ds, const std::string& vna
 
 int main(int argc, char** argv)
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -301,7 +301,7 @@ int main(int argc, char** argv)
     fides::io::ExternalDataRegistry::Instance().Unregister(token);
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return 0;
