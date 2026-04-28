@@ -45,7 +45,7 @@ Fides is included as a third party module, so you do not need to build your own 
 
 A couple of notes:
 
-* ADIOS2 is required and you may need to set the environment variable ``ADIOS2_DIR`` if CMake cannot detect the location of your ADIOS2 build. You do NOT need to set the option ``-DPARAVIEW_ENABLE_ADIOS2=ON``. This turns on other ADIOS2 readers. There's no problem to enable both sets of readers, but the examples here uses only the Fides reader and ``-DPARAVIEW_ENABLE_FIDES=ON`` is sufficient to run these examples.
+* ADIOS2 is required and you may need to set the environment variable ``ADIOS2_ROOT`` if CMake cannot detect the location of your ADIOS2 build. You do NOT need to set the option ``-DPARAVIEW_ENABLE_ADIOS2=ON``. This turns on other ADIOS2 readers. There's no problem to enable both sets of readers, but the examples here uses only the Fides reader and ``-DPARAVIEW_ENABLE_FIDES=ON`` is sufficient to run these examples.
 * For MPI support in ParaView, you can set the CMake option ``-DPARAVIEW_USE_MPI``. The Fides reader can be used with or without MPI. We recommend turning it on for following some of the examples here.
 * For our examples in this guide, we will be showing how to use the Fides reader with `ParaView's Python scripting support <https://kitware.github.io/paraview-docs/latest/python/>`_, so you should also build with Python support. Use the CMake option ``-DPARAVIEW_USE_PYTHON=ON``.
 * If you want to follow the in situ visualization example, you'll also need to turn on the option ``-DPARAVIEW_ENABLE_CATALYST=ON``.

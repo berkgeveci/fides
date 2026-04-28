@@ -166,6 +166,15 @@ bool HasViskoresSupport()
 #endif
 }
 
+bool HasConduitSupport()
+{
+#if FIDES_USE_CONDUIT
+  return true;
+#else
+  return false;
+#endif
+}
+
 //-----------------------------------------------------------------------------
 // The container should hold a std::vector<viskores::cont::DataSet, we extract
 // that and use it create and return  a viskores::cont::PartitionedDataSet

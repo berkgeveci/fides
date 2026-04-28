@@ -9,6 +9,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # Find Fides (The path to this will be provided by our test script)
 # FIDES_REQ_COMPONENTS is populated by the configured test driver
 if(FIDES_REQ_COMPONENTS)
+  # Convert the space-separated CLI string safely back into a CMake list
+  string(REPLACE " " ";" FIDES_REQ_COMPONENTS "${FIDES_REQ_COMPONENTS}")
   find_package(Fides REQUIRED COMPONENTS ${FIDES_REQ_COMPONENTS})
 else()
   find_package(Fides REQUIRED)

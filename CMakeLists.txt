@@ -50,12 +50,9 @@ if(FIDES_USE_VTK)
 endif()
 
 if (FIDES_USE_CONDUIT)
-  message(STATUS "Looking for Conduit using FIDES_CONDUIT_DIR = ${FIDES_CONDUIT_DIR}")
+  message(STATUS "Looking for Conduit (Hint: Conduit_ROOT = ${Conduit_ROOT})")
 
-  # set(Conduit_FIND_QUIETLY True)
-  find_package( Conduit REQUIRED
-                NO_DEFAULT_PATH
-                PATHS ${FIDES_CONDUIT_DIR})
+  find_package(Conduit REQUIRED)
   set(CONDUIT_DEFS FIDES_USE_CONDUIT)
 endif()
 

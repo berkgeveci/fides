@@ -9,7 +9,7 @@
 //============================================================================
 
 #if !FIDES_USE_CONDUIT
-#error ConfigError: Please, reconfigure with -DFIDES_CONDUIT_DIR=<path/to/conduit>
+#error ConfigError: Please, reconfigure with -DFIDES_USE_CONDUIT=ON (and possibly -DConduit_ROOT=<path/to/conduit>)
 #endif
 
 #include <fides/DataContainer.h>

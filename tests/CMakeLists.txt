@@ -73,28 +73,31 @@ add_test(NAME test-deprecated
 # the tiny consumer project.
 
 # To run the test, we need to tell the linker where to find any possible
-# dep libs at runtime. To build the list of paths, we extract the /lib
-# directories from the CMake config paths. To add a new optional dependency
-# to this search path, simply append the NAME of its directory variable
-# (e.g., NewPackage_DIR) to the OPTIONAL_DEP_VARIABLES list below.
+# dep libs at runtime. To add a new optional dependency to this search path,
+# simply append the NAME of its root directory variable (e.g., NewPackage_ROOT)
+# to the OPTIONAL_DEP_VARIABLES list below.
 set(OPTIONAL_DEP_VARIABLES
-  ADIOS2_DIR
-  Viskores_DIR
-  VTK_DIR
-  Conduit_DIR
+  ADIOS2_ROOT
+  Viskores_ROOT
+  VTK_ROOT
+  Conduit_ROOT
 )
 set(CLEAN_ROOM_LIB_DIRS "")
 set(CLEAN_ROOM_PROGRAM_ARGS "${CMAKE_CURRENT_SOURCE_DIR}/structured.json")
 
 foreach(DEP_VAR_NAME IN LISTS OPTIONAL_DEP_VARIABLES)
-  # Check if the variable contains a value (the package was found)
+  # Check if the variable contains a value (the package ROOT was provided)
   if(${DEP_VAR_NAME})
-    # Double-dereference ${${...}} to extract the actual path string
-    get_filename_component(CONFIG_DIR "${${DEP_VAR_NAME}}" DIRECTORY)
-    get_filename_component(LIB_DIR "${CONFIG_DIR}" DIRECTORY)
-    list(APPEND CLEAN_ROOM_LIB_DIRS "${LIB_DIR}")
+    set(ROOT_DIR "${${DEP_VAR_NAME}}")
+    # Blindly add both lib and lib64 to cover different distro standards
+    list(APPEND CLEAN_ROOM_LIB_DIRS "${ROOT_DIR}/lib" "${ROOT_DIR}/lib64")
   endif()
 endforeach()
+
+# Clean up any potential duplicates if multiple deps share the same ROOT (like /usr/local)
+if(CLEAN_ROOM_LIB_DIRS)
+  list(REMOVE_DUPLICATES CLEAN_ROOM_LIB_DIRS)
+endif()
 
 # Convert the CMake list to a colon-separated string for Linux
 string(REPLACE ";" ":" CLEAN_ROOM_CONFIGURED_LD_PATH "${CLEAN_ROOM_LIB_DIRS}")
@@ -107,7 +110,7 @@ configure_file(
   @ONLY
 )
 
-# Tinally we can add the test
+# Finally we can add the test
 add_test(NAME test-fides-install
   COMMAND ${CMAKE_COMMAND}
     -P ${CMAKE_CURRENT_BINARY_DIR}/FidesInstallTest.cmake

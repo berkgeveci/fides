@@ -30,6 +30,9 @@ if(FIDES_PACKAGE_IN_BUILD)
   if(@FIDES_USE_VTK@) # FIDES_USE_VTK
     set(VTK_DIR "@VTK_DIR@")
   endif()
+  if (@FIDES_USE_CONDUIT@) # FIDES_USE_CONDUIT
+    set(Conduit_DIR "@Conduit_DIR@")
+  endif()
 endif()
 
 # Use the modern dependency forwarder to respect user's REQUIRED/QUIET flags
@@ -40,6 +43,7 @@ find_dependency(ADIOS2)
 
 set(Fides_VTK_FOUND @FIDES_USE_VTK@)
 set(Fides_Viskores_FOUND @FIDES_USE_VISKORES@)
+set(Fides_Conduit_FOUND @FIDES_USE_CONDUIT@)
 
 # Find conditional dependencies based on how Fides was built
 if(@FIDES_USE_VISKORES@) # FIDES_USE_VISKORES
