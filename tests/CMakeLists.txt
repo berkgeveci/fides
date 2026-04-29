@@ -117,10 +117,15 @@ add_test(NAME test-fides-install
 )
 
 if(FIDES_USE_CONDUIT)
+  # We need to create the directory at test time, not configure time, in
+  # order to run in gitlab ci (gitlab does not preserve empty directories
+  # in the artifact upload/download/extract process)
+  add_test(NAME setup-conduit-data-dir
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/data/conduit")
+  set_tests_properties(setup-conduit-data-dir PROPERTIES FIXTURES_SETUP CREATEDIRS)
+
   add_executable(test-adios-to-conduit test-adios-to-conduit.cxx)
   target_link_libraries(test-adios-to-conduit PRIVATE fides ${TEST_DEP_LIBS})
-
-  file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/)
 
   # Convert cartesian.bp to a Conduit node stored on disk as yaml
   add_test(NAME cartesian-to-conduit
@@ -139,6 +144,10 @@ if(FIDES_USE_CONDUIT)
     COMMAND test-adios-to-conduit
       ${CMAKE_CURRENT_SOURCE_DIR}/data/rectilinear.bp
       ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/rectilinear-conduit.yaml)
+
+  set_tests_properties(cartesian-to-conduit PROPERTIES FIXTURES_REQUIRED CREATEDIRS)
+  set_tests_properties(structured-to-conduit PROPERTIES FIXTURES_REQUIRED CREATEDIRS)
+  set_tests_properties(rectilinear-to-conduit PROPERTIES FIXTURES_REQUIRED CREATEDIRS)
 
   if (FIDES_USE_VISKORES)
     set_tests_properties(cartesian-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)

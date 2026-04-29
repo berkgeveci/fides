@@ -136,3 +136,60 @@ ubuntu24-coverage:analyze:
         - .rules
     needs:
         - ubuntu24-coverage:test
+
+ubuntu24-gcc-no-vtk:build:
+    extends:
+        - .ubuntu24_gcc
+        - .cmake_build_linux
+        - .linux_builder_tags
+        - .cmake_build_artifacts
+        - .rules
+    variables:
+        CMAKE_CONFIGURATION: ubuntu24_gcc_no_vtk
+
+ubuntu24-gcc-no-vtk:test:
+    extends:
+        - .ubuntu24_gcc
+        - .cmake_test_linux
+        - .linux_builder_tags
+        - .rules
+    needs:
+        - ubuntu24-gcc-no-vtk:build
+
+ubuntu24-gcc-no-viskores:build:
+    extends:
+        - .ubuntu24_gcc
+        - .cmake_build_linux
+        - .linux_builder_tags
+        - .cmake_build_artifacts
+        - .rules
+    variables:
+        CMAKE_CONFIGURATION: ubuntu24_gcc_no_viskores
+
+ubuntu24-gcc-no-viskores:test:
+    extends:
+        - .ubuntu24_gcc
+        - .cmake_test_linux
+        - .linux_builder_tags
+        - .rules
+    needs:
+        - ubuntu24-gcc-no-viskores:build
+
+ubuntu24-gcc-no-conduit:build:
+    extends:
+        - .ubuntu24_gcc
+        - .cmake_build_linux
+        - .linux_builder_tags
+        - .cmake_build_artifacts
+        - .rules
+    variables:
+        CMAKE_CONFIGURATION: ubuntu24_gcc_no_conduit
+
+ubuntu24-gcc-no-conduit:test:
+    extends:
+        - .ubuntu24_gcc
+        - .cmake_test_linux
+        - .linux_builder_tags
+        - .rules
+    needs:
+        - ubuntu24-gcc-no-conduit:build
