@@ -120,6 +120,7 @@ FIDES_EXPORT std::shared_ptr<DataContainer> WrapExternal(ConduitNode* node);
 /// various optional backends
 bool HasVTKSupport();
 bool HasViskoresSupport();
+bool HasConduitSupport();
 
 /// Parameters for an individual data source, e.g., Parameters needed
 /// by ADIOS for configuring an Engine.

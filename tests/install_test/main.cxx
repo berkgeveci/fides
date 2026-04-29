@@ -47,6 +47,18 @@ int main(int argc, char** argv)
     return 1;
   }
 
+  bool headerHasConduit = false;
+#if FIDES_USE_CONDUIT
+  headerHasConduit = true;
+#endif
+
+  if (fides::HasConduitSupport() != headerHasConduit)
+  {
+    std::cerr << "FATAL: Conduit runtime state (" << fides::HasConduitSupport()
+              << ") does not match header macro (" << headerHasConduit << ")!" << std::endl;
+    return 1;
+  }
+
   // Make sure the headers are found and we can use the Fides namespace
   fides::DataContainer container;
 
