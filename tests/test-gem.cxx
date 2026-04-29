@@ -8,8 +8,9 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 #include <string>
@@ -17,6 +18,7 @@
 
 #include <viskores/cont/ArrayHandleBasic.h>
 #include <viskores/cont/ArrayRangeCompute.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/io/VTKDataSetWriter.h>
 
 int main(int argc, char** argv)
@@ -30,7 +32,7 @@ int main(int argc, char** argv)
     return 0;
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -46,7 +48,8 @@ int main(int argc, char** argv)
 
   auto metaData = reader.ReadMetaData(paths);
 
-  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, metaData);
+  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(paths, metaData);
+  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()
@@ -87,7 +90,7 @@ int main(int argc, char** argv)
     viskores::io::VTKDataSetWriter writer("gem-output.vtk");
     writer.WriteDataSet(outputData);
   }
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return retVal;

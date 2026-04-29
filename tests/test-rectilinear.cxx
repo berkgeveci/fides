@@ -8,21 +8,23 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 #include <string>
 
 #include <viskores/cont/Algorithm.h>
 #include <viskores/cont/ArrayRangeCompute.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/worklet/DispatcherMapTopology.h>
 #include <viskores/worklet/ScatterPermutation.h>
 #include <viskores/worklet/WorkletMapTopology.h>
 
 int main(int argc, char** argv)
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
   int retVal = 0;
@@ -30,7 +32,8 @@ int main(int argc, char** argv)
 
   auto metaData = reader.ReadMetaData();
 
-  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(fides::metadata::MetaData());
+  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(fides::metadata::MetaData());
+  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
   if (output.GetNumberOfPartitions() != 2)
   {
     std::cerr << "Error: expected 2 output blocks, got " << output.GetNumberOfPartitions()
@@ -66,7 +69,7 @@ int main(int argc, char** argv)
     retVal = 1;
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return retVal;

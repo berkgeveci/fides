@@ -86,3 +86,33 @@ VAR                            VALUE                                          De
 ``CMAKE_INSTALL_PREFIX``       /path/to/install (``/usr/local``)              Installation location.
 ``CMAKE_BUILD_TYPE``           Debug/**Release**/RelWithDebInfo/MinSizeRel    Compiler optimization levels.
 ============================= ============================================== ========================================
+
+*************************
+Building your application
+*************************
+
+Building your application against Fides is easy, simply add the Fides library target into your target's link libraries:
+
+.. code-block:: cmake
+
+    target_link_libraries(my-custom-app PUBLIC <other-needed-libs> fides)
+
+If your application itself also depends on MPI, you may encounter link errors related to legacy MPI C++ bindings, e.g.::
+
+    undefined reference to `ompi_mpi_cxx_op_intercept'
+    undefined reference to `MPI::Comm::Comm()'
+    undefined reference to `MPI::Win::Free()'
+
+If this happens, you have two options:
+
+1. Be sure to include Fides headers *before* you include ``<mpi.h>``
+2. Tell cmake to skip those bindings for your target like this:
+
+   .. code-block:: cmake
+
+       target_compile_definitions(my-custom-app PRIVATE
+         OMPI_SKIP_MPICXX=1
+         MPICH_SKIP_MPICXX=1
+         MPI_NO_CPPBIND=1
+         _MPICC_H=1
+       )

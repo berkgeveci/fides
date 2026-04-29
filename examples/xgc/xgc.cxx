@@ -8,11 +8,15 @@
 //
 //============================================================================
 
+// Fides headers MUST be included before <mpi.h> to prevent legacy MPI C++
+// binding linker errors (e.g., undefined reference to MPI::Comm).
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
 #include <viskores/cont/CellSetExtrude.h>
 #include <viskores/cont/ColorTable.h>
 #include <viskores/cont/Initialize.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/filter/clean_grid/CleanGrid.h>
 #ifdef USE_VISKORES_RENDERING
 #include <viskores/rendering/Camera.h>
@@ -23,7 +27,7 @@
 #endif
 #include <viskores/io/VTKDataSetWriter.h>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -45,7 +49,7 @@ int main(int argc, char** argv)
     return 1;
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -81,11 +85,12 @@ int main(int argc, char** argv)
   fides::metadata::Index idx(2);
   selections.Set(fides::keys::STEP_SELECTION(), idx);
 
-  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(paths, selections);
+  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
 
   if (output.GetNumberOfPartitions() == 0)
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     MPI_Finalize();
 #endif
     return 0;
@@ -133,7 +138,7 @@ int main(int argc, char** argv)
     view.SaveAs(filename);
   }
 #endif
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return retVal;

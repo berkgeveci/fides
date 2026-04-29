@@ -8,6 +8,8 @@
 //
 //============================================================================
 
+// Fides headers MUST be included before <mpi.h> to prevent legacy MPI C++
+// binding linker errors (e.g., undefined reference to MPI::Comm).
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
 
@@ -25,7 +27,7 @@
 #include <string>
 #include <vector>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -183,7 +185,7 @@ int main(int argc, char** argv)
   int writerRank = 0, writerRanks = 1;
   const unsigned int color = 1;
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
   MPI_Comm_rank(MPI_COMM_WORLD, &globalRank);
   MPI_Comm_size(MPI_COMM_WORLD, &totalRanks);
@@ -199,7 +201,7 @@ int main(int argc, char** argv)
   RandomNumbers randomNumbers;
 
   std::string fname = "sst-test.bp";
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   fides::io::DataSetAppendWriter writer(fname, writerComm);
 #else
   fides::io::DataSetAppendWriter writer(fname);
@@ -217,7 +219,7 @@ int main(int argc, char** argv)
 
   writer.Close();
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
 

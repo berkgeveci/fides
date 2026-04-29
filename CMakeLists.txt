@@ -1,5 +1,8 @@
-cmake_minimum_required(VERSION 3.9)
+cmake_minimum_required(VERSION 3.21)
 project(FIDES LANGUAGES C CXX VERSION 0.1)
+
+# Fides uses C++17 language features
+set(CMAKE_CXX_STANDARD 17)
 
 list(INSERT CMAKE_MODULE_PATH 0 "${PROJECT_SOURCE_DIR}/cmake")
 
@@ -27,12 +30,22 @@ if (ADIOS2_VERSION VERSION_GREATER_EQUAL "2.8.0")
   set(ADIOS_DEFS FIDES_ADIOS_HAS_RANDOM_ACCESS)
 endif()
 
-# Minimum Viskores version is 1.0. Future versions of Viskores should maintain
-# backward compatibility.
-find_package(Viskores 1.0 REQUIRED)
+option(FIDES_USE_VISKORES "Build with Viskores support" ON)
+option(FIDES_USE_VTK "Build with VTK support" OFF)
 
-if (Viskores_ENABLE_CUDA)
-  enable_language(CUDA)
+if(NOT FIDES_USE_VISKORES AND NOT FIDES_USE_VTK)
+  message(FATAL_ERROR "At least one of FIDES_USE_VISKORES or FIDES_USE_VTK must be enabled.")
+endif()
+
+if(FIDES_USE_VISKORES)
+  find_package(Viskores 1.0 REQUIRED)
+  if(Viskores_ENABLE_CUDA)
+    enable_language(CUDA)
+  endif()
+endif()
+
+if(FIDES_USE_VTK)
+  find_package(VTK REQUIRED COMPONENTS CommonCore CommonDataModel)
 endif()
 
 option(BUILD_SHARED_LIBS "Build fides with shared libraries" ON)
@@ -43,7 +56,12 @@ option(FIDES_ENABLE_EXAMPLES "Build Fides Examples" ON)
 if(ADIOS2_HAVE_MPI)
   set(FIDES_USE_MPI TRUE)
   set(MPI_DEFS FIDES_USE_MPI)
-  set(MPI_LIBS MPI::MPI_CXX)
+
+  # Fides explicitly includes <mpi.h> so we need to find it ourselves
+  find_package(MPI REQUIRED COMPONENTS C)
+
+  # Link against the modern C target instead of the deprecated CXX target
+  set(MPI_LIBS MPI::MPI_C)
 endif()
 
 option(FIDES_USE_EXTERNAL_RAPIDJSON "Use external RapidJSON" OFF)

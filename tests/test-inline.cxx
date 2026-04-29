@@ -8,9 +8,10 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 #include <adios2.h>
@@ -23,6 +24,7 @@
 #include <viskores/Version.h>
 #include <viskores/cont/Algorithm.h>
 #include <viskores/cont/ArrayRangeCompute.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/worklet/DispatcherMapTopology.h>
 #include <viskores/worklet/ScatterPermutation.h>
 #include <viskores/worklet/WorkletMapTopology.h>
@@ -50,10 +52,11 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
 
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation("testvar", viskores::cont::Field::Association::Points));
+    fides::metadata::FieldInformation("testvar", fides::FieldAssociation::Points));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
-  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(selections);
+  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(selections);
+  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::stringstream ss;
@@ -99,7 +102,7 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
 
 int main(int argc, char** argv)
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
   adios2::ADIOS adios(MPI_COMM_WORLD);
 #else
@@ -147,7 +150,7 @@ int main(int argc, char** argv)
   }
 
   writer.Close();
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return 0;

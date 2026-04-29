@@ -1,0 +1,60 @@
+//============================================================================
+//  Copyright (c) Kitware, Inc.
+//  All rights reserved.
+//  See LICENSE.txt for details.
+//  This software is distributed WITHOUT ANY WARRANTY; without even
+//  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+//  PURPOSE.  See the above copyright notice for more information.
+//
+//============================================================================
+
+#ifndef fides_VTKBuilder_H_
+#define fides_VTKBuilder_H_
+
+#include <fides/internal/OutputBuilder.h>
+
+#include <vtkDataSet.h>
+#include <vtkPartitionedDataSet.h>
+#include <vtkSmartPointer.h>
+
+#include <unordered_map>
+#include <vector>
+
+class vtkDataArray;
+
+namespace fides
+{
+
+/// \brief OutputBuilder implementation that produces VTK datasets.
+///
+/// VTKBuilder converts raw arrays and builder tokens into VTK
+/// data structures (vtkImageData, vtkRectilinearGrid, vtkStructuredGrid,
+/// vtkUnstructuredGrid). All DataSet assembly is deferred to Finalize()
+/// because arrays are not populated until after ADIOS DoAllReads.
+class VTKBuilder : public OutputBuilder
+{
+public:
+  // --- OutputBuilder interface ---
+  size_t CreateUniformCoordinates(const int64_t dims[3],
+                                  const double origin[3],
+                                  const double spacing[3]) override;
+  size_t CreateStructuredCellSet(const int64_t dims[3]) override;
+  void Reset() override;
+  void Finalize() override;
+
+  // --- VTK-specific accessors ---
+
+  /// Assembles and returns the final vtkPartitionedDataSet from added partitions.
+  vtkSmartPointer<vtkPartitionedDataSet> GetResult();
+
+private:
+  // --- Built during Finalize ---
+  std::vector<vtkSmartPointer<vtkDataSet>> DataSetsVec;
+
+  /// Create a vtkDataArray from a RawArray using zero-copy when possible.
+  static vtkSmartPointer<vtkDataArray> MakeVTKArray(const RawArray& raw);
+};
+
+} // namespace fides
+
+#endif // fides_VTKBuilder_H_

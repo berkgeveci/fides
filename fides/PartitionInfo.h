@@ -1,0 +1,171 @@
+//============================================================================
+//  Copyright (c) Kitware, Inc.
+//  All rights reserved.
+//  See LICENSE.txt for details.
+//  This software is distributed WITHOUT ANY WARRANTY; without even
+//  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+//  PURPOSE.  See the above copyright notice for more information.
+//
+//============================================================================
+
+#ifndef fides_PartitionInfo_H_
+#define fides_PartitionInfo_H_
+
+#include <fides/FidesTypes.h>
+
+#include <string>
+#include <vector>
+
+#include "fides_export.h"
+
+namespace fides
+{
+
+/// Describes a single field in a partition.
+struct FIDES_EXPORT FieldInfo
+{
+  std::string Name;
+  FieldAssociation Association = FieldAssociation::Points;
+  RawArray Data;
+};
+
+/// Framework-independent description of one partition of a dataset.
+/// Used as the intermediate representation for the writer layer.
+struct FIDES_EXPORT PartitionInfo
+{
+  /// Coordinate system type.
+  enum class CoordType
+  {
+    Uniform,
+    Rectilinear,
+    Explicit
+  };
+
+  /// Cell set type.
+  enum class CellType
+  {
+    Structured,
+    SingleType,
+    Explicit
+  };
+
+  CoordType Coordinates = CoordType::Uniform;
+  CellType Cells = CellType::Structured;
+
+  // --- Uniform coordinates ---
+  size_t Dims[3] = { 0, 0, 0 };
+  double Origin[3] = { 0, 0, 0 };
+  double Spacing[3] = { 1, 1, 1 };
+
+  // --- Rectilinear coordinates ---
+  RawArray XCoords;
+  RawArray YCoords;
+  RawArray ZCoords;
+
+  // --- Explicit coordinates (Nx3 interleaved) ---
+  RawArray ExplicitCoords;
+
+  // --- Structured cells: uses Dims above ---
+
+  // --- SingleType cells ---
+  CellShape SingleCellShape = CellShape::Triangle;
+  int VertsPerCell = 0;
+  RawArray SingleTypeConnectivity;
+
+  // --- Explicit cells ---
+  RawArray ExplicitCellTypes;
+  RawArray ExplicitNumVerts;
+  RawArray ExplicitConnectivity;
+
+  // --- Fields ---
+  std::vector<FieldInfo> Fields;
+
+  /// Returns the number of points in this partition.
+  size_t NumberOfPoints() const
+  {
+    switch (Coordinates)
+    {
+      case CoordType::Uniform:
+        return Dims[0] * Dims[1] * Dims[2];
+      case CoordType::Rectilinear:
+        return XCoords.NumValues * YCoords.NumValues * ZCoords.NumValues;
+      case CoordType::Explicit:
+        return ExplicitCoords.NumValues;
+      default:
+        return 0;
+    }
+  }
+
+  /// Returns the number of cells in this partition.
+  size_t NumberOfCells() const
+  {
+    switch (Cells)
+    {
+      case CellType::Structured:
+      {
+        size_t d[3];
+        if (Coordinates == CoordType::Uniform)
+        {
+          d[0] = Dims[0];
+          d[1] = Dims[1];
+          d[2] = Dims[2];
+        }
+        else if (Coordinates == CoordType::Rectilinear)
+        {
+          d[0] = XCoords.NumValues;
+          d[1] = YCoords.NumValues;
+          d[2] = ZCoords.NumValues;
+        }
+        else
+        {
+          d[0] = Dims[0];
+          d[1] = Dims[1];
+          d[2] = Dims[2];
+        }
+        size_t n = 1;
+        for (int i = 0; i < 3; i++)
+        {
+          if (d[i] > 1)
+          {
+            n *= (d[i] - 1);
+          }
+        }
+        return n;
+      }
+      case CellType::SingleType:
+        if (VertsPerCell > 0)
+        {
+          return SingleTypeConnectivity.NumValues / static_cast<size_t>(VertsPerCell);
+        }
+        return 0;
+      case CellType::Explicit:
+        return ExplicitCellTypes.NumValues;
+      default:
+        return 0;
+    }
+  }
+
+  /// Returns the data model type string for schema generation.
+  std::string GetDataModelTypeString() const
+  {
+    switch (Coordinates)
+    {
+      case CoordType::Uniform:
+        return "uniform";
+      case CoordType::Rectilinear:
+        return "rectilinear";
+      case CoordType::Explicit:
+        if (Cells == CellType::SingleType)
+        {
+          return "unstructured_single";
+        }
+        return "unstructured";
+      default:
+        return "unsupported";
+    }
+  }
+};
+
+} // namespace fides
+
+#endif // fides_PartitionInfo_H_

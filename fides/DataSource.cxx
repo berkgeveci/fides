@@ -10,18 +10,15 @@
 
 #include <fides/DataSource.h>
 
-#include <viskores/cont/ArrayHandle.h>
-#include <viskores/cont/ArrayHandleRuntimeVec.h>
-#include <viskores/cont/Storage.h>
+#if FIDES_USE_MPI
+#include <fides/fides_mpi.h>
+#endif
 
 #include <algorithm>
+#include <iterator>
 #include <numeric>
 
 #include <iostream>
-
-#ifdef FIDES_USE_MPI
-#include <mpi.h>
-#endif
 
 template <typename T>
 std::ostream& operator<<(std::ostream& out, const std::vector<T>& v)
@@ -78,12 +75,12 @@ namespace io
 
 DataSource::DataSource()
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   this->Comm = MPI_COMM_WORLD;
 #endif
 }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 DataSource::DataSource(MPI_Comm comm)
 {
   this->Comm = comm;
@@ -253,7 +250,7 @@ void DataSource::OpenSource(const std::string& fname, bool useMPI /* = true */)
     {
       //if the factory pointer and the specific IO is empty
       //reset the implementation
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
       if (useMPI)
       {
         this->Adios.reset(new adios2::ADIOS(this->Comm));
@@ -282,7 +279,8 @@ void DataSource::OpenSource(const std::string& fname, bool useMPI /* = true */)
 #endif
   }
 
-  this->Reader = this->AdiosIO.Open(fname, mode);
+  auto engineValue = this->AdiosIO.Open(fname, mode);
+  this->Reader = std::make_shared<adios2::Engine>(std::move(engineValue));
   this->Refresh();
 }
 
@@ -290,7 +288,7 @@ void DataSource::Close()
 {
   if (this->Reader)
   {
-    this->Reader.Close();
+    this->Reader->Close();
   }
 }
 
@@ -320,7 +318,7 @@ void DataSource::Refresh()
 struct FidesArrayMemoryRequirements
 {
   /// Total number of elements.
-  viskores::Id Size;
+  size_t Size;
   /// Location of the first element - local to the block.
   adios2::Dims Start;
   /// Number of elements in each dimension - local to the block.
@@ -414,18 +412,9 @@ FidesArrayMemoryRequirements GetVariableMemoryRequirements(
       // all other types return un-modified shape and buffer size.
       break;
   }
-  if (memoryRequirements.Size <= 0)
+  if (memoryRequirements.Size == 0)
   {
-    // ADIOS Dims are size_t, but viskores uses signed integers (32- or 64-bit
-    // depending on build) for allocating storage for the arrayhandle (num values,
-    // not bytes). I think it's unlikely that we'd actually get overflow, but just
-    // in case...
-    if (sizeof(viskores::Id) == 4)
-    {
-      throw std::runtime_error("Overflow in number of values being read detected."
-                               "Building Viskores with Viskores_USE_64BIT_IDS should fix this.");
-    }
-    throw std::runtime_error("Overflow in number of values being read detected.");
+    throw std::runtime_error("Zero-sized read detected for variable " + varADIOS2.Name());
   }
 #if FidesArrayMemoryRequirements_DEBUG
   std::cout << "New " << memoryRequirements << std::endl;
@@ -453,46 +442,21 @@ void PrepareVariableSelection(adios2::Variable<VariableType>& varADIOS2,
 }
 
 template <typename VariableType>
-viskores::cont::UnknownArrayHandle ReadVariableInternal(adios2::Engine& reader,
-                                                        adios2::Variable<VariableType>& varADIOS2,
-                                                        size_t blockId,
-                                                        EngineType engineType,
-                                                        size_t step,
-                                                        IsVector isit = IsVector::Auto,
-                                                        bool createSharedPoints = false)
+fides::RawArray ReadVariableInternal(std::shared_ptr<adios2::Engine> reader,
+                                     adios2::Variable<VariableType>& varADIOS2,
+                                     size_t blockId,
+                                     EngineType engineType,
+                                     size_t step,
+                                     IsVector isit = IsVector::Auto,
+                                     bool createSharedPoints = false)
 {
-  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
+  auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
   auto memoryRequirements =
     GetVariableMemoryRequirements(blocksInfo, varADIOS2, blockId, createSharedPoints);
   const auto& shape = memoryRequirements.Count;
   auto& bufSize = memoryRequirements.Size;
 
-  VariableType* buffer = nullptr;
-
   PrepareVariableSelection(varADIOS2, memoryRequirements, blockId);
-
-  if (engineType == EngineType::Inline)
-  {
-    // For the inline engine we can grab the pointer to the data
-    // instead of data being copied into a buffer.
-    // And this can be handled the same way whether it's a
-    // vector or not
-    reader.Get(varADIOS2, blocksInfo[blockId]);
-    reader.PerformGets();
-  }
-
-  viskores::cont::ArrayHandleBasic<VariableType> basicArray;
-  if (engineType == EngineType::Inline)
-  {
-    const VariableType* vecData = blocksInfo[blockId].Data();
-    basicArray = viskores::cont::make_ArrayHandle(vecData, bufSize, viskores::CopyFlag::Off);
-  }
-  else
-  {
-    basicArray.Allocate(bufSize);
-    buffer = basicArray.GetWritePointer();
-    reader.Get(varADIOS2, buffer);
-  }
 
   // This logic is used to determine if a variable is a
   // vector (in which case we need to read it as 2D) or
@@ -512,76 +476,98 @@ viskores::cont::UnknownArrayHandle ReadVariableInternal(adios2::Engine& reader,
     isVector = isit == IsVector::Yes;
   }
 
-  if (!isVector)
+  int numComponents = 1;
+  size_t numValues = bufSize;
+  if (isVector)
   {
-    // Scalar: can be returned as the basic array.
-    return basicArray;
+    const size_t nDims = shape.size();
+    numComponents = static_cast<int>(shape[nDims - 1]);
+    numValues = bufSize / static_cast<size_t>(numComponents);
+  }
+
+  if (engineType == EngineType::Inline)
+  {
+    reader->Get(varADIOS2, blocksInfo[blockId]);
+    reader->PerformGets();
+
+    // Get pointer to the data buffer we want to share access to
+    const VariableType* vecData = blocksInfo[blockId].Data();
+
+    // For inline engine, wrap the ADIOS2-owned pointer with a no-op deleter,
+    // and also copy a shared handle to the engine so we keep it alive at
+    // least until the RawArray we're handing back goes out of scope.
+    std::shared_ptr<void> buf(
+      const_cast<VariableType*>(vecData), [engineHandle = reader, blocksInfo](void*) {
+        // Even though we don't actually need to do anything in the custom
+        // deleter, we need it so that, via its captured context, we keep the
+        // buffer and the engine around until the last shared_ptr goes away.
+      });
+    return fides::RawArray(
+      std::move(buf), numValues, numComponents, fides::GetDataType<VariableType>());
   }
   else
   {
-    // Vector: the last dimension is assumed to be the vector
-    // components. Previous dimensions are collapsed together.
-    // Need to wrap the data in a runtime vec.
-    const size_t nDims = shape.size();
-    const viskores::IdComponent nComponents = shape[nDims - 1];
-    return viskores::cont::make_ArrayHandleRuntimeVec(nComponents, basicArray);
+    // Allocate our own buffer and read synchronously.
+    // Sync mode is used because deferred reads (followed by PerformGets)
+    // can fail to fill buffers for certain BP5 ReadRandomAccess configurations.
+    auto raw = fides::AllocateRawArray<VariableType>(numValues, numComponents);
+    VariableType* buffer = raw.template GetWritePointer<VariableType>();
+    reader->Get(varADIOS2, buffer, adios2::Mode::Sync);
+    return raw;
   }
 }
 
 // Inline engine is not supported for multiblock read into a contiguous array
 template <typename VariableType>
-viskores::cont::UnknownArrayHandle ReadMultiBlockVariableInternal(
-  adios2::Engine& reader,
-  adios2::Variable<VariableType>& varADIOS2,
-  std::vector<size_t> blocks,
-  size_t step)
+fides::RawArray ReadMultiBlockVariableInternal(std::shared_ptr<adios2::Engine> reader,
+                                               adios2::Variable<VariableType>& varADIOS2,
+                                               std::vector<size_t> blocks,
+                                               size_t step)
 {
-  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
-  viskores::Id bufSize = 0;
+  auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
+  size_t bufSize = 0;
   for (const auto& blockId : blocks)
   {
     const auto memoryRequirements = GetVariableMemoryRequirements(blocksInfo, varADIOS2, blockId);
     bufSize += memoryRequirements.Size;
   }
 
-  viskores::cont::UnknownArrayHandle retVal;
-  viskores::cont::ArrayHandleBasic<VariableType> arrayHandle;
-  arrayHandle.Allocate(bufSize);
-  VariableType* buffer = arrayHandle.GetWritePointer();
-  retVal = arrayHandle;
+  auto raw = fides::AllocateRawArray<VariableType>(bufSize);
+  VariableType* buffer = raw.template GetWritePointer<VariableType>();
+
   for (size_t i = 0; i < blocks.size(); ++i)
   {
     auto blockId = blocks[i];
     if (i > 0)
     {
-      const auto& shape = blocksInfo[blockId].Count;
-      viskores::Id size = 1;
-      for (auto n : shape)
+      const auto& blockShape = blocksInfo[blockId].Count;
+      size_t size = 1;
+      for (auto n : blockShape)
       {
         size *= n;
       }
       buffer += size;
     }
     varADIOS2.SetBlockSelection(blockId);
-    reader.Get(varADIOS2, buffer);
+    reader->Get(varADIOS2, buffer, adios2::Mode::Sync);
   }
 
-  return retVal;
+  return raw;
 }
 
 template <typename VariableType>
 size_t GetNumberOfBlocksInternal(adios2::IO& adiosIO,
-                                 adios2::Engine& reader,
+                                 std::shared_ptr<adios2::Engine> reader,
                                  const std::string& varName)
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
-  auto blocksInfo = reader.BlocksInfo(varADIOS2, reader.CurrentStep());
+  auto blocksInfo = reader->BlocksInfo(varADIOS2, reader->CurrentStep());
   return blocksInfo.size();
 }
 
 template <typename VariableType>
 std::vector<size_t> GetVariableShapeInternal(adios2::IO& adiosIO,
-                                             adios2::Engine& fidesNotUsed(reader),
+                                             std::shared_ptr<adios2::Engine> fidesNotUsed(reader),
                                              const std::string& varName)
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
@@ -589,17 +575,16 @@ std::vector<size_t> GetVariableShapeInternal(adios2::IO& adiosIO,
 }
 
 template <typename VariableType>
-std::vector<viskores::cont::UnknownArrayHandle> ReadVariableBlocksInternal(
-  adios2::IO& adiosIO,
-  adios2::Engine& reader,
-  const std::string& varName,
-  const fides::metadata::MetaData& selections,
-  EngineType engineType,
-  IsVector isit = IsVector::Auto,
-  bool isMultiBlock = false,
-  bool createSharedPoints = false)
+std::vector<fides::RawArray> ReadVariableBlocksInternal(adios2::IO& adiosIO,
+                                                        std::shared_ptr<adios2::Engine> reader,
+                                                        const std::string& varName,
+                                                        const fides::metadata::MetaData& selections,
+                                                        EngineType engineType,
+                                                        IsVector isit = IsVector::Auto,
+                                                        bool isMultiBlock = false,
+                                                        bool createSharedPoints = false)
 {
-  std::vector<viskores::cont::UnknownArrayHandle> arrays;
+  std::vector<fides::RawArray> arrays;
   if (selections.Has(fides::keys::BLOCK_SELECTION()) &&
       selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data.empty())
   {
@@ -612,19 +597,17 @@ std::vector<viskores::cont::UnknownArrayHandle> ReadVariableBlocksInternal(
     throw std::runtime_error("adiosIO.InquireVariable() failed on variable " + varName);
   }
 
-  auto step = reader.CurrentStep();
+  auto step = reader->CurrentStep();
   if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
   {
     step = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
     varADIOS2.SetStepSelection({ step, 1 });
   }
 
-  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
+  auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
   if (blocksInfo.empty())
   {
     return arrays;
-    //throw std::runtime_error("reader.BlocksInfo() did not return any block for variable " +
-    //                         varName + " for step " + std::to_string(step));
   }
   std::vector<size_t> blocksToReallyRead;
   if (!selections.Has(fides::keys::BLOCK_SELECTION()))
@@ -666,21 +649,20 @@ std::vector<viskores::cont::UnknownArrayHandle> ReadVariableBlocksInternal(
 }
 
 template <typename VariableType>
-std::vector<viskores::cont::UnknownArrayHandle> GetDimensionsInternal(
-  adios2::IO& adiosIO,
-  adios2::Engine& reader,
-  const std::string& varName,
-  const fides::metadata::MetaData& selections,
-  bool createSharedPoints = false)
+std::vector<fides::RawArray> GetDimensionsInternal(adios2::IO& adiosIO,
+                                                   std::shared_ptr<adios2::Engine> reader,
+                                                   const std::string& varName,
+                                                   const fides::metadata::MetaData& selections,
+                                                   bool createSharedPoints = false)
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
-  size_t step = reader.CurrentStep();
+  size_t step = reader->CurrentStep();
   if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
   {
     step = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
   }
 
-  auto blocksInfo = reader.BlocksInfo(varADIOS2, step);
+  auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
   if (blocksInfo.empty())
   {
     throw std::runtime_error("blocksInfo is 0 for variable: " + varName);
@@ -701,7 +683,7 @@ std::vector<viskores::cont::UnknownArrayHandle> GetDimensionsInternal(
     blocksToReallyRead = blocksToRead;
   }
 
-  std::vector<viskores::cont::UnknownArrayHandle> arrays;
+  std::vector<fides::RawArray> arrays;
   arrays.reserve(blocksToReallyRead.size());
 
   for (auto blockId : blocksToReallyRead)
@@ -713,7 +695,11 @@ std::vector<viskores::cont::UnknownArrayHandle> GetDimensionsInternal(
     std::vector<size_t> start = memoryRequirements.Start;
     std::reverse(start.begin(), start.end());
     shape.insert(shape.end(), start.begin(), start.end());
-    arrays.push_back(viskores::cont::make_ArrayHandle(shape, viskores::CopyFlag::On));
+
+    // Store the shape/start data as a RawArray of size_t
+    auto raw = fides::AllocateRawArray<size_t>(shape.size());
+    std::memcpy(raw.GetWritePointer<size_t>(), shape.data(), shape.size() * sizeof(size_t));
+    arrays.push_back(std::move(raw));
   }
 
   return arrays;
@@ -722,49 +708,44 @@ std::vector<viskores::cont::UnknownArrayHandle> GetDimensionsInternal(
 // Since this is grabbing a scalar variable, ADIOS should always be
 // able to return the actual value immediately
 template <typename VariableType>
-std::vector<viskores::cont::UnknownArrayHandle> GetScalarVariableInternal(
+std::vector<fides::RawArray> GetScalarVariableInternal(
   adios2::IO& adiosIO,
-  adios2::Engine& reader,
+  std::shared_ptr<adios2::Engine> reader,
   const std::string& varName,
   const fides::metadata::MetaData& fidesNotUsed(selections))
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
 
-  std::vector<viskores::cont::UnknownArrayHandle> retVal;
-  viskores::cont::UnknownArrayHandle valueAH;
-  viskores::cont::ArrayHandleBasic<VariableType> arrayHandle;
-  arrayHandle.Allocate(1);
-  VariableType* buffer = arrayHandle.GetWritePointer();
-  valueAH = arrayHandle;
+  auto raw = fides::AllocateRawArray<VariableType>(1);
+  VariableType* buffer = raw.template GetWritePointer<VariableType>();
   // because we're getting a single value, we can use sync mode here
   // I think for most engines, it doesn't actually matter to specify this for
   // a single value (it will still be performed in sync),
   // but for Inline engine, you'll get an error if you don't specify sync mode
-  reader.Get(varADIOS2, buffer, adios2::Mode::Sync);
-  retVal.push_back(valueAH);
+  reader->Get(varADIOS2, buffer, adios2::Mode::Sync);
 
+  std::vector<fides::RawArray> retVal;
+  retVal.push_back(std::move(raw));
   return retVal;
 }
 
 template <typename VariableType>
-std::vector<viskores::cont::UnknownArrayHandle> GetTimeArrayInternal(
+std::vector<fides::RawArray> GetTimeArrayInternal(
   adios2::IO& adiosIO,
-  adios2::Engine& reader,
+  std::shared_ptr<adios2::Engine> reader,
   const std::string& varName,
   const fides::metadata::MetaData& fidesNotUsed(selections))
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
   auto numSteps = varADIOS2.Steps();
   varADIOS2.SetStepSelection({ varADIOS2.StepsStart(), numSteps });
-  std::vector<viskores::cont::UnknownArrayHandle> retVal;
-  viskores::cont::UnknownArrayHandle valueAH;
-  viskores::cont::ArrayHandleBasic<VariableType> arrayHandle;
-  arrayHandle.Allocate(numSteps);
-  VariableType* buffer = arrayHandle.GetWritePointer();
-  valueAH = arrayHandle;
-  reader.Get(varADIOS2, buffer, adios2::Mode::Sync);
-  retVal.push_back(valueAH);
 
+  auto raw = fides::AllocateRawArray<VariableType>(numSteps);
+  VariableType* buffer = raw.template GetWritePointer<VariableType>();
+  reader->Get(varADIOS2, buffer, adios2::Mode::Sync);
+
+  std::vector<fides::RawArray> retVal;
+  retVal.push_back(std::move(raw));
   return retVal;
 }
 
@@ -884,7 +865,7 @@ std::vector<viskores::cont::UnknownArrayHandle> GetTimeArrayInternal(
       break;                                     \
   }
 
-std::vector<viskores::cont::UnknownArrayHandle> DataSource::GetVariableDimensions(
+std::vector<fides::RawArray> DataSource::GetVariableDimensions(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
@@ -897,7 +878,7 @@ std::vector<viskores::cont::UnknownArrayHandle> DataSource::GetVariableDimension
   {
     // previously we were throwing an error if the variable could not be found,
     // but it's possible that a variable may just not be available on a certain timestep.
-    return std::vector<viskores::cont::UnknownArrayHandle>();
+    return std::vector<fides::RawArray>();
   }
 
   const std::string& type = itr->second["Type"];
@@ -920,7 +901,7 @@ std::vector<viskores::cont::UnknownArrayHandle> DataSource::GetVariableDimension
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> DataSource::GetScalarVariable(
+std::vector<fides::RawArray> DataSource::GetScalarVariable(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
@@ -933,7 +914,7 @@ std::vector<viskores::cont::UnknownArrayHandle> DataSource::GetScalarVariable(
   {
     // previously we were throwing an error if the variable could not be found,
     // but it's possible that a variable may just not be available on a certain timestep.
-    return std::vector<viskores::cont::UnknownArrayHandle>();
+    return std::vector<fides::RawArray>();
   }
 
   const std::string& type = itr->second["Type"];
@@ -948,9 +929,8 @@ std::vector<viskores::cont::UnknownArrayHandle> DataSource::GetScalarVariable(
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> DataSource::GetTimeArray(
-  const std::string& varName,
-  const fides::metadata::MetaData& selections)
+std::vector<fides::RawArray> DataSource::GetTimeArray(const std::string& varName,
+                                                      const fides::metadata::MetaData& selections)
 {
   if (!this->Reader)
   {
@@ -967,7 +947,7 @@ std::vector<viskores::cont::UnknownArrayHandle> DataSource::GetTimeArray(
   {
     // previously we were throwing an error if the variable could not be found,
     // but it's possible that a variable may just not be available on a certain timestep.
-    return std::vector<viskores::cont::UnknownArrayHandle>();
+    return std::vector<fides::RawArray>();
   }
 
   const std::string& type = itr->second["Type"];
@@ -982,10 +962,9 @@ std::vector<viskores::cont::UnknownArrayHandle> DataSource::GetTimeArray(
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> DataSource::ReadVariable(
-  const std::string& varName,
-  const fides::metadata::MetaData& selections,
-  IsVector isit)
+std::vector<fides::RawArray> DataSource::ReadVariable(const std::string& varName,
+                                                      const fides::metadata::MetaData& selections,
+                                                      IsVector isit)
 {
   if (!this->Reader)
   {
@@ -996,7 +975,7 @@ std::vector<viskores::cont::UnknownArrayHandle> DataSource::ReadVariable(
   {
     // previously we were throwing an error if the variable could not be found,
     // but it's possible that a variable may just not be available on a certain timestep.
-    return std::vector<viskores::cont::UnknownArrayHandle>();
+    return std::vector<fides::RawArray>();
   }
   const std::string& type = itr->second["Type"];
   if (type.empty())
@@ -1024,7 +1003,7 @@ std::vector<viskores::cont::UnknownArrayHandle> DataSource::ReadVariable(
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
-std::vector<viskores::cont::UnknownArrayHandle> DataSource::ReadMultiBlockVariable(
+std::vector<fides::RawArray> DataSource::ReadMultiBlockVariable(
   const std::string& varName,
   const fides::metadata::MetaData& selections)
 {
@@ -1037,7 +1016,7 @@ std::vector<viskores::cont::UnknownArrayHandle> DataSource::ReadMultiBlockVariab
   {
     // previously we were throwing an error if the variable could not be found,
     // but it's possible that a variable may just not be available on a certain timestep.
-    return std::vector<viskores::cont::UnknownArrayHandle>();
+    return std::vector<fides::RawArray>();
   }
   const std::string& type = itr->second["Type"];
   if (type.empty())
@@ -1107,7 +1086,7 @@ size_t DataSource::GetNumberOfSteps()
   size_t nSteps;
   try
   {
-    nSteps = this->Reader.Steps();
+    nSteps = this->Reader->Steps();
   }
   // This is here to handle cases that do not support Steps()
   // such as the SST engine.
@@ -1124,7 +1103,7 @@ void DataSource::DoAllReads()
   // be opened, so don't throw an error here.
   if (this->Reader)
   {
-    this->Reader.PerformGets();
+    this->Reader->PerformGets();
   }
 }
 
@@ -1149,7 +1128,7 @@ StepStatus DataSource::BeginStep()
       return this->MostRecentStepStatus;
     }
 
-    auto retVal = this->Reader.BeginStep();
+    auto retVal = this->Reader->BeginStep();
     switch (retVal)
     {
       case adios2::StepStatus::OK:
@@ -1179,7 +1158,7 @@ size_t DataSource::CurrentStep()
     throw std::runtime_error("Cannot get step without setting the adios engine.");
   }
 
-  return this->Reader.CurrentStep();
+  return this->Reader->CurrentStep();
 }
 
 void DataSource::EndStep()
@@ -1191,7 +1170,7 @@ void DataSource::EndStep()
 
   if (this->MostRecentStepStatus == StepStatus::OK)
   {
-    this->Reader.EndStep();
+    this->Reader->EndStep();
   }
 }
 

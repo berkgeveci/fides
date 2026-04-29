@@ -12,7 +12,9 @@
 #define fides_io_DataSetWriter_h
 
 #include <fides/FidesTypes.h>
+#include <fides/FidesWriter.h>
 #include <fides/MetaData.h>
+#include <fides/PartitionInfo.h>
 
 #include <viskores/cont/DataSet.h>
 #include <viskores/cont/PartitionedDataSet.h>
@@ -21,11 +23,12 @@
 #include <set>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 #include "fides_export.h"
 
-#ifdef FIDES_USE_MPI
-#include <mpi.h>
+#if FIDES_USE_MPI
+#include <fides/fides_mpi.h>
 #endif
 
 namespace fides
@@ -44,7 +47,7 @@ class FIDES_EXPORT DataSetWriter
 {
 public:
   DataSetWriter(const std::string& outputFile);
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   DataSetWriter(const std::string& outputFile, MPI_Comm comm);
 #endif
   ~DataSetWriter() = default;
@@ -63,6 +66,10 @@ public:
   /// Writes the given partitioned dataset to the output file using default output mode.
   /// \param dataSets The partitioned dataset to write.
   void Write(const viskores::cont::PartitionedDataSet& dataSets);
+
+  /// Generate a Fides JSON schema string from a Viskores dataset,
+  /// without writing any file. Useful for inspecting the data layout.
+  static std::string GenerateSchema(const viskores::cont::PartitionedDataSet& dataSets);
 
   /// Specifies which fields to write in the dataset.
   /// \param writeFields A vector of field names to be included in the write operation.
@@ -84,11 +91,11 @@ public:
   const unsigned char DATASET_TYPE_ERROR = 0xFF;
 
 protected:
-  class GenericWriter;
-  class UniformDataSetWriter;
-  class RectilinearDataSetWriter;
-  class UnstructuredSingleTypeDataSetWriter;
-  class UnstructuredExplicitDataSetWriter;
+  /// Extracts PartitionInfo from a Viskores PartitionedDataSet.
+  static std::vector<PartitionInfo> ExtractFromViskores(
+    const viskores::cont::PartitionedDataSet& dataSets,
+    const std::set<std::string>& fieldsToWrite,
+    bool filterFields);
 
   /// Determines the type of dataset based on the provided partitioned dataset.
   /// \param dataSets The partitioned dataset to analyze.
@@ -108,7 +115,7 @@ protected:
   unsigned char DataSetType;
   std::set<std::string> FieldsToWrite;
   bool WriteFieldSet;
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Comm Comm = MPI_COMM_WORLD;
 #endif
   std::string AdiosConfigFile;
@@ -126,7 +133,7 @@ class FIDES_EXPORT DataSetAppendWriter : public DataSetWriter
 {
 public:
   DataSetAppendWriter(const std::string& outputFile);
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   DataSetAppendWriter(const std::string& outputFile, MPI_Comm comm);
 #endif
   ~DataSetAppendWriter() = default;
@@ -147,7 +154,8 @@ private:
   void Initialize(const viskores::cont::PartitionedDataSet& dataSets,
                   const std::string& outputMode);
   bool IsInitialized;
-  std::shared_ptr<DataSetWriter::GenericWriter> Writer;
+  std::unique_ptr<FidesWriter> InternalWriter;
+  std::string InitialOutputMode;
 };
 
 } // end namespace io

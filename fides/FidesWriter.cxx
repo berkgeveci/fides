@@ -1,0 +1,1340 @@
+//============================================================================
+//  Copyright (c) Kitware, Inc.
+//  All rights reserved.
+//  See LICENSE.txt for details.
+//  This software is distributed WITHOUT ANY WARRANTY; without even
+//  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+//  PURPOSE.  See the above copyright notice for more information.
+//
+//============================================================================
+
+#include <fides/FidesWriter.h>
+
+#if FIDES_USE_MPI
+#include <fides/fides_mpi.h>
+#endif
+
+#include <fides/internal/predefined/DataModelHelperFunctions.h>
+
+#include <adios2.h>
+
+#include <fides_rapidjson.h>
+// clang-format off
+#include FIDES_RAPIDJSON(rapidjson/document.h)
+#include FIDES_RAPIDJSON(rapidjson/prettywriter.h)
+#include FIDES_RAPIDJSON(rapidjson/stringbuffer.h)
+// clang-format on
+
+#include <climits>
+#include <cstdint>
+#include <numeric>
+#include <set>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#if SIZE_MAX == UCHAR_MAX
+#define FIDES_MPI_SIZE_T MPI_UNSIGNED_CHAR
+#elif SIZE_MAX == USHRT_MAX
+#define FIDES_MPI_SIZE_T MPI_UNSIGNED_SHORT
+#elif SIZE_MAX == UINT_MAX
+#define FIDES_MPI_SIZE_T MPI_UNSIGNED
+#elif SIZE_MAX == ULONG_MAX
+#define FIDES_MPI_SIZE_T MPI_UNSIGNED_LONG
+#elif SIZE_MAX == ULLONG_MAX
+#define FIDES_MPI_SIZE_T MPI_UNSIGNED_LONG_LONG
+#else
+#define FIDES_MPI_SIZE_T MPI_UNSIGNED_LONG
+#endif
+
+namespace fides
+{
+
+namespace
+{
+
+/// Helper: write a typed buffer to ADIOS with selection.
+template <typename T>
+void PutTypedArray(adios2::IO& io,
+                   adios2::Engine& engine,
+                   const std::string& name,
+                   const void* data,
+                   const std::vector<size_t>& shape,
+                   const std::vector<size_t>& offset,
+                   const std::vector<size_t>& count)
+{
+  auto var = io.InquireVariable<T>(name);
+  if (!var)
+  {
+    return;
+  }
+  var.SetShape(shape);
+  adios2::Box<adios2::Dims> sel(offset, count);
+  var.SetSelection(sel);
+  engine.Put<T>(var, static_cast<const T*>(data));
+}
+
+/// Dispatch PutTypedArray based on DataType.
+void PutRawArray(adios2::IO& io,
+                 adios2::Engine& engine,
+                 const std::string& name,
+                 const RawArray& raw,
+                 const std::vector<size_t>& shape,
+                 const std::vector<size_t>& offset,
+                 const std::vector<size_t>& count)
+{
+  switch (raw.Type)
+  {
+    case DataType::Float32:
+      PutTypedArray<float>(io, engine, name, raw.Data.get(), shape, offset, count);
+      break;
+    case DataType::Float64:
+      PutTypedArray<double>(io, engine, name, raw.Data.get(), shape, offset, count);
+      break;
+    case DataType::Int8:
+      PutTypedArray<int8_t>(io, engine, name, raw.Data.get(), shape, offset, count);
+      break;
+    case DataType::Int16:
+      PutTypedArray<int16_t>(io, engine, name, raw.Data.get(), shape, offset, count);
+      break;
+    case DataType::Int32:
+      PutTypedArray<int32_t>(io, engine, name, raw.Data.get(), shape, offset, count);
+      break;
+    case DataType::Int64:
+      PutTypedArray<int64_t>(io, engine, name, raw.Data.get(), shape, offset, count);
+      break;
+    case DataType::UInt8:
+      PutTypedArray<uint8_t>(io, engine, name, raw.Data.get(), shape, offset, count);
+      break;
+    case DataType::UInt16:
+      PutTypedArray<uint16_t>(io, engine, name, raw.Data.get(), shape, offset, count);
+      break;
+    case DataType::UInt32:
+      PutTypedArray<uint32_t>(io, engine, name, raw.Data.get(), shape, offset, count);
+      break;
+    case DataType::UInt64:
+      PutTypedArray<uint64_t>(io, engine, name, raw.Data.get(), shape, offset, count);
+      break;
+    default:
+      throw std::runtime_error("PutRawArray: unsupported DataType");
+  }
+}
+
+/// Define an ADIOS variable based on DataType.
+template <typename T>
+void DefineTypedVariable(adios2::IO& io,
+                         const std::string& name,
+                         const std::vector<size_t>& shape,
+                         const std::vector<size_t>& offset,
+                         const std::vector<size_t>& count)
+{
+  io.DefineVariable<T>(name, shape, offset, count);
+}
+
+void DefineVariable(adios2::IO& io,
+                    const std::string& name,
+                    DataType type,
+                    const std::vector<size_t>& shape,
+                    const std::vector<size_t>& offset,
+                    const std::vector<size_t>& count)
+{
+  switch (type)
+  {
+    case DataType::Float32:
+      DefineTypedVariable<float>(io, name, shape, offset, count);
+      break;
+    case DataType::Float64:
+      DefineTypedVariable<double>(io, name, shape, offset, count);
+      break;
+    case DataType::Int8:
+      DefineTypedVariable<int8_t>(io, name, shape, offset, count);
+      break;
+    case DataType::Int16:
+      DefineTypedVariable<int16_t>(io, name, shape, offset, count);
+      break;
+    case DataType::Int32:
+      DefineTypedVariable<int32_t>(io, name, shape, offset, count);
+      break;
+    case DataType::Int64:
+      DefineTypedVariable<int64_t>(io, name, shape, offset, count);
+      break;
+    case DataType::UInt8:
+      DefineTypedVariable<uint8_t>(io, name, shape, offset, count);
+      break;
+    case DataType::UInt16:
+      DefineTypedVariable<uint16_t>(io, name, shape, offset, count);
+      break;
+    case DataType::UInt32:
+      DefineTypedVariable<uint32_t>(io, name, shape, offset, count);
+      break;
+    case DataType::UInt64:
+      DefineTypedVariable<uint64_t>(io, name, shape, offset, count);
+      break;
+    default:
+      throw std::runtime_error("DefineVariable: unsupported DataType");
+  }
+}
+
+/// Generate a Fides schema JSON from PartitionInfo metadata.
+std::string GenerateSchemaJSON(const PartitionInfo& info,
+                               const std::set<std::string>& fieldsToWrite,
+                               bool filterFields,
+                               size_t totalNumberOfBlocks)
+{
+  rapidjson::Document doc;
+  doc.SetObject();
+  auto& alloc = doc.GetAllocator();
+
+  // The schema must be wrapped: { "ModelName": { ... } }
+  rapidjson::Value inner(rapidjson::kObjectType);
+
+  // data_sources
+  rapidjson::Value dsArr(rapidjson::kArrayType);
+  rapidjson::Value dsObj(rapidjson::kObjectType);
+  dsObj.AddMember("name", "source", alloc);
+  dsObj.AddMember("filename_mode", "input", alloc);
+  dsArr.PushBack(dsObj, alloc);
+  inner.AddMember("data_sources", dsArr, alloc);
+
+  // step_information
+  rapidjson::Value stepInfo(rapidjson::kObjectType);
+  stepInfo.AddMember("data_source", "source", alloc);
+  inner.AddMember("step_information", stepInfo, alloc);
+
+  // number_of_blocks
+  inner.AddMember("number_of_blocks", static_cast<unsigned int>(totalNumberOfBlocks), alloc);
+
+  std::string modelType = info.GetDataModelTypeString();
+
+  // coordinate_system
+  if (info.Coordinates == PartitionInfo::CoordType::Uniform)
+  {
+    fides::predefined::CreateArrayUniformPointCoordinates(
+      alloc, inner, "dims", "origin", "spacing");
+  }
+  else if (info.Coordinates == PartitionInfo::CoordType::Rectilinear)
+  {
+    fides::predefined::CreateArrayRectilinearPointCoordinates(
+      alloc, inner, "x_array", "y_array", "z_array");
+  }
+  else
+  {
+    fides::predefined::CreateArrayUnstructuredPointCoordinates(alloc, inner, "coordinates");
+  }
+
+  // cell_set
+  if (info.Cells == PartitionInfo::CellType::Structured)
+  {
+    fides::predefined::CreateStructuredCellset(alloc, inner, "dims");
+  }
+  else if (info.Cells == PartitionInfo::CellType::SingleType)
+  {
+    std::string cellStr = ConvertCellShapeToString(info.SingleCellShape);
+    fides::predefined::CreateUnstructuredSingleTypeCellset(alloc, inner, "connectivity", cellStr);
+  }
+  else
+  {
+    // Explicit cell set
+    rapidjson::Value cellSetObj(rapidjson::kObjectType);
+    cellSetObj.AddMember("cell_set_type", "explicit", alloc);
+
+    // cell_types must be an Array object
+    rapidjson::Value cellTypesObj(rapidjson::kObjectType);
+    fides::predefined::CreateArrayBasic(alloc, cellTypesObj, "source", "cell_types");
+    cellSetObj.AddMember("cell_types", cellTypesObj, alloc);
+
+    // number_of_vertices must be an Array object
+    rapidjson::Value numVertsObj(rapidjson::kObjectType);
+    fides::predefined::CreateArrayBasic(alloc, numVertsObj, "source", "num_verts");
+    cellSetObj.AddMember("number_of_vertices", numVertsObj, alloc);
+
+    // connectivity must be an Array object
+    rapidjson::Value connObj(rapidjson::kObjectType);
+    fides::predefined::CreateArrayBasic(alloc, connObj, "source", "connectivity");
+    cellSetObj.AddMember("connectivity", connObj, alloc);
+
+    inner.AddMember("cell_set", cellSetObj, alloc);
+  }
+
+  // fields
+  rapidjson::Value fieldsArr(rapidjson::kArrayType);
+  for (const auto& field : info.Fields)
+  {
+    if (filterFields && fieldsToWrite.find(field.Name) == fieldsToWrite.end())
+    {
+      continue;
+    }
+
+    rapidjson::Value fieldObj(rapidjson::kObjectType);
+    fieldObj.AddMember("name", fides::predefined::SetString(alloc, field.Name), alloc);
+
+    std::string assocStr = (field.Association == FieldAssociation::Points) ? "points" : "cell_set";
+    fieldObj.AddMember("association", fides::predefined::SetString(alloc, assocStr), alloc);
+
+    rapidjson::Value arrObj(rapidjson::kObjectType);
+    fides::predefined::CreateArrayBasic(alloc,
+                                        arrObj,
+                                        "source",
+                                        field.Name,
+                                        false,
+                                        "basic",
+                                        (field.Data.NumComponents > 1) ? "true" : "");
+    fieldObj.AddMember("array", arrObj, alloc);
+    fieldsArr.PushBack(fieldObj, alloc);
+  }
+  inner.AddMember("fields", fieldsArr, alloc);
+
+  doc.AddMember("Fides_Generated", inner, alloc);
+
+  // Serialize
+  rapidjson::StringBuffer buf;
+  rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buf);
+  doc.Accept(writer);
+  return buf.GetString();
+}
+
+} // end anon namespace
+
+struct FidesWriter::Impl
+{
+  Impl(const std::string& outputFile, const std::string& outputMode, const std::string& adiosConfig)
+    : OutputFile(outputFile)
+    , OutputMode(outputMode)
+    , AdiosConfig(adiosConfig)
+#if FIDES_USE_MPI
+    , Comm(MPI_COMM_WORLD)
+    , Adios(adiosConfig.empty() ? adios2::ADIOS(Comm) : adios2::ADIOS(adiosConfig, Comm))
+#else
+    , Adios(adiosConfig.empty() ? adios2::ADIOS() : adios2::ADIOS(adiosConfig))
+#endif
+  {
+#if FIDES_USE_MPI
+    MPI_Comm_rank(this->Comm, &this->Rank);
+    MPI_Comm_size(this->Comm, &this->NumRanks);
+#endif
+  }
+
+#if FIDES_USE_MPI
+  Impl(const std::string& outputFile,
+       MPI_Comm comm,
+       const std::string& outputMode,
+       const std::string& adiosConfig)
+    : OutputFile(outputFile)
+    , OutputMode(outputMode)
+    , AdiosConfig(adiosConfig)
+    , Comm(comm)
+    , Adios(adiosConfig.empty() ? adios2::ADIOS(comm) : adios2::ADIOS(adiosConfig, comm))
+  {
+    MPI_Comm_rank(this->Comm, &this->Rank);
+    MPI_Comm_size(this->Comm, &this->NumRanks);
+  }
+#endif
+
+  void EnsureEngineOpen(bool appendMode)
+  {
+    if (this->EngineOpen)
+    {
+      return;
+    }
+
+    if (!this->AdiosConfig.empty())
+    {
+      this->IO = this->Adios.DeclareIO("fides-write-io");
+    }
+    else if (!this->OutputMode.empty())
+    {
+      this->IO = this->Adios.DeclareIO(this->OutputMode);
+      this->IO.SetEngine(this->OutputMode);
+    }
+    else
+    {
+      throw std::runtime_error("Error: No output mode or adios config file provided.");
+    }
+
+    this->Engine =
+      this->IO.Open(this->OutputFile, appendMode ? adios2::Mode::Append : adios2::Mode::Write);
+    this->EngineOpen = true;
+  }
+
+  void ComputeGlobalBlockInfo(const std::vector<PartitionInfo>& partitions)
+  {
+    this->NumberOfDataSets = partitions.size();
+
+    this->DataSetsPerRank.clear();
+    this->DataSetsPerRank.resize(static_cast<size_t>(this->NumRanks), 0);
+    this->DataSetsPerRank[static_cast<size_t>(this->Rank)] = this->NumberOfDataSets;
+
+#if FIDES_USE_MPI
+    MPI_Allreduce(MPI_IN_PLACE,
+                  this->DataSetsPerRank.data(),
+                  this->NumRanks,
+                  FIDES_MPI_SIZE_T,
+                  MPI_SUM,
+                  this->Comm);
+#endif
+
+    this->TotalNumberOfDataSets =
+      std::accumulate(this->DataSetsPerRank.begin(), this->DataSetsPerRank.end(), size_t{ 0 });
+
+    this->DataSetOffset = 0;
+    for (size_t i = 0; i < static_cast<size_t>(this->Rank); i++)
+    {
+      this->DataSetOffset += this->DataSetsPerRank[i];
+    }
+
+    // Compute point and cell offsets
+    std::vector<size_t> numPoints(static_cast<size_t>(this->NumRanks), 0);
+    std::vector<size_t> numCells(static_cast<size_t>(this->NumRanks), 0);
+
+    for (const auto& p : partitions)
+    {
+      numPoints[static_cast<size_t>(this->Rank)] += p.NumberOfPoints();
+      numCells[static_cast<size_t>(this->Rank)] += p.NumberOfCells();
+    }
+
+#if FIDES_USE_MPI
+    MPI_Allreduce(
+      MPI_IN_PLACE, numPoints.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+    MPI_Allreduce(
+      MPI_IN_PLACE, numCells.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+#endif
+
+    this->TotalNumberOfPoints = std::accumulate(numPoints.begin(), numPoints.end(), size_t{ 0 });
+    this->TotalNumberOfCells = std::accumulate(numCells.begin(), numCells.end(), size_t{ 0 });
+
+    this->DataSetPointsOffset = 0;
+    this->DataSetCellsOffset = 0;
+    for (size_t i = 0; i < static_cast<size_t>(this->Rank); i++)
+    {
+      this->DataSetPointsOffset += numPoints[i];
+      this->DataSetCellsOffset += numCells[i];
+    }
+
+    // Type-specific global info
+    if (!partitions.empty())
+    {
+      this->GlobalCoordType = partitions[0].Coordinates;
+      this->GlobalCellType = partitions[0].Cells;
+    }
+
+    // For rectilinear: compute per-axis coordinate totals
+    if (this->GlobalCoordType == PartitionInfo::CoordType::Rectilinear)
+    {
+      this->ComputeRectilinearGlobalInfo(partitions);
+    }
+    // For single-type unstructured: compute connectivity totals
+    else if (this->GlobalCellType == PartitionInfo::CellType::SingleType)
+    {
+      this->ComputeSingleTypeGlobalInfo(partitions);
+    }
+    // For explicit unstructured: compute connectivity totals
+    else if (this->GlobalCellType == PartitionInfo::CellType::Explicit)
+    {
+      this->ComputeExplicitGlobalInfo(partitions);
+    }
+    // For explicit coords + structured cells (not uniform, not rectilinear)
+    else if (this->GlobalCoordType == PartitionInfo::CoordType::Explicit &&
+             this->GlobalCellType == PartitionInfo::CellType::Structured)
+    {
+      // Coordinates offset same as points offset, already computed
+      this->TotalNumberOfCoords = this->TotalNumberOfPoints;
+      this->CoordOffset = this->DataSetPointsOffset;
+    }
+  }
+
+  void ComputeRectilinearGlobalInfo(const std::vector<PartitionInfo>& partitions)
+  {
+    std::vector<size_t> numCoords(static_cast<size_t>(this->NumRanks) * 3, 0);
+
+    this->NumXCoords = 0;
+    this->NumYCoords = 0;
+    this->NumZCoords = 0;
+    for (const auto& p : partitions)
+    {
+      this->NumXCoords += p.XCoords.NumValues;
+      this->NumYCoords += p.YCoords.NumValues;
+      this->NumZCoords += p.ZCoords.NumValues;
+    }
+    numCoords[static_cast<size_t>(this->Rank) * 3 + 0] = this->NumXCoords;
+    numCoords[static_cast<size_t>(this->Rank) * 3 + 1] = this->NumYCoords;
+    numCoords[static_cast<size_t>(this->Rank) * 3 + 2] = this->NumZCoords;
+
+#if FIDES_USE_MPI
+    MPI_Allreduce(
+      MPI_IN_PLACE, numCoords.data(), this->NumRanks * 3, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+#endif
+
+    this->TotalXCoords = 0;
+    this->TotalYCoords = 0;
+    this->TotalZCoords = 0;
+    for (int i = 0; i < this->NumRanks; i++)
+    {
+      this->TotalXCoords += numCoords[static_cast<size_t>(i) * 3 + 0];
+      this->TotalYCoords += numCoords[static_cast<size_t>(i) * 3 + 1];
+      this->TotalZCoords += numCoords[static_cast<size_t>(i) * 3 + 2];
+    }
+
+    this->XCoordsOffset = 0;
+    this->YCoordsOffset = 0;
+    this->ZCoordsOffset = 0;
+    for (int i = 0; i < this->Rank; i++)
+    {
+      this->XCoordsOffset += numCoords[static_cast<size_t>(i) * 3 + 0];
+      this->YCoordsOffset += numCoords[static_cast<size_t>(i) * 3 + 1];
+      this->ZCoordsOffset += numCoords[static_cast<size_t>(i) * 3 + 2];
+    }
+  }
+
+  void ComputeSingleTypeGlobalInfo(const std::vector<PartitionInfo>& partitions)
+  {
+    std::vector<size_t> numCoords(static_cast<size_t>(this->NumRanks), 0);
+    std::vector<size_t> numConns(static_cast<size_t>(this->NumRanks), 0);
+    std::vector<size_t> numPtsInCell(static_cast<size_t>(this->NumRanks), 0);
+    std::vector<size_t> cellShape(static_cast<size_t>(this->NumRanks), 0);
+
+    size_t localCoords = 0;
+    size_t localConns = 0;
+    this->GlobalVertsPerCell = 0;
+
+    for (const auto& p : partitions)
+    {
+      localCoords += p.NumberOfPoints();
+      localConns += p.SingleTypeConnectivity.NumValues;
+      if (p.NumberOfCells() > 0 && this->GlobalVertsPerCell == 0)
+      {
+        this->GlobalVertsPerCell = static_cast<size_t>(p.VertsPerCell);
+        this->GlobalCellShape = p.SingleCellShape;
+      }
+    }
+
+    numCoords[static_cast<size_t>(this->Rank)] = localCoords;
+    numConns[static_cast<size_t>(this->Rank)] = localConns;
+    numPtsInCell[static_cast<size_t>(this->Rank)] = this->GlobalVertsPerCell;
+    cellShape[static_cast<size_t>(this->Rank)] = static_cast<size_t>(this->GlobalCellShape);
+
+#if FIDES_USE_MPI
+    MPI_Allreduce(
+      MPI_IN_PLACE, numCoords.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+    MPI_Allreduce(
+      MPI_IN_PLACE, numConns.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+    MPI_Allreduce(
+      MPI_IN_PLACE, numPtsInCell.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+    MPI_Allreduce(
+      MPI_IN_PLACE, cellShape.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+#endif
+
+    this->TotalNumberOfCoords = 0;
+    this->TotalNumberOfConnIds = 0;
+    for (int i = 0; i < this->NumRanks; i++)
+    {
+      this->TotalNumberOfCoords += numCoords[static_cast<size_t>(i)];
+      this->TotalNumberOfConnIds += numConns[static_cast<size_t>(i)];
+      // Pick up verts/cell from a rank that has cells
+      if (numConns[static_cast<size_t>(i)] > 0 && this->GlobalVertsPerCell == 0)
+      {
+        this->GlobalVertsPerCell = numPtsInCell[static_cast<size_t>(i)];
+        this->GlobalCellShape = static_cast<CellShape>(cellShape[static_cast<size_t>(i)]);
+      }
+    }
+
+    this->CoordOffset = 0;
+    this->ConnOffset = 0;
+    for (int i = 0; i < this->Rank; i++)
+    {
+      this->CoordOffset += numCoords[static_cast<size_t>(i)];
+      this->ConnOffset += numConns[static_cast<size_t>(i)];
+    }
+  }
+
+  void ComputeExplicitGlobalInfo(const std::vector<PartitionInfo>& partitions)
+  {
+    std::vector<size_t> numCoords(static_cast<size_t>(this->NumRanks), 0);
+    std::vector<size_t> numCells(static_cast<size_t>(this->NumRanks), 0);
+    std::vector<size_t> numConns(static_cast<size_t>(this->NumRanks), 0);
+
+    size_t localCoords = 0;
+    size_t localCells = 0;
+    size_t localConns = 0;
+    for (const auto& p : partitions)
+    {
+      localCoords += p.NumberOfPoints();
+      localCells += p.NumberOfCells();
+      localConns += p.ExplicitConnectivity.NumValues;
+    }
+
+    numCoords[static_cast<size_t>(this->Rank)] = localCoords;
+    numCells[static_cast<size_t>(this->Rank)] = localCells;
+    numConns[static_cast<size_t>(this->Rank)] = localConns;
+
+#if FIDES_USE_MPI
+    MPI_Allreduce(
+      MPI_IN_PLACE, numCoords.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+    MPI_Allreduce(
+      MPI_IN_PLACE, numCells.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+    MPI_Allreduce(
+      MPI_IN_PLACE, numConns.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+#endif
+
+    this->TotalNumberOfCoords = 0;
+    this->TotalExplicitCells = 0;
+    this->TotalExplicitConns = 0;
+    for (int i = 0; i < this->NumRanks; i++)
+    {
+      this->TotalNumberOfCoords += numCoords[static_cast<size_t>(i)];
+      this->TotalExplicitCells += numCells[static_cast<size_t>(i)];
+      this->TotalExplicitConns += numConns[static_cast<size_t>(i)];
+    }
+
+    this->CoordOffset = 0;
+    this->CellOffset = 0;
+    this->ConnOffset = 0;
+    for (int i = 0; i < this->Rank; i++)
+    {
+      this->CoordOffset += numCoords[static_cast<size_t>(i)];
+      this->CellOffset += numCells[static_cast<size_t>(i)];
+      this->ConnOffset += numConns[static_cast<size_t>(i)];
+    }
+  }
+
+  void DefineVariables(const std::vector<PartitionInfo>& partitions)
+  {
+    if (partitions.empty() && this->TotalNumberOfDataSets == 0)
+    {
+      return;
+    }
+
+    // Get a representative partition (from any rank that has one)
+    const PartitionInfo* rep = partitions.empty() ? nullptr : partitions.data();
+
+    if (this->GlobalCoordType == PartitionInfo::CoordType::Uniform)
+    {
+      this->DefineUniformVariables();
+    }
+    else if (this->GlobalCoordType == PartitionInfo::CoordType::Rectilinear)
+    {
+      this->DefineRectilinearVariables(rep);
+    }
+    else if (this->GlobalCellType == PartitionInfo::CellType::Structured)
+    {
+      this->DefineStructuredExplicitVariables(rep);
+    }
+    else if (this->GlobalCellType == PartitionInfo::CellType::SingleType)
+    {
+      this->DefineSingleTypeVariables(rep);
+    }
+    else if (this->GlobalCellType == PartitionInfo::CellType::Explicit)
+    {
+      this->DefineExplicitVariables(rep);
+    }
+
+    // Define field variables
+    this->DefineFieldVariables(partitions);
+  }
+
+  void DefineUniformVariables()
+  {
+    std::vector<size_t> shape = { 3 * this->TotalNumberOfDataSets };
+    std::vector<size_t> offset = { 3 * this->DataSetOffset };
+    std::vector<size_t> size = { 3 * this->NumberOfDataSets };
+
+    this->IO.DefineVariable<size_t>("dims", shape, offset, size);
+    this->IO.DefineVariable<double>("origin", shape, offset, size);
+    this->IO.DefineVariable<double>("spacing", shape, offset, size);
+  }
+
+  void DefineStructuredExplicitVariables(const PartitionInfo* rep)
+  {
+    // Coordinates: Nx3
+    DataType coordType =
+      (rep && rep->ExplicitCoords.IsValid()) ? rep->ExplicitCoords.Type : DataType::Float64;
+    std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
+    std::vector<size_t> offset = { this->CoordOffset, 0 };
+    std::vector<size_t> count = { this->LocalPoints, 3 };
+    DefineVariable(this->IO, "coordinates", coordType, shape, offset, count);
+
+    // Dims: 3 values per block
+    shape = { 3 * this->TotalNumberOfDataSets };
+    offset = { 3 * this->DataSetOffset };
+    count = { 3 * this->NumberOfDataSets };
+    this->IO.DefineVariable<size_t>("dims", shape, offset, count);
+  }
+
+  void DefineRectilinearVariables(const PartitionInfo* rep)
+  {
+    std::vector<size_t> shape, offset, size;
+
+    shape = { 3 * this->TotalNumberOfDataSets };
+    offset = { 3 * this->DataSetOffset };
+    size = { 3 * this->NumberOfDataSets };
+    this->IO.DefineVariable<size_t>("dims", shape, offset, size);
+
+    DataType coordType = (rep && rep->XCoords.IsValid()) ? rep->XCoords.Type : DataType::Float64;
+
+    shape = { this->TotalXCoords };
+    offset = { this->XCoordsOffset };
+    size = { this->NumXCoords };
+    DefineVariable(this->IO, "x_array", coordType, shape, offset, size);
+
+    shape = { this->TotalYCoords };
+    offset = { this->YCoordsOffset };
+    size = { this->NumYCoords };
+    DefineVariable(this->IO, "y_array", coordType, shape, offset, size);
+
+    shape = { this->TotalZCoords };
+    offset = { this->ZCoordsOffset };
+    size = { this->NumZCoords };
+    DefineVariable(this->IO, "z_array", coordType, shape, offset, size);
+  }
+
+  void DefineSingleTypeVariables(const PartitionInfo* rep)
+  {
+    // Coordinates: Nx3
+    DataType coordType =
+      (rep && rep->ExplicitCoords.IsValid()) ? rep->ExplicitCoords.Type : DataType::Float64;
+    std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
+    std::vector<size_t> offset = { this->CoordOffset, 0 };
+    std::vector<size_t> count = { this->LocalPoints, 3 };
+    DefineVariable(this->IO, "coordinates", coordType, shape, offset, count);
+
+    // Connectivity
+    DataType connType = (rep && rep->SingleTypeConnectivity.IsValid())
+      ? rep->SingleTypeConnectivity.Type
+      : DataType::Int64;
+    shape = { this->TotalNumberOfConnIds };
+    offset = { this->ConnOffset };
+    count = { this->LocalConns };
+    DefineVariable(this->IO, "connectivity", connType, shape, offset, count);
+  }
+
+  void DefineExplicitVariables(const PartitionInfo* rep)
+  {
+    DataType coordType =
+      (rep && rep->ExplicitCoords.IsValid()) ? rep->ExplicitCoords.Type : DataType::Float64;
+
+    std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
+    std::vector<size_t> offset = { this->CoordOffset, 0 };
+    std::vector<size_t> count = { this->LocalPoints, 3 };
+    DefineVariable(this->IO, "coordinates", coordType, shape, offset, count);
+
+    this->IO.DefineVariable<uint8_t>(
+      "cell_types", { this->TotalExplicitCells }, { this->CellOffset }, { this->LocalCells });
+    this->IO.DefineVariable<int32_t>(
+      "num_verts", { this->TotalExplicitCells }, { this->CellOffset }, { this->LocalCells });
+
+    DataType connType = (rep && rep->ExplicitConnectivity.IsValid())
+      ? rep->ExplicitConnectivity.Type
+      : DataType::Int64;
+    shape = { this->TotalExplicitConns };
+    offset = { this->ConnOffset };
+    count = { this->LocalConns };
+    DefineVariable(this->IO, "connectivity", connType, shape, offset, count);
+  }
+
+  void DefineFieldVariables(const std::vector<PartitionInfo>& partitions)
+  {
+    if (partitions.empty())
+    {
+      return;
+    }
+
+    const auto& rep = partitions[0];
+    size_t localPoints = 0;
+    size_t localCells = 0;
+    for (const auto& p : partitions)
+    {
+      localPoints += p.NumberOfPoints();
+      localCells += p.NumberOfCells();
+    }
+
+    this->PointFieldNames.clear();
+    this->CellFieldNames.clear();
+
+    for (const auto& field : rep.Fields)
+    {
+      if (!this->ShouldWriteField(field.Name))
+      {
+        continue;
+      }
+
+      size_t numComp = static_cast<size_t>(field.Data.NumComponents);
+      std::vector<size_t> shape, offset, count;
+
+      if (field.Association == FieldAssociation::Points)
+      {
+        if (numComp == 1)
+        {
+          shape = { this->TotalNumberOfPoints };
+          offset = { this->DataSetPointsOffset };
+          count = { localPoints };
+        }
+        else
+        {
+          shape = { this->TotalNumberOfPoints, numComp };
+          offset = { this->DataSetPointsOffset, 0 };
+          count = { localPoints, numComp };
+        }
+        DefineVariable(this->IO, field.Name, field.Data.Type, shape, offset, count);
+        this->PointFieldNames.push_back(field.Name);
+      }
+      else if (field.Association == FieldAssociation::Cells)
+      {
+        if (numComp == 1)
+        {
+          shape = { this->TotalNumberOfCells };
+          offset = { this->DataSetCellsOffset };
+          count = { localCells };
+        }
+        else
+        {
+          shape = { this->TotalNumberOfCells, numComp };
+          offset = { this->DataSetCellsOffset, 0 };
+          count = { localCells, numComp };
+        }
+        DefineVariable(this->IO, field.Name, field.Data.Type, shape, offset, count);
+        this->CellFieldNames.push_back(field.Name);
+      }
+    }
+  }
+
+  void WriteSchema(const std::vector<PartitionInfo>& partitions)
+  {
+    // Find first rank that has data
+    int rankWithDS = 0;
+    for (int i = 0; i < this->NumRanks; i++)
+    {
+      if (this->DataSetsPerRank[static_cast<size_t>(i)] > 0)
+      {
+        rankWithDS = i;
+        break;
+      }
+    }
+
+    if (this->Rank == rankWithDS && !partitions.empty())
+    {
+      std::string schema = GenerateSchemaJSON(
+        partitions[0], this->FieldsToWrite, this->FilterFields, this->TotalNumberOfDataSets);
+      this->IO.DefineAttribute<std::string>("fides/schema", schema);
+
+      // Also write the data model type as an attribute
+      std::string modelType = partitions[0].GetDataModelTypeString();
+      this->IO.DefineAttribute<std::string>("Fides_Data_Model", modelType);
+    }
+  }
+
+  void WriteCoordinates(const std::vector<PartitionInfo>& partitions)
+  {
+    if (this->GlobalCoordType == PartitionInfo::CoordType::Uniform)
+    {
+      this->WriteUniformCoordinates(partitions);
+    }
+    else if (this->GlobalCoordType == PartitionInfo::CoordType::Rectilinear)
+    {
+      this->WriteRectilinearCoordinates(partitions);
+    }
+    else
+    {
+      this->WriteExplicitCoordinates(partitions);
+      if (this->GlobalCellType == PartitionInfo::CellType::Structured)
+      {
+        this->WriteStructuredDims(partitions);
+      }
+    }
+  }
+
+  void WriteUniformCoordinates(const std::vector<PartitionInfo>& partitions)
+  {
+    size_t n = partitions.size();
+    this->DimsBuffer.resize(n * 3);
+    this->OriginsBuffer.resize(n * 3);
+    this->SpacingsBuffer.resize(n * 3);
+
+    auto dimsVar = this->IO.InquireVariable<size_t>("dims");
+    auto originVar = this->IO.InquireVariable<double>("origin");
+    auto spacingVar = this->IO.InquireVariable<double>("spacing");
+
+    std::vector<size_t> shape = { 3 * this->TotalNumberOfDataSets };
+    dimsVar.SetShape(shape);
+    originVar.SetShape(shape);
+    spacingVar.SetShape(shape);
+
+    for (size_t i = 0; i < n; i++)
+    {
+      const auto& p = partitions[i];
+      for (int j = 0; j < 3; j++)
+      {
+        this->DimsBuffer[i * 3 + static_cast<size_t>(j)] = p.Dims[j];
+        this->OriginsBuffer[i * 3 + static_cast<size_t>(j)] = p.Origin[j];
+        this->SpacingsBuffer[i * 3 + static_cast<size_t>(j)] = p.Spacing[j];
+      }
+
+      adios2::Box<adios2::Dims> sel({ i * 3 + (3 * this->DataSetOffset) }, { 3 });
+      dimsVar.SetSelection(sel);
+      originVar.SetSelection(sel);
+      spacingVar.SetSelection(sel);
+      this->Engine.Put<size_t>(dimsVar, &this->DimsBuffer[i * 3]);
+      this->Engine.Put<double>(originVar, &this->OriginsBuffer[i * 3]);
+      this->Engine.Put<double>(spacingVar, &this->SpacingsBuffer[i * 3]);
+    }
+  }
+
+  void WriteRectilinearCoordinates(const std::vector<PartitionInfo>& partitions)
+  {
+    size_t xcOff = this->XCoordsOffset;
+    size_t ycOff = this->YCoordsOffset;
+    size_t zcOff = this->ZCoordsOffset;
+
+    size_t n = partitions.size();
+    this->DimsBuffer.resize(n * 3);
+
+    auto dimsVar = this->IO.InquireVariable<size_t>("dims");
+    dimsVar.SetShape({ 3 * this->TotalNumberOfDataSets });
+
+    for (size_t i = 0; i < n; i++)
+    {
+      const auto& p = partitions[i];
+      size_t nx = p.XCoords.NumValues;
+      size_t ny = p.YCoords.NumValues;
+      size_t nz = p.ZCoords.NumValues;
+
+      PutRawArray(
+        this->IO, this->Engine, "x_array", p.XCoords, { this->TotalXCoords }, { xcOff }, { nx });
+      PutRawArray(
+        this->IO, this->Engine, "y_array", p.YCoords, { this->TotalYCoords }, { ycOff }, { ny });
+      PutRawArray(
+        this->IO, this->Engine, "z_array", p.ZCoords, { this->TotalZCoords }, { zcOff }, { nz });
+
+      adios2::Box<adios2::Dims> sel({ i * 3 + (3 * this->DataSetOffset) }, { 3 });
+      dimsVar.SetSelection(sel);
+      this->DimsBuffer[i * 3 + 0] = nx;
+      this->DimsBuffer[i * 3 + 1] = ny;
+      this->DimsBuffer[i * 3 + 2] = nz;
+      this->Engine.Put<size_t>(dimsVar, &this->DimsBuffer[i * 3]);
+
+      xcOff += nx;
+      ycOff += ny;
+      zcOff += nz;
+    }
+  }
+
+  void WriteExplicitCoordinates(const std::vector<PartitionInfo>& partitions)
+  {
+    size_t cOff = this->CoordOffset;
+    for (const auto& p : partitions)
+    {
+      if (!p.ExplicitCoords.IsValid())
+      {
+        continue;
+      }
+      size_t nPts = p.ExplicitCoords.NumValues;
+      PutRawArray(this->IO,
+                  this->Engine,
+                  "coordinates",
+                  p.ExplicitCoords,
+                  { this->TotalNumberOfCoords, 3 },
+                  { cOff, 0 },
+                  { nPts, 3 });
+      cOff += nPts;
+    }
+  }
+
+  void WriteStructuredDims(const std::vector<PartitionInfo>& partitions)
+  {
+    size_t n = partitions.size();
+    this->DimsBuffer.resize(n * 3);
+
+    auto dimsVar = this->IO.InquireVariable<size_t>("dims");
+    dimsVar.SetShape({ 3 * this->TotalNumberOfDataSets });
+
+    for (size_t i = 0; i < n; i++)
+    {
+      const auto& p = partitions[i];
+      this->DimsBuffer[i * 3 + 0] = p.Dims[0];
+      this->DimsBuffer[i * 3 + 1] = p.Dims[1];
+      this->DimsBuffer[i * 3 + 2] = p.Dims[2];
+
+      adios2::Box<adios2::Dims> sel({ i * 3 + (3 * this->DataSetOffset) }, { 3 });
+      dimsVar.SetSelection(sel);
+      this->Engine.Put<size_t>(dimsVar, &this->DimsBuffer[i * 3]);
+    }
+  }
+
+  void WriteCells(const std::vector<PartitionInfo>& partitions)
+  {
+    if (this->GlobalCellType == PartitionInfo::CellType::Structured)
+    {
+      // Nothing to write for structured cells
+      return;
+    }
+    else if (this->GlobalCellType == PartitionInfo::CellType::SingleType)
+    {
+      this->WriteSingleTypeCells(partitions);
+    }
+    else
+    {
+      this->WriteExplicitCells(partitions);
+    }
+  }
+
+  void WriteSingleTypeCells(const std::vector<PartitionInfo>& partitions)
+  {
+    size_t connOff = this->ConnOffset;
+    for (const auto& p : partitions)
+    {
+      if (!p.SingleTypeConnectivity.IsValid())
+      {
+        continue;
+      }
+      size_t n = p.SingleTypeConnectivity.NumValues;
+      PutRawArray(this->IO,
+                  this->Engine,
+                  "connectivity",
+                  p.SingleTypeConnectivity,
+                  { this->TotalNumberOfConnIds },
+                  { connOff },
+                  { n });
+      connOff += n;
+    }
+  }
+
+  void WriteExplicitCells(const std::vector<PartitionInfo>& partitions)
+  {
+    size_t cellOff = this->CellOffset;
+    size_t connOff = this->ConnOffset;
+
+    auto shapesVar = this->IO.InquireVariable<uint8_t>("cell_types");
+    auto vertsVar = this->IO.InquireVariable<int32_t>("num_verts");
+
+    shapesVar.SetShape({ this->TotalExplicitCells });
+    vertsVar.SetShape({ this->TotalExplicitCells });
+
+    for (const auto& p : partitions)
+    {
+      size_t nCells = p.NumberOfCells();
+      if (nCells == 0)
+      {
+        continue;
+      }
+
+      // Cell types
+      if (p.ExplicitCellTypes.IsValid())
+      {
+        adios2::Box<adios2::Dims> sel({ cellOff }, { nCells });
+        shapesVar.SetSelection(sel);
+        this->Engine.Put<uint8_t>(shapesVar, p.ExplicitCellTypes.GetPointer<uint8_t>());
+      }
+
+      // Num verts
+      if (p.ExplicitNumVerts.IsValid())
+      {
+        adios2::Box<adios2::Dims> sel({ cellOff }, { nCells });
+        vertsVar.SetSelection(sel);
+        this->Engine.Put<int32_t>(vertsVar, p.ExplicitNumVerts.GetPointer<int32_t>());
+      }
+
+      // Connectivity
+      if (p.ExplicitConnectivity.IsValid())
+      {
+        size_t nConns = p.ExplicitConnectivity.NumValues;
+        PutRawArray(this->IO,
+                    this->Engine,
+                    "connectivity",
+                    p.ExplicitConnectivity,
+                    { this->TotalExplicitConns },
+                    { connOff },
+                    { nConns });
+        connOff += nConns;
+      }
+
+      cellOff += nCells;
+    }
+  }
+
+  void WriteFields(const std::vector<PartitionInfo>& partitions)
+  {
+    for (const auto& varName : this->PointFieldNames)
+    {
+      size_t ptsOff = this->DataSetPointsOffset;
+      for (const auto& p : partitions)
+      {
+        size_t nPts = p.NumberOfPoints();
+        if (nPts == 0)
+        {
+          continue;
+        }
+
+        for (const auto& f : p.Fields)
+        {
+          if (f.Name == varName && f.Data.IsValid())
+          {
+            size_t nComp = static_cast<size_t>(f.Data.NumComponents);
+            if (nComp == 1)
+            {
+              PutRawArray(this->IO,
+                          this->Engine,
+                          varName,
+                          f.Data,
+                          { this->TotalNumberOfPoints },
+                          { ptsOff },
+                          { nPts });
+            }
+            else
+            {
+              PutRawArray(this->IO,
+                          this->Engine,
+                          varName,
+                          f.Data,
+                          { this->TotalNumberOfPoints, nComp },
+                          { ptsOff, 0 },
+                          { nPts, nComp });
+            }
+            break;
+          }
+        }
+        ptsOff += nPts;
+      }
+    }
+
+    for (const auto& varName : this->CellFieldNames)
+    {
+      size_t cellsOff = this->DataSetCellsOffset;
+      for (const auto& p : partitions)
+      {
+        size_t nCells = p.NumberOfCells();
+        if (nCells == 0)
+        {
+          continue;
+        }
+
+        for (const auto& f : p.Fields)
+        {
+          if (f.Name == varName && f.Data.IsValid())
+          {
+            size_t nComp = static_cast<size_t>(f.Data.NumComponents);
+            if (nComp == 1)
+            {
+              PutRawArray(this->IO,
+                          this->Engine,
+                          varName,
+                          f.Data,
+                          { this->TotalNumberOfCells },
+                          { cellsOff },
+                          { nCells });
+            }
+            else
+            {
+              PutRawArray(this->IO,
+                          this->Engine,
+                          varName,
+                          f.Data,
+                          { this->TotalNumberOfCells, nComp },
+                          { cellsOff, 0 },
+                          { nCells, nComp });
+            }
+            break;
+          }
+        }
+        cellsOff += nCells;
+      }
+    }
+  }
+
+  bool ShouldWriteField(const std::string& name) const
+  {
+    if (!this->FilterFields)
+    {
+      return true;
+    }
+    return this->FieldsToWrite.find(name) != this->FieldsToWrite.end();
+  }
+
+  void DoWrite(const std::vector<PartitionInfo>& partitions)
+  {
+    this->ComputeGlobalBlockInfo(partitions);
+
+    // Store local counts for variable definition
+    this->LocalPoints = 0;
+    this->LocalCells = 0;
+    this->LocalConns = 0;
+    for (const auto& p : partitions)
+    {
+      this->LocalPoints += p.NumberOfPoints();
+      this->LocalCells += p.NumberOfCells();
+      if (this->GlobalCellType == PartitionInfo::CellType::SingleType)
+      {
+        this->LocalConns += p.SingleTypeConnectivity.NumValues;
+      }
+      else if (this->GlobalCellType == PartitionInfo::CellType::Explicit)
+      {
+        this->LocalConns += p.ExplicitConnectivity.NumValues;
+      }
+    }
+
+    bool firstTime = false;
+    if (!this->VariablesDefined)
+    {
+      this->DefineVariables(partitions);
+      this->VariablesDefined = true;
+      firstTime = true;
+    }
+
+    this->Engine.BeginStep(adios2::StepMode::Append);
+
+    if (firstTime)
+    {
+      this->WriteSchema(partitions);
+    }
+
+    this->WriteCoordinates(partitions);
+    this->WriteCells(partitions);
+    this->WriteFields(partitions);
+    this->Engine.PerformPuts();
+    this->Engine.EndStep();
+  }
+
+  // --- Member data ---
+  std::string OutputFile;
+  std::string OutputMode;
+  std::string AdiosConfig;
+
+#if FIDES_USE_MPI
+  MPI_Comm Comm;
+#endif
+  adios2::ADIOS Adios;
+  adios2::IO IO;
+  adios2::Engine Engine;
+  bool EngineOpen = false;
+  bool VariablesDefined = false;
+  bool CloseCalled = false;
+
+  // Field filtering
+  std::set<std::string> FieldsToWrite;
+  bool FilterFields = false;
+
+  // MPI info
+  int Rank = 0;
+  int NumRanks = 1;
+
+  // Global block info
+  std::vector<size_t> DataSetsPerRank;
+  size_t TotalNumberOfDataSets = 0;
+  size_t TotalNumberOfPoints = 0;
+  size_t TotalNumberOfCells = 0;
+  size_t NumberOfDataSets = 0;
+  size_t DataSetOffset = 0;
+  size_t DataSetPointsOffset = 0;
+  size_t DataSetCellsOffset = 0;
+
+  // Local counts (computed per write)
+  size_t LocalPoints = 0;
+  size_t LocalCells = 0;
+  size_t LocalConns = 0;
+
+  // Type info
+  PartitionInfo::CoordType GlobalCoordType = PartitionInfo::CoordType::Uniform;
+  PartitionInfo::CellType GlobalCellType = PartitionInfo::CellType::Structured;
+
+  // Rectilinear-specific
+  size_t NumXCoords = 0, NumYCoords = 0, NumZCoords = 0;
+  size_t TotalXCoords = 0, TotalYCoords = 0, TotalZCoords = 0;
+  size_t XCoordsOffset = 0, YCoordsOffset = 0, ZCoordsOffset = 0;
+
+  // Single-type unstructured-specific
+  size_t TotalNumberOfCoords = 0;
+  size_t TotalNumberOfConnIds = 0;
+  size_t CoordOffset = 0;
+  size_t ConnOffset = 0;
+  size_t GlobalVertsPerCell = 0;
+  CellShape GlobalCellShape = CellShape::Triangle;
+
+  // Explicit unstructured-specific
+  size_t TotalExplicitCells = 0;
+  size_t TotalExplicitConns = 0;
+  size_t CellOffset = 0;
+
+  // Buffers for uniform/rectilinear writes
+  std::vector<size_t> DimsBuffer;
+  std::vector<double> OriginsBuffer;
+  std::vector<double> SpacingsBuffer;
+
+  // Field variable names
+  std::vector<std::string> PointFieldNames;
+  std::vector<std::string> CellFieldNames;
+};
+
+// --- FidesWriter public API ---
+
+FidesWriter::FidesWriter(const std::string& outputFile,
+                         const std::string& outputMode,
+                         const std::string& adiosConfig)
+  : PImpl(new Impl(outputFile, outputMode, adiosConfig))
+{
+}
+
+#if FIDES_USE_MPI
+FidesWriter::FidesWriter(const std::string& outputFile,
+                         MPI_Comm comm,
+                         const std::string& outputMode,
+                         const std::string& adiosConfig)
+  : PImpl(new Impl(outputFile, comm, outputMode, adiosConfig))
+{
+}
+#endif
+
+FidesWriter::~FidesWriter()
+{
+  if (this->PImpl && this->PImpl->EngineOpen && !this->PImpl->CloseCalled)
+  {
+    this->PImpl->Engine.Close();
+    this->PImpl->CloseCalled = true;
+  }
+}
+
+void FidesWriter::Write(const std::vector<PartitionInfo>& partitions)
+{
+  this->PImpl->EnsureEngineOpen(false);
+  this->PImpl->DoWrite(partitions);
+  this->PImpl->Engine.Close();
+  this->PImpl->CloseCalled = true;
+}
+
+void FidesWriter::BeginStep()
+{
+  this->PImpl->EnsureEngineOpen(true);
+}
+
+void FidesWriter::WriteStep(const std::vector<PartitionInfo>& partitions)
+{
+  this->PImpl->DoWrite(partitions);
+}
+
+void FidesWriter::EndStep()
+{
+  // EndStep is already called in DoWrite
+}
+
+void FidesWriter::Close()
+{
+  if (this->PImpl->EngineOpen && !this->PImpl->CloseCalled)
+  {
+    this->PImpl->Engine.Close();
+    this->PImpl->CloseCalled = true;
+  }
+}
+
+void FidesWriter::SetWriteFields(const std::set<std::string>& fields)
+{
+  this->PImpl->FieldsToWrite = fields;
+  this->PImpl->FilterFields = !fields.empty();
+}
+
+std::string FidesWriter::GenerateSchema(const std::vector<PartitionInfo>& partitions)
+{
+  if (partitions.empty())
+  {
+    return "{}";
+  }
+  std::set<std::string> noFilter;
+  return GenerateSchemaJSON(partitions[0], noFilter, false, partitions.size());
+}
+
+} // namespace fides

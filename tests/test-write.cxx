@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
 
@@ -19,13 +20,14 @@
 #include <viskores/cont/DataSetBuilderExplicit.h>
 #include <viskores/cont/DataSetBuilderRectilinear.h>
 #include <viskores/cont/DataSetBuilderUniform.h>
+#include <viskores/cont/PartitionedDataSet.h>
 
 #include <numeric>
 #include <random>
 #include <string>
 #include <vector>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -352,7 +354,8 @@ viskores::cont::PartitionedDataSet ReadData(const std::vector<int>& numBlocks,
   paths["source"] = fname;
   auto metaData = reader.ReadMetaData(paths);
   metaData.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
-  auto output = reader.ReadDataSet(paths, metaData);
+  auto container = reader.ReadDataSet(paths, metaData);
+  auto output = fides::GetAsViskoresPDS(*container);
 
   return output;
 }
@@ -933,7 +936,7 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
         auto pds2 = ReadData(numBlocks, rank, fname);
         retVal = ValidateDataSets(pds1, pds2, wf);
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
         MPI_Barrier(MPI_COMM_WORLD);
 #endif
         if (rank == 0)
@@ -995,7 +998,7 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
       {
         //Need to remove file BEFORE create the writer. Otherwise the engine close when
         //the reader destructs will fail.
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
         MPI_Barrier(MPI_COMM_WORLD);
 #endif
         if (rank == 0)
@@ -1045,7 +1048,8 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
         {
           auto selections = metaData;
           selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(t));
-          auto pds2 = reader.ReadDataSet(paths, selections);
+          auto container = reader.ReadDataSet(paths, selections);
+          auto pds2 = fides::GetAsViskoresPDS(*container);
           retVal = ValidateDataSets(allPDS1[t][i], pds2, wf);
           if (retVal)
             break;
@@ -1059,7 +1063,7 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
 int main(int argc, char** argv)
 {
   int rank = 0, numRanks = 1;
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &numRanks);
@@ -1084,7 +1088,7 @@ int main(int argc, char** argv)
     RunAppendTests(numBlocks, "explicit", rank, numRanks, randomNumbers);
     //RunTests(numBlocks, "uniform", rank, numRanks, randomNumbers);
   }
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
   return 0;
@@ -1113,7 +1117,7 @@ int main(int argc, char** argv)
     {
       retVal = 1;
       // If the test fails here, you can't continue in MPI mode for some reason:
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
       return MPI_Abort(MPI_COMM_WORLD, 1);
 #endif
     }
@@ -1127,13 +1131,13 @@ int main(int argc, char** argv)
     {
       retVal = 1;
       // If the test fails here, you can't continue in MPI mode for some reason:
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
       return MPI_Abort(MPI_COMM_WORLD, 1);
 #endif
     }
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
 

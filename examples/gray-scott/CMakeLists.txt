@@ -1,3 +1,7 @@
+if (NOT FIDES_USE_VISKORES)
+  return ()
+endif ()
+
 if (FIDES_USE_MPI)
   add_executable(gray-scott
     simulation/main.cpp
@@ -5,7 +9,13 @@ if (FIDES_USE_MPI)
     simulation/settings.cpp
     simulation/writer.cpp
   )
-  target_link_libraries(gray-scott adios2::adios2 MPI::MPI_C MPI::MPI_CXX fides)
+  target_link_libraries(gray-scott adios2::adios2 ${MPI_LIBS})
+  target_compile_definitions(gray-scott PRIVATE
+    OMPI_SKIP_MPICXX=1
+    MPICH_SKIP_MPICXX=1
+    MPI_NO_CPPBIND=1
+    _MPICC_H=1
+  )
 
   add_executable(fides-sst-reader simulation/fides-sst-reader.cpp)
   viskores_add_target_information(fides-sst-reader
@@ -14,7 +24,7 @@ if (FIDES_USE_MPI)
                             DEVICE_SOURCES simulation/fides-sst-reader.cpp)
   set(VISKORES_LIBS viskores::cont viskores::rendering viskores::filter)
   target_link_libraries(fides-sst-reader PUBLIC
-    adios2::adios2 ${VISKORES_LIBS} MPI::MPI_C MPI::MPI_CXX fides)
+    adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS} fides)
 
   # copy the files necessary for running example to the build dir
   # sst config files

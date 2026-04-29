@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
 #include <string>
@@ -17,11 +18,12 @@
 #include <viskores/Version.h>
 #include <viskores/cont/Algorithm.h>
 #include <viskores/cont/ArrayRangeCompute.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/worklet/DispatcherMapTopology.h>
 #include <viskores/worklet/ScatterPermutation.h>
 #include <viskores/worklet/WorkletMapTopology.h>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -52,7 +54,7 @@ public:
 
 int main(int argc, char** argv)
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -86,9 +88,10 @@ int main(int argc, char** argv)
   selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
   FieldInfoType fieldSelection;
   fieldSelection.Data.push_back(
-    fides::metadata::FieldInformation("dpot2", viskores::cont::Field::Association::Points));
+    fides::metadata::FieldInformation("dpot2", fides::FieldAssociation::Points));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
-  viskores::cont::PartitionedDataSet output = reader.ReadDataSet(paths, selections);
+  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(paths, selections);
+  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfPartitions()
@@ -145,7 +148,7 @@ int main(int argc, char** argv)
     retVal = 1;
   }
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
 

@@ -11,10 +11,18 @@
 #ifndef fides_FidesTypes_H_
 #define fides_FidesTypes_H_
 
-#include <string>
-#include <unordered_map>
+#include "FidesOptions.h"
+#include <fides/DataContainer.h>
 
-#include <viskores/cont/Field.h>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
+#include <unordered_map>
+#include <vector>
 
 #include "fides_export.h"
 
@@ -40,8 +48,55 @@
   MACRO(std::string)                      \
   FIDES_FOREACH_PRIMITIVE_STDTYPE_1ARG(MACRO)
 
+// Forward declarations for aliases
+#if FIDES_USE_VISKORES
+namespace viskores
+{
+namespace cont
+{
+class PartitionedDataSet;
+}
+}
+#endif
+
+#if FIDES_USE_VTK
+template <typename T>
+class vtkSmartPointer;
+class vtkPartitionedDataSet;
+#endif
+
 namespace fides
 {
+
+// Depending on support, use either type aliasing or opaque stubs
+#if FIDES_USE_VISKORES
+using ViskoresCollection = viskores::cont::PartitionedDataSet;
+#else
+struct ViskoresMissingStub
+{
+};
+using ViskoresCollection = ViskoresMissingStub;
+#endif
+
+/// Convenience helper to unwrap vector of datasets
+FIDES_EXPORT ViskoresCollection GetAsViskoresPDS(DataContainer& container);
+
+#if FIDES_USE_VTK
+using VTKCollection = vtkSmartPointer<vtkPartitionedDataSet>;
+#else
+struct VTKMissingStub
+{
+};
+using VTKCollection = VTKMissingStub;
+#endif
+
+/// Convenience helper to unwrap smart pointer to partitioned dataset
+FIDES_EXPORT VTKCollection GetAsVTKPDS(DataContainer& container);
+
+/// Methods returning whether Fides was compiled with support for the
+/// various optional backends
+bool HasVTKSupport();
+bool HasViskoresSupport();
 
 /// Parameters for an individual data source, e.g., Parameters needed
 /// by ADIOS for configuring an Engine.
@@ -50,6 +105,12 @@ using DataSourceParams = std::unordered_map<std::string, std::string>;
 /// Parameters for all data sources mapped to their source name.
 /// The key must match the name given for the data source in the JSON file.
 using Params = std::unordered_map<std::string, DataSourceParams>;
+
+enum class DataSetType
+{
+  VTK,
+  Viskores
+};
 
 /// Possible return values when using Fides in a streaming mode
 enum class StepStatus
@@ -60,13 +121,186 @@ enum class StepStatus
   OtherError
 };
 
-/// Converts a Viskores cell shape type to the fides string.
-/// Throws a runtime error for unsupported cell types.
-std::string FIDES_EXPORT ConvertViskoresCellTypeToFides(viskores::UInt8 cellShapeType);
+/// Fides-owned field association enum. Used in the output builder interface
+/// so that core code does not depend on Viskores or VTK enums.
+enum class FieldAssociation
+{
+  Points,
+  Cells,
+  WholeDataSet
+};
 
-/// Converts a fides cell name to Viskores cell shape type.
+/// Fides-owned cell shape enum. Maps to both Viskores and VTK cell types.
+enum class CellShape
+{
+  Vertex,
+  Line,
+  Triangle,
+  Quad,
+  Tetra,
+  Hexahedron,
+  Wedge,
+  Pyramid
+};
+
+/// Fides-owned data type enum for RawArray.
+enum class DataType
+{
+  Float32,
+  Float64,
+  Int8,
+  Int16,
+  Int32,
+  Int64,
+  UInt8,
+  UInt16,
+  UInt32,
+  UInt64
+};
+
+/// Returns the size in bytes of a single element of the given DataType.
+inline size_t SizeOfDataType(DataType type)
+{
+  switch (type)
+  {
+    case DataType::Float32:
+      return sizeof(float);
+    case DataType::Float64:
+      return sizeof(double);
+    case DataType::Int8:
+      return sizeof(int8_t);
+    case DataType::Int16:
+      return sizeof(int16_t);
+    case DataType::Int32:
+      return sizeof(int32_t);
+    case DataType::Int64:
+      return sizeof(int64_t);
+    case DataType::UInt8:
+      return sizeof(uint8_t);
+    case DataType::UInt16:
+      return sizeof(uint16_t);
+    case DataType::UInt32:
+      return sizeof(uint32_t);
+    case DataType::UInt64:
+      return sizeof(uint64_t);
+    default:
+      throw std::runtime_error("Unknown DataType");
+  }
+}
+
+/// Returns the DataType enum corresponding to the C++ type T.
+/// Uses if-constexpr to handle platform-specific type aliases
+/// (e.g., char, long, unsigned long may be distinct from stdint types).
+template <typename T>
+inline DataType GetDataType()
+{
+  if constexpr (std::is_same_v<T, float>)
+    return DataType::Float32;
+  else if constexpr (std::is_same_v<T, double>)
+    return DataType::Float64;
+  else if constexpr (std::is_integral_v<T>)
+  {
+    if constexpr (std::is_signed_v<T>)
+    {
+      if constexpr (sizeof(T) == 1)
+        return DataType::Int8;
+      else if constexpr (sizeof(T) == 2)
+        return DataType::Int16;
+      else if constexpr (sizeof(T) == 4)
+        return DataType::Int32;
+      else if constexpr (sizeof(T) == 8)
+        return DataType::Int64;
+    }
+    else
+    {
+      if constexpr (sizeof(T) == 1)
+        return DataType::UInt8;
+      else if constexpr (sizeof(T) == 2)
+        return DataType::UInt16;
+      else if constexpr (sizeof(T) == 4)
+        return DataType::UInt32;
+      else if constexpr (sizeof(T) == 8)
+        return DataType::UInt64;
+    }
+  }
+}
+
+/// A neutral buffer type for exchanging array data between DataSource
+/// and the output builder layer. Replaces viskores::cont::UnknownArrayHandle
+/// in the core data flow.
+struct FIDES_EXPORT RawArray
+{
+  /// Refcounted buffer. null for deferred reads (inline engine).
+  std::shared_ptr<void> Data;
+
+  /// Number of elements (not bytes).
+  size_t NumValues = 0;
+
+  /// 1 for scalar, 2 or 3 for vector components.
+  int NumComponents = 1;
+
+  /// Element data type.
+  DataType Type = DataType::Float32;
+
+  RawArray() = default;
+
+  RawArray(std::shared_ptr<void> data, size_t numValues, int numComponents, DataType type)
+    : Data(std::move(data))
+    , NumValues(numValues)
+    , NumComponents(numComponents)
+    , Type(type)
+  {
+  }
+
+  /// Typed pointer access. Caller must ensure T matches Type.
+  template <typename T>
+  const T* GetPointer() const
+  {
+    return static_cast<const T*>(Data.get());
+  }
+
+  /// Typed mutable pointer access.
+  template <typename T>
+  T* GetWritePointer()
+  {
+    return static_cast<T*>(Data.get());
+  }
+
+  /// Get a single element value. Caller must ensure T matches Type and index is valid.
+  template <typename T>
+  T GetValue(size_t index) const
+  {
+    return GetPointer<T>()[index];
+  }
+
+  /// Total size in bytes.
+  size_t GetNumberOfBytes() const { return NumValues * NumComponents * SizeOfDataType(Type); }
+
+  /// Whether this RawArray has data.
+  bool IsValid() const { return Data != nullptr && NumValues > 0; }
+};
+
+/// Helper to allocate a RawArray of the given type and size.
+template <typename T>
+RawArray AllocateRawArray(size_t numValues, int numComponents = 1)
+{
+  size_t totalElements = numValues * static_cast<size_t>(numComponents);
+  std::shared_ptr<void> buf(new T[totalElements], [](void* p) { delete[] static_cast<T*>(p); });
+  return RawArray(std::move(buf), numValues, numComponents, fides::GetDataType<T>());
+}
+
+/// Converts a fides cell name string to a CellShape enum value.
 /// Throws a runtime error for unsupported cell types.
-viskores::UInt8 FIDES_EXPORT ConvertFidesCellTypeToViskores(const std::string& cellShapeName);
+CellShape FIDES_EXPORT ConvertStringToCellShape(const std::string& cellShapeName);
+
+/// Converts a CellShape enum to its fides string name.
+std::string FIDES_EXPORT ConvertCellShapeToString(CellShape shape);
+
+/// Returns the number of vertices per cell for the given CellShape.
+int FIDES_EXPORT GetCellShapeNumberOfPoints(CellShape shape);
+
+/// Converts a DataType enum to its ADIOS2-compatible type string.
+std::string FIDES_EXPORT ConvertDataTypeToString(DataType type);
 
 // used with the type macros above
 template <class T>

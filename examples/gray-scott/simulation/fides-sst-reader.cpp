@@ -1,9 +1,10 @@
-#include <mpi.h>
-#include <adios2.h>
-#include <thread>
+// Fides headers MUST be included before <mpi.h> to prevent legacy MPI C++
+// binding linker errors (e.g., undefined reference to MPI::Comm).
+#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
 #include <viskores/cont/Algorithm.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/worklet/DispatcherMapTopology.h>
 #include <viskores/worklet/WorkletMapTopology.h>
 #include <viskores/worklet/ScatterPermutation.h>
@@ -15,6 +16,9 @@
 #include <viskores/filter/contour/Contour.h>
 #include <viskores/cont/ColorTable.h>
 
+#include <mpi.h>
+#include <adios2.h>
+#include <thread>
 
 using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
 
@@ -46,11 +50,12 @@ int main(int argc, char** argv) {
         selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
 
         FieldInfoType fieldSelection;
-        fieldSelection.Data.push_back(fides::metadata::FieldInformation("U", viskores::cont::Field::Association::Points));
+        fieldSelection.Data.push_back(fides::metadata::FieldInformation("U", fides::FieldAssociation::Points));
         selections.Set(fides::keys::FIELDS(), fieldSelection);
 
 
-        viskores::cont::PartitionedDataSet output = fides_reader.ReadDataSet(paths, selections);
+        std::unique_ptr<fides::DataContainer> container = fides_reader.ReadDataSet(paths, selections);
+        viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
         auto inputData = output.GetPartition(0);
 
         auto pointFieldU = inputData.GetPointField("U");

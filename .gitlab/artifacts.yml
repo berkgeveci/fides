@@ -15,6 +15,14 @@
             - build/fides/*.so
             - build/tests/test-*
             - build/tests/validate-schema
+            # Things we need for the install test
+            - build/tests/FidesInstallTest.cmake
+            - build/cmake_install.cmake
+            - build/**/cmake_install.cmake
+            - build/fides/deprecated_api/
+            - build/FidesConfig.cmake
+            - build/fides/CMakeFiles/Export/*/FidesTargets*.cmake
+            - build/thirdparty/rapidjson/fides_rapidjson.h
             # reader_writer example is used for a test
             - build/examples/reader_writer/fides_examples_*
 
