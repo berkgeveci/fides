@@ -4,6 +4,7 @@ set(fides_srcs
   internal/CellSet.cxx
   internal/CoordinateSystem.cxx
   internal/DataModel.cxx
+  internal/DataSetModel.cxx
   internal/DataWrapHelper.cxx
   internal/Field.cxx
   internal/OutputBuilder.cxx
@@ -27,6 +28,8 @@ set(private_headers
   internal/CellSet.h
   internal/CoordinateSystem.h
   internal/DataModel.h
+  internal/DataObjectModel.h
+  internal/DataSetModel.h
   internal/DataWrapHelper.h
   internal/Field.h
   internal/OutputBuilder.h

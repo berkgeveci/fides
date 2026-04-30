@@ -44,6 +44,7 @@
 #include <fides/internal/CellSet.h>
 #include <fides/internal/CoordinateSystem.h>
 #include <fides/DataSource.h>
+#include <fides/internal/DataSetModel.h>
 #include <fides/internal/DataWrapHelper.h>
 #include <fides/internal/Field.h>
 #include <fides/Keys.h>
@@ -583,6 +584,7 @@ public:
   {
     auto m = document.GetObject().begin();
     const auto obj = m->value.GetObject();
+    this->Model = std::make_unique<fides::datamodel::DataSetModel>();
     if (!obj.HasMember("data_sources"))
     {
       throw std::runtime_error("Missing data_sources member.");
@@ -1035,6 +1037,7 @@ public:
   std::shared_ptr<fides::datamodel::CellSet> CellSet = nullptr;
   using FieldsKeyType = std::pair<std::string, fides::FieldAssociation>;
   std::map<FieldsKeyType, std::shared_ptr<fides::datamodel::Field>> Fields;
+  std::unique_ptr<fides::datamodel::DataObjectModel> Model;
   std::string StepSource;
   std::string TimeVariable;
   bool StreamingMode = false;
