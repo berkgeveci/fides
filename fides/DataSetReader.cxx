@@ -701,6 +701,12 @@ public:
 
   std::unique_ptr<OutputBuilder> CreateBuilder(fides::DataSetType dsType) const
   {
+    if (this->Model && this->Model->RequiresVTK() && dsType != fides::DataSetType::VTK)
+    {
+      throw std::runtime_error(
+        "The active Fides data model only supports VTK output (e.g. a cell_grid "
+        "schema produces a vtkCellGrid). Pass fides::DataSetType::VTK to ReadDataSet.");
+    }
     if (dsType == fides::DataSetType::Viskores)
     {
 #if FIDES_USE_VISKORES

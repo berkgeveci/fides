@@ -84,6 +84,11 @@ struct DataObjectModel
   /// \c OutputBuilder has been finalized.
   virtual void PostRead(fides::DataContainer& container,
                         const fides::metadata::MetaData& selections) = 0;
+
+  /// Returns true if this model can only produce output through the VTK
+  /// backend. The reader uses this to reject mismatched
+  /// \c fides::DataSetType selections at \c CreateBuilder time.
+  virtual bool RequiresVTK() const { return false; }
 };
 
 }

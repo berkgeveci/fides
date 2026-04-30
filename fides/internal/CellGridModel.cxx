@@ -101,7 +101,15 @@ std::vector<fides::metadata::FieldInformation> CellGridModel::CollectFieldInform
   std::shared_ptr<fides::predefined::InternalMetadataSource>&,
   DataSourcesType&)
 {
-  return {};
+  std::vector<fides::metadata::FieldInformation> result;
+  result.reserve(this->Attributes.size());
+  for (const auto& attr : this->Attributes)
+  {
+    // Cell-grid attributes don't map cleanly onto the traditional
+    // points/cells distinction; report them with WholeDataSet association.
+    result.emplace_back(attr->ObjectName, fides::FieldAssociation::WholeDataSet);
+  }
+  return result;
 }
 
 void CellGridModel::Read(const std::unordered_map<std::string, std::string>& paths,

@@ -57,6 +57,8 @@ struct CellGridModel : public DataObjectModel
 
   void PostRead(fides::DataContainer& container,
                 const fides::metadata::MetaData& selections) override;
+
+  bool RequiresVTK() const override { return true; }
 };
 
 }
