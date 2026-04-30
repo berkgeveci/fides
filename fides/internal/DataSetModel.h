@@ -11,12 +11,22 @@
 #ifndef fides_datamodel_DataSetModel_H_
 #define fides_datamodel_DataSetModel_H_
 
+#include <fides/FidesTypes.h>
 #include <fides/internal/DataObjectModel.h>
+
+#include <map>
+#include <memory>
+#include <string>
+#include <utility>
 
 namespace fides
 {
 namespace datamodel
 {
+
+struct CellSet;
+struct CoordinateSystem;
+struct Field;
 
 /// \brief Top-level data model for traditional dataset-shaped data.
 ///
@@ -25,6 +35,11 @@ namespace datamodel
 /// VTK's \c vtkDataSet within the \c DataObjectModel hierarchy.
 struct DataSetModel : public DataObjectModel
 {
+  using FieldsKeyType = std::pair<std::string, fides::FieldAssociation>;
+
+  std::shared_ptr<CoordinateSystem> CoordinateSystem = nullptr;
+  std::shared_ptr<CellSet> CellSet = nullptr;
+  std::map<FieldsKeyType, std::shared_ptr<Field>> Fields;
 };
 
 }

@@ -325,8 +325,7 @@ public:
   void Cleanup()
   {
     this->DataSources.clear();
-    this->CoordinateSystem.reset();
-    this->CellSet.reset();
+    this->Model.reset();
   }
 
   static rapidjson::Document GetJSONDocument(const std::string& dataModel, DataModelInput inputType)
@@ -455,18 +454,20 @@ public:
 
   void ProcessCoordinateSystem(const rapidjson::Value& coordSys)
   {
-    this->CoordinateSystem = std::make_shared<fides::datamodel::CoordinateSystem>();
-    this->CoordinateSystem->ObjectName = "coordinate_system";
+    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
+    dsm->CoordinateSystem = std::make_shared<fides::datamodel::CoordinateSystem>();
+    dsm->CoordinateSystem->ObjectName = "coordinate_system";
 
-    this->CoordinateSystem->ProcessJSON(coordSys, this->DataSources);
+    dsm->CoordinateSystem->ProcessJSON(coordSys, this->DataSources);
   }
 
   void ProcessCellSet(const rapidjson::Value& cellSet)
   {
-    this->CellSet = std::make_shared<fides::datamodel::CellSet>();
-    this->CellSet->ObjectName = "cell_set";
+    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
+    dsm->CellSet = std::make_shared<fides::datamodel::CellSet>();
+    dsm->CellSet->ObjectName = "cell_set";
 
-    this->CellSet->ProcessJSON(cellSet, this->DataSources);
+    dsm->CellSet->ProcessJSON(cellSet, this->DataSources);
   }
 
   std::shared_ptr<fides::datamodel::Field> ProcessField(const rapidjson::Value& fieldJson)
@@ -483,7 +484,8 @@ public:
 
   void ProcessFields(const rapidjson::Value& fields)
   {
-    this->Fields.clear();
+    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
+    dsm->Fields.clear();
     if (!fields.IsArray())
     {
       throw std::runtime_error("fields is not an array.");
@@ -492,7 +494,7 @@ public:
     for (const auto& field : fieldsArray)
     {
       auto fieldPtr = this->ProcessField(field);
-      this->Fields[std::make_pair(fieldPtr->Name, fieldPtr->Association)] = fieldPtr;
+      dsm->Fields[std::make_pair(fieldPtr->Name, fieldPtr->Association)] = fieldPtr;
     }
   }
 
@@ -630,8 +632,9 @@ public:
   // in ReadMetaData()
   void ExpandWildcardFields()
   {
-    auto it = this->Fields.begin();
-    while (it != this->Fields.end())
+    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
+    auto it = dsm->Fields.begin();
+    while (it != dsm->Fields.end())
     {
       auto& origField = it->second;
       // find fields to expand
@@ -675,11 +678,11 @@ public:
           auto fieldPtr = std::make_shared<fides::datamodel::Field>();
           fieldPtr->ProcessExpandedField(names[i], associations[i], arrayObj, this->DataSources);
           fieldPtr->ObjectName = "field";
-          this->Fields[std::make_pair(fieldPtr->Name, fieldPtr->Association)] = fieldPtr;
+          dsm->Fields[std::make_pair(fieldPtr->Name, fieldPtr->Association)] = fieldPtr;
         }
 
         // remove the wildcard field now that we're done expanding it
-        it = this->Fields.erase(it);
+        it = dsm->Fields.erase(it);
       }
       else
       {
@@ -700,21 +703,22 @@ public:
         source.second->StreamingMode = false;
       }
     }
-    if (!this->CoordinateSystem)
+    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
+    if (!dsm->CoordinateSystem)
     {
       throw std::runtime_error("Cannot read missing coordinate system.");
     }
-    size_t nBlocks = this->CoordinateSystem->GetNumberOfBlocks(paths, this->DataSources, groupName);
+    size_t nBlocks = dsm->CoordinateSystem->GetNumberOfBlocks(paths, this->DataSources, groupName);
     fides::metadata::MetaData metaData;
     fides::metadata::Size nBlocksM(nBlocks);
     metaData.Set(fides::keys::NUMBER_OF_BLOCKS(), nBlocksM);
 
-    if (!this->Fields.empty())
+    if (!dsm->Fields.empty())
     {
-      // updates this->Fields if necessary
+      // updates dsm->Fields if necessary
       this->ExpandWildcardFields();
       fides::metadata::Vector<fides::metadata::FieldInformation> fields;
-      for (auto& item : this->Fields)
+      for (auto& item : dsm->Fields)
       {
         auto& field = item.second;
         fides::metadata::FieldInformation afield(field->Name, field->Association);
@@ -785,7 +789,8 @@ public:
         source.second->StreamingMode = false;
       }
     }
-    if (!this->CoordinateSystem)
+    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
+    if (!dsm->CoordinateSystem)
     {
       throw std::runtime_error("Cannot read missing coordinate system.");
     }
@@ -794,17 +799,18 @@ public:
     {
       auto ds = it->second;
       ds->OpenSource(paths, this->StepSource);
-      return this->CoordinateSystem->GetGroupNames(paths, this->DataSources);
+      return dsm->CoordinateSystem->GetGroupNames(paths, this->DataSources);
     }
     return {};
   }
 
   void PostRead(DataContainer& container, const fides::metadata::MetaData& selections)
   {
-    this->CoordinateSystem->PostRead(container, selections);
+    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
+    dsm->CoordinateSystem->PostRead(container, selections);
 
-    this->CellSet->PostRead(container, selections);
-    for (auto& f : this->Fields)
+    dsm->CellSet->PostRead(container, selections);
+    for (auto& f : dsm->Fields)
     {
       f.second->PostRead(container, selections);
     }
@@ -956,19 +962,20 @@ public:
                            const fides::metadata::MetaData& selections,
                            fides::OutputBuilder& builder)
   {
-    if (!this->CoordinateSystem)
+    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
+    if (!dsm->CoordinateSystem)
     {
       throw std::runtime_error("Cannot read missing coordinate system.");
     }
-    if (!this->CellSet)
+    if (!dsm->CellSet)
     {
       throw std::runtime_error("Cannot read missing cell set.");
     }
 
     std::vector<size_t> coordTokens =
-      this->CoordinateSystem->Read(paths, this->DataSources, selections, builder);
+      dsm->CoordinateSystem->Read(paths, this->DataSources, selections, builder);
     std::vector<size_t> cellSetTokens =
-      this->CellSet->Read(paths, this->DataSources, selections, builder);
+      dsm->CellSet->Read(paths, this->DataSources, selections, builder);
 
     // Determine number of partitions from whichever is larger
     size_t nPartitions = std::max(coordTokens.size(), cellSetTokens.size());
@@ -1006,8 +1013,8 @@ public:
       const auto& fields = selections.Get<FieldInfoType>(fides::keys::FIELDS());
       for (const auto& field : fields.Data)
       {
-        auto itr = this->Fields.find(std::make_pair(field.Name, field.Association));
-        if (itr != this->Fields.end())
+        auto itr = dsm->Fields.find(std::make_pair(field.Name, field.Association));
+        if (itr != dsm->Fields.end())
         {
           readFieldsInto(itr->second);
         }
@@ -1015,7 +1022,7 @@ public:
     }
     else
     {
-      for (auto& field : this->Fields)
+      for (auto& field : dsm->Fields)
       {
         readFieldsInto(field.second);
       }
@@ -1033,10 +1040,6 @@ public:
 
   DataSourcesType DataSources;
   std::shared_ptr<fides::predefined::InternalMetadataSource> MetadataSource = nullptr;
-  std::shared_ptr<fides::datamodel::CoordinateSystem> CoordinateSystem = nullptr;
-  std::shared_ptr<fides::datamodel::CellSet> CellSet = nullptr;
-  using FieldsKeyType = std::pair<std::string, fides::FieldAssociation>;
-  std::map<FieldsKeyType, std::shared_ptr<fides::datamodel::Field>> Fields;
   std::unique_ptr<fides::datamodel::DataObjectModel> Model;
   std::string StepSource;
   std::string TimeVariable;
