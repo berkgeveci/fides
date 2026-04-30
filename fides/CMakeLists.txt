@@ -2,6 +2,8 @@
 # Base Fides sources
 set(fides_srcs
   internal/Array.cxx
+  internal/CellGridAttribute.cxx
+  internal/CellGridModel.cxx
   internal/CellSet.cxx
   internal/CoordinateSystem.cxx
   internal/DataModel.cxx
@@ -30,6 +32,8 @@ set(fides_srcs
 # These headers are private and will not be installed
 set(private_headers
   internal/Array.h
+  internal/CellGridAttribute.h
+  internal/CellGridModel.h
   internal/CellSet.h
   internal/CoordinateSystem.h
   internal/DataModel.h

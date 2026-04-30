@@ -41,6 +41,7 @@
 
 #include <fides/DataSource.h>
 #include <fides/Keys.h>
+#include <fides/internal/CellGridModel.h>
 #include <fides/internal/DataSetModel.h>
 #include <fides/internal/DataWrapHelper.h>
 
@@ -560,8 +561,17 @@ public:
   void ReadJSON(rapidjson::Document& document)
   {
     auto m = document.GetObject().begin();
+    const std::string topKey = m->name.GetString();
     const rapidjson::Value& obj = m->value;
-    auto model = std::make_unique<fides::datamodel::DataSetModel>();
+    std::unique_ptr<fides::datamodel::DataObjectModel> model;
+    if (topKey == "cell_grid")
+    {
+      model = std::make_unique<fides::datamodel::CellGridModel>();
+    }
+    else
+    {
+      model = std::make_unique<fides::datamodel::DataSetModel>();
+    }
     if (!obj.HasMember("data_sources"))
     {
       throw std::runtime_error("Missing data_sources member.");
