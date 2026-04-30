@@ -170,7 +170,8 @@ if(FIDES_USE_VISKORES)
 endif()
 
 if(FIDES_USE_VTK)
-  target_link_libraries(fides PRIVATE VTK::CommonCore VTK::CommonDataModel)
+  target_link_libraries(fides PRIVATE VTK::CommonCore VTK::CommonDataModel
+    VTK::FiltersCellGrid VTK::IOCellGrid)
 endif()
 
 # Packaging and installation logic

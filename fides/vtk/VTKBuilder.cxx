@@ -11,12 +11,21 @@
 #include <fides/vtk/VTKBuilder.h>
 
 #include <vtkCellArray.h>
+#include <vtkCellAttribute.h>
 #include <vtkCellData.h>
+#include <vtkCellGrid.h>
+#include <vtkCellMetadata.h>
 #include <vtkCellType.h>
+#include <vtkDGCell.h>
+#include <vtkDataSet.h>
+#include <vtkDataSetAttributes.h>
+#include <vtkFiltersCellGrid.h>
+#include <vtkIOCellGrid.h>
 #include <vtkImageData.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
 #include <vtkRectilinearGrid.h>
+#include <vtkStringToken.h>
 #include <vtkStructuredGrid.h>
 #include <vtkUnsignedCharArray.h>
 #include <vtkUnstructuredGrid.h>
@@ -542,7 +551,13 @@ void VTKBuilder::Finalize()
     auto vtkArr = VTKBuilder::MakeVTKArray(arrIt->second);
     vtkArr->SetName(df.Name.c_str());
 
-    auto& ds = this->DataSetsVec[dsIt->second];
+    auto* ds = vtkDataSet::SafeDownCast(this->DataSetsVec[dsIt->second]);
+    if (!ds)
+    {
+      // Cell grids do not use the point/cell/field data triad; their fields
+      // are routed through the cellgrid attribute system in FinalizeCellGrids.
+      continue;
+    }
     switch (df.Assoc)
     {
       case FieldAssociation::Points:
@@ -555,6 +570,197 @@ void VTKBuilder::Finalize()
         ds->GetFieldData()->AddArray(vtkArr);
         break;
     }
+  }
+
+  this->FinalizeCellGrids();
+}
+
+namespace
+{
+
+// Lazy one-shot registration of vtkCellGrid cell types and their I/O
+// responders. vtkCellMetadata::NewInstance returns nullptr unless these
+// have run; the registrations are idempotent.
+void EnsureCellGridRegistration()
+{
+  static std::once_flag flag;
+  std::call_once(flag, []() {
+    vtkFiltersCellGrid::RegisterCellsAndResponders();
+    vtkIOCellGrid::RegisterCellsAndResponders();
+  });
+}
+
+} // anon namespace
+
+void VTKBuilder::FinalizeCellGrids()
+{
+  if (this->StoredCellGrids.empty())
+  {
+    return;
+  }
+
+  EnsureCellGridRegistration();
+
+  for (auto& cgPair : this->StoredCellGrids)
+  {
+    size_t cgToken = cgPair.first;
+    const CellGridEntry& cgEntry = cgPair.second;
+
+    auto cg = vtkSmartPointer<vtkCellGrid>::New();
+    cg->Initialize();
+
+    // 1. Materialize all per-(group, name) arrays referenced by the
+    //    cellgrid's attributes and register them in the corresponding
+    //    cellgrid attribute group. Caching by (group, name) prevents
+    //    duplicate arrays when the same buffer is referenced by multiple
+    //    attributes (e.g. the shared coordinates pool).
+    std::unordered_map<std::string, vtkSmartPointer<vtkDataArray>> arrayCache;
+    auto arrayKey = [](const std::string& group, const std::string& name) {
+      return group + "\x1f" + name;
+    };
+    auto materializeArray = [&](const CellAttributeArrayRef& ref) -> vtkSmartPointer<vtkDataArray> {
+      if (ref.Token == InvalidToken)
+      {
+        return nullptr;
+      }
+      const std::string key = arrayKey(ref.Group, ref.ArrayName);
+      auto cached = arrayCache.find(key);
+      if (cached != arrayCache.end())
+      {
+        return cached->second;
+      }
+      auto storedIt = this->StoredArrays.find(ref.Token);
+      if (storedIt == this->StoredArrays.end())
+      {
+        return nullptr;
+      }
+      auto vtkArr = VTKBuilder::MakeVTKArray(storedIt->second);
+      vtkArr->SetName(ref.ArrayName.c_str());
+      vtkStringToken groupToken(ref.Group);
+      auto* attrs = cg->GetAttributes(groupToken.GetId());
+      if (attrs)
+      {
+        attrs->AddArray(vtkArr);
+      }
+      arrayCache[key] = vtkArr;
+      return vtkArr;
+    };
+
+    for (size_t attrToken : cgEntry.AttributeTokens)
+    {
+      auto entryIt = this->StoredCellAttributes.find(attrToken);
+      if (entryIt == this->StoredCellAttributes.end())
+      {
+        continue;
+      }
+      const CellAttributeEntry& attrEntry = entryIt->second;
+      for (const auto& perType : attrEntry.PerCellType)
+      {
+        materializeArray(perType.Values);
+        materializeArray(perType.Connectivity);
+      }
+    }
+
+    // 2. Register cell types. NewInstance attaches the metadata to the grid;
+    //    discard the returned pointer.
+    for (const auto& ct : cgEntry.CellTypes)
+    {
+      vtkStringToken typeToken(ct.CellTypeName);
+      auto cell = vtkCellMetadata::NewInstance(typeToken, cg);
+      if (!cell)
+      {
+        throw std::runtime_error("VTKBuilder::FinalizeCellGrids: unknown cell type '" +
+                                 ct.CellTypeName + "'.");
+      }
+    }
+
+    // 3. Build vtkCellAttribute objects. For the shape attribute, also wire
+    //    each cell type's vtkDGCell::CellSpec with its connectivity and
+    //    source shape so vtkCellGrid can answer geometry queries.
+    for (size_t attrToken : cgEntry.AttributeTokens)
+    {
+      auto entryIt = this->StoredCellAttributes.find(attrToken);
+      if (entryIt == this->StoredCellAttributes.end())
+      {
+        continue;
+      }
+      const CellAttributeEntry& attrEntry = entryIt->second;
+
+      auto attribute = vtkSmartPointer<vtkCellAttribute>::New();
+      attribute->Initialize(
+        vtkStringToken(attrEntry.Name), vtkStringToken(attrEntry.Space), attrEntry.Components);
+      cg->AddCellAttribute(attribute);
+      if (attrEntry.IsShape)
+      {
+        cg->SetShapeAttribute(attribute);
+      }
+
+      for (const auto& perType : attrEntry.PerCellType)
+      {
+        vtkStringToken cellTypeToken(perType.CellTypeName);
+
+        vtkCellAttribute::CellTypeInfo info;
+        info.FunctionSpace = vtkStringToken(perType.FunctionSpace);
+        info.Basis = vtkStringToken(perType.Basis);
+        info.Order = perType.Order;
+        if (!perType.DOFSharing.empty())
+        {
+          info.DOFSharing = vtkStringToken(perType.DOFSharing);
+        }
+        if (perType.Values.Token != InvalidToken)
+        {
+          auto valuesArr =
+            arrayCache.find(arrayKey(perType.Values.Group, perType.Values.ArrayName));
+          if (valuesArr != arrayCache.end())
+          {
+            info.ArraysByRole["values"] = valuesArr->second;
+          }
+        }
+        if (perType.Connectivity.Token != InvalidToken)
+        {
+          auto connArr =
+            arrayCache.find(arrayKey(perType.Connectivity.Group, perType.Connectivity.ArrayName));
+          if (connArr != arrayCache.end())
+          {
+            info.ArraysByRole["connectivity"] = connArr->second;
+          }
+        }
+        attribute->SetCellTypeInfo(cellTypeToken, info);
+
+        if (attrEntry.IsShape)
+        {
+          // The shape attribute also drives the cell type's CellSpec so that
+          // the cellgrid can iterate cells geometrically.
+          auto* meta = cg->GetCellType(cellTypeToken);
+          if (auto* dgCell = vtkDGCell::SafeDownCast(meta))
+          {
+            auto& spec = dgCell->GetCellSpec();
+            if (perType.Connectivity.Token != InvalidToken)
+            {
+              auto connIt = arrayCache.find(
+                arrayKey(perType.Connectivity.Group, perType.Connectivity.ArrayName));
+              if (connIt != arrayCache.end())
+              {
+                spec.Connectivity = connIt->second;
+              }
+            }
+            // Match shape name to vtkDGCell::Shape enum (e.g. "hexahedron").
+            for (const auto& ct : cgEntry.CellTypes)
+            {
+              if (ct.CellTypeName == perType.CellTypeName)
+              {
+                spec.SourceShape = vtkDGCell::GetShapeEnum(vtkStringToken(ct.ShapeName));
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    size_t index = this->DataSetsVec.size();
+    this->DataSetsVec.push_back(cg);
+    this->DataSetTokenMap[cgToken] = index;
   }
 }
 

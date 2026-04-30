@@ -46,7 +46,8 @@ if(FIDES_USE_VISKORES)
 endif()
 
 if(FIDES_USE_VTK)
-  find_package(VTK REQUIRED COMPONENTS CommonCore CommonDataModel)
+  find_package(VTK REQUIRED COMPONENTS CommonCore CommonDataModel
+    FiltersCellGrid IOCellGrid)
 endif()
 
 if (FIDES_USE_CONDUIT)
