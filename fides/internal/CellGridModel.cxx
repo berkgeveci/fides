@@ -10,14 +10,55 @@
 
 #include <fides/internal/CellGridModel.h>
 
+#include <fides/DataSource.h>
 #include <fides/internal/CellGridAttribute.h>
+#include <fides/internal/OutputBuilder.h>
 
+#include <cstdint>
 #include <stdexcept>
+#include <utility>
 
 namespace fides
 {
 namespace datamodel
 {
+
+namespace
+{
+
+/// Splits an ADIOS2 variable name like "coordinates/dg points" into the
+/// vtkCellGrid attribute group ("coordinates") and the array name within
+/// that group ("dg points"). The split is on the first '/'; group names
+/// don't contain slashes per the schema.
+void SplitVariableName(const std::string& varName, std::string& group, std::string& arrayName)
+{
+  auto pos = varName.find('/');
+  if (pos == std::string::npos)
+  {
+    group.clear();
+    arrayName = varName;
+    return;
+  }
+  group = varName.substr(0, pos);
+  arrayName = varName.substr(pos + 1);
+}
+
+template <typename T>
+T ReadScalarAttribute(fides::io::DataSource& source, const std::string& name, T fallback)
+{
+  auto vec = source.ReadAttribute<T>(name);
+  return vec.empty() ? fallback : vec.front();
+}
+
+std::string ReadStringAttribute(fides::io::DataSource& source,
+                                const std::string& name,
+                                const std::string& fallback = std::string())
+{
+  auto vec = source.ReadAttribute<std::string>(name);
+  return vec.empty() ? fallback : vec.front();
+}
+
+}
 
 CellGridModel::CellGridModel() = default;
 CellGridModel::~CellGridModel() = default;
@@ -63,12 +104,122 @@ std::vector<fides::metadata::FieldInformation> CellGridModel::CollectFieldInform
   return {};
 }
 
-void CellGridModel::Read(const std::unordered_map<std::string, std::string>&,
-                         DataSourcesType&,
-                         const fides::metadata::MetaData&,
-                         fides::OutputBuilder&)
+void CellGridModel::Read(const std::unordered_map<std::string, std::string>& paths,
+                         DataSourcesType& sources,
+                         const fides::metadata::MetaData& selections,
+                         fides::OutputBuilder& builder)
 {
-  throw std::runtime_error("CellGridModel::Read is not implemented yet.");
+  if (this->Attributes.empty())
+  {
+    throw std::runtime_error("cell_grid model has no attributes to read.");
+  }
+
+  const std::string& primarySourceName = this->Attributes.front()->DataSourceName;
+  auto primaryIt = sources.find(primarySourceName);
+  if (primaryIt == sources.end() || !primaryIt->second)
+  {
+    throw std::runtime_error("cell_grid attribute references unknown data source '" +
+                             primarySourceName + "'.");
+  }
+  auto& primarySource = *primaryIt->second;
+  primarySource.OpenSource(paths, primarySourceName);
+
+  auto cellTypes = primarySource.ReadAttribute<std::string>("cell_types");
+  if (cellTypes.empty())
+  {
+    throw std::runtime_error("cell_grid file is missing required ADIOS2 attribute 'cell_types'.");
+  }
+
+  size_t cgToken = builder.CreateCellGrid();
+  for (const auto& cellTypeName : cellTypes)
+  {
+    auto shapeName = ReadStringAttribute(primarySource, cellTypeName + "/shape");
+    builder.AddCellTypeToCellGrid(cgToken, cellTypeName, shapeName);
+  }
+
+  for (const auto& attribute : this->Attributes)
+  {
+    auto attrSourceIt = sources.find(attribute->DataSourceName);
+    if (attrSourceIt == sources.end() || !attrSourceIt->second)
+    {
+      throw std::runtime_error("cell_grid attribute '" + attribute->ObjectName +
+                               "' references unknown data source '" + attribute->DataSourceName +
+                               "'.");
+    }
+    auto& source = *attrSourceIt->second;
+    source.OpenSource(paths, attribute->DataSourceName);
+
+    const std::string& name = attribute->ObjectName;
+    auto space = ReadStringAttribute(source, name + "/space");
+    if (space.empty())
+    {
+      throw std::runtime_error("cell_grid attribute '" + name +
+                               "' is missing in the file (no '/space' ADIOS2 attribute).");
+    }
+    int components = ReadScalarAttribute<std::int32_t>(source, name + "/components", 1);
+    bool isShape = ReadScalarAttribute<std::int32_t>(source, name + "/is_shape", 0) != 0;
+
+    size_t attrToken = builder.CreateCellAttribute(name, space, components, isShape);
+
+    for (const auto& cellTypeName : cellTypes)
+    {
+      const std::string prefix = name + "/" + cellTypeName;
+      auto fnSpace = ReadStringAttribute(source, prefix + "/function_space");
+      if (fnSpace.empty())
+      {
+        // Attribute is not defined for this cell type — skip.
+        continue;
+      }
+      auto basis = ReadStringAttribute(source, prefix + "/basis");
+      int order = ReadScalarAttribute<std::int32_t>(source, prefix + "/order", 1);
+      auto dofSharing = ReadStringAttribute(source, prefix + "/dof_sharing");
+
+      auto valuesVar = ReadStringAttribute(source, prefix + "/values");
+      size_t valuesToken = OutputBuilder::InvalidToken;
+      std::string valuesGroup;
+      std::string valuesArrayName;
+      if (!valuesVar.empty())
+      {
+        auto raw = source.ReadVariable(valuesVar, selections);
+        if (!raw.empty())
+        {
+          valuesToken = builder.CreateArray(raw.front());
+        }
+        SplitVariableName(valuesVar, valuesGroup, valuesArrayName);
+      }
+
+      auto connVar = ReadStringAttribute(source, prefix + "/connectivity");
+      size_t connToken = OutputBuilder::InvalidToken;
+      std::string connGroup;
+      std::string connArrayName;
+      if (!connVar.empty())
+      {
+        auto raw = source.ReadVariable(connVar, selections);
+        if (!raw.empty())
+        {
+          connToken = builder.CreateArray(raw.front());
+        }
+        SplitVariableName(connVar, connGroup, connArrayName);
+      }
+
+      builder.SetCellAttributeForType(attrToken,
+                                      cellTypeName,
+                                      fnSpace,
+                                      basis,
+                                      order,
+                                      dofSharing,
+                                      valuesGroup,
+                                      valuesArrayName,
+                                      valuesToken,
+                                      connGroup,
+                                      connArrayName,
+                                      connToken);
+    }
+
+    builder.AddCellAttributeToCellGrid(cgToken, attrToken);
+  }
+
+  builder.AddPartition(cgToken);
 }
 
 void CellGridModel::PostRead(fides::DataContainer&, const fides::metadata::MetaData&) {}

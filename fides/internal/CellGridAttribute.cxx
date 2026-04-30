@@ -10,6 +10,8 @@
 
 #include <fides/internal/CellGridAttribute.h>
 
+#include <stdexcept>
+
 namespace fides
 {
 namespace datamodel
@@ -17,8 +19,20 @@ namespace datamodel
 
 void CellGridAttribute::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
-  // Parses common fields (name, data_source, variable_name, is_static).
-  this->DataModelBase::ProcessJSON(json, sources);
+  // Cell attributes only carry name + data_source in the schema. The structural
+  // metadata (variable names, function space, basis, order, etc.) is discovered
+  // from ADIOS2 attributes at read time, so we deliberately do not call the
+  // base ProcessJSON which would require a "variable" field.
+  if (!json.HasMember("name") || !json["name"].IsString())
+  {
+    throw std::runtime_error("cell_attribute requires a string 'name' member.");
+  }
+  this->ObjectName = json["name"].GetString();
+  this->DataSourceName = this->FindDataSource(json, sources);
+  if (json.HasMember("static") && json["static"].IsBool() && json["static"].GetBool())
+  {
+    this->IsStatic = true;
+  }
 }
 
 }
