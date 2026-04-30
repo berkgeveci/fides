@@ -48,13 +48,32 @@ struct DataSetModel : public DataObjectModel
 
   void ProcessJSON(const rapidjson::Value& root, DataSourcesType& sources) override;
 
+  size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const std::string& groupName) override;
+
+  std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>& paths,
+                                      DataSourcesType& sources) override;
+
+  std::vector<fides::metadata::FieldInformation> CollectFieldInformation(
+    std::shared_ptr<fides::predefined::InternalMetadataSource>& metadataSource,
+    DataSourcesType& sources) override;
+
+  void Read(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            fides::OutputBuilder& builder) override;
+
+  void PostRead(fides::DataContainer& container,
+                const fides::metadata::MetaData& selections) override;
+
+private:
   /// Expands any wildcard fields using \c metadataSource. Updates \c Fields
   /// in place.
   void ExpandWildcardFields(
     std::shared_ptr<fides::predefined::InternalMetadataSource>& metadataSource,
     DataSourcesType& sources);
 
-private:
   void ProcessCoordinateSystem(const rapidjson::Value& coordSys, DataSourcesType& sources);
   void ProcessCellSet(const rapidjson::Value& cellSet, DataSourcesType& sources);
   void ProcessFields(const rapidjson::Value& fields, DataSourcesType& sources);

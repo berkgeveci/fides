@@ -555,27 +555,16 @@ public:
         source.second->StreamingMode = false;
       }
     }
-    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
-    if (!dsm->CoordinateSystem)
-    {
-      throw std::runtime_error("Cannot read missing coordinate system.");
-    }
-    size_t nBlocks = dsm->CoordinateSystem->GetNumberOfBlocks(paths, this->DataSources, groupName);
+    size_t nBlocks = this->Model->GetNumberOfBlocks(paths, this->DataSources, groupName);
     fides::metadata::MetaData metaData;
     fides::metadata::Size nBlocksM(nBlocks);
     metaData.Set(fides::keys::NUMBER_OF_BLOCKS(), nBlocksM);
 
-    if (!dsm->Fields.empty())
+    auto fieldInfos = this->Model->CollectFieldInformation(this->MetadataSource, this->DataSources);
+    if (!fieldInfos.empty())
     {
-      // updates dsm->Fields if necessary
-      dsm->ExpandWildcardFields(this->MetadataSource, this->DataSources);
       fides::metadata::Vector<fides::metadata::FieldInformation> fields;
-      for (auto& item : dsm->Fields)
-      {
-        auto& field = item.second;
-        fides::metadata::FieldInformation afield(field->Name, field->Association);
-        fields.Data.push_back(afield);
-      }
+      fields.Data = std::move(fieldInfos);
       metaData.Set(fides::keys::FIELDS(), fields);
     }
 
@@ -641,31 +630,19 @@ public:
         source.second->StreamingMode = false;
       }
     }
-    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
-    if (!dsm->CoordinateSystem)
-    {
-      throw std::runtime_error("Cannot read missing coordinate system.");
-    }
     auto it = this->DataSources.find(this->StepSource);
     if (it != this->DataSources.end())
     {
       auto ds = it->second;
       ds->OpenSource(paths, this->StepSource);
-      return dsm->CoordinateSystem->GetGroupNames(paths, this->DataSources);
+      return this->Model->GetGroupNames(paths, this->DataSources);
     }
     return {};
   }
 
   void PostRead(DataContainer& container, const fides::metadata::MetaData& selections)
   {
-    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
-    dsm->CoordinateSystem->PostRead(container, selections);
-
-    dsm->CellSet->PostRead(container, selections);
-    for (auto& f : dsm->Fields)
-    {
-      f.second->PostRead(container, selections);
-    }
+    this->Model->PostRead(container, selections);
   }
 
   std::unique_ptr<OutputBuilder> CreateBuilder(fides::DataSetType dsType)
@@ -814,76 +791,7 @@ public:
                            const fides::metadata::MetaData& selections,
                            fides::OutputBuilder& builder)
   {
-    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
-    if (!dsm->CoordinateSystem)
-    {
-      throw std::runtime_error("Cannot read missing coordinate system.");
-    }
-    if (!dsm->CellSet)
-    {
-      throw std::runtime_error("Cannot read missing cell set.");
-    }
-
-    std::vector<size_t> coordTokens =
-      dsm->CoordinateSystem->Read(paths, this->DataSources, selections, builder);
-    std::vector<size_t> cellSetTokens =
-      dsm->CellSet->Read(paths, this->DataSources, selections, builder);
-
-    // Determine number of partitions from whichever is larger
-    size_t nPartitions = std::max(coordTokens.size(), cellSetTokens.size());
-
-    // Create datasets and assemble coordinates + cell sets
-    std::vector<size_t> dsTokens(nPartitions);
-    for (size_t i = 0; i < nPartitions; i++)
-    {
-      dsTokens[i] = builder.CreateDataSet();
-      if (i < coordTokens.size())
-      {
-        builder.SetCoordinateSystem(dsTokens[i], coordTokens[i]);
-      }
-      if (i < cellSetTokens.size())
-      {
-        builder.SetCellSet(dsTokens[i], cellSetTokens[i]);
-      }
-    }
-
-    // Read fields
-    auto readFieldsInto = [&](const std::shared_ptr<fides::datamodel::Field>& field) {
-      auto fieldTokens = field->Read(paths, this->DataSources, selections, builder);
-      for (size_t i = 0; i < nPartitions; i++)
-      {
-        if (i < fieldTokens.size())
-        {
-          builder.AddField(dsTokens[i], field->Name, field->Association, fieldTokens[i]);
-        }
-      }
-    };
-
-    if (selections.Has(fides::keys::FIELDS()))
-    {
-      using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
-      const auto& fields = selections.Get<FieldInfoType>(fides::keys::FIELDS());
-      for (const auto& field : fields.Data)
-      {
-        auto itr = dsm->Fields.find(std::make_pair(field.Name, field.Association));
-        if (itr != dsm->Fields.end())
-        {
-          readFieldsInto(itr->second);
-        }
-      }
-    }
-    else
-    {
-      for (auto& field : dsm->Fields)
-      {
-        readFieldsInto(field.second);
-      }
-    }
-
-    for (size_t i = 0; i < nPartitions; i++)
-    {
-      builder.AddPartition(dsTokens[i]);
-    }
+    this->Model->Read(paths, this->DataSources, selections, builder);
   }
 
 #if FIDES_USE_MPI
