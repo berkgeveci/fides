@@ -23,6 +23,16 @@ add_test(NAME test-vtk-rectilinear
     ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear.json
 )
 
+add_executable(test-vtk-cellgrid test-vtk-cellgrid.cxx)
+target_compile_definitions(test-vtk-cellgrid PRIVATE ${MPI_DEFS})
+target_link_libraries(test-vtk-cellgrid PRIVATE fides VTK::CommonCore VTK::CommonDataModel
+  VTK::FiltersCellGrid ${MPI_LIBS})
+add_test(NAME test-vtk-cellgrid
+  COMMAND test-vtk-cellgrid
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-vtk-cellgrid.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+
 add_executable(test-vtk-write test-vtk-write.cxx)
 target_compile_definitions(test-vtk-write PRIVATE ${MPI_DEFS})
 target_link_libraries(test-vtk-write PRIVATE fides ${MPI_LIBS} ${TEST_DEP_LIBS})

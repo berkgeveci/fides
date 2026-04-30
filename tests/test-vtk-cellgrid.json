@@ -1,0 +1,20 @@
+{
+  "cell_grid": {
+    "data_sources": [
+      {
+        "name": "source",
+        "filename_mode": "input"
+      }
+    ],
+    "cell_attributes": [
+      { "name": "shape",     "data_source": "source" },
+      { "name": "scalar0",   "data_source": "source" },
+      { "name": "scalar1",   "data_source": "source" },
+      { "name": "scalar2",   "data_source": "source" },
+      { "name": "scalar3",   "data_source": "source" },
+      { "name": "quadratic", "data_source": "source" },
+      { "name": "curl1",     "data_source": "source" },
+      { "name": "div1",      "data_source": "source" }
+    ]
+  }
+}

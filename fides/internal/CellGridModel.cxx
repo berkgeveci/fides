@@ -131,6 +131,11 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
   }
   auto& primarySource = *primaryIt->second;
   primarySource.OpenSource(paths, primarySourceName);
+  // BP5 random-access does not populate AvailableAttributes until a step is
+  // active. Drive a BeginStep so the per-attribute and cell_types ADIOS2
+  // attributes used below are visible. EndStep is called by the existing
+  // streaming path or implicitly by DoAllReads in random-access mode.
+  primarySource.BeginStep();
 
   auto cellTypes = primarySource.ReadAttribute<std::string>("cell_types");
   if (cellTypes.empty())
