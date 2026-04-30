@@ -12,7 +12,13 @@
 #define fides_datamodel_DataSetModel_H_
 
 #include <fides/FidesTypes.h>
+#include <fides/internal/DataModel.h>
 #include <fides/internal/DataObjectModel.h>
+
+#include <fides_rapidjson.h>
+// clang-format off
+#include FIDES_RAPIDJSON(rapidjson/document.h)
+// clang-format on
 
 #include <map>
 #include <memory>
@@ -21,6 +27,11 @@
 
 namespace fides
 {
+namespace predefined
+{
+class InternalMetadataSource;
+}
+
 namespace datamodel
 {
 
@@ -40,6 +51,19 @@ struct DataSetModel : public DataObjectModel
   std::shared_ptr<CoordinateSystem> CoordinateSystem = nullptr;
   std::shared_ptr<CellSet> CellSet = nullptr;
   std::map<FieldsKeyType, std::shared_ptr<Field>> Fields;
+
+  void ProcessCoordinateSystem(const rapidjson::Value& coordSys, DataSourcesType& sources);
+  void ProcessCellSet(const rapidjson::Value& cellSet, DataSourcesType& sources);
+  void ProcessFields(const rapidjson::Value& fields, DataSourcesType& sources);
+
+  /// Expands any wildcard fields using \c metadataSource. Updates \c Fields
+  /// in place.
+  void ExpandWildcardFields(
+    std::shared_ptr<fides::predefined::InternalMetadataSource>& metadataSource,
+    DataSourcesType& sources);
+
+private:
+  std::shared_ptr<Field> ProcessField(const rapidjson::Value& fieldJson, DataSourcesType& sources);
 };
 
 }

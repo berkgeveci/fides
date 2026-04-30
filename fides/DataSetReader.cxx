@@ -452,52 +452,6 @@ public:
     }
   }
 
-  void ProcessCoordinateSystem(const rapidjson::Value& coordSys)
-  {
-    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
-    dsm->CoordinateSystem = std::make_shared<fides::datamodel::CoordinateSystem>();
-    dsm->CoordinateSystem->ObjectName = "coordinate_system";
-
-    dsm->CoordinateSystem->ProcessJSON(coordSys, this->DataSources);
-  }
-
-  void ProcessCellSet(const rapidjson::Value& cellSet)
-  {
-    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
-    dsm->CellSet = std::make_shared<fides::datamodel::CellSet>();
-    dsm->CellSet->ObjectName = "cell_set";
-
-    dsm->CellSet->ProcessJSON(cellSet, this->DataSources);
-  }
-
-  std::shared_ptr<fides::datamodel::Field> ProcessField(const rapidjson::Value& fieldJson)
-  {
-    if (!fieldJson.IsObject())
-    {
-      throw std::runtime_error("field needs to be an object.");
-    }
-    auto field = std::make_shared<fides::datamodel::Field>();
-    field->ProcessJSON(fieldJson, this->DataSources);
-    field->ObjectName = "field";
-    return field;
-  }
-
-  void ProcessFields(const rapidjson::Value& fields)
-  {
-    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
-    dsm->Fields.clear();
-    if (!fields.IsArray())
-    {
-      throw std::runtime_error("fields is not an array.");
-    }
-    auto fieldsArray = fields.GetArray();
-    for (const auto& field : fieldsArray)
-    {
-      auto fieldPtr = this->ProcessField(field);
-      dsm->Fields[std::make_pair(fieldPtr->Name, fieldPtr->Association)] = fieldPtr;
-    }
-  }
-
   size_t GetNumberOfSteps()
   {
     if (this->StepSource.empty())
@@ -586,7 +540,7 @@ public:
   {
     auto m = document.GetObject().begin();
     const auto obj = m->value.GetObject();
-    this->Model = std::make_unique<fides::datamodel::DataSetModel>();
+    auto model = std::make_unique<fides::datamodel::DataSetModel>();
     if (!obj.HasMember("data_sources"))
     {
       throw std::runtime_error("Missing data_sources member.");
@@ -606,19 +560,19 @@ public:
       throw std::runtime_error("Missing coordinate_system member.");
     }
     const auto& cs = this->FindAndReturnObject(obj, "coordinate_system");
-    this->ProcessCoordinateSystem(cs);
+    model->ProcessCoordinateSystem(cs, this->DataSources);
 
     if (!obj.HasMember("cell_set"))
     {
       throw std::runtime_error("Missing cell_set member.");
     }
     const auto& cells = this->FindAndReturnObject(obj, "cell_set");
-    this->ProcessCellSet(cells);
+    model->ProcessCellSet(cells, this->DataSources);
 
     if (obj.HasMember("fields"))
     {
       auto& fields = obj["fields"];
-      this->ProcessFields(fields);
+      model->ProcessFields(fields, this->DataSources);
     }
 
     if (obj.HasMember("step_information"))
@@ -626,69 +580,8 @@ public:
       auto& sinf = obj["step_information"];
       this->ProcessStepInformation(sinf);
     }
-  }
 
-  // updates this->Fields if we have any wildcard fields. Should be used
-  // in ReadMetaData()
-  void ExpandWildcardFields()
-  {
-    auto* dsm = static_cast<fides::datamodel::DataSetModel*>(this->Model.get());
-    auto it = dsm->Fields.begin();
-    while (it != dsm->Fields.end())
-    {
-      auto& origField = it->second;
-      // find fields to expand
-      if (origField->IsWildcardField())
-      {
-        auto lists = origField->GetWildcardFieldLists(this->MetadataSource);
-        // need to add each name, association pair to Fields
-        // as well as create the associated Field object
-        auto& names = lists.Names;
-        auto& associations = lists.Associations;
-
-        for (size_t i = 0; i < names.size(); ++i)
-        {
-          std::string isVector = "auto";
-          std::string source = "source";
-          std::string arrayType = "basic";
-          if (!lists.IsVector.empty() && i < lists.IsVector.size())
-          {
-            isVector = lists.IsVector[i];
-          }
-          if (!lists.Sources.empty() && i < lists.Sources.size())
-          {
-            source = lists.Sources[i];
-          }
-          if (!lists.ArrayTypes.empty() && i < lists.ArrayTypes.size())
-          {
-            arrayType = lists.ArrayTypes[i];
-          }
-
-          // the wildcard field uses an ArrayPlaceholder. Now we have enough info
-          // to create the actual JSON for the Array object for this Field. This can
-          // then be passed to Field.ProcessExpandedField which will use it to create
-          // the actual array object.
-          rapidjson::Document arrayObj;
-          arrayObj = predefined::CreateFieldArrayDoc(names[i], source, arrayType, isVector);
-
-          if (!arrayObj.HasMember("array"))
-          {
-            throw std::runtime_error("Field Array Object was not created correctly");
-          }
-          auto fieldPtr = std::make_shared<fides::datamodel::Field>();
-          fieldPtr->ProcessExpandedField(names[i], associations[i], arrayObj, this->DataSources);
-          fieldPtr->ObjectName = "field";
-          dsm->Fields[std::make_pair(fieldPtr->Name, fieldPtr->Association)] = fieldPtr;
-        }
-
-        // remove the wildcard field now that we're done expanding it
-        it = dsm->Fields.erase(it);
-      }
-      else
-      {
-        ++it;
-      }
-    }
+    this->Model = std::move(model);
   }
 
   fides::metadata::MetaData ReadMetaData(const std::unordered_map<std::string, std::string>& paths,
@@ -716,7 +609,7 @@ public:
     if (!dsm->Fields.empty())
     {
       // updates dsm->Fields if necessary
-      this->ExpandWildcardFields();
+      dsm->ExpandWildcardFields(this->MetadataSource, this->DataSources);
       fides::metadata::Vector<fides::metadata::FieldInformation> fields;
       for (auto& item : dsm->Fields)
       {
