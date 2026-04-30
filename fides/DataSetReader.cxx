@@ -484,21 +484,6 @@ public:
     }
   }
 
-  template <typename ValueType>
-  const rapidjson::Value& FindAndReturnObject(ValueType& root, const std::string& name)
-  {
-    if (!root.HasMember(name.c_str()))
-    {
-      throw std::runtime_error("Missing " + name + " member.");
-    }
-    auto& val = root[name.c_str()];
-    if (!val.IsObject())
-    {
-      throw std::runtime_error(name + " is expected to be an object.");
-    }
-    return val;
-  }
-
   static void ParsingChecks(rapidjson::Document& document,
                             const std::string& fileName,
                             DataModelInput inputType)
@@ -539,7 +524,7 @@ public:
   void ReadJSON(rapidjson::Document& document)
   {
     auto m = document.GetObject().begin();
-    const auto obj = m->value.GetObject();
+    const rapidjson::Value& obj = m->value;
     auto model = std::make_unique<fides::datamodel::DataSetModel>();
     if (!obj.HasMember("data_sources"))
     {
@@ -547,33 +532,7 @@ public:
     }
     this->ProcessDataSources(obj["data_sources"].GetArray());
 
-#if FIDES_USE_VISKORES
-    if (obj.HasMember("number_of_planes"))
-    {
-      auto& nPlanes = obj["number_of_planes"];
-      fides::datamodel::XGCCommon::ProcessNumberOfPlanes(nPlanes, this->DataSources);
-    }
-#endif
-
-    if (!obj.HasMember("coordinate_system"))
-    {
-      throw std::runtime_error("Missing coordinate_system member.");
-    }
-    const auto& cs = this->FindAndReturnObject(obj, "coordinate_system");
-    model->ProcessCoordinateSystem(cs, this->DataSources);
-
-    if (!obj.HasMember("cell_set"))
-    {
-      throw std::runtime_error("Missing cell_set member.");
-    }
-    const auto& cells = this->FindAndReturnObject(obj, "cell_set");
-    model->ProcessCellSet(cells, this->DataSources);
-
-    if (obj.HasMember("fields"))
-    {
-      auto& fields = obj["fields"];
-      model->ProcessFields(fields, this->DataSources);
-    }
+    model->ProcessJSON(obj, this->DataSources);
 
     if (obj.HasMember("step_information"))
     {

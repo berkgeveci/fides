@@ -12,13 +12,7 @@
 #define fides_datamodel_DataSetModel_H_
 
 #include <fides/FidesTypes.h>
-#include <fides/internal/DataModel.h>
 #include <fides/internal/DataObjectModel.h>
-
-#include <fides_rapidjson.h>
-// clang-format off
-#include FIDES_RAPIDJSON(rapidjson/document.h)
-// clang-format on
 
 #include <map>
 #include <memory>
@@ -52,9 +46,7 @@ struct DataSetModel : public DataObjectModel
   std::shared_ptr<CellSet> CellSet = nullptr;
   std::map<FieldsKeyType, std::shared_ptr<Field>> Fields;
 
-  void ProcessCoordinateSystem(const rapidjson::Value& coordSys, DataSourcesType& sources);
-  void ProcessCellSet(const rapidjson::Value& cellSet, DataSourcesType& sources);
-  void ProcessFields(const rapidjson::Value& fields, DataSourcesType& sources);
+  void ProcessJSON(const rapidjson::Value& root, DataSourcesType& sources) override;
 
   /// Expands any wildcard fields using \c metadataSource. Updates \c Fields
   /// in place.
@@ -63,6 +55,9 @@ struct DataSetModel : public DataObjectModel
     DataSourcesType& sources);
 
 private:
+  void ProcessCoordinateSystem(const rapidjson::Value& coordSys, DataSourcesType& sources);
+  void ProcessCellSet(const rapidjson::Value& cellSet, DataSourcesType& sources);
+  void ProcessFields(const rapidjson::Value& fields, DataSourcesType& sources);
   std::shared_ptr<Field> ProcessField(const rapidjson::Value& fieldJson, DataSourcesType& sources);
 };
 

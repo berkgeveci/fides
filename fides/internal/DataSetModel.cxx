@@ -16,12 +16,63 @@
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
 
+#if FIDES_USE_VISKORES
+#include <fides/xgc/XGCCommon.h>
+#endif
+
 #include <stdexcept>
 
 namespace fides
 {
 namespace datamodel
 {
+
+namespace
+{
+
+const rapidjson::Value& FindAndReturnObject(const rapidjson::Value& root, const std::string& name)
+{
+  if (!root.HasMember(name.c_str()))
+  {
+    throw std::runtime_error("Missing " + name + " member.");
+  }
+  auto& val = root[name.c_str()];
+  if (!val.IsObject())
+  {
+    throw std::runtime_error(name + " is expected to be an object.");
+  }
+  return val;
+}
+
+}
+
+void DataSetModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType& sources)
+{
+#if FIDES_USE_VISKORES
+  if (root.HasMember("number_of_planes"))
+  {
+    auto& nPlanes = root["number_of_planes"];
+    fides::datamodel::XGCCommon::ProcessNumberOfPlanes(nPlanes, sources);
+  }
+#endif
+
+  if (!root.HasMember("coordinate_system"))
+  {
+    throw std::runtime_error("Missing coordinate_system member.");
+  }
+  this->ProcessCoordinateSystem(FindAndReturnObject(root, "coordinate_system"), sources);
+
+  if (!root.HasMember("cell_set"))
+  {
+    throw std::runtime_error("Missing cell_set member.");
+  }
+  this->ProcessCellSet(FindAndReturnObject(root, "cell_set"), sources);
+
+  if (root.HasMember("fields"))
+  {
+    this->ProcessFields(root["fields"], sources);
+  }
+}
 
 void DataSetModel::ProcessCoordinateSystem(const rapidjson::Value& coordSys,
                                            DataSourcesType& sources)
