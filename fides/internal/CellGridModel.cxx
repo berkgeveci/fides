@@ -15,8 +15,10 @@
 #include <fides/internal/OutputBuilder.h>
 
 #include <cstdint>
+#include <map>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 namespace fides
 {
@@ -58,6 +60,50 @@ std::string ReadStringAttribute(fides::io::DataSource& source,
   return vec.empty() ? fallback : vec.front();
 }
 
+/// Open a data source for cell-grid reads and ensure ADIOS2 metadata is
+/// visible. Cell-grid reads pull metadata from ADIOS2 attributes that BP5
+/// only exposes after the engine has processed step metadata; the simplest
+/// way to guarantee that is to put the engine in random-access mode (which
+/// processes everything at Open time) rather than streaming sequential
+/// mode. The caller's higher-level streaming/non-streaming choice is
+/// orthogonal to this — Phase 2 cell-grid only supports random-access
+/// reads.
+void OpenAndPrepareForReads(fides::io::DataSource& source,
+                            const std::unordered_map<std::string, std::string>& paths,
+                            const std::string& sourceName)
+{
+  source.StreamingMode = false;
+  source.OpenSource(paths, sourceName);
+}
+
+/// Per-(attribute, cell-type) info collected during the read pass before
+/// per-block tokens are emitted to the OutputBuilder. Variable blocks are
+/// stored as the deferred RawArray vectors returned by ReadVariable; the
+/// vector index is the ADIOS2 block index.
+struct PerCellTypeInfo
+{
+  std::string FunctionSpace;
+  std::string Basis;
+  int Order = 1;
+  std::string DOFSharing;
+  std::string ValuesGroup;
+  std::string ValuesArrayName;
+  std::vector<fides::RawArray> ValuesBlocks;
+  std::string ConnGroup;
+  std::string ConnArrayName;
+  std::vector<fides::RawArray> ConnBlocks;
+};
+
+struct AttributeInfo
+{
+  std::string Name;
+  std::string Space;
+  int Components = 1;
+  bool IsShape = false;
+  // Only contains cell types where the attribute is defined.
+  std::map<std::string, PerCellTypeInfo> PerCellType;
+};
+
 }
 
 CellGridModel::CellGridModel() = default;
@@ -80,14 +126,41 @@ void CellGridModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType& s
   }
 }
 
-size_t CellGridModel::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>&,
-                                        DataSourcesType&,
-                                        const std::string&)
+size_t CellGridModel::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
+                                        DataSourcesType& sources,
+                                        const std::string& /*groupName*/)
 {
-  // Phase 2 produces a single partition. Multi-block cellgrids are a future
-  // extension; the BP files written by the reference converter contain one
-  // global step.
-  return 1;
+  if (this->Attributes.empty())
+  {
+    return 0;
+  }
+  const std::string& sourceName = this->Attributes.front()->DataSourceName;
+  auto it = sources.find(sourceName);
+  if (it == sources.end() || !it->second)
+  {
+    return 0;
+  }
+  auto& source = *it->second;
+  OpenAndPrepareForReads(source, paths, sourceName);
+
+  // Find the first attribute / cell-type / values variable defined in the
+  // file. Its ADIOS2 block count is the cellgrid partition count: every
+  // per-(attr,ct) variable in a well-formed cellgrid file is written in
+  // lockstep, so any defined values variable answers the question.
+  auto cellTypes = source.ReadAttribute<std::string>("cell_types");
+  for (const auto& attr : this->Attributes)
+  {
+    for (const auto& cellTypeName : cellTypes)
+    {
+      auto valuesVar =
+        ReadStringAttribute(source, attr->ObjectName + "/" + cellTypeName + "/values");
+      if (!valuesVar.empty())
+      {
+        return source.GetNumberOfBlocks(valuesVar);
+      }
+    }
+  }
+  return 0;
 }
 
 std::set<std::string> CellGridModel::GetGroupNames(
@@ -130,12 +203,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
                              primarySourceName + "'.");
   }
   auto& primarySource = *primaryIt->second;
-  primarySource.OpenSource(paths, primarySourceName);
-  // BP5 random-access does not populate AvailableAttributes until a step is
-  // active. Drive a BeginStep so the per-attribute and cell_types ADIOS2
-  // attributes used below are visible. EndStep is called by the existing
-  // streaming path or implicitly by DoAllReads in random-access mode.
-  primarySource.BeginStep();
+  OpenAndPrepareForReads(primarySource, paths, primarySourceName);
 
   auto cellTypes = primarySource.ReadAttribute<std::string>("cell_types");
   if (cellTypes.empty())
@@ -143,12 +211,19 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
     throw std::runtime_error("cell_grid file is missing required ADIOS2 attribute 'cell_types'.");
   }
 
-  size_t cgToken = builder.CreateCellGrid();
+  // Read the global (cell-type) shape names once.
+  std::map<std::string, std::string> shapeByCellType;
   for (const auto& cellTypeName : cellTypes)
   {
-    auto shapeName = ReadStringAttribute(primarySource, cellTypeName + "/shape");
-    builder.AddCellTypeToCellGrid(cgToken, cellTypeName, shapeName);
+    shapeByCellType[cellTypeName] = ReadStringAttribute(primarySource, cellTypeName + "/shape");
   }
+
+  // Pass 1: read all per-attribute / per-(attr, cell-type) ADIOS2 attributes
+  // and queue all variable reads (deferred). Each ReadVariable returns one
+  // RawArray per ADIOS2 block, so a multi-block file naturally yields N
+  // cellgrid partitions.
+  std::vector<AttributeInfo> attrData;
+  attrData.reserve(this->Attributes.size());
 
   for (const auto& attribute : this->Attributes)
   {
@@ -160,79 +235,130 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
                                "'.");
     }
     auto& source = *attrSourceIt->second;
-    source.OpenSource(paths, attribute->DataSourceName);
+    OpenAndPrepareForReads(source, paths, attribute->DataSourceName);
 
-    const std::string& name = attribute->ObjectName;
-    auto space = ReadStringAttribute(source, name + "/space");
-    if (space.empty())
+    AttributeInfo info;
+    info.Name = attribute->ObjectName;
+    info.Space = ReadStringAttribute(source, info.Name + "/space");
+    if (info.Space.empty())
     {
-      throw std::runtime_error("cell_grid attribute '" + name +
+      throw std::runtime_error("cell_grid attribute '" + info.Name +
                                "' is missing in the file (no '/space' ADIOS2 attribute).");
     }
-    int components = ReadScalarAttribute<std::int32_t>(source, name + "/components", 1);
-    bool isShape = ReadScalarAttribute<std::int32_t>(source, name + "/is_shape", 0) != 0;
-
-    size_t attrToken = builder.CreateCellAttribute(name, space, components, isShape);
+    info.Components = ReadScalarAttribute<std::int32_t>(source, info.Name + "/components", 1);
+    info.IsShape = ReadScalarAttribute<std::int32_t>(source, info.Name + "/is_shape", 0) != 0;
 
     for (const auto& cellTypeName : cellTypes)
     {
-      const std::string prefix = name + "/" + cellTypeName;
+      const std::string prefix = info.Name + "/" + cellTypeName;
       auto fnSpace = ReadStringAttribute(source, prefix + "/function_space");
       if (fnSpace.empty())
       {
         // Attribute is not defined for this cell type — skip.
         continue;
       }
-      auto basis = ReadStringAttribute(source, prefix + "/basis");
-      int order = ReadScalarAttribute<std::int32_t>(source, prefix + "/order", 1);
-      auto dofSharing = ReadStringAttribute(source, prefix + "/dof_sharing");
+      PerCellTypeInfo perType;
+      perType.FunctionSpace = fnSpace;
+      perType.Basis = ReadStringAttribute(source, prefix + "/basis");
+      perType.Order = ReadScalarAttribute<std::int32_t>(source, prefix + "/order", 1);
+      perType.DOFSharing = ReadStringAttribute(source, prefix + "/dof_sharing");
 
       auto valuesVar = ReadStringAttribute(source, prefix + "/values");
-      size_t valuesToken = OutputBuilder::InvalidToken;
-      std::string valuesGroup;
-      std::string valuesArrayName;
       if (!valuesVar.empty())
       {
-        auto raw = source.ReadVariable(valuesVar, selections);
-        if (!raw.empty())
-        {
-          valuesToken = builder.CreateArray(raw.front());
-        }
-        SplitVariableName(valuesVar, valuesGroup, valuesArrayName);
+        SplitVariableName(valuesVar, perType.ValuesGroup, perType.ValuesArrayName);
+        perType.ValuesBlocks = source.ReadVariable(valuesVar, selections);
       }
 
       auto connVar = ReadStringAttribute(source, prefix + "/connectivity");
-      size_t connToken = OutputBuilder::InvalidToken;
-      std::string connGroup;
-      std::string connArrayName;
       if (!connVar.empty())
       {
-        auto raw = source.ReadVariable(connVar, selections);
-        if (!raw.empty())
-        {
-          connToken = builder.CreateArray(raw.front());
-        }
-        SplitVariableName(connVar, connGroup, connArrayName);
+        SplitVariableName(connVar, perType.ConnGroup, perType.ConnArrayName);
+        perType.ConnBlocks = source.ReadVariable(connVar, selections);
       }
 
-      builder.SetCellAttributeForType(attrToken,
-                                      cellTypeName,
-                                      fnSpace,
-                                      basis,
-                                      order,
-                                      dofSharing,
-                                      valuesGroup,
-                                      valuesArrayName,
-                                      valuesToken,
-                                      connGroup,
-                                      connArrayName,
-                                      connToken);
+      info.PerCellType.emplace(cellTypeName, std::move(perType));
     }
 
-    builder.AddCellAttributeToCellGrid(cgToken, attrToken);
+    attrData.push_back(std::move(info));
   }
 
-  builder.AddPartition(cgToken);
+  // Determine the partition (ADIOS2 block) count. Variables are written in
+  // lockstep, so the first non-empty block vector answers it. When a block
+  // selection limits reads, the vector size is already filtered.
+  size_t nBlocks = 0;
+  for (const auto& info : attrData)
+  {
+    for (const auto& [_, perType] : info.PerCellType)
+    {
+      if (!perType.ValuesBlocks.empty())
+      {
+        nBlocks = perType.ValuesBlocks.size();
+        break;
+      }
+      if (!perType.ConnBlocks.empty())
+      {
+        nBlocks = perType.ConnBlocks.size();
+        break;
+      }
+    }
+    if (nBlocks > 0)
+    {
+      break;
+    }
+  }
+  if (nBlocks == 0)
+  {
+    throw std::runtime_error(
+      "cell_grid file has no readable variable blocks for the schema-listed attributes.");
+  }
+
+  // Pass 2: emit one cellgrid token per block.
+  for (size_t blockIndex = 0; blockIndex < nBlocks; ++blockIndex)
+  {
+    size_t cgToken = builder.CreateCellGrid();
+    for (const auto& cellTypeName : cellTypes)
+    {
+      builder.AddCellTypeToCellGrid(cgToken, cellTypeName, shapeByCellType[cellTypeName]);
+    }
+
+    for (const auto& info : attrData)
+    {
+      size_t attrToken =
+        builder.CreateCellAttribute(info.Name, info.Space, info.Components, info.IsShape);
+
+      for (const auto& [cellTypeName, perType] : info.PerCellType)
+      {
+        size_t valuesToken = OutputBuilder::InvalidToken;
+        if (blockIndex < perType.ValuesBlocks.size())
+        {
+          valuesToken = builder.CreateArray(perType.ValuesBlocks[blockIndex]);
+        }
+        size_t connToken = OutputBuilder::InvalidToken;
+        if (blockIndex < perType.ConnBlocks.size())
+        {
+          connToken = builder.CreateArray(perType.ConnBlocks[blockIndex]);
+        }
+
+        builder.SetCellAttributeForType(attrToken,
+                                        cellTypeName,
+                                        perType.FunctionSpace,
+                                        perType.Basis,
+                                        perType.Order,
+                                        perType.DOFSharing,
+                                        perType.ValuesGroup,
+                                        perType.ValuesArrayName,
+                                        valuesToken,
+                                        perType.ConnGroup,
+                                        perType.ConnArrayName,
+                                        connToken);
+      }
+
+      builder.AddCellAttributeToCellGrid(cgToken, attrToken);
+    }
+
+    builder.AddPartition(cgToken);
+  }
 }
 
 void CellGridModel::PostRead(fides::DataContainer&, const fides::metadata::MetaData&) {}

@@ -182,6 +182,56 @@ int main(int argc, char** argv)
     FAIL("reading a cell_grid into Viskores should have thrown");
   }
 
+  // Multi-block fixture: same schema, BP file with two ADIOS2 blocks per
+  // variable. Should produce two cellgrid partitions with identical content.
+  fides::io::DataSetReader mbReader(argv[1]);
+  std::unordered_map<std::string, std::string> mbPaths;
+  mbPaths["source"] = std::string(argv[2]) + "/dgHexahedra-2blocks.bp";
+
+  auto mbMeta = mbReader.ReadMetaData(mbPaths);
+  const auto& mbBlocks = mbMeta.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());
+  if (mbBlocks.NumberOfItems != 2)
+  {
+    FAIL("multi-block fixture: expected 2 blocks from ReadMetaData, got "
+         << mbBlocks.NumberOfItems);
+  }
+
+  auto mbContainer = mbReader.ReadDataSet(mbPaths, selections, fides::DataSetType::VTK);
+  auto mbOutput = fides::GetAsVTKPDS(*mbContainer);
+
+  if (mbOutput->GetNumberOfPartitions() != 2)
+  {
+    FAIL("multi-block fixture: expected 2 partitions, got " << mbOutput->GetNumberOfPartitions());
+  }
+  for (unsigned int p = 0; p < mbOutput->GetNumberOfPartitions(); ++p)
+  {
+    auto* mbCg = vtkCellGrid::SafeDownCast(mbOutput->GetPartitionAsDataObject(p));
+    if (!mbCg)
+    {
+      FAIL("multi-block partition " << p << " is not a vtkCellGrid");
+      continue;
+    }
+    if (mbCg->GetCellAttributeIds().size() != 8)
+    {
+      FAIL("multi-block partition " << p << " expected 8 cell attributes, got "
+                                    << mbCg->GetCellAttributeIds().size());
+    }
+    if (!mbCg->GetShapeAttribute())
+    {
+      FAIL("multi-block partition " << p << " has no shape attribute");
+    }
+    auto* mbScalar0 = mbCg->GetCellAttributeByName("scalar0");
+    if (mbScalar0)
+    {
+      auto info = mbScalar0->GetCellTypeInfo(vtkStringToken("vtkDGHex"));
+      auto* values = info.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("values"));
+      if (!values || values->GetNumberOfTuples() != 2 || values->GetNumberOfComponents() != 8)
+      {
+        FAIL("multi-block partition " << p << " scalar0 values has unexpected shape");
+      }
+    }
+  }
+
 #if FIDES_USE_MPI
   MPI_Finalize();
 #endif
