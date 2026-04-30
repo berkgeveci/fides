@@ -27,27 +27,21 @@
 // clang-format on
 
 #if FIDES_USE_VISKORES
+#include <fides/viskores/ViskoresBuilder.h>
 #include <viskores/cont/DataSet.h>
 #include <viskores/cont/PartitionedDataSet.h>
-#include <fides/viskores/ViskoresBuilder.h>
-#include <fides/xgc/XGCCommon.h>
-#include <viskores/cont/CoordinateSystem.h>
-#include <viskores/cont/UnknownCellSet.h>
 #endif
 
 #if FIDES_USE_VTK
 #include <fides/vtk/VTKBuilder.h>
-#include <vtkSmartPointer.h>
 #include <vtkPartitionedDataSet.h>
+#include <vtkSmartPointer.h>
 #endif
 
-#include <fides/internal/CellSet.h>
-#include <fides/internal/CoordinateSystem.h>
 #include <fides/DataSource.h>
+#include <fides/Keys.h>
 #include <fides/internal/DataSetModel.h>
 #include <fides/internal/DataWrapHelper.h>
-#include <fides/internal/Field.h>
-#include <fides/Keys.h>
 
 namespace fides
 {
