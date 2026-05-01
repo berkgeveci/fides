@@ -13,6 +13,10 @@
 
 #include <fides/internal/DataModel.h>
 
+#include <map>
+#include <string>
+#include <vector>
+
 namespace fides
 {
 namespace datamodel
@@ -28,6 +32,16 @@ namespace datamodel
 struct CellGridAttribute : public DataModelBase
 {
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
+
+  /// Per-(cell type) cache populated on the first \c CellGridModel::Read
+  /// call when \c IsStatic is true and reused on subsequent calls. Each
+  /// vector is the deferred RawArray vector returned by
+  /// \c DataSource::ReadVariable; the underlying buffers are kept alive by
+  /// the \c shared_ptr<void> inside \c RawArray and survive ADIOS2 step
+  /// transitions, which is what makes per-step caching safe.
+  std::map<std::string, std::vector<fides::RawArray>> CachedValues;
+  std::map<std::string, std::vector<fides::RawArray>> CachedConnectivity;
+  bool CacheValid = false;
 };
 
 }

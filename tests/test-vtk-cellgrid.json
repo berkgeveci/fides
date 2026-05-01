@@ -7,7 +7,7 @@
       }
     ],
     "cell_attributes": [
-      { "name": "shape",     "data_source": "source" },
+      { "name": "shape",     "data_source": "source", "static": true },
       { "name": "scalar0",   "data_source": "source" },
       { "name": "scalar1",   "data_source": "source" },
       { "name": "scalar2",   "data_source": "source" },

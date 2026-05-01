@@ -297,6 +297,33 @@ int main(int argc, char** argv)
                                << ", got " << cell1[c]);
       }
     }
+
+    // shape is marked "static": true in the schema so its coordinates must
+    // stay at step-0 values on every subsequent step, even though the
+    // streaming fixture scales every floating-point variable by 1.1^k.
+    // Without caching, point 0 at step k would be (0.25 * 1.1^k, ...).
+    auto* streamShape = streamCg->GetShapeAttribute();
+    if (!streamShape)
+    {
+      FAIL("streaming step " << step << ": shape attribute missing");
+      continue;
+    }
+    auto shapeInfo = streamShape->GetCellTypeInfo(vtkStringToken("vtkDGHex"));
+    auto* shapeValues = shapeInfo.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("values"));
+    if (!shapeValues)
+    {
+      FAIL("streaming step " << step << ": shape values missing");
+      continue;
+    }
+    double point0[3];
+    shapeValues->GetTuple(0, point0);
+    if (std::abs(point0[0] - 0.25) > 1e-9 || std::abs(point0[1] - 0.25) > 1e-9 ||
+        std::abs(point0[2] - 0.0) > 1e-9)
+    {
+      FAIL("streaming step " << step << " shape point0: expected (0.25, 0.25, 0.0), got ("
+                             << point0[0] << ", " << point0[1] << ", " << point0[2]
+                             << ") — caching of static shape did not engage");
+    }
   }
   // Past the last step, PrepareNextStep must report EndOfStream so a caller
   // can terminate the loop cleanly.

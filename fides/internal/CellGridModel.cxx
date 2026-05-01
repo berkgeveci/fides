@@ -224,13 +224,13 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
   // RawArray per ADIOS2 block, so a multi-block file naturally yields N
   // cellgrid partitions.
   //
-  // TODO: honor CellGridAttribute::IsStatic (parsed from "static": true in
-  // the JSON but currently unused). For typical transient DG simulations
-  // only the DOF-value attributes change per step; topology (connectivity)
-  // and geometry (the shape attribute) are static. Static attributes should
-  // read their variable blocks once at first call and cache the RawArrays,
-  // skipping ReadVariable on subsequent steps. Care needed when block
-  // selection changes between steps.
+  // Attributes marked "static": true in the schema cache their values and
+  // connectivity RawArray vectors on first call and reuse them on
+  // subsequent calls — typical for geometry (the shape attribute) and any
+  // topology that is constant across steps. The structural ADIOS2
+  // attributes (function space, basis, order, dof_sharing, variable name
+  // strings) are re-read every call regardless because they're cheap; only
+  // the variable data goes through the cache.
   std::vector<AttributeInfo> attrData;
   attrData.reserve(this->Attributes.size());
 
@@ -245,6 +245,8 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
     }
     auto& source = *attrSourceIt->second;
     OpenAndPrepareForReads(source, paths, attribute->DataSourceName);
+
+    const bool useCache = attribute->IsStatic && attribute->CacheValid;
 
     AttributeInfo info;
     info.Name = attribute->ObjectName;
@@ -276,17 +278,52 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
       if (!valuesVar.empty())
       {
         SplitVariableName(valuesVar, perType.ValuesGroup, perType.ValuesArrayName);
-        perType.ValuesBlocks = source.ReadVariable(valuesVar, selections);
+        if (useCache)
+        {
+          auto it = attribute->CachedValues.find(cellTypeName);
+          if (it != attribute->CachedValues.end())
+          {
+            perType.ValuesBlocks = it->second;
+          }
+        }
+        else
+        {
+          perType.ValuesBlocks = source.ReadVariable(valuesVar, selections);
+          if (attribute->IsStatic)
+          {
+            attribute->CachedValues[cellTypeName] = perType.ValuesBlocks;
+          }
+        }
       }
 
       auto connVar = ReadStringAttribute(source, prefix + "/connectivity");
       if (!connVar.empty())
       {
         SplitVariableName(connVar, perType.ConnGroup, perType.ConnArrayName);
-        perType.ConnBlocks = source.ReadVariable(connVar, selections);
+        if (useCache)
+        {
+          auto it = attribute->CachedConnectivity.find(cellTypeName);
+          if (it != attribute->CachedConnectivity.end())
+          {
+            perType.ConnBlocks = it->second;
+          }
+        }
+        else
+        {
+          perType.ConnBlocks = source.ReadVariable(connVar, selections);
+          if (attribute->IsStatic)
+          {
+            attribute->CachedConnectivity[cellTypeName] = perType.ConnBlocks;
+          }
+        }
       }
 
       info.PerCellType.emplace(cellTypeName, std::move(perType));
+    }
+
+    if (attribute->IsStatic && !attribute->CacheValid)
+    {
+      attribute->CacheValid = true;
     }
 
     attrData.push_back(std::move(info));
