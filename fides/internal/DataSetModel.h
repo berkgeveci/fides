@@ -42,8 +42,12 @@ struct DataSetModel : public DataObjectModel
 {
   using FieldsKeyType = std::pair<std::string, fides::FieldAssociation>;
 
-  std::shared_ptr<CoordinateSystem> CoordinateSystem = nullptr;
-  std::shared_ptr<CellSet> CellSet = nullptr;
+  // Member names intentionally don't match their type names: gcc 14's
+  // -Wchanges-meaning rejects e.g. `std::shared_ptr<CoordinateSystem>
+  // CoordinateSystem` because the member identifier shadows the type
+  // identifier inside the same declaration.
+  std::shared_ptr<CoordinateSystem> Coordinates = nullptr;
+  std::shared_ptr<CellSet> Cells = nullptr;
   std::map<FieldsKeyType, std::shared_ptr<Field>> Fields;
 
   void ProcessJSON(const rapidjson::Value& root, DataSourcesType& sources) override;

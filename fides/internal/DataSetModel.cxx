@@ -80,18 +80,18 @@ void DataSetModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType& so
 void DataSetModel::ProcessCoordinateSystem(const rapidjson::Value& coordSys,
                                            DataSourcesType& sources)
 {
-  this->CoordinateSystem = std::make_shared<fides::datamodel::CoordinateSystem>();
-  this->CoordinateSystem->ObjectName = "coordinate_system";
+  this->Coordinates = std::make_shared<fides::datamodel::CoordinateSystem>();
+  this->Coordinates->ObjectName = "coordinate_system";
 
-  this->CoordinateSystem->ProcessJSON(coordSys, sources);
+  this->Coordinates->ProcessJSON(coordSys, sources);
 }
 
 void DataSetModel::ProcessCellSet(const rapidjson::Value& cellSet, DataSourcesType& sources)
 {
-  this->CellSet = std::make_shared<fides::datamodel::CellSet>();
-  this->CellSet->ObjectName = "cell_set";
+  this->Cells = std::make_shared<fides::datamodel::CellSet>();
+  this->Cells->ObjectName = "cell_set";
 
-  this->CellSet->ProcessJSON(cellSet, sources);
+  this->Cells->ProcessJSON(cellSet, sources);
 }
 
 std::shared_ptr<Field> DataSetModel::ProcessField(const rapidjson::Value& fieldJson,
@@ -126,22 +126,22 @@ size_t DataSetModel::GetNumberOfBlocks(const std::unordered_map<std::string, std
                                        DataSourcesType& sources,
                                        const std::string& groupName)
 {
-  if (!this->CoordinateSystem)
+  if (!this->Coordinates)
   {
     throw std::runtime_error("Cannot read missing coordinate system.");
   }
-  return this->CoordinateSystem->GetNumberOfBlocks(paths, sources, groupName);
+  return this->Coordinates->GetNumberOfBlocks(paths, sources, groupName);
 }
 
 std::set<std::string> DataSetModel::GetGroupNames(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources)
 {
-  if (!this->CoordinateSystem)
+  if (!this->Coordinates)
   {
     throw std::runtime_error("Cannot read missing coordinate system.");
   }
-  return this->CoordinateSystem->GetGroupNames(paths, sources);
+  return this->Coordinates->GetGroupNames(paths, sources);
 }
 
 std::vector<fides::metadata::FieldInformation> DataSetModel::CollectFieldInformation(
@@ -167,18 +167,17 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
                         const fides::metadata::MetaData& selections,
                         fides::OutputBuilder& builder)
 {
-  if (!this->CoordinateSystem)
+  if (!this->Coordinates)
   {
     throw std::runtime_error("Cannot read missing coordinate system.");
   }
-  if (!this->CellSet)
+  if (!this->Cells)
   {
     throw std::runtime_error("Cannot read missing cell set.");
   }
 
-  std::vector<size_t> coordTokens =
-    this->CoordinateSystem->Read(paths, sources, selections, builder);
-  std::vector<size_t> cellSetTokens = this->CellSet->Read(paths, sources, selections, builder);
+  std::vector<size_t> coordTokens = this->Coordinates->Read(paths, sources, selections, builder);
+  std::vector<size_t> cellSetTokens = this->Cells->Read(paths, sources, selections, builder);
 
   // Determine number of partitions from whichever is larger
   size_t nPartitions = std::max(coordTokens.size(), cellSetTokens.size());
@@ -240,8 +239,8 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
 void DataSetModel::PostRead(fides::DataContainer& container,
                             const fides::metadata::MetaData& selections)
 {
-  this->CoordinateSystem->PostRead(container, selections);
-  this->CellSet->PostRead(container, selections);
+  this->Coordinates->PostRead(container, selections);
+  this->Cells->PostRead(container, selections);
   for (auto& f : this->Fields)
   {
     f.second->PostRead(container, selections);
