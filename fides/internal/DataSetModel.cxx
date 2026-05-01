@@ -39,7 +39,7 @@ const rapidjson::Value& FindAndReturnObject(const rapidjson::Value& root, const 
   {
     throw std::runtime_error("Missing " + name + " member.");
   }
-  auto& val = root[name.c_str()];
+  const auto& val = root[name.c_str()];
   if (!val.IsObject())
   {
     throw std::runtime_error(name + " is expected to be an object.");
@@ -54,7 +54,7 @@ void DataSetModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType& so
 #if FIDES_USE_VISKORES
   if (root.HasMember("number_of_planes"))
   {
-    auto& nPlanes = root["number_of_planes"];
+    const auto& nPlanes = root["number_of_planes"];
     fides::datamodel::XGCCommon::ProcessNumberOfPlanes(nPlanes, sources);
   }
 #endif

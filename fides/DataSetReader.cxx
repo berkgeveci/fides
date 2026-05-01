@@ -530,7 +530,7 @@ public:
 
     if (obj.HasMember("step_information"))
     {
-      auto& sinf = obj["step_information"];
+      const auto& sinf = obj["step_information"];
       this->ProcessStepInformation(sinf);
     }
 
@@ -634,7 +634,7 @@ public:
     return {};
   }
 
-  void PostRead(DataContainer& container, const fides::metadata::MetaData& selections)
+  void PostRead(DataContainer& container, const fides::metadata::MetaData& selections) const
   {
     this->Model->PostRead(container, selections);
   }
