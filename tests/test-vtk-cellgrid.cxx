@@ -23,6 +23,7 @@
 #include <mpi.h>
 #endif
 
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -230,6 +231,79 @@ int main(int argc, char** argv)
         FAIL("multi-block partition " << p << " scalar0 values has unexpected shape");
       }
     }
+  }
+
+  // Streaming fixture: same schema, BP5 file with three steps where every
+  // floating-point variable is multiplied by 1.1 each step. The reader
+  // iterates via PrepareNextStep / ReadDataSet and the test asserts that
+  // (a) each step yields one cellgrid partition, (b) values change between
+  // steps by the expected factor, and (c) PrepareNextStep returns
+  // EndOfStream past the last step.
+  fides::io::DataSetReader streamReader(argv[1]);
+  std::unordered_map<std::string, std::string> streamPaths;
+  streamPaths["source"] = std::string(argv[2]) + "/dgHexahedra-3steps.bp";
+
+  const int expectedSteps = 3;
+  const double scalePerStep = 1.1;
+  for (int step = 0; step < expectedSteps; ++step)
+  {
+    auto status = streamReader.PrepareNextStep(streamPaths);
+    if (status != fides::StepStatus::OK)
+    {
+      FAIL("streaming step " << step << ": expected OK from PrepareNextStep, got "
+                             << static_cast<int>(status));
+      break;
+    }
+
+    auto streamContainer =
+      streamReader.ReadDataSet(streamPaths, selections, fides::DataSetType::VTK);
+    auto streamOutput = fides::GetAsVTKPDS(*streamContainer);
+    if (streamOutput->GetNumberOfPartitions() != 1)
+    {
+      FAIL("streaming step " << step << ": expected 1 partition, got "
+                             << streamOutput->GetNumberOfPartitions());
+      continue;
+    }
+    auto* streamCg = vtkCellGrid::SafeDownCast(streamOutput->GetPartitionAsDataObject(0));
+    if (!streamCg)
+    {
+      FAIL("streaming step " << step << ": partition is not a vtkCellGrid");
+      continue;
+    }
+
+    // scalar0 cell 0 is all zeros at step 0 and stays zero at every step;
+    // cell 1 is all ones at step 0, so at step k it should be 1.1^k.
+    auto* streamScalar0 = streamCg->GetCellAttributeByName("scalar0");
+    if (!streamScalar0)
+    {
+      FAIL("streaming step " << step << ": scalar0 missing");
+      continue;
+    }
+    auto info = streamScalar0->GetCellTypeInfo(vtkStringToken("vtkDGHex"));
+    auto* values = info.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("values"));
+    if (!values || values->GetNumberOfTuples() != 2 || values->GetNumberOfComponents() != 8)
+    {
+      FAIL("streaming step " << step << ": scalar0 has unexpected shape");
+      continue;
+    }
+    double cell1[8];
+    values->GetTuple(1, cell1);
+    double expected = std::pow(scalePerStep, step);
+    for (int c = 0; c < 8; ++c)
+    {
+      if (std::abs(cell1[c] - expected) > 1e-9)
+      {
+        FAIL("streaming step " << step << " cell1 component " << c << ": expected " << expected
+                               << ", got " << cell1[c]);
+      }
+    }
+  }
+  // Past the last step, PrepareNextStep must report EndOfStream so a caller
+  // can terminate the loop cleanly.
+  auto endStatus = streamReader.PrepareNextStep(streamPaths);
+  if (endStatus != fides::StepStatus::EndOfStream)
+  {
+    FAIL("streaming: expected EndOfStream after last step, got " << static_cast<int>(endStatus));
   }
 
 #if FIDES_USE_MPI
