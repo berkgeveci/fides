@@ -222,6 +222,14 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
   // and queue all variable reads (deferred). Each ReadVariable returns one
   // RawArray per ADIOS2 block, so a multi-block file naturally yields N
   // cellgrid partitions.
+  //
+  // TODO: honor CellGridAttribute::IsStatic (parsed from "static": true in
+  // the JSON but currently unused). For typical transient DG simulations
+  // only the DOF-value attributes change per step; topology (connectivity)
+  // and geometry (the shape attribute) are static. Static attributes should
+  // read their variable blocks once at first call and cache the RawArrays,
+  // skipping ReadVariable on subsequent steps. Care needed when block
+  // selection changes between steps.
   std::vector<AttributeInfo> attrData;
   attrData.reserve(this->Attributes.size());
 
