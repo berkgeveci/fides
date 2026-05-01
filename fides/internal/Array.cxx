@@ -606,32 +606,35 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
 
     for (const auto& dimRaw : dims)
     {
-      const size_t* dimsPtr = dimRaw.GetPointer<size_t>();
-      int64_t dimValues[3] = { static_cast<int64_t>(dimsPtr[0]),
-                               static_cast<int64_t>(dimsPtr[1]),
-                               static_cast<int64_t>(dimsPtr[2]) };
+      const auto numDimValues = dimRaw.NumValues;
+      int64_t dimValues[3] = { static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(dimRaw, 0)),
+                               static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(dimRaw, 1)),
+                               static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(dimRaw, 2)) };
       double originA[3] = { 0.0, 0.0, 0.0 };
       double spacingA[3] = { 1.0, 1.0, 1.0 };
       if (this->Origin)
       {
-        const double* originPtr = origins[0].GetPointer<double>();
-        originA[0] = originPtr[0];
-        originA[1] = originPtr[1];
-        originA[2] = originPtr[2];
+        originA[0] = GetRawArrayValueAs<double>(origins[0], 0);
+        originA[1] = GetRawArrayValueAs<double>(origins[0], 1);
+        originA[2] = GetRawArrayValueAs<double>(origins[0], 2);
       }
       if (this->Spacing)
       {
-        const double* spacingPtr = spacings[0].GetPointer<double>();
-        spacingA[0] = spacingPtr[0];
-        spacingA[1] = spacingPtr[1];
-        spacingA[2] = spacingPtr[2];
+        spacingA[0] = GetRawArrayValueAs<double>(spacings[0], 0);
+        spacingA[1] = GetRawArrayValueAs<double>(spacings[0], 1);
+        spacingA[2] = GetRawArrayValueAs<double>(spacings[0], 2);
       }
       // Shift origin to a local value. We have to do this because
       // Viskores works with dimensions rather than extents and therefore
-      // needs local origin.
-      for (int i = 0; i < 3; i++)
+      // needs local origin. Start indices are only available when the
+      // dimensions come from variable_dimensions.
+      if (numDimValues >= 6)
       {
-        originA[i] = originA[i] + spacingA[i] * static_cast<double>(dimsPtr[i + 3]);
+        for (int i = 0; i < 3; i++)
+        {
+          originA[i] = originA[i] +
+            spacingA[i] * static_cast<double>(GetRawArrayValueAs<std::size_t>(dimRaw, i + 3));
+        }
       }
       ret.push_back(builder.CreateUniformCoordinates(dimValues, originA, spacingA));
     }
@@ -653,15 +656,15 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
       const auto& originRaw = this->OriginArrays[i];
       const auto& spacingRaw = this->SpacingArrays[i];
 
-      const std::size_t* dPtr = dimRaw.GetPointer<std::size_t>();
-      const double* oPtr = originRaw.GetPointer<double>();
-      const double* sPtr = spacingRaw.GetPointer<double>();
-
-      int64_t dimValues[3] = { static_cast<int64_t>(dPtr[0]),
-                               static_cast<int64_t>(dPtr[1]),
-                               static_cast<int64_t>(dPtr[2]) };
-      double originA[3] = { oPtr[0], oPtr[1], oPtr[2] };
-      double spacingA[3] = { sPtr[0], sPtr[1], sPtr[2] };
+      int64_t dimValues[3] = { static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(dimRaw, 0)),
+                               static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(dimRaw, 1)),
+                               static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(dimRaw, 2)) };
+      double originA[3] = { GetRawArrayValueAs<double>(originRaw, 0),
+                            GetRawArrayValueAs<double>(originRaw, 1),
+                            GetRawArrayValueAs<double>(originRaw, 2) };
+      double spacingA[3] = { GetRawArrayValueAs<double>(spacingRaw, 0),
+                             GetRawArrayValueAs<double>(spacingRaw, 1),
+                             GetRawArrayValueAs<double>(spacingRaw, 2) };
 
       ret.push_back(builder.CreateUniformCoordinates(dimValues, originA, spacingA));
     }
@@ -689,15 +692,17 @@ void ArrayUniformPointCoordinates::ProcessViskores(
       const auto& originRaw = this->OriginArrays[i];
       const auto& spacingRaw = this->SpacingArrays[i];
 
-      const std::size_t* dPtr = dimRaw.GetPointer<std::size_t>();
-      const double* oPtr = originRaw.GetPointer<double>();
-      const double* sPtr = spacingRaw.GetPointer<double>();
-
-      viskores::Id3 dValues(static_cast<viskores::Id>(dPtr[0]),
-                            static_cast<viskores::Id>(dPtr[1]),
-                            static_cast<viskores::Id>(dPtr[2]));
-      viskores::Vec3f oValues(oPtr[0], oPtr[1], oPtr[2]);
-      viskores::Vec3f sValues(sPtr[0], sPtr[1], sPtr[2]);
+      viskores::Id3 dValues(static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(dimRaw, 0)),
+                            static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(dimRaw, 1)),
+                            static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(dimRaw, 2)));
+      viskores::Vec3f oValues(
+        static_cast<viskores::FloatDefault>(GetRawArrayValueAs<double>(originRaw, 0)),
+        static_cast<viskores::FloatDefault>(GetRawArrayValueAs<double>(originRaw, 1)),
+        static_cast<viskores::FloatDefault>(GetRawArrayValueAs<double>(originRaw, 2)));
+      viskores::Vec3f sValues(
+        static_cast<viskores::FloatDefault>(GetRawArrayValueAs<double>(spacingRaw, 0)),
+        static_cast<viskores::FloatDefault>(GetRawArrayValueAs<double>(spacingRaw, 1)),
+        static_cast<viskores::FloatDefault>(GetRawArrayValueAs<double>(spacingRaw, 2)));
       viskores::cont::ArrayHandleUniformPointCoordinates ah(dValues, oValues, sValues);
       viskores::cont::CoordinateSystem coords("coordinates", ah);
 

@@ -869,7 +869,8 @@ std::vector<fides::RawArray> GetTimeArrayInternal(
 
 std::vector<fides::RawArray> ADIOSDataSource::GetVariableDimensions(
   const std::string& varName,
-  const fides::metadata::MetaData& selections)
+  const fides::metadata::MetaData& selections,
+  fides::FieldAssociation association)
 {
   if (!this->Reader)
   {
@@ -897,8 +898,11 @@ std::vector<fides::RawArray> ADIOSDataSource::GetVariableDimensions(
     this->CreateSharedPoints = false;
   }
 
+  const bool createSharedPoints =
+    this->CreateSharedPoints && association != fides::FieldAssociation::Cells;
+
   fidesTemplateMacro(GetDimensionsInternal<fides_TT>(
-    this->AdiosIO, this->Reader, itr->first, selections, this->CreateSharedPoints));
+    this->AdiosIO, this->Reader, itr->first, selections, createSharedPoints));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }

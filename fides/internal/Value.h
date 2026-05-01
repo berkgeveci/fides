@@ -84,6 +84,9 @@ private:
 /// and the following are the start indices.
 struct ValueVariableDimensions : public ValueBase
 {
+  /// Overridden to parse the variable source and optional association.
+  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
+
   /// Reads the dimensions (shape) as well as the
   /// start of an n-dimensional variable. The first n values are the dimensions
   /// and the following are the start indices.
@@ -100,6 +103,9 @@ struct ValueVariableDimensions : public ValueBase
   /// Used by the reader to provide group names
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
                                       DataSourcesType&) override;
+
+private:
+  fides::FieldAssociation Association = fides::FieldAssociation::Points;
 };
 
 /// \brief \c ValueBase subclass that provides values from an array

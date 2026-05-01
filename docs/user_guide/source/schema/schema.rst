@@ -109,6 +109,8 @@ The following example describes a coordinate system with uniform point coordinat
 ``dimensions`` uses an ADIOS Variable to determine the dimensions of the coordinate system, so
 ``data_source`` should name the appropriate data source, while ``variable`` is the name of the ADIOS Variable.
 In this case ``source`` should always be ``variable_dimensions``.
+If the ADIOS variable is cell-centered, add ``"association": "cell_set"`` so Fides converts the
+cell dimensions to the point dimensions required by the structured topology and uniform coordinates.
 
 The ``source`` for the ``origin`` and ``spacing`` should always be ``array`` as it specifies that you will specify an
 array for the ``values``.
@@ -182,6 +184,8 @@ The following example describes a structured cell set:
 
 The dimensions are determined from an ADIOS Variable, in this case ``density`` from the
 data source named ``source``.
+If that variable is cell-centered, add ``"association": "cell_set"`` inside the ``dimensions``
+object so Fides expands the dimensions to structured point dimensions.
 
 For an explicit cell set, but with only a single type of cells, you can do the following:
 

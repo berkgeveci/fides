@@ -419,6 +419,14 @@
         "variable": {
           "type": "string"
         },
+        "association": {
+          "type": "string",
+          "enum": [
+            "points",
+            "cell_set",
+            "cells"
+          ]
+        },
         "static": {
           "type": "boolean"
         }

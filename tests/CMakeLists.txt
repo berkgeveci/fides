@@ -53,6 +53,14 @@ add_test(NAME validate-structured
   COMMAND validate-schema
   ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
   ${CMAKE_CURRENT_SOURCE_DIR}/structured.json)
+add_test(NAME validate-inline-dim-values
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-inline-dim-values.json)
+add_test(NAME validate-structured-cell-association
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-structured-cell-association.json)
 add_test(NAME validate-inline
   COMMAND validate-schema
   ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
