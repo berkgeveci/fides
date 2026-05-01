@@ -756,6 +756,20 @@ public:
   // DataSources are at the end of their Streams.
   StepStatus BeginStep(const std::unordered_map<std::string, std::string>& paths)
   {
+    // PrepareNextStep flips this->StreamingMode to true on first call even if
+    // the reader was constructed with streamSteps=false. Propagate so any
+    // source not yet opened is opened in streaming mode rather than the
+    // SetupReader-time setting; without this, BeginStep against a BP5 source
+    // opened in random-access mode throws. StreamingMode lives on
+    // ADIOSDataSource only, so cast first.
+    for (const auto& source : this->DataSources)
+    {
+      ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(source.second.get());
+      if (adiosSrc)
+      {
+        adiosSrc->StreamingMode = this->StreamingMode;
+      }
+    }
     // We can't have OpenSource and BeginStep in the same loop because if we have multiple
     // sources and they are SST, we may get a hang depending on the settings of SST.
     // Note that if the SST writer settings has RendezvousReaderCount >= 1, then we may
