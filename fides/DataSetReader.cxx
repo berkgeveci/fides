@@ -179,9 +179,14 @@ public:
       ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(it.second.get());
       if (adiosSrc)
       {
-        // Only ADIOSDataSource supports CreateSharedPoints
+        // Only ADIOSDataSource supports CreateSharedPoints / StreamingMode
         adiosSrc->CreateSharedPoints = createSharedPoints;
         adiosSrc->RelativePath = relativePath;
+        // Propagate the reader's streaming choice. ADIOSDataSource defaults
+        // StreamingMode=true, but the reader's streamSteps argument is the
+        // ground truth; downstream code (any path that opens a source) must
+        // see the right mode from the start, not after a per-method override.
+        adiosSrc->StreamingMode = this->StreamingMode;
       }
     }
 
@@ -592,19 +597,6 @@ public:
   fides::metadata::MetaData ReadMetaData(const std::unordered_map<std::string, std::string>& paths,
                                          const std::string& groupName)
   {
-    if (!this->StreamingMode)
-    {
-      // for bp5, if we're reading random access, we have to specify it now
-      // otherwise we won't be able to read any variables or attributes
-      for (const auto& source : this->DataSources)
-      {
-        ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(source.second.get());
-        if (adiosSrc)
-        {
-          adiosSrc->StreamingMode = false;
-        }
-      }
-    }
     size_t nBlocks = this->Model->GetNumberOfBlocks(paths, this->DataSources, groupName);
     fides::metadata::MetaData metaData;
     fides::metadata::Size nBlocksM(nBlocks);
@@ -671,19 +663,6 @@ public:
 
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>& paths)
   {
-    if (!this->StreamingMode)
-    {
-      // for bp5, if we're reading random access, we have to specify it now
-      // otherwise we won't be able to read any variables or attributes
-      for (const auto& source : this->DataSources)
-      {
-        ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(source.second.get());
-        if (adiosSrc)
-        {
-          adiosSrc->StreamingMode = false;
-        }
-      }
-    }
     auto it = this->DataSources.find(this->StepSource);
     if (it != this->DataSources.end())
     {
