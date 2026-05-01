@@ -60,19 +60,20 @@ std::string ReadStringAttribute(fides::io::DataSource& source,
   return vec.empty() ? fallback : vec.front();
 }
 
-/// Open a data source for cell-grid reads and ensure ADIOS2 metadata is
-/// visible. Cell-grid reads pull metadata from ADIOS2 attributes that BP5
-/// only exposes after the engine has processed step metadata; the simplest
-/// way to guarantee that is to put the engine in random-access mode (which
-/// processes everything at Open time) rather than streaming sequential
-/// mode. The caller's higher-level streaming/non-streaming choice is
-/// orthogonal to this — Phase 2 cell-grid only supports random-access
-/// reads.
+/// Open a data source for cell-grid reads. Cell-grid metadata reads pull
+/// from ADIOS2 attributes; for those to be visible, the engine must
+/// either be in random-access mode (attributes processed at Open time)
+/// or have an active step (streaming mode + a prior BeginStep). The
+/// reader's streamSteps choice — propagated to the source's
+/// StreamingMode in DataSetReaderImpl::SetupReader — selects which mode
+/// is used at Open time, and in streaming mode the existing
+/// PrepareNextStep flow drives BeginStep before any cell-grid method
+/// runs. Either way, by the time we reach this function attributes are
+/// (or will be after Open) visible.
 void OpenAndPrepareForReads(fides::io::DataSource& source,
                             const std::unordered_map<std::string, std::string>& paths,
                             const std::string& sourceName)
 {
-  source.StreamingMode = false;
   source.OpenSource(paths, sourceName);
 }
 
