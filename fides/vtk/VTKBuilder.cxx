@@ -436,6 +436,12 @@ void VTKBuilder::Finalize()
       {
         if (cellSetType == CellSetEntry::Type::SingleType)
         {
+          // TODO: SingleType is currently restricted to the 8 linear shapes
+          // because the JSON shape vocabulary and ConvertCellShapeToVTK only
+          // know those. Extend the vocabulary + helpers to cover quadratic /
+          // Lagrange / Bezier types, and consider backing the cell-types
+          // array with vtkConstantArray<unsigned char> (an implicit array)
+          // so a uniform-type grid pays zero memory for cell types.
           auto connIt = this->StoredArrays.find(cellSetEntry->ConnToken);
           if (connIt == this->StoredArrays.end())
           {
@@ -467,7 +473,11 @@ void VTKBuilder::Finalize()
 
           vtkIdType nCells = static_cast<vtkIdType>(typesRaw.NumValues);
 
-          // Cell types: zero-copy since CellShape values match VTK constants.
+          // Cell types: zero-copy. The cell-types variable stores VTK
+          // cell-type IDs directly (e.g. 12 == VTK_HEXAHEDRON). For the
+          // linear shapes Fides supports, Viskores' cell shape IDs use
+          // the same numeric values, so files written by the legacy
+          // Viskores backend are compatible without translation.
           auto cellTypes = MakeZeroCopyVTKArrayImpl<unsigned char>(typesRaw);
 
           // Pass 2: Build offsets array via prefix sum over nVerts.

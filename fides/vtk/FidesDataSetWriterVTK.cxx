@@ -288,6 +288,11 @@ std::vector<PartitionInfo> ExtractVTKPartitions(vtkPartitionedDataSet* dataSets,
       else if (ugrid->IsHomogeneous())
       {
         // All cells are the same type
+        // TODO: SingleType currently throws for higher-order shapes because
+        // ConvertVTKCellType only knows the 8 linear ones. Extend the helper
+        // (and the corresponding fides::CellShape vocabulary) to cover
+        // quadratic / Lagrange / Bezier types so uniform higher-order grids
+        // can take this path.
         pi.Cells = PartitionInfo::CellType::SingleType;
         int firstType = ugrid->GetCellType(0);
         pi.SingleCellShape = ConvertVTKCellType(firstType);
