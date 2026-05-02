@@ -609,13 +609,21 @@ void VTKBuilder::FinalizeCellGrids()
     auto cg = vtkSmartPointer<vtkCellGrid>::New();
     cg->Initialize();
 
-    // 1. Materialize all per-(group, name) arrays referenced by the
+    // 1. Materialize all per-attribute arrays referenced by the
     //    cellgrid's attributes and register them in the corresponding
-    //    cellgrid attribute group. Caching by (group, name) prevents
-    //    duplicate arrays when the same buffer is referenced by multiple
-    //    attributes (e.g. the shared coordinates pool).
-    std::unordered_map<std::string, vtkSmartPointer<vtkDataArray>> arrayCache;
-    auto arrayKey = [](const std::string& group, const std::string& name) {
+    //    cellgrid attribute group. The materialization cache is keyed on
+    //    the underlying RawArray buffer pointer so that two attributes
+    //    sharing one buffer (e.g. the shared coordinates pool, or a
+    //    connectivity variable referenced by every attribute) get one
+    //    vtkDataArray, while two attributes that hold *different*
+    //    buffers under the same logical name (e.g. a static-conn cache
+    //    holding step-0 bytes alongside a fresh-read step-N buffer)
+    //    each materialize their own array. Group-registration is
+    //    deduplicated separately via addedGroupArrays so the cellgrid's
+    //    attribute group still holds one array per (group, name).
+    std::unordered_map<const void*, vtkSmartPointer<vtkDataArray>> arrayCache;
+    std::unordered_map<std::string, vtkSmartPointer<vtkDataArray>> addedGroupArrays;
+    auto groupKey = [](const std::string& group, const std::string& name) {
       return group + "\x1f" + name;
     };
     auto materializeArray = [&](const CellAttributeArrayRef& ref) -> vtkSmartPointer<vtkDataArray> {
@@ -623,26 +631,37 @@ void VTKBuilder::FinalizeCellGrids()
       {
         return nullptr;
       }
-      const std::string key = arrayKey(ref.Group, ref.ArrayName);
-      auto cached = arrayCache.find(key);
-      if (cached != arrayCache.end())
-      {
-        return cached->second;
-      }
       auto storedIt = this->StoredArrays.find(ref.Token);
       if (storedIt == this->StoredArrays.end())
       {
         return nullptr;
       }
+      const void* bufKey = storedIt->second.Data.get();
+      auto cached = arrayCache.find(bufKey);
+      if (cached != arrayCache.end())
+      {
+        return cached->second;
+      }
       auto vtkArr = VTKBuilder::MakeVTKArray(storedIt->second);
       vtkArr->SetName(ref.ArrayName.c_str());
-      vtkStringToken groupToken(ref.Group);
-      auto* attrs = cg->GetAttributes(groupToken.GetId());
-      if (attrs)
+      arrayCache[bufKey] = vtkArr;
+
+      // Register the array on the cellgrid's named attribute group only
+      // once per (group, name) — duplicate AddArray calls would replace
+      // earlier entries, leaving the group inconsistent with the
+      // per-attribute ArraysByRole pointers that already captured the
+      // first materialization.
+      const std::string gkey = groupKey(ref.Group, ref.ArrayName);
+      if (!addedGroupArrays.count(gkey))
       {
-        attrs->AddArray(vtkArr);
+        vtkStringToken groupToken(ref.Group);
+        auto* attrs = cg->GetAttributes(groupToken.GetId());
+        if (attrs)
+        {
+          attrs->AddArray(vtkArr);
+        }
+        addedGroupArrays[gkey] = vtkArr;
       }
-      arrayCache[key] = vtkArr;
       return vtkArr;
     };
 
@@ -707,23 +726,13 @@ void VTKBuilder::FinalizeCellGrids()
         {
           info.DOFSharing = vtkStringToken(perType.DOFSharing);
         }
-        if (perType.Values.Token != InvalidToken)
+        if (auto valuesArr = materializeArray(perType.Values))
         {
-          auto valuesArr =
-            arrayCache.find(arrayKey(perType.Values.Group, perType.Values.ArrayName));
-          if (valuesArr != arrayCache.end())
-          {
-            info.ArraysByRole["values"] = valuesArr->second;
-          }
+          info.ArraysByRole["values"] = valuesArr;
         }
-        if (perType.Connectivity.Token != InvalidToken)
+        if (auto connArr = materializeArray(perType.Connectivity))
         {
-          auto connArr =
-            arrayCache.find(arrayKey(perType.Connectivity.Group, perType.Connectivity.ArrayName));
-          if (connArr != arrayCache.end())
-          {
-            info.ArraysByRole["connectivity"] = connArr->second;
-          }
+          info.ArraysByRole["connectivity"] = connArr;
         }
         attribute->SetCellTypeInfo(cellTypeToken, info);
 
@@ -735,14 +744,9 @@ void VTKBuilder::FinalizeCellGrids()
           if (auto* dgCell = vtkDGCell::SafeDownCast(meta))
           {
             auto& spec = dgCell->GetCellSpec();
-            if (perType.Connectivity.Token != InvalidToken)
+            if (auto connArr = materializeArray(perType.Connectivity))
             {
-              auto connIt = arrayCache.find(
-                arrayKey(perType.Connectivity.Group, perType.Connectivity.ArrayName));
-              if (connIt != arrayCache.end())
-              {
-                spec.Connectivity = connIt->second;
-              }
+              spec.Connectivity = connArr;
             }
             // Match shape name to vtkDGCell::Shape enum (e.g. "hexahedron").
             for (const auto& ct : cgEntry.CellTypes)
