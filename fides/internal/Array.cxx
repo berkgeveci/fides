@@ -369,6 +369,25 @@ void ArrayBase::PostRead(fides::DataContainer& container,
   throw std::runtime_error("ArrayBase::PostRead - Unknown backend in DataContainer.");
 }
 
+void ArrayBase::CollectReadRequests(const std::unordered_map<std::string, std::string>&,
+                                    DataSourcesType&,
+                                    const fides::metadata::MetaData&,
+                                    std::vector<ReadRequest>&)
+{
+  // Default: subclasses that haven't been converted to the two-pass
+  // flow contribute no requests. The default EmitTokens then falls back
+  // to the legacy Read.
+}
+
+std::vector<size_t> ArrayBase::EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                          DataSourcesType& sources,
+                                          const fides::metadata::MetaData& selections,
+                                          const ReadResultMap& /*results*/,
+                                          OutputBuilder& builder)
+{
+  return this->Read(paths, sources, selections, builder);
+}
+
 std::vector<size_t> Array::Read(const std::unordered_map<std::string, std::string>& paths,
                                 DataSourcesType& sources,
                                 const fides::metadata::MetaData& selections,

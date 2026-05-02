@@ -14,6 +14,7 @@
 #include <fides/DataContainer.h>
 #include <fides/internal/DataModel.h>
 #include <fides/internal/OutputBuilder.h>
+#include <fides/internal/ReadPlan.h>
 #include <fides/internal/Value.h>
 
 #if FIDES_USE_VISKORES
@@ -32,10 +33,33 @@ namespace datamodel
 struct ArrayBase : public DataModelBase
 {
   /// Reads data and creates arrays via the OutputBuilder. Returns tokens.
+  ///
+  /// Legacy single-pass entry point — issues \c DataSource reads inline.
+  /// Concrete subclasses are being converted to the two-pass
+  /// \c CollectReadRequests / \c EmitTokens flow; until conversion is
+  /// complete, the default \c EmitTokens implementation falls back to
+  /// calling \c Read.
   virtual std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
                                    DataSourcesType& sources,
                                    const fides::metadata::MetaData& selections,
                                    OutputBuilder& builder) = 0;
+
+  /// Two-pass plan phase: append the \c ReadRequest entries this array
+  /// needs to satisfy a subsequent \c EmitTokens call. Default: no-op
+  /// (subclass still uses legacy \c Read via the default \c EmitTokens).
+  virtual void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                                   DataSourcesType& sources,
+                                   const fides::metadata::MetaData& selections,
+                                   std::vector<ReadRequest>& out);
+
+  /// Two-pass emit phase: pull \c RawArrays out of \c results and emit
+  /// the corresponding \c OutputBuilder tokens. Default: ignores
+  /// \c results and delegates to legacy \c Read.
+  virtual std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                         DataSourcesType& sources,
+                                         const fides::metadata::MetaData& selections,
+                                         const ReadResultMap& results,
+                                         OutputBuilder& builder);
 
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
