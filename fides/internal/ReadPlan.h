@@ -45,11 +45,11 @@ struct SelectionKey
   std::string GroupSelection;
   bool HasGroupSelection = false;
 
-  bool ReadAsMultiBlock = false;
-
   /// Build a key by extracting the relevant fields from a MetaData
   /// snapshot. Missing fields produce a "no selection" key with the
-  /// corresponding \c Has* flag false.
+  /// corresponding \c Has* flag false. The \c READ_AS_MULTIBLOCK flag
+  /// is intentionally not part of the key — it's carried on
+  /// \c ReadRequest::MultiBlock as the explicit dispatch knob.
   static SelectionKey From(const fides::metadata::MetaData& selections);
 
   bool operator==(const SelectionKey& other) const;

@@ -203,6 +203,17 @@ struct ArrayBasic : public ArrayBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
+  void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           std::vector<ReadRequest>& out) override;
+
+  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 const ReadResultMap& results,
+                                 OutputBuilder& builder) override;
+
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
   size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
@@ -215,6 +226,12 @@ struct ArrayBasic : public ArrayBase
                                       DataSourcesType&) override;
 
 private:
+  /// Build the \c ReadRequest this ArrayBasic would issue for a given
+  /// selections snapshot. Shared by \c CollectReadRequests and
+  /// \c EmitTokens so a request emitted in plan phase is bit-identical
+  /// to the one looked up in emit phase.
+  ReadRequest MakeReadRequest(const fides::metadata::MetaData& selections) const;
+
   fides::io::IsVector IsVector = fides::io::IsVector::Auto;
 };
 

@@ -519,6 +519,71 @@ std::vector<size_t> ArrayBasic::Read(const std::unordered_map<std::string, std::
   return tokens;
 }
 
+ReadRequest ArrayBasic::MakeReadRequest(const fides::metadata::MetaData& selections) const
+{
+  ReadRequest req;
+  req.DataSourceName = this->DataSourceName;
+  req.VariableName = this->VariableName;
+  req.IsVector = this->IsVector;
+  // ReadSelf dispatches on READ_AS_MULTIBLOCK in the selections; preserve
+  // that behavior by promoting it to the explicit MultiBlock dispatch
+  // flag here.
+  req.MultiBlock = selections.Has(fides::keys::READ_AS_MULTIBLOCK()) &&
+    selections.Get<fides::metadata::Bool>(fides::keys::READ_AS_MULTIBLOCK()).Value;
+  req.Selection = SelectionKey::From(selections);
+  return req;
+}
+
+void ArrayBasic::CollectReadRequests(const std::unordered_map<std::string, std::string>&,
+                                     DataSourcesType&,
+                                     const fides::metadata::MetaData& selections,
+                                     std::vector<ReadRequest>& out)
+{
+  // Static-cache hit: nothing to read this pass; EmitTokens will use
+  // this->Cache directly.
+  if (this->IsStatic && !this->Cache.empty())
+  {
+    return;
+  }
+  out.push_back(this->MakeReadRequest(selections));
+}
+
+std::vector<size_t> ArrayBasic::EmitTokens(
+  const std::unordered_map<std::string, std::string>& /*paths*/,
+  DataSourcesType& /*sources*/,
+  const fides::metadata::MetaData& selections,
+  const ReadResultMap& results,
+  OutputBuilder& builder)
+{
+  std::vector<fides::RawArray> rawArrays;
+  if (this->IsStatic && !this->Cache.empty())
+  {
+    rawArrays = this->Cache;
+  }
+  else
+  {
+    auto req = this->MakeReadRequest(selections);
+    auto it = results.find(req);
+    if (it == results.end())
+    {
+      throw std::runtime_error("ArrayBasic::EmitTokens: missing read result for variable '" +
+                               this->VariableName + "'.");
+    }
+    rawArrays = it->second;
+    if (this->IsStatic)
+    {
+      this->Cache = rawArrays;
+    }
+  }
+  std::vector<size_t> tokens;
+  tokens.reserve(rawArrays.size());
+  for (const auto& raw : rawArrays)
+  {
+    tokens.push_back(builder.CreateArray(raw));
+  }
+  return tokens;
+}
+
 size_t ArrayBasic::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
                                      DataSourcesType& sources,
                                      const std::string& groupName /*=""*/)

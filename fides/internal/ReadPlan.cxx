@@ -30,18 +30,18 @@ void HashCombine(size_t& seed, const T& v)
 }
 
 /// Reconstruct a \c MetaData suitable for one \c ReadVariable call from
-/// a \c SelectionKey + the original snapshot. Anything in the snapshot
+/// a \c ReadRequest + the original snapshot. Anything in the snapshot
 /// that isn't a selection key (e.g. fusion-specific keys) flows through
 /// unchanged; the per-key fields override or remove from the snapshot.
-fides::metadata::MetaData BuildSelections(const SelectionKey& key,
+fides::metadata::MetaData BuildSelections(const ReadRequest& req,
                                           const fides::metadata::MetaData& snapshot)
 {
   fides::metadata::MetaData out = snapshot;
 
-  if (key.HasBlockSelection)
+  if (req.Selection.HasBlockSelection)
   {
     fides::metadata::Vector<size_t> v;
-    v.Data = key.BlockSelection;
+    v.Data = req.Selection.BlockSelection;
     out.Set(fides::keys::BLOCK_SELECTION(), v);
   }
   else
@@ -49,25 +49,25 @@ fides::metadata::MetaData BuildSelections(const SelectionKey& key,
     out.Remove(fides::keys::BLOCK_SELECTION());
   }
 
-  if (key.HasStepSelection)
+  if (req.Selection.HasStepSelection)
   {
-    out.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(key.StepSelection));
+    out.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(req.Selection.StepSelection));
   }
   else
   {
     out.Remove(fides::keys::STEP_SELECTION());
   }
 
-  if (key.HasGroupSelection)
+  if (req.Selection.HasGroupSelection)
   {
-    out.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(key.GroupSelection));
+    out.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(req.Selection.GroupSelection));
   }
   else
   {
     out.Remove(fides::keys::GROUP_SELECTION());
   }
 
-  if (key.ReadAsMultiBlock)
+  if (req.MultiBlock)
   {
     out.Set(fides::keys::READ_AS_MULTIBLOCK(), fides::metadata::Bool(true));
   }
@@ -100,11 +100,6 @@ SelectionKey SelectionKey::From(const fides::metadata::MetaData& selections)
     k.GroupSelection = selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
     k.HasGroupSelection = true;
   }
-  if (selections.Has(fides::keys::READ_AS_MULTIBLOCK()))
-  {
-    k.ReadAsMultiBlock =
-      selections.Get<fides::metadata::Bool>(fides::keys::READ_AS_MULTIBLOCK()).Value;
-  }
   return k;
 }
 
@@ -113,7 +108,7 @@ bool SelectionKey::operator==(const SelectionKey& o) const
   return this->HasBlockSelection == o.HasBlockSelection &&
     this->BlockSelection == o.BlockSelection && this->HasStepSelection == o.HasStepSelection &&
     this->StepSelection == o.StepSelection && this->HasGroupSelection == o.HasGroupSelection &&
-    this->GroupSelection == o.GroupSelection && this->ReadAsMultiBlock == o.ReadAsMultiBlock;
+    this->GroupSelection == o.GroupSelection;
 }
 
 bool ReadRequest::operator==(const ReadRequest& o) const
@@ -139,7 +134,6 @@ size_t ReadRequestHash::operator()(const ReadRequest& req) const
   HashCombine(seed, req.Selection.StepSelection);
   HashCombine(seed, req.Selection.HasGroupSelection);
   HashCombine(seed, req.Selection.GroupSelection);
-  HashCombine(seed, req.Selection.ReadAsMultiBlock);
   return seed;
 }
 
@@ -163,7 +157,7 @@ ReadResultMap ReadPlan::Execute(const std::vector<ReadRequest>& requests,
     auto& ds = *it->second;
     ds.OpenSource(paths, req.DataSourceName);
 
-    auto perRequestSelections = BuildSelections(req.Selection, selections);
+    auto perRequestSelections = BuildSelections(req, selections);
 
     if (req.MultiBlock)
     {
