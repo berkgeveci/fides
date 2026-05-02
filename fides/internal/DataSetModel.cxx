@@ -15,6 +15,7 @@
 #include <fides/internal/CoordinateSystem.h>
 #include <fides/internal/Field.h>
 #include <fides/internal/OutputBuilder.h>
+#include <fides/internal/ReadPlan.h>
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
 
@@ -176,13 +177,57 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
     throw std::runtime_error("Cannot read missing cell set.");
   }
 
-  std::vector<size_t> coordTokens = this->Coordinates->Read(paths, sources, selections, builder);
-  std::vector<size_t> cellSetTokens = this->Cells->Read(paths, sources, selections, builder);
+  // Resolve which fields participate in this Read up front; same set is
+  // walked in plan and emit phases.
+  std::vector<std::shared_ptr<fides::datamodel::Field>> activeFields;
+  if (selections.Has(fides::keys::FIELDS()))
+  {
+    using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
+    const auto& fields = selections.Get<FieldInfoType>(fides::keys::FIELDS());
+    activeFields.reserve(fields.Data.size());
+    for (const auto& field : fields.Data)
+    {
+      auto itr = this->Fields.find(std::make_pair(field.Name, field.Association));
+      if (itr != this->Fields.end())
+      {
+        activeFields.push_back(itr->second);
+      }
+    }
+  }
+  else
+  {
+    activeFields.reserve(this->Fields.size());
+    for (auto& field : this->Fields)
+    {
+      activeFields.push_back(field.second);
+    }
+  }
 
-  // Determine number of partitions from whichever is larger
+  // Phase 1 — Plan: every component appends the read requests it would
+  // have issued inline. Components that haven't been converted to the
+  // two-pass flow contribute nothing here; their default EmitTokens will
+  // fall back to the legacy single-pass Read, ignoring the result map.
+  std::vector<ReadRequest> requests;
+  this->Coordinates->CollectReadRequests(paths, sources, selections, requests);
+  this->Cells->CollectReadRequests(paths, sources, selections, requests);
+  for (auto& field : activeFields)
+  {
+    field->CollectReadRequests(paths, sources, selections, requests);
+  }
+
+  // Phase 2 — Execute: one DataSource read per unique request.
+  ReadResultMap results = ReadPlan::Execute(requests, paths, sources, selections);
+
+  // Phase 3 — Emit tokens. Components that converted look themselves up
+  // in `results`; legacy components see the default EmitTokens, which
+  // re-issues their inline reads.
+  std::vector<size_t> coordTokens =
+    this->Coordinates->EmitTokens(paths, sources, selections, results, builder);
+  std::vector<size_t> cellSetTokens =
+    this->Cells->EmitTokens(paths, sources, selections, results, builder);
+
   size_t nPartitions = std::max(coordTokens.size(), cellSetTokens.size());
 
-  // Create datasets and assemble coordinates + cell sets
   std::vector<size_t> dsTokens(nPartitions);
   for (size_t i = 0; i < nPartitions; i++)
   {
@@ -197,36 +242,15 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
     }
   }
 
-  // Read fields
-  auto readFieldsInto = [&](const std::shared_ptr<fides::datamodel::Field>& field) {
-    auto fieldTokens = field->Read(paths, sources, selections, builder);
+  for (auto& field : activeFields)
+  {
+    auto fieldTokens = field->EmitTokens(paths, sources, selections, results, builder);
     for (size_t i = 0; i < nPartitions; i++)
     {
       if (i < fieldTokens.size())
       {
         builder.AddField(dsTokens[i], field->Name, field->Association, fieldTokens[i]);
       }
-    }
-  };
-
-  if (selections.Has(fides::keys::FIELDS()))
-  {
-    using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
-    const auto& fields = selections.Get<FieldInfoType>(fides::keys::FIELDS());
-    for (const auto& field : fields.Data)
-    {
-      auto itr = this->Fields.find(std::make_pair(field.Name, field.Association));
-      if (itr != this->Fields.end())
-      {
-        readFieldsInto(itr->second);
-      }
-    }
-  }
-  else
-  {
-    for (auto& field : this->Fields)
-    {
-      readFieldsInto(field.second);
     }
   }
 

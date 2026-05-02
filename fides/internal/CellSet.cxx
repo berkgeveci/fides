@@ -205,6 +205,23 @@ std::vector<size_t> CellSet::Read(const std::unordered_map<std::string, std::str
   return this->CellSetImpl->Read(paths, sources, selections, builder);
 }
 
+void CellSet::CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                                  DataSourcesType& sources,
+                                  const fides::metadata::MetaData& selections,
+                                  std::vector<ReadRequest>& out)
+{
+  this->CellSetImpl->CollectReadRequests(paths, sources, selections, out);
+}
+
+std::vector<size_t> CellSet::EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                        DataSourcesType& sources,
+                                        const fides::metadata::MetaData& selections,
+                                        const ReadResultMap& results,
+                                        OutputBuilder& builder)
+{
+  return this->CellSetImpl->EmitTokens(paths, sources, selections, results, builder);
+}
+
 void CellSet::PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections)
 {
   this->CellSetImpl->PostRead(container, selections);

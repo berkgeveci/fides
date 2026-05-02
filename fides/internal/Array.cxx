@@ -396,6 +396,23 @@ std::vector<size_t> Array::Read(const std::unordered_map<std::string, std::strin
   return this->ArrayImpl->Read(paths, sources, selections, builder);
 }
 
+void Array::CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                                DataSourcesType& sources,
+                                const fides::metadata::MetaData& selections,
+                                std::vector<ReadRequest>& out)
+{
+  this->ArrayImpl->CollectReadRequests(paths, sources, selections, out);
+}
+
+std::vector<size_t> Array::EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                      DataSourcesType& sources,
+                                      const fides::metadata::MetaData& selections,
+                                      const ReadResultMap& results,
+                                      OutputBuilder& builder)
+{
+  return this->ArrayImpl->EmitTokens(paths, sources, selections, results, builder);
+}
+
 void Array::PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections)
 {
   this->ArrayImpl->PostRead(container, selections);

@@ -55,6 +55,19 @@ struct Field : public DataModelBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder);
 
+  /// Two-pass plan phase: forwards to the underlying Array.
+  void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           std::vector<ReadRequest>& out);
+
+  /// Two-pass emit phase: forwards to the underlying Array.
+  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 const ReadResultMap& results,
+                                 OutputBuilder& builder);
+
   void PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections);
 
   /// Returns true if this is a wildcard field

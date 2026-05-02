@@ -111,6 +111,18 @@ struct CellSet : public DataModelBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder);
 
+  /// Two-pass plan phase: forwards to the underlying CellSetBase.
+  void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           std::vector<ReadRequest>& out);
+
+  /// Two-pass emit phase: forwards to the underlying CellSetBase.
+  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 const ReadResultMap& results,
+                                 OutputBuilder& builder);
 
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
