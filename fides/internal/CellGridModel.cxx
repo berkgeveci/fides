@@ -285,7 +285,9 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
     auto& source = *attrSourceIt->second;
     OpenAndPrepareForReads(source, paths, attribute->DataSourceName);
 
-    const bool useCache = attribute->IsStatic && attribute->CacheValid;
+    const bool useCachedValues = attribute->IsStaticValues && attribute->CachedValuesValid;
+    const bool useCachedConn =
+      attribute->IsStaticConnectivity && attribute->CachedConnectivityValid;
 
     AttributeInfo info;
     info.Name = attribute->ObjectName;
@@ -317,7 +319,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
       if (!perType.ValuesVariable.empty())
       {
         SplitVariableName(perType.ValuesVariable, perType.ValuesGroup, perType.ValuesArrayName);
-        if (useCache)
+        if (useCachedValues)
         {
           auto it = attribute->CachedValues.find(cellTypeName);
           if (it != attribute->CachedValues.end())
@@ -336,7 +338,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
       if (!perType.ConnVariable.empty())
       {
         SplitVariableName(perType.ConnVariable, perType.ConnGroup, perType.ConnArrayName);
-        if (useCache)
+        if (useCachedConn)
         {
           auto it = attribute->CachedConnectivity.find(cellTypeName);
           if (it != attribute->CachedConnectivity.end())
@@ -365,14 +367,18 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
 
   // Phase 3 — Wire results back into per-(attr, cell-type) RawArray
   // vectors. Cached entries are already populated; new reads come from
-  // the result map. Static attributes get their cache populated here.
+  // the result map. Static roles get their cache populated here, and
+  // values vs connectivity are tracked independently so a schema can
+  // freeze just one of them.
   for (auto& info : attrData)
   {
     auto* attribute = info.OwningAttribute;
-    const bool useCache = attribute->IsStatic && attribute->CacheValid;
+    const bool useCachedValues = attribute->IsStaticValues && attribute->CachedValuesValid;
+    const bool useCachedConn =
+      attribute->IsStaticConnectivity && attribute->CachedConnectivityValid;
     for (auto& [cellTypeName, perType] : info.PerCellType)
     {
-      if (!perType.ValuesVariable.empty() && !useCache)
+      if (!perType.ValuesVariable.empty() && !useCachedValues)
       {
         auto req = MakeCellGridRequest(perType.SourceForReads, perType.ValuesVariable, selections);
         auto it = results.find(req);
@@ -380,12 +386,12 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
         {
           perType.ValuesBlocks = it->second;
         }
-        if (attribute->IsStatic)
+        if (attribute->IsStaticValues)
         {
           attribute->CachedValues[cellTypeName] = perType.ValuesBlocks;
         }
       }
-      if (!perType.ConnVariable.empty() && !useCache)
+      if (!perType.ConnVariable.empty() && !useCachedConn)
       {
         auto req = MakeCellGridRequest(perType.SourceForReads, perType.ConnVariable, selections);
         auto it = results.find(req);
@@ -393,15 +399,19 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
         {
           perType.ConnBlocks = it->second;
         }
-        if (attribute->IsStatic)
+        if (attribute->IsStaticConnectivity)
         {
           attribute->CachedConnectivity[cellTypeName] = perType.ConnBlocks;
         }
       }
     }
-    if (attribute->IsStatic && !attribute->CacheValid)
+    if (attribute->IsStaticValues && !attribute->CachedValuesValid)
     {
-      attribute->CacheValid = true;
+      attribute->CachedValuesValid = true;
+    }
+    if (attribute->IsStaticConnectivity && !attribute->CachedConnectivityValid)
+    {
+      attribute->CachedConnectivityValid = true;
     }
   }
 

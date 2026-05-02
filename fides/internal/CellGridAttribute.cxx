@@ -29,9 +29,22 @@ void CellGridAttribute::ProcessJSON(const rapidjson::Value& json, DataSourcesTyp
   }
   this->ObjectName = json["name"].GetString();
   this->DataSourceName = this->FindDataSource(json, sources);
+
+  // "static" is a shorthand that sets both role flags. Per-role keys
+  // override individually; explicit per-role wins over the shorthand
+  // when both are present.
   if (json.HasMember("static") && json["static"].IsBool() && json["static"].GetBool())
   {
-    this->IsStatic = true;
+    this->IsStaticValues = true;
+    this->IsStaticConnectivity = true;
+  }
+  if (json.HasMember("static_values") && json["static_values"].IsBool())
+  {
+    this->IsStaticValues = json["static_values"].GetBool();
+  }
+  if (json.HasMember("static_connectivity") && json["static_connectivity"].IsBool())
+  {
+    this->IsStaticConnectivity = json["static_connectivity"].GetBool();
   }
 }
 

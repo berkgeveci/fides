@@ -34,14 +34,27 @@ struct CellGridAttribute : public DataModelBase
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
   /// Per-(cell type) cache populated on the first \c CellGridModel::Read
-  /// call when \c IsStatic is true and reused on subsequent calls. Each
-  /// vector is the deferred RawArray vector returned by
+  /// call when the matching static flag is true and reused on subsequent
+  /// calls. Values and connectivity have independent cache states so a
+  /// schema can freeze the connectivity (which is structurally fixed by
+  /// the function space) while letting the values change every step.
+  /// Each vector is the deferred RawArray vector returned by
   /// \c DataSource::ReadVariable; the underlying buffers are kept alive by
   /// the \c shared_ptr<void> inside \c RawArray and survive ADIOS2 step
   /// transitions, which is what makes per-step caching safe.
   std::map<std::string, std::vector<fides::RawArray>> CachedValues;
   std::map<std::string, std::vector<fides::RawArray>> CachedConnectivity;
-  bool CacheValid = false;
+
+  /// Schema-driven role flags. Set from the JSON keys
+  /// \c "static_values" / \c "static_connectivity"; the legacy
+  /// \c "static" shorthand sets both.
+  bool IsStaticValues = false;
+  bool IsStaticConnectivity = false;
+
+  /// Per-role cache-population state. Set once when the corresponding
+  /// IsStatic flag is true and the cache has been filled.
+  bool CachedValuesValid = false;
+  bool CachedConnectivityValid = false;
 };
 
 }
