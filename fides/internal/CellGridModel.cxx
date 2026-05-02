@@ -13,6 +13,7 @@
 #include <fides/DataSource.h>
 #include <fides/internal/CellGridAttribute.h>
 #include <fides/internal/OutputBuilder.h>
+#include <fides/internal/ReadPlan.h>
 
 #include <cstdint>
 #include <map>
@@ -87,12 +88,21 @@ struct PerCellTypeInfo
   std::string Basis;
   int Order = 1;
   std::string DOFSharing;
+  /// Full ADIOS2 variable name (group + '/' + array). Recorded even when
+  /// the cache supplies the data so the wire phase can reconstruct the
+  /// matching ReadRequest key.
+  std::string ValuesVariable;
   std::string ValuesGroup;
   std::string ValuesArrayName;
   std::vector<fides::RawArray> ValuesBlocks;
+  std::string ConnVariable;
   std::string ConnGroup;
   std::string ConnArrayName;
   std::vector<fides::RawArray> ConnBlocks;
+  /// Data source the values/conn reads were keyed against. Stored
+  /// per-cell-type for symmetry with the request key, even though
+  /// today every entry under one attribute uses the same source.
+  std::string SourceForReads;
 };
 
 struct AttributeInfo
@@ -103,6 +113,9 @@ struct AttributeInfo
   bool IsShape = false;
   // Only contains cell types where the attribute is defined.
   std::map<std::string, PerCellTypeInfo> PerCellType;
+  /// Back-pointer to the schema-level attribute; used in the wire pass
+  /// to populate the static cache. Lifetime is bounded by Read().
+  CellGridAttribute* OwningAttribute = nullptr;
 };
 
 }
@@ -186,6 +199,28 @@ std::vector<fides::metadata::FieldInformation> CellGridModel::CollectFieldInform
   return result;
 }
 
+namespace
+{
+
+/// Build a \c ReadRequest matching what the legacy inline path issued
+/// for a cell-grid variable: \c source.ReadVariable(varName, selections).
+/// The shared SelectionKey-from-MetaData logic captures BLOCK / STEP /
+/// GROUP selections so dedup is safe against block subsetting etc.
+ReadRequest MakeCellGridRequest(const std::string& dataSourceName,
+                                const std::string& variableName,
+                                const fides::metadata::MetaData& selections)
+{
+  ReadRequest req;
+  req.DataSourceName = dataSourceName;
+  req.VariableName = variableName;
+  req.IsVector = fides::io::IsVector::Auto;
+  req.MultiBlock = false;
+  req.Selection = SelectionKey::From(selections);
+  return req;
+}
+
+}
+
 void CellGridModel::Read(const std::unordered_map<std::string, std::string>& paths,
                          DataSourcesType& sources,
                          const fides::metadata::MetaData& selections,
@@ -219,20 +254,24 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
     shapeByCellType[cellTypeName] = ReadStringAttribute(primarySource, cellTypeName + "/shape");
   }
 
-  // Pass 1: read all per-attribute / per-(attr, cell-type) ADIOS2 attributes
-  // and queue all variable reads (deferred). Each ReadVariable returns one
-  // RawArray per ADIOS2 block, so a multi-block file naturally yields N
-  // cellgrid partitions.
+  // Phase 1 — Plan: walk attributes, read structural ADIOS2 attributes
+  // (cheap), and emit a ReadRequest for each variable (values /
+  // connectivity) that isn't satisfied by the static cache. The
+  // PerCellTypeInfo records its variable name strings even when cached
+  // so the emit pass can still split them into (group, arrayName) pairs
+  // for the OutputBuilder.
   //
-  // Attributes marked "static": true in the schema cache their values and
-  // connectivity RawArray vectors on first call and reuse them on
-  // subsequent calls — typical for geometry (the shape attribute) and any
-  // topology that is constant across steps. The structural ADIOS2
-  // attributes (function space, basis, order, dof_sharing, variable name
-  // strings) are re-read every call regardless because they're cheap; only
-  // the variable data goes through the cache.
+  // Attributes marked "static": true in the schema cache their values
+  // and connectivity RawArray vectors on first call and reuse them on
+  // subsequent calls — typical for geometry (the shape attribute) and
+  // any topology that is constant across steps.
+  //
+  // Multiple attributes may reference the same connectivity variable
+  // (e.g. shape, scalar0, scalar1, ... all reference vtkDGHex/conn);
+  // ReadPlan::Execute coalesces those into a single ReadVariable call.
   std::vector<AttributeInfo> attrData;
   attrData.reserve(this->Attributes.size());
+  std::vector<ReadRequest> requests;
 
   for (const auto& attribute : this->Attributes)
   {
@@ -274,10 +313,10 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
       perType.Order = ReadScalarAttribute<std::int32_t>(source, prefix + "/order", 1);
       perType.DOFSharing = ReadStringAttribute(source, prefix + "/dof_sharing");
 
-      auto valuesVar = ReadStringAttribute(source, prefix + "/values");
-      if (!valuesVar.empty())
+      perType.ValuesVariable = ReadStringAttribute(source, prefix + "/values");
+      if (!perType.ValuesVariable.empty())
       {
-        SplitVariableName(valuesVar, perType.ValuesGroup, perType.ValuesArrayName);
+        SplitVariableName(perType.ValuesVariable, perType.ValuesGroup, perType.ValuesArrayName);
         if (useCache)
         {
           auto it = attribute->CachedValues.find(cellTypeName);
@@ -288,18 +327,15 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
         }
         else
         {
-          perType.ValuesBlocks = source.ReadVariable(valuesVar, selections);
-          if (attribute->IsStatic)
-          {
-            attribute->CachedValues[cellTypeName] = perType.ValuesBlocks;
-          }
+          requests.push_back(
+            MakeCellGridRequest(attribute->DataSourceName, perType.ValuesVariable, selections));
         }
       }
 
-      auto connVar = ReadStringAttribute(source, prefix + "/connectivity");
-      if (!connVar.empty())
+      perType.ConnVariable = ReadStringAttribute(source, prefix + "/connectivity");
+      if (!perType.ConnVariable.empty())
       {
-        SplitVariableName(connVar, perType.ConnGroup, perType.ConnArrayName);
+        SplitVariableName(perType.ConnVariable, perType.ConnGroup, perType.ConnArrayName);
         if (useCache)
         {
           auto it = attribute->CachedConnectivity.find(cellTypeName);
@@ -310,23 +346,63 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
         }
         else
         {
-          perType.ConnBlocks = source.ReadVariable(connVar, selections);
-          if (attribute->IsStatic)
-          {
-            attribute->CachedConnectivity[cellTypeName] = perType.ConnBlocks;
-          }
+          requests.push_back(
+            MakeCellGridRequest(attribute->DataSourceName, perType.ConnVariable, selections));
         }
       }
 
+      perType.SourceForReads = attribute->DataSourceName;
       info.PerCellType.emplace(cellTypeName, std::move(perType));
     }
 
+    info.OwningAttribute = attribute.get();
+    attrData.push_back(std::move(info));
+  }
+
+  // Phase 2 — Execute: one DataSource read per unique request. Two
+  // attributes naming the same variable share one read.
+  ReadResultMap results = ReadPlan::Execute(requests, paths, sources, selections);
+
+  // Phase 3 — Wire results back into per-(attr, cell-type) RawArray
+  // vectors. Cached entries are already populated; new reads come from
+  // the result map. Static attributes get their cache populated here.
+  for (auto& info : attrData)
+  {
+    auto* attribute = info.OwningAttribute;
+    const bool useCache = attribute->IsStatic && attribute->CacheValid;
+    for (auto& [cellTypeName, perType] : info.PerCellType)
+    {
+      if (!perType.ValuesVariable.empty() && !useCache)
+      {
+        auto req = MakeCellGridRequest(perType.SourceForReads, perType.ValuesVariable, selections);
+        auto it = results.find(req);
+        if (it != results.end())
+        {
+          perType.ValuesBlocks = it->second;
+        }
+        if (attribute->IsStatic)
+        {
+          attribute->CachedValues[cellTypeName] = perType.ValuesBlocks;
+        }
+      }
+      if (!perType.ConnVariable.empty() && !useCache)
+      {
+        auto req = MakeCellGridRequest(perType.SourceForReads, perType.ConnVariable, selections);
+        auto it = results.find(req);
+        if (it != results.end())
+        {
+          perType.ConnBlocks = it->second;
+        }
+        if (attribute->IsStatic)
+        {
+          attribute->CachedConnectivity[cellTypeName] = perType.ConnBlocks;
+        }
+      }
+    }
     if (attribute->IsStatic && !attribute->CacheValid)
     {
       attribute->CacheValid = true;
     }
-
-    attrData.push_back(std::move(info));
   }
 
   // Determine the partition (ADIOS2 block) count. Variables are written in
