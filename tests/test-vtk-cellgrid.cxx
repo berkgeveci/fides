@@ -29,6 +29,11 @@
 #include <string>
 #include <unordered_map>
 
+// FAIL accepts a streaming-insertion expression (e.g. `FAIL("got " << x)`),
+// so wrapping the argument in parentheses would break the chain — the
+// inner expression has a string literal as its leftmost operand and no
+// matching operator<< for `const char*`. Suppress the lint here.
+// NOLINTNEXTLINE(bugprone-macro-parentheses)
 #define FAIL(msg)                                                 \
   do                                                              \
   {                                                               \
