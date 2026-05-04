@@ -287,10 +287,57 @@ void CellSetSingleType::ProcessJSON(const rapidjson::Value& json, DataSourcesTyp
                                                         fides::GetCellShapeNumberOfPoints(shape));
 }
 
+namespace
+{
+ReadRequest MakeCellSetSingleTypeRequest(const std::string& dataSourceName,
+                                         const std::string& variableName,
+                                         const fides::metadata::MetaData& selections)
+{
+  ReadRequest req;
+  req.DataSourceName = dataSourceName;
+  req.VariableName = variableName;
+  req.IsVector = fides::io::IsVector::Auto;
+  req.MultiBlock = selections.Has(fides::keys::READ_AS_MULTIBLOCK()) &&
+    selections.Get<fides::metadata::Bool>(fides::keys::READ_AS_MULTIBLOCK()).Value;
+  req.Selection = SelectionKey::From(selections);
+  return req;
+}
+}
+
 std::vector<size_t> CellSetSingleType::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections,
+  OutputBuilder& builder)
+{
+  // Default DataObjectModel::Read drives CRR + Execute + Emit; this
+  // override is no longer reached when the orchestrator uses the
+  // two-phase API. Kept temporarily for any direct-Read call sites
+  // (none in DataSetModel after step 7).
+  std::vector<ReadRequest> reqs;
+  this->CollectReadRequests(paths, sources, selections, reqs);
+  ReadResultMap results = ReadPlan::Execute(reqs, paths, sources, selections);
+  return this->EmitTokens(paths, sources, selections, results, builder);
+}
+
+void CellSetSingleType::CollectReadRequests(
+  const std::unordered_map<std::string, std::string>& /*paths*/,
+  DataSourcesType& /*sources*/,
+  const fides::metadata::MetaData& selections,
+  std::vector<ReadRequest>& out)
+{
+  if (this->IsStatic && !this->CellSetCache.empty())
+  {
+    return;
+  }
+  out.push_back(MakeCellSetSingleTypeRequest(this->DataSourceName, this->VariableName, selections));
+}
+
+std::vector<size_t> CellSetSingleType::EmitTokens(
+  const std::unordered_map<std::string, std::string>& /*paths*/,
+  DataSourcesType& /*sources*/,
+  const fides::metadata::MetaData& selections,
+  const ReadResultMap& results,
   OutputBuilder& builder)
 {
   if (this->IsStatic && !this->CellSetCache.empty())
@@ -298,12 +345,14 @@ std::vector<size_t> CellSetSingleType::Read(
     return this->CellSetCache;
   }
 
-  // Temporarily setting IsStatic to false to avoid
-  // caching the array also.
-  bool isStatic = this->IsStatic;
-  this->IsStatic = false;
-  this->ConnectivityArrays = this->ReadSelf(paths, sources, selections);
-  this->IsStatic = isStatic;
+  auto req = MakeCellSetSingleTypeRequest(this->DataSourceName, this->VariableName, selections);
+  auto it = results.find(req);
+  if (it == results.end())
+  {
+    throw std::runtime_error("CellSetSingleType::EmitTokens: missing read result for variable '" +
+                             this->VariableName + "'.");
+  }
+  this->ConnectivityArrays = it->second;
 
   size_t nArrays = this->ConnectivityArrays.size();
   std::vector<size_t> cellSets(nArrays);

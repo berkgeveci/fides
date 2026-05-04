@@ -150,6 +150,17 @@ struct CellSetSingleType : public CellSetBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
+  void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           std::vector<ReadRequest>& out) override;
+
+  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 const ReadResultMap& results,
+                                 OutputBuilder& builder) override;
+
 protected:
 #if FIDES_USE_VISKORES
   /// This is called after all data is read from disk/buffers,
