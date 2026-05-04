@@ -639,7 +639,7 @@ public:
     this->Model->PostRead(container, selections);
   }
 
-  std::unique_ptr<OutputBuilder> CreateBuilder(fides::DataSetType dsType)
+  std::unique_ptr<OutputBuilder> CreateBuilder(fides::DataSetType dsType) const
   {
     if (dsType == fides::DataSetType::Viskores)
     {
