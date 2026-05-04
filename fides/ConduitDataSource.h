@@ -60,6 +60,7 @@ public:
   std::vector<fides::RawArray> GetTimeArray(const std::string& varName,
                                             const fides::metadata::MetaData& selections) override;
 
+  // NOTE: Selections are ignored for data coming from Conduit
   std::vector<fides::RawArray> GetVariableDimensions(
     const std::string& varName,
     const fides::metadata::MetaData& selections) override;

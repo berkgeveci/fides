@@ -113,16 +113,16 @@ ConduitDataSource::ConduitDataSource(MPI_Comm comm)
 }
 #endif
 
-ConduitDataSource::~ConduitDataSource() {}
+ConduitDataSource::~ConduitDataSource() = default;
 
 void ConduitDataSource::OpenSource(const std::unordered_map<std::string, std::string>& tokens,
                                    const std::string& dataSourceName,
-                                   bool useMPI /* = true */)
+                                   bool useMPI)
 {
   this->OpenSource(tokens.at(dataSourceName), useMPI);
 }
 
-void ConduitDataSource::OpenSource(const std::string& token, bool useMPI /* = true */)
+void ConduitDataSource::OpenSource(const std::string& token, bool fidesNotUsed(useMPI))
 {
   // This gets called by everyone, but the results should never change, so just do it once
   if (this->Internals->Node == nullptr)
@@ -144,9 +144,8 @@ void ConduitDataSource::OpenSource(const std::string& token, bool useMPI /* = tr
 
 std::vector<fides::RawArray> ConduitDataSource::GetVariableDimensions(
   const std::string& varName,
-  const fides::metadata::MetaData& selections)
+  const fides::metadata::MetaData& fidesNotUsed(selections))
 {
-  // TODO: use selections
   std::string shapePath = GetConduitPath(ConduitNodeType::Shape, varName, this->SchemaDocument);
 
   if (!this->Internals->Node)
@@ -387,8 +386,7 @@ std::vector<fides::RawArray> ConduitDataSource::GetVariableDimensions(
 
 
 template <typename ConduitType, typename VariableType>
-std::vector<fides::RawArray> GetScalarVariableInternal(const std::string& varName,
-                                                       std::shared_ptr<conduit::Node> rootNode,
+std::vector<fides::RawArray> GetScalarVariableInternal(std::shared_ptr<conduit::Node> rootNode,
                                                        const std::string& dataPath,
                                                        const fides::metadata::MetaData& selections)
 {
@@ -444,15 +442,15 @@ std::vector<fides::RawArray> ConduitDataSource::GetScalarVariable(
   const std::string& conduitType = nodeData.dtype().name();
   const std::string& type = nodeDataType.as_string();
 
-  fidesTemplateMacro((GetScalarVariableInternal<conduit_TT, fides_TT>(
-    varName, this->Internals->Node, dataPath, selections)));
+  fidesTemplateMacro(
+    (GetScalarVariableInternal<conduit_TT, fides_TT>(this->Internals->Node, dataPath, selections)));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }
 
 std::vector<fides::RawArray> ConduitDataSource::GetTimeArray(
-  const std::string& varName,
-  const fides::metadata::MetaData& selections)
+  const std::string& fidesNotUsed(varName),
+  const fides::metadata::MetaData& fidesNotUsed(selections))
 {
   // Only called when schema json has "step_information", currently not
   // implemented for Conduit.
@@ -460,11 +458,9 @@ std::vector<fides::RawArray> ConduitDataSource::GetTimeArray(
 }
 
 template <typename ConduitType, typename VariableType>
-std::vector<fides::RawArray> ReadVariableInternal(const std::string& varName,
-                                                  std::shared_ptr<conduit::Node> rootNode,
+std::vector<fides::RawArray> ReadVariableInternal(std::shared_ptr<conduit::Node> rootNode,
                                                   const std::string& shapePath,
                                                   const std::string& dataPath,
-                                                  const fides::metadata::MetaData& selections,
                                                   IsVector isit)
 {
   if (!rootNode)
@@ -578,8 +574,8 @@ std::vector<fides::RawArray> ConduitDataSource::ReadVariable(
   const std::string& conduitType = nodeData.dtype().name();
   const std::string& type = nodeDataType.as_string();
 
-  fidesTemplateMacro((ReadVariableInternal<conduit_TT, fides_TT>(
-    varName, this->Internals->Node, shapePath, dataPath, selections, isit)));
+  fidesTemplateMacro(
+    (ReadVariableInternal<conduit_TT, fides_TT>(this->Internals->Node, shapePath, dataPath, isit)));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }
@@ -598,7 +594,7 @@ std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName)
 }
 
 std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName,
-                                                        const std::string& group)
+                                                        const std::string& fidesNotUsed(group))
 {
   std::string shapePath = GetConduitPath(ConduitNodeType::Shape, varName, this->SchemaDocument);
   conduit::Node& n = (*this->Internals->Node);
