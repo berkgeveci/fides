@@ -856,10 +856,41 @@ std::vector<size_t> ArrayCartesianProduct::Read(
   const fides::metadata::MetaData& selections,
   OutputBuilder& builder)
 {
+  std::vector<ReadRequest> reqs;
+  this->CollectReadRequests(paths, sources, selections, reqs);
+  ReadResultMap results = ReadPlan::Execute(reqs, paths, sources, selections);
+  return this->EmitTokens(paths, sources, selections, results, builder);
+}
+
+void ArrayCartesianProduct::CollectReadRequests(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections,
+  std::vector<ReadRequest>& out)
+{
+  // Forward to each child Array; the inner ArrayBasic appends its
+  // request, and the outer Array wrapper plumbs it through. If two
+  // children point at the same variable (rare, but possible), the
+  // ReadPlan dedup folds them.
+  this->XArray->CollectReadRequests(paths, sources, selections, out);
+  this->YArray->CollectReadRequests(paths, sources, selections, out);
+  this->ZArray->CollectReadRequests(paths, sources, selections, out);
+}
+
+std::vector<size_t> ArrayCartesianProduct::EmitTokens(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections,
+  const ReadResultMap& results,
+  OutputBuilder& builder)
+{
   std::vector<size_t> retVal;
-  std::vector<size_t> xTokens = this->XArray->Read(paths, sources, selections, builder);
-  std::vector<size_t> yTokens = this->YArray->Read(paths, sources, selections, builder);
-  std::vector<size_t> zTokens = this->ZArray->Read(paths, sources, selections, builder);
+  std::vector<size_t> xTokens =
+    this->XArray->EmitTokens(paths, sources, selections, results, builder);
+  std::vector<size_t> yTokens =
+    this->YArray->EmitTokens(paths, sources, selections, results, builder);
+  std::vector<size_t> zTokens =
+    this->ZArray->EmitTokens(paths, sources, selections, results, builder);
   size_t nArrays = xTokens.size();
   retVal.reserve(nArrays);
   for (size_t i = 0; i < nArrays; i++)
@@ -889,10 +920,26 @@ std::vector<size_t> ArrayComposite::Read(const std::unordered_map<std::string, s
                                          const fides::metadata::MetaData& selections,
                                          OutputBuilder& builder)
 {
+  std::vector<ReadRequest> reqs;
+  this->CollectReadRequests(paths, sources, selections, reqs);
+  ReadResultMap results = ReadPlan::Execute(reqs, paths, sources, selections);
+  return this->EmitTokens(paths, sources, selections, results, builder);
+}
+
+std::vector<size_t> ArrayComposite::EmitTokens(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections,
+  const ReadResultMap& results,
+  OutputBuilder& builder)
+{
   std::vector<size_t> retVal;
-  std::vector<size_t> xTokens = this->XArray->Read(paths, sources, selections, builder);
-  std::vector<size_t> yTokens = this->YArray->Read(paths, sources, selections, builder);
-  std::vector<size_t> zTokens = this->ZArray->Read(paths, sources, selections, builder);
+  std::vector<size_t> xTokens =
+    this->XArray->EmitTokens(paths, sources, selections, results, builder);
+  std::vector<size_t> yTokens =
+    this->YArray->EmitTokens(paths, sources, selections, results, builder);
+  std::vector<size_t> zTokens =
+    this->ZArray->EmitTokens(paths, sources, selections, results, builder);
   size_t nArrays = xTokens.size();
   retVal.reserve(nArrays);
   for (size_t i = 0; i < nArrays; i++)

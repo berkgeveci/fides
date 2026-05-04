@@ -313,6 +313,17 @@ struct ArrayCartesianProduct : public ArrayBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
+  void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           std::vector<ReadRequest>& out) override;
+
+  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 const ReadResultMap& results,
+                                 OutputBuilder& builder) override;
+
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
   /// Uses the number of blocks in the first (x) array.
@@ -340,6 +351,15 @@ struct ArrayComposite : public ArrayCartesianProduct
                            DataSourcesType& sources,
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
+
+  /// Inherits CollectReadRequests from ArrayCartesianProduct (same X/Y/Z
+  /// child reads). Only EmitTokens differs — composite vs rectilinear
+  /// coords builder method.
+  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 const ReadResultMap& results,
+                                 OutputBuilder& builder) override;
 };
 
 #if FIDES_USE_VISKORES
