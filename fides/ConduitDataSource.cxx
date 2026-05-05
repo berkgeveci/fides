@@ -387,8 +387,7 @@ std::vector<fides::RawArray> ConduitDataSource::GetVariableDimensions(
 
 template <typename ConduitType, typename VariableType>
 std::vector<fides::RawArray> GetScalarVariableInternal(std::shared_ptr<conduit::Node> rootNode,
-                                                       const std::string& dataPath,
-                                                       const fides::metadata::MetaData& selections)
+                                                       const std::string& dataPath)
 {
   if (!rootNode)
   {
@@ -412,7 +411,7 @@ std::vector<fides::RawArray> GetScalarVariableInternal(std::shared_ptr<conduit::
 
 std::vector<fides::RawArray> ConduitDataSource::GetScalarVariable(
   const std::string& varName,
-  const fides::metadata::MetaData& selections)
+  const fides::metadata::MetaData& fidesNotUsed(selections))
 {
   std::string dataPath = GetConduitPath(ConduitNodeType::Data, varName, this->SchemaDocument);
   std::string dataTypePath =
@@ -443,7 +442,7 @@ std::vector<fides::RawArray> ConduitDataSource::GetScalarVariable(
   const std::string& type = nodeDataType.as_string();
 
   fidesTemplateMacro(
-    (GetScalarVariableInternal<conduit_TT, fides_TT>(this->Internals->Node, dataPath, selections)));
+    (GetScalarVariableInternal<conduit_TT, fides_TT>(this->Internals->Node, dataPath)));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }
@@ -535,7 +534,7 @@ std::vector<fides::RawArray> ReadVariableInternal(std::shared_ptr<conduit::Node>
 
 std::vector<fides::RawArray> ConduitDataSource::ReadVariable(
   const std::string& varName,
-  const fides::metadata::MetaData& selections,
+  const fides::metadata::MetaData& fidesNotUsed(selections),
   IsVector isit)
 {
   std::string shapePath = GetConduitPath(ConduitNodeType::Shape, varName, this->SchemaDocument);

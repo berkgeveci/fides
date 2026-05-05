@@ -21,7 +21,7 @@
 #include <string>
 #include <vector>
 
-#include "fides_export.h"
+#include <fides/fides_export.h>
 
 #if FIDES_USE_MPI
 #include <fides/fides_mpi.h>

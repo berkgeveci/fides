@@ -11,8 +11,8 @@
 #ifndef fides_FidesTypes_H_
 #define fides_FidesTypes_H_
 
-#include "FidesOptions.h"
 #include <fides/DataContainer.h>
+#include <fides/FidesOptions.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -24,7 +24,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "fides_export.h"
+#include <fides/fides_export.h>
 
 #define fidesNotUsed(parameter_name)
 

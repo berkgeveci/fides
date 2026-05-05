@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-#include "fides_export.h"
+#include <fides/fides_export.h>
 
 namespace fides
 {

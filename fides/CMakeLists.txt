@@ -95,7 +95,7 @@ add_library(fides ${fides_srcs} ${private_headers})
 include(${FIDES_SOURCE_DIR}/cmake/fides_generate_export_header.cmake)
 fides_generate_export_header(fides)
 
-target_compile_definitions(fides PUBLIC ${MPI_DEFS} PRIVATE ${ADIOS_DEFS})
+target_compile_definitions(fides PRIVATE ${ADIOS_DEFS})
 target_link_libraries(fides PUBLIC adios2::adios2 PRIVATE fides_rapidjson)
 
 if(FIDES_USE_MPI)
@@ -105,7 +105,6 @@ if(FIDES_USE_MPI)
 endif()
 
 if (FIDES_USE_CONDUIT)
-  target_compile_definitions(fides PUBLIC ${CONDUIT_DEFS})
   set(CONDUIT_LIBS conduit::conduit)
   if (FIDES_USE_MPI)
     list(APPEND CONDUIT_LIBS conduit::conduit_mpi)
@@ -117,7 +116,7 @@ endif()
 target_include_directories(fides
   PUBLIC
     $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}>
-    $<BUILD_INTERFACE:${FIDES_BINARY_DIR}/fides>
+    $<BUILD_INTERFACE:${FIDES_BINARY_DIR}>
   PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/internal
     ${CMAKE_CURRENT_SOURCE_DIR}/internal/predefined

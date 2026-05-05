@@ -53,7 +53,6 @@ if (FIDES_USE_CONDUIT)
   message(STATUS "Looking for Conduit (Hint: Conduit_ROOT = ${Conduit_ROOT})")
 
   find_package(Conduit REQUIRED)
-  set(CONDUIT_DEFS FIDES_USE_CONDUIT)
 endif()
 
 option(BUILD_SHARED_LIBS "Build fides with shared libraries" ON)
@@ -63,7 +62,6 @@ option(FIDES_ENABLE_EXAMPLES "Build Fides Examples" ON)
 
 if(ADIOS2_HAVE_MPI)
   set(FIDES_USE_MPI TRUE)
-  set(MPI_DEFS FIDES_USE_MPI)
 
   # Fides explicitly includes <mpi.h> so we need to find it ourselves
   find_package(MPI REQUIRED COMPONENTS C)

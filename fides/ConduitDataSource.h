@@ -45,14 +45,17 @@ public:
 
   void OpenSource(const std::string& token, bool useMPI = true) override;
 
+  // NOTE: Selections are currently ignored for data coming from Conduit
   std::vector<fides::RawArray> ReadVariable(const std::string& varName,
                                             const fides::metadata::MetaData& selections,
                                             IsVector isit = IsVector::Auto) override;
 
+  // NOTE: Selections are currently ignored for data coming from Conduit
   std::vector<fides::RawArray> ReadMultiBlockVariable(
     const std::string& varName,
     const fides::metadata::MetaData& selections) override;
 
+  // NOTE: Selections are currently ignored for data coming from Conduit
   std::vector<fides::RawArray> GetScalarVariable(
     const std::string& varName,
     const fides::metadata::MetaData& selections) override;
@@ -60,7 +63,7 @@ public:
   std::vector<fides::RawArray> GetTimeArray(const std::string& varName,
                                             const fides::metadata::MetaData& selections) override;
 
-  // NOTE: Selections are ignored for data coming from Conduit
+  // NOTE: Selections are currently ignored for data coming from Conduit
   std::vector<fides::RawArray> GetVariableDimensions(
     const std::string& varName,
     const fides::metadata::MetaData& selections) override;

@@ -8,6 +8,8 @@
 //
 //============================================================================
 
+#include <fides/FidesOptions.h>
+
 #if !FIDES_USE_CONDUIT
 #error ConfigError: Please, reconfigure with -DFIDES_USE_CONDUIT=ON (and possibly -DConduit_ROOT=<path/to/conduit>)
 #endif
@@ -23,8 +25,6 @@
 #if FIDES_USE_MPI
 #include <mpi.h>
 #endif
-
-namespace fs = std::filesystem;
 
 template <typename T>
 void ConvertVariableToConduit(adios2::IO& io,

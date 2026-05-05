@@ -19,7 +19,7 @@
 #include <set>
 #include <unordered_map>
 
-#include "fides_export.h"
+#include <fides/fides_export.h>
 
 namespace fides
 {
