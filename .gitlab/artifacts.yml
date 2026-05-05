@@ -26,9 +26,6 @@
             # reader_writer example is used for a test
             - build/examples/reader_writer/fides_examples_*
 
-            # trick to get the directory created that some test fixtures write to
-            - build/tests/data/conduit/*
-
             # CTest files.
             - build/CTestCustom*.cmake
             - build/CTestTestfile.cmake

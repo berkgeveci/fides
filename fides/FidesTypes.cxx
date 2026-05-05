@@ -253,7 +253,7 @@ std::shared_ptr<fides::DataContainer> Wrap(const fides::ViskoresCollection& data
 std::shared_ptr<fides::DataContainer> Wrap(const fides::ConduitCollection& node)
 {
 #if FIDES_USE_CONDUIT
-  // Just copythe shared_ptr into the wrapper
+  // Just copy the shared_ptr into the wrapper
   return std::make_shared<ConcreteDataWrapper<fides::ConduitCollection>>(node);
 #else
   (void)node;
@@ -265,6 +265,11 @@ std::shared_ptr<fides::DataContainer> Wrap(const fides::ConduitCollection& node)
 std::shared_ptr<fides::DataContainer> WrapExternal(fides::ConduitNode* node)
 {
 #if FIDES_USE_CONDUIT
+  if (node == nullptr)
+  {
+    throw std::invalid_argument("WrapExternal received a null fides::ConduitNode pointer.");
+  }
+
   // Wrap the raw pointer in the collection type (shared_ptr) with a no-op deleter
   fides::ConduitCollection shared_node(node, [](conduit::Node*) {});
 

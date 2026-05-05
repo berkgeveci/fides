@@ -127,18 +127,18 @@ void ConduitDataSource::OpenSource(const std::string& token, bool fidesNotUsed(u
   // This gets called by everyone, but the results should never change, so just do it once
   if (this->Internals->Node == nullptr)
   {
-    std::cout << "OpenSource(token=" << token << ")" << std::endl;
-
     this->Internals->token = token;
 
     // Retrieve the conduit node from the registry and store for other methods
     std::shared_ptr<DataContainer> container =
       fides::io::ExternalDataRegistry::Instance().Get(token);
-    this->Internals->Node = fides::GetAsConduit(*container);
 
-    std::cout << "ConduitDataSource got the node:" << std::endl;
-    this->Internals->Node->print();
-    std::cout << std::endl;
+    if (container == nullptr)
+    {
+      throw std::runtime_error("No data object associated with token " + token);
+    }
+
+    this->Internals->Node = fides::GetAsConduit(*container);
   }
 }
 

@@ -8,8 +8,6 @@
 //
 //============================================================================
 
-// WSW TODO: Should not need to include DataSource subtypes
-#include <fides/ADIOSDataSource.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
 
 

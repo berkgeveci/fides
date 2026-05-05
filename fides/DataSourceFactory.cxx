@@ -31,7 +31,7 @@ std::unique_ptr<DataSource> MakeDataSource(const std::string& dsType)
 #endif
   else
   {
-    throw std::runtime_error("Unrecognized data source type: ");
+    throw std::runtime_error("Unrecognized data source type: " + dsType);
   }
 }
 
@@ -50,7 +50,7 @@ std::unique_ptr<DataSource> MakeDataSource(const std::string& dsType, MPI_Comm c
 #endif
   else
   {
-    throw std::runtime_error("Unrecognized data source type: ");
+    throw std::runtime_error("Unrecognized data source type: " + dsType);
   }
 }
 #endif

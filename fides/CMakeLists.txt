@@ -17,6 +17,7 @@ set(fides_srcs
   ADIOSDataSource.cxx
   DataSetReader.cxx
   DataSourceFactory.cxx
+  ExternalDataRegistry.cxx
   FidesTypes.cxx
   FidesWriter.cxx
   Keys.cxx
@@ -59,6 +60,7 @@ set(headers
   DataSource.h
   DataSourceFactory.h
   Deprecated.h
+  ExternalDataRegistry.h
   FidesTypes.h
   FidesWriter.h
   Keys.h
@@ -76,11 +78,9 @@ configure_file(
 if (FIDES_USE_CONDUIT)
   list(APPEND headers
     ConduitDataSource.h
-    ExternalDataRegistry.h
   )
   list(APPEND fides_srcs
     ConduitDataSource.cxx
-    ExternalDataRegistry.cxx
   )
 endif()
 
@@ -105,11 +105,7 @@ if(FIDES_USE_MPI)
 endif()
 
 if (FIDES_USE_CONDUIT)
-  set(CONDUIT_LIBS conduit::conduit)
-  if (FIDES_USE_MPI)
-    list(APPEND CONDUIT_LIBS conduit::conduit_mpi)
-  endif()
-  target_link_libraries(fides PRIVATE ${CONDUIT_LIBS})
+  target_link_libraries(fides PRIVATE conduit::conduit)
 endif()
 
 # Set up include dirs with appropriate visibility

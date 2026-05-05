@@ -1,4 +1,3 @@
-# TODO: why not 3.9, same as Fides?
 cmake_minimum_required(VERSION 3.21)
 project(FidesInstallTest LANGUAGES C CXX)
 

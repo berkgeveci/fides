@@ -25,7 +25,7 @@ namespace predefined
 
 /// \brief InternalMetadataSource is a DataSource that has attributes containing
 /// info that can be used to generate a data model (instead of providing Fides
-/// with a user-created data model).
+/// with a user-created data model). This class only works with ADIOS2 files.
 class InternalMetadataSource
 {
 public:

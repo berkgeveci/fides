@@ -183,7 +183,7 @@ public:
       ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(it.second.get());
       if (adiosSrc)
       {
-        // TODO: Probably ConduitDataSource should support CreateSharedPoints as well?
+        // Only ADIOSDataSource supports CreateSharedPoints
         adiosSrc->CreateSharedPoints = createSharedPoints;
         adiosSrc->RelativePath = relativePath;
       }
@@ -300,7 +300,11 @@ public:
     for (auto& ds : this->DataSources)
     {
       ADIOSDataSource* source = dynamic_cast<ADIOSDataSource*>(ds.second.get());
-      assert(source != nullptr && "Error: metadata can only be provided by an ADIOS data source");
+
+      if (source == nullptr)
+      {
+        throw std::runtime_error("Metadata can only be provided by an ADIOS data source");
+      }
 
       if (source->Mode == FileNameMode::Input)
       {
@@ -452,7 +456,12 @@ public:
       if (type == "adios")
       {
         ADIOSDataSource* ads = dynamic_cast<ADIOSDataSource*>(source.get());
-        assert(ads != nullptr);
+
+        if (ads == nullptr)
+        {
+          throw std::logic_error("Internal error: Factory failed to return ADIOSDataSource");
+        }
+
         if (!dataSource.GetObject().HasMember("filename_mode"))
         {
           throw std::runtime_error("ADIOS data_source objects must have filename_mode.");
