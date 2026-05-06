@@ -8,6 +8,8 @@
 //
 //============================================================================
 
+#include <fides/Deprecated.h>
+
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
@@ -99,16 +101,21 @@ int main(int argc, char** argv)
 
   // Write the wavelet dataset to disk, the config file specifies the RTData compression
   std::string fname = "wavelet.bp";
-  fides::io::DataSetWriter writer(fname);
-  writer.SetAdiosConfigFile(argv[1]);
-  writer.Write(originalDataSet);
-  CheckWrittenData(fname, originalMin, originalMax);
 
-  fname = "wavelet2.bp";
-  fides::io::DataSetAppendWriter appendWriter(fname);
-  appendWriter.SetAdiosConfigFile(argv[1]);
-  appendWriter.Write(originalDataSet);
-  appendWriter.Close();
+  FIDES_DEPRECATED_SUPPRESS_BEGIN
+  {
+    fides::io::DataSetWriter writer(fname);
+    writer.SetAdiosConfigFile(argv[1]);
+    writer.Write(originalDataSet);
+    CheckWrittenData(fname, originalMin, originalMax);
+
+    fname = "wavelet2.bp";
+    fides::io::DataSetAppendWriter appendWriter(fname);
+    appendWriter.SetAdiosConfigFile(argv[1]);
+    appendWriter.Write(originalDataSet);
+    appendWriter.Close();
+  }
+  FIDES_DEPRECATED_SUPPRESS_END
 
   CheckWrittenData(fname, originalMin, originalMax);
 
