@@ -27,26 +27,21 @@
 // clang-format on
 
 #if FIDES_USE_VISKORES
+#include <fides/viskores/ViskoresBuilder.h>
 #include <viskores/cont/DataSet.h>
 #include <viskores/cont/PartitionedDataSet.h>
-#include <fides/viskores/ViskoresBuilder.h>
-#include <fides/xgc/XGCCommon.h>
-#include <viskores/cont/CoordinateSystem.h>
-#include <viskores/cont/UnknownCellSet.h>
 #endif
 
 #if FIDES_USE_VTK
 #include <fides/vtk/VTKBuilder.h>
-#include <vtkSmartPointer.h>
 #include <vtkPartitionedDataSet.h>
+#include <vtkSmartPointer.h>
 #endif
 
-#include <fides/internal/CellSet.h>
-#include <fides/internal/CoordinateSystem.h>
 #include <fides/DataSource.h>
-#include <fides/internal/DataWrapHelper.h>
-#include <fides/internal/Field.h>
 #include <fides/Keys.h>
+#include <fides/internal/DataSetModel.h>
+#include <fides/internal/DataWrapHelper.h>
 
 namespace fides
 {
@@ -324,8 +319,7 @@ public:
   void Cleanup()
   {
     this->DataSources.clear();
-    this->CoordinateSystem.reset();
-    this->CellSet.reset();
+    this->Model.reset();
   }
 
   static rapidjson::Document GetJSONDocument(const std::string& dataModel, DataModelInput inputType)
@@ -452,49 +446,6 @@ public:
     }
   }
 
-  void ProcessCoordinateSystem(const rapidjson::Value& coordSys)
-  {
-    this->CoordinateSystem = std::make_shared<fides::datamodel::CoordinateSystem>();
-    this->CoordinateSystem->ObjectName = "coordinate_system";
-
-    this->CoordinateSystem->ProcessJSON(coordSys, this->DataSources);
-  }
-
-  void ProcessCellSet(const rapidjson::Value& cellSet)
-  {
-    this->CellSet = std::make_shared<fides::datamodel::CellSet>();
-    this->CellSet->ObjectName = "cell_set";
-
-    this->CellSet->ProcessJSON(cellSet, this->DataSources);
-  }
-
-  std::shared_ptr<fides::datamodel::Field> ProcessField(const rapidjson::Value& fieldJson)
-  {
-    if (!fieldJson.IsObject())
-    {
-      throw std::runtime_error("field needs to be an object.");
-    }
-    auto field = std::make_shared<fides::datamodel::Field>();
-    field->ProcessJSON(fieldJson, this->DataSources);
-    field->ObjectName = "field";
-    return field;
-  }
-
-  void ProcessFields(const rapidjson::Value& fields)
-  {
-    this->Fields.clear();
-    if (!fields.IsArray())
-    {
-      throw std::runtime_error("fields is not an array.");
-    }
-    auto fieldsArray = fields.GetArray();
-    for (const auto& field : fieldsArray)
-    {
-      auto fieldPtr = this->ProcessField(field);
-      this->Fields[std::make_pair(fieldPtr->Name, fieldPtr->Association)] = fieldPtr;
-    }
-  }
-
   size_t GetNumberOfSteps()
   {
     if (this->StepSource.empty())
@@ -525,21 +476,6 @@ public:
     {
       this->TimeVariable = sInf["variable"].GetString();
     }
-  }
-
-  template <typename ValueType>
-  const rapidjson::Value& FindAndReturnObject(ValueType& root, const std::string& name)
-  {
-    if (!root.HasMember(name.c_str()))
-    {
-      throw std::runtime_error("Missing " + name + " member.");
-    }
-    auto& val = root[name.c_str()];
-    if (!val.IsObject())
-    {
-      throw std::runtime_error(name + " is expected to be an object.");
-    }
-    return val;
   }
 
   static void ParsingChecks(rapidjson::Document& document,
@@ -582,108 +518,23 @@ public:
   void ReadJSON(rapidjson::Document& document)
   {
     auto m = document.GetObject().begin();
-    const auto obj = m->value.GetObject();
+    const rapidjson::Value& obj = m->value;
+    auto model = std::make_unique<fides::datamodel::DataSetModel>();
     if (!obj.HasMember("data_sources"))
     {
       throw std::runtime_error("Missing data_sources member.");
     }
     this->ProcessDataSources(obj["data_sources"].GetArray());
 
-#if FIDES_USE_VISKORES
-    if (obj.HasMember("number_of_planes"))
-    {
-      auto& nPlanes = obj["number_of_planes"];
-      fides::datamodel::XGCCommon::ProcessNumberOfPlanes(nPlanes, this->DataSources);
-    }
-#endif
-
-    if (!obj.HasMember("coordinate_system"))
-    {
-      throw std::runtime_error("Missing coordinate_system member.");
-    }
-    const auto& cs = this->FindAndReturnObject(obj, "coordinate_system");
-    this->ProcessCoordinateSystem(cs);
-
-    if (!obj.HasMember("cell_set"))
-    {
-      throw std::runtime_error("Missing cell_set member.");
-    }
-    const auto& cells = this->FindAndReturnObject(obj, "cell_set");
-    this->ProcessCellSet(cells);
-
-    if (obj.HasMember("fields"))
-    {
-      auto& fields = obj["fields"];
-      this->ProcessFields(fields);
-    }
+    model->ProcessJSON(obj, this->DataSources);
 
     if (obj.HasMember("step_information"))
     {
-      auto& sinf = obj["step_information"];
+      const auto& sinf = obj["step_information"];
       this->ProcessStepInformation(sinf);
     }
-  }
 
-  // updates this->Fields if we have any wildcard fields. Should be used
-  // in ReadMetaData()
-  void ExpandWildcardFields()
-  {
-    auto it = this->Fields.begin();
-    while (it != this->Fields.end())
-    {
-      auto& origField = it->second;
-      // find fields to expand
-      if (origField->IsWildcardField())
-      {
-        auto lists = origField->GetWildcardFieldLists(this->MetadataSource);
-        // need to add each name, association pair to Fields
-        // as well as create the associated Field object
-        auto& names = lists.Names;
-        auto& associations = lists.Associations;
-
-        for (size_t i = 0; i < names.size(); ++i)
-        {
-          std::string isVector = "auto";
-          std::string source = "source";
-          std::string arrayType = "basic";
-          if (!lists.IsVector.empty() && i < lists.IsVector.size())
-          {
-            isVector = lists.IsVector[i];
-          }
-          if (!lists.Sources.empty() && i < lists.Sources.size())
-          {
-            source = lists.Sources[i];
-          }
-          if (!lists.ArrayTypes.empty() && i < lists.ArrayTypes.size())
-          {
-            arrayType = lists.ArrayTypes[i];
-          }
-
-          // the wildcard field uses an ArrayPlaceholder. Now we have enough info
-          // to create the actual JSON for the Array object for this Field. This can
-          // then be passed to Field.ProcessExpandedField which will use it to create
-          // the actual array object.
-          rapidjson::Document arrayObj;
-          arrayObj = predefined::CreateFieldArrayDoc(names[i], source, arrayType, isVector);
-
-          if (!arrayObj.HasMember("array"))
-          {
-            throw std::runtime_error("Field Array Object was not created correctly");
-          }
-          auto fieldPtr = std::make_shared<fides::datamodel::Field>();
-          fieldPtr->ProcessExpandedField(names[i], associations[i], arrayObj, this->DataSources);
-          fieldPtr->ObjectName = "field";
-          this->Fields[std::make_pair(fieldPtr->Name, fieldPtr->Association)] = fieldPtr;
-        }
-
-        // remove the wildcard field now that we're done expanding it
-        it = this->Fields.erase(it);
-      }
-      else
-      {
-        ++it;
-      }
-    }
+    this->Model = std::move(model);
   }
 
   fides::metadata::MetaData ReadMetaData(const std::unordered_map<std::string, std::string>& paths,
@@ -698,26 +549,16 @@ public:
         source.second->StreamingMode = false;
       }
     }
-    if (!this->CoordinateSystem)
-    {
-      throw std::runtime_error("Cannot read missing coordinate system.");
-    }
-    size_t nBlocks = this->CoordinateSystem->GetNumberOfBlocks(paths, this->DataSources, groupName);
+    size_t nBlocks = this->Model->GetNumberOfBlocks(paths, this->DataSources, groupName);
     fides::metadata::MetaData metaData;
     fides::metadata::Size nBlocksM(nBlocks);
     metaData.Set(fides::keys::NUMBER_OF_BLOCKS(), nBlocksM);
 
-    if (!this->Fields.empty())
+    auto fieldInfos = this->Model->CollectFieldInformation(this->MetadataSource, this->DataSources);
+    if (!fieldInfos.empty())
     {
-      // updates this->Fields if necessary
-      this->ExpandWildcardFields();
       fides::metadata::Vector<fides::metadata::FieldInformation> fields;
-      for (auto& item : this->Fields)
-      {
-        auto& field = item.second;
-        fides::metadata::FieldInformation afield(field->Name, field->Association);
-        fields.Data.push_back(afield);
-      }
+      fields.Data = std::move(fieldInfos);
       metaData.Set(fides::keys::FIELDS(), fields);
     }
 
@@ -783,29 +624,19 @@ public:
         source.second->StreamingMode = false;
       }
     }
-    if (!this->CoordinateSystem)
-    {
-      throw std::runtime_error("Cannot read missing coordinate system.");
-    }
     auto it = this->DataSources.find(this->StepSource);
     if (it != this->DataSources.end())
     {
       auto ds = it->second;
       ds->OpenSource(paths, this->StepSource);
-      return this->CoordinateSystem->GetGroupNames(paths, this->DataSources);
+      return this->Model->GetGroupNames(paths, this->DataSources);
     }
     return {};
   }
 
-  void PostRead(DataContainer& container, const fides::metadata::MetaData& selections)
+  void PostRead(DataContainer& container, const fides::metadata::MetaData& selections) const
   {
-    this->CoordinateSystem->PostRead(container, selections);
-
-    this->CellSet->PostRead(container, selections);
-    for (auto& f : this->Fields)
-    {
-      f.second->PostRead(container, selections);
-    }
+    this->Model->PostRead(container, selections);
   }
 
   std::unique_ptr<OutputBuilder> CreateBuilder(fides::DataSetType dsType)
@@ -954,75 +785,7 @@ public:
                            const fides::metadata::MetaData& selections,
                            fides::OutputBuilder& builder)
   {
-    if (!this->CoordinateSystem)
-    {
-      throw std::runtime_error("Cannot read missing coordinate system.");
-    }
-    if (!this->CellSet)
-    {
-      throw std::runtime_error("Cannot read missing cell set.");
-    }
-
-    std::vector<size_t> coordTokens =
-      this->CoordinateSystem->Read(paths, this->DataSources, selections, builder);
-    std::vector<size_t> cellSetTokens =
-      this->CellSet->Read(paths, this->DataSources, selections, builder);
-
-    // Determine number of partitions from whichever is larger
-    size_t nPartitions = std::max(coordTokens.size(), cellSetTokens.size());
-
-    // Create datasets and assemble coordinates + cell sets
-    std::vector<size_t> dsTokens(nPartitions);
-    for (size_t i = 0; i < nPartitions; i++)
-    {
-      dsTokens[i] = builder.CreateDataSet();
-      if (i < coordTokens.size())
-      {
-        builder.SetCoordinateSystem(dsTokens[i], coordTokens[i]);
-      }
-      if (i < cellSetTokens.size())
-      {
-        builder.SetCellSet(dsTokens[i], cellSetTokens[i]);
-      }
-    }
-
-    // Read fields
-    auto readFieldsInto = [&](const std::shared_ptr<fides::datamodel::Field>& field) {
-      auto fieldTokens = field->Read(paths, this->DataSources, selections, builder);
-      for (size_t i = 0; i < nPartitions; i++)
-      {
-        if (i < fieldTokens.size())
-        {
-          builder.AddField(dsTokens[i], field->Name, field->Association, fieldTokens[i]);
-        }
-      }
-    };
-
-    if (selections.Has(fides::keys::FIELDS()))
-    {
-      using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
-      const auto& fields = selections.Get<FieldInfoType>(fides::keys::FIELDS());
-      for (const auto& field : fields.Data)
-      {
-        auto itr = this->Fields.find(std::make_pair(field.Name, field.Association));
-        if (itr != this->Fields.end())
-        {
-          readFieldsInto(itr->second);
-        }
-      }
-    }
-    else
-    {
-      for (auto& field : this->Fields)
-      {
-        readFieldsInto(field.second);
-      }
-    }
-
-    for (size_t i = 0; i < nPartitions; i++)
-    {
-      builder.AddPartition(dsTokens[i]);
-    }
+    this->Model->Read(paths, this->DataSources, selections, builder);
   }
 
 #if FIDES_USE_MPI
@@ -1031,10 +794,7 @@ public:
 
   DataSourcesType DataSources;
   std::shared_ptr<fides::predefined::InternalMetadataSource> MetadataSource = nullptr;
-  std::shared_ptr<fides::datamodel::CoordinateSystem> CoordinateSystem = nullptr;
-  std::shared_ptr<fides::datamodel::CellSet> CellSet = nullptr;
-  using FieldsKeyType = std::pair<std::string, fides::FieldAssociation>;
-  std::map<FieldsKeyType, std::shared_ptr<fides::datamodel::Field>> Fields;
+  std::unique_ptr<fides::datamodel::DataObjectModel> Model;
   std::string StepSource;
   std::string TimeVariable;
   bool StreamingMode = false;
