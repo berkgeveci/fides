@@ -115,18 +115,16 @@ void FidesDataSetWriter::Write(const fides::ViskoresCollection& dataSets)
 void FidesDataSetWriter::Write(fides::DataContainer& container)
 {
 #if FIDES_USE_VTK
-  auto vtk = fides::GetAsVTKPDS(container);
-  if (vtk)
+  if (auto* vtk = fides::GetDataAs<vtkSmartPointer<vtkPartitionedDataSet>>(container))
   {
-    this->Write(vtk);
+    this->Write(*vtk);
     return;
   }
 #endif
 #if FIDES_USE_VISKORES
-  auto vis = fides::GetAsViskoresPDS(container);
-  if (vis.GetNumberOfPartitions() > 0)
+  if (auto* vec = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(container))
   {
-    this->Write(vis);
+    this->Write(viskores::cont::PartitionedDataSet(*vec));
     return;
   }
 #endif
