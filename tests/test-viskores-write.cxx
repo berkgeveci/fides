@@ -26,7 +26,7 @@
 #include <viskores/cont/DataSetBuilderUniform.h>
 #include <viskores/cont/PartitionedDataSet.h>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -1651,7 +1651,7 @@ bool TestWriteDataContainer()
 
 int main(int argc, char** argv)
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
   (void)argc;
@@ -1674,7 +1674,7 @@ int main(int argc, char** argv)
   result = result && TestSetWriteAllFieldsTrue();
   result = result && TestWriteDataContainer();
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
 

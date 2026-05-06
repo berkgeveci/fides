@@ -20,7 +20,7 @@
 #include <string>
 #include <vector>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -553,7 +553,7 @@ int RoundTripCheck(const std::string& label,
 
 int TestWriteReadRoundTrip()
 {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   adios2::ADIOS adios(MPI_COMM_WORLD);
 #else
   adios2::ADIOS adios;
@@ -818,7 +818,7 @@ int main(int argc, char** argv)
   (void)argc;
   (void)argv;
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -829,7 +829,7 @@ int main(int argc, char** argv)
   ret += TestWriteReadRoundTrip();
   ret += TestInvalidPartitions();
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
 

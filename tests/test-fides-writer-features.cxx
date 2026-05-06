@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
@@ -141,7 +141,7 @@ int TestSetEngineParameters()
 
   // Read back and verify the file was written successfully
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     adios2::ADIOS adios(MPI_COMM_WORLD);
 #else
     adios2::ADIOS adios;
@@ -250,7 +250,7 @@ int TestSetCurrentTime()
 
   // Read back and verify time values
   {
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     adios2::ADIOS adios(MPI_COMM_WORLD);
 #else
     adios2::ADIOS adios;
@@ -301,7 +301,7 @@ int TestSetCurrentTime()
     auto p = MakeUniformPartition();
     // Simulate the schema generation path by writing with time set.
     // The schema is embedded in the BP file; read it from the file we already wrote.
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
     adios2::ADIOS adios(MPI_COMM_WORLD);
 #else
     adios2::ADIOS adios;
@@ -580,7 +580,7 @@ int main(int argc, char** argv)
   (void)argc;
   (void)argv;
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
@@ -591,7 +591,7 @@ int main(int argc, char** argv)
   ret += TestMalformedPartitionInfo();
   ret += TestStepLifecycleErrors();
 
-#ifdef FIDES_USE_MPI
+#if FIDES_USE_MPI
   MPI_Finalize();
 #endif
 
