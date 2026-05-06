@@ -25,6 +25,13 @@ void Field::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   else if (json.HasMember("variable_list_attribute_name") &&
            json["variable_list_attribute_name"].IsString())
   {
+    for (const auto& source : sources)
+    {
+      if (source.second->GetBackendType() != fides::io::DataSourceBackend::ADIOS)
+      {
+        throw std::runtime_error("Wildcard fields are only supported by the ADIOS2 backend");
+      }
+    }
     this->VariableAttributeName = json["variable_list_attribute_name"].GetString();
     // Name is actually needed for being able to keep track of these in the dataset reader
     this->Name = this->VariableAttributeName;

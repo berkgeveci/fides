@@ -11,7 +11,7 @@
 #ifndef fides_datamodel_InternalMetadataSource_H
 #define fides_datamodel_InternalMetadataSource_H
 
-#include <fides/DataSource.h>
+#include <fides/ADIOSDataSource.h>
 #include <fides/internal/predefined/SupportedDataModels.h>
 
 #include <memory>
@@ -25,7 +25,7 @@ namespace predefined
 
 /// \brief InternalMetadataSource is a DataSource that has attributes containing
 /// info that can be used to generate a data model (instead of providing Fides
-/// with a user-created data model).
+/// with a user-created data model). This class only works with ADIOS2 files.
 class InternalMetadataSource
 {
 public:
@@ -33,8 +33,8 @@ public:
   /// information
   InternalMetadataSource(const std::string& filename);
 
-  /// Setup this instance with an already created DataSource
-  InternalMetadataSource(std::shared_ptr<fides::io::DataSource> source);
+  /// Setup this instance with an already created ADIOSDataSource
+  InternalMetadataSource(std::shared_ptr<fides::io::ADIOSDataSource> source);
 
   ~InternalMetadataSource();
 
@@ -55,7 +55,7 @@ public:
   std::string GetAttributeType(const std::string& attrName);
 
 private:
-  std::shared_ptr<fides::io::DataSource> Source = nullptr;
+  std::shared_ptr<fides::io::ADIOSDataSource> Source = nullptr;
 };
 
 template <typename AttributeType>

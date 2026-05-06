@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Fides is a C++ library that bridges ADIOS2 simulation data and specific backend representations, such as Viskores (VTK-m visualization framework) or VTK. It adds metadata to ADIOS2 files via JSON data models so they can be read and visualized by Viskores or VTK. Users create `.json` files describing how to map ADIOS2 variables to Viskores or VTK dataset structures (coordinate systems, cell sets, fields).
+Fides is a C++ library that bridges simulation data (in the form of ADIOS2 `.bp` files or in-memory Conduit nodes) and specific backend representations, such as Viskores (VTK-m visualization framework) or VTK. It adds metadata to input data via JSON data models so they can be read and visualized by Viskores or VTK. Users create `.json` files describing how to map variables to Viskores or VTK dataset structures (coordinate systems, cell sets, fields).
 
-**Dependencies:** ADIOS2 (>= 2.8.0 recommended), RapidJSON (bundled by default), Optional: VTK (>= 9.6.2), Viskores (>= 1.0)
+**Dependencies:** ADIOS2 (>= 2.8.0 recommended), RapidJSON (bundled by default), Optional: VTK (>= 9.6.2), Viskores (>= 1.0), Conduit (>= 0.9.6)
 
 ## Build Commands
 
@@ -35,7 +35,7 @@ cmake -DFIDES_USE_EXTERNAL_RAPIDJSON=ON  # use system RapidJSON
 
 ## Code Formatting
 
-- Uses clang-format with Mozilla-based style, 100-column limit, Allman braces, C++11 standard
+- Uses clang-format with Mozilla-based style, 100-column limit, Allman braces, C++17 standard
 - Config in `.clang-format` at repo root
 - CI enforces formatting via Kitware Robot checks; format violations block merge
 
@@ -43,9 +43,27 @@ cmake -DFIDES_USE_EXTERNAL_RAPIDJSON=ON  # use system RapidJSON
 
 ### Core Data Flow
 
-`DataSetReader` is the main entry point for reading. It takes a JSON data model (file, string, or BP file with attributes), opens ADIOS2 data sources, and produces backend-specific data objects. `DataSetWriter`/`DataSetAppendWriter` do the reverse. Currently supported backend-specific data objects include `viskores::cont::PartitionedDataSet` and `vtkSmartPointer<vtkPartitionedDataSet>` objects, but any backend-specific objects in the API are type-erased using the `DataContainer` and `ConcreteDataWrapper` classes, so that applications see a single unified API.
+`DataSetReader` is the main entry point for reading. It takes a JSON data model (file, string, or BP file with attributes), opens ADIOS2 or Conduit data sources, and produces backend-specific data objects. `DataSetWriter`/`DataSetAppendWriter` do the reverse. Currently supported backend-specific data objects include `viskores::cont::PartitionedDataSet` and `vtkSmartPointer<vtkPartitionedDataSet>` objects, but any backend-specific objects in the API are type-erased using the `DataContainer` and `ConcreteDataWrapper` classes, so that applications see a single unified API.
 
-Many classes do not need to be seen or used by consuming applications or libraries. These classes are kept private using the following rules:
+To consume in-memory Conduit nodes, users will typically wrap their Conduit node and register it with Fides as follows:
+
+```cpp
+conduit::Node node;
+auto wrappedNode = fides::WrapExternal(&node);
+std::string token = fides::io::ExternalDataRegistry::Instance().Register(wrappedNode);
+```
+
+Then the returned token can be used similar to a `.bp` file path when reading the data:
+
+```cpp
+const std::unordered_map<std::string, std::string> tokens{ { "source", token } };
+auto metaData = reader.ReadMetaData(tokens);
+auto container = reader.ReadDataSet(tokens, metaData);
+```
+
+### Code organization
+
+Many Fides classes do not need to be seen or used by consuming applications or libraries. These classes are kept private using the following rules:
 
 1. they live somewhere within the `fides/internal/` directory
 2. they are never installed
@@ -63,7 +81,7 @@ The JSON data model is parsed into a hierarchy of C++ objects that each know how
 - **`Value`** — handles scalar values and dimensions
 - **`DataSource`** — wraps ADIOS2 IO/Engine; handles opening files, reading variables, streaming
 
-### Predefined Data Models (`fides/predefined/`)
+### Predefined Data Models (`fides/internal/predefined/`)
 
 For common simulation codes, Fides can auto-generate data models from ADIOS2 file attributes instead of requiring a separate JSON file:
 
@@ -81,6 +99,7 @@ Special handling for XGC fusion simulation data, which has unique mesh structure
 - `Params` — maps data source names to engine parameter maps
 - `DataSourceParams` — key-value parameter map for a single data source
 - `StepStatus` — streaming step status (OK, NotReady, EndOfStream)
+- `DataContainer` - Type-erasing container for passing backend-specific types through public API
 
 ## Git Workflow
 

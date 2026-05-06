@@ -15,7 +15,7 @@
 #include <type_traits>
 #include <utility>
 
-#include "fides_export.h"
+#include <fides/fides_export.h>
 
 namespace fides
 {

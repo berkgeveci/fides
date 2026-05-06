@@ -10,8 +10,14 @@
 
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/DataSetWriter.h>
+// TODO: Uncomment this line when the writer side has scrubbed all its public
+// TODO: headers so they don't leak backend types.
+// #include <fides/DataSetWriter.h>
+#include <fides/ExternalDataRegistry.h>
 #include <fides/FidesTypes.h>
+#include <fides/Keys.h>
+#include <fides/MetaData.h>
+#include <fides/PartitionInfo.h>
 
 #include <iostream>
 
@@ -42,6 +48,18 @@ int main(int argc, char** argv)
   {
     std::cerr << "FATAL: Viskores runtime state (" << fides::HasViskoresSupport()
               << ") does not match header macro (" << headerHasViskores << ")!" << std::endl;
+    return 1;
+  }
+
+  bool headerHasConduit = false;
+#if FIDES_USE_CONDUIT
+  headerHasConduit = true;
+#endif
+
+  if (fides::HasConduitSupport() != headerHasConduit)
+  {
+    std::cerr << "FATAL: Conduit runtime state (" << fides::HasConduitSupport()
+              << ") does not match header macro (" << headerHasConduit << ")!" << std::endl;
     return 1;
   }
 

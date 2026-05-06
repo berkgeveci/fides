@@ -11,8 +11,8 @@
 #ifndef fides_FidesTypes_H_
 #define fides_FidesTypes_H_
 
-#include "FidesOptions.h"
 #include <fides/DataContainer.h>
+#include <fides/FidesOptions.h>
 
 #include <cstddef>
 #include <cstdint>
@@ -24,7 +24,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "fides_export.h"
+#include <fides/fides_export.h>
 
 #define fidesNotUsed(parameter_name)
 
@@ -65,6 +65,13 @@ class vtkSmartPointer;
 class vtkPartitionedDataSet;
 #endif
 
+#if FIDES_USE_CONDUIT
+namespace conduit
+{
+class Node;
+}
+#endif
+
 namespace fides
 {
 
@@ -78,9 +85,6 @@ struct ViskoresMissingStub
 using ViskoresCollection = ViskoresMissingStub;
 #endif
 
-/// Convenience helper to unwrap vector of datasets
-FIDES_EXPORT ViskoresCollection GetAsViskoresPDS(DataContainer& container);
-
 #if FIDES_USE_VTK
 using VTKCollection = vtkSmartPointer<vtkPartitionedDataSet>;
 #else
@@ -90,13 +94,33 @@ struct VTKMissingStub
 using VTKCollection = VTKMissingStub;
 #endif
 
-/// Convenience helper to unwrap smart pointer to partitioned dataset
+#if FIDES_USE_CONDUIT
+using ConduitNode = conduit::Node;
+using ConduitCollection = std::shared_ptr<conduit::Node>;
+#else
+struct ConduitMissingStub
+{
+};
+using ConduitNode = ConduitMissingStub;
+using ConduitCollection = ConduitMissingStub;
+#endif
+
+/// Public output extractors
+FIDES_EXPORT ViskoresCollection GetAsViskoresPDS(DataContainer& container);
 FIDES_EXPORT VTKCollection GetAsVTKPDS(DataContainer& container);
+FIDES_EXPORT ConduitCollection GetAsConduit(DataContainer& container);
+
+/// Public input wrappers
+FIDES_EXPORT std::shared_ptr<DataContainer> Wrap(const ViskoresCollection& dataset);
+FIDES_EXPORT std::shared_ptr<DataContainer> Wrap(const VTKCollection& dataset);
+FIDES_EXPORT std::shared_ptr<DataContainer> Wrap(const ConduitCollection& node);
+FIDES_EXPORT std::shared_ptr<DataContainer> WrapExternal(ConduitNode* node);
 
 /// Methods returning whether Fides was compiled with support for the
 /// various optional backends
 bool HasVTKSupport();
 bool HasViskoresSupport();
+bool HasConduitSupport();
 
 /// Parameters for an individual data source, e.g., Parameters needed
 /// by ADIOS for configuring an Engine.

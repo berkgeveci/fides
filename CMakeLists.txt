@@ -32,6 +32,7 @@ endif()
 
 option(FIDES_USE_VISKORES "Build with Viskores support" ON)
 option(FIDES_USE_VTK "Build with VTK support" OFF)
+option(FIDES_USE_CONDUIT "Build with Conduit support" OFF)
 
 if(NOT FIDES_USE_VISKORES AND NOT FIDES_USE_VTK)
   message(FATAL_ERROR "At least one of FIDES_USE_VISKORES or FIDES_USE_VTK must be enabled.")
@@ -48,6 +49,12 @@ if(FIDES_USE_VTK)
   find_package(VTK REQUIRED COMPONENTS CommonCore CommonDataModel)
 endif()
 
+if (FIDES_USE_CONDUIT)
+  message(STATUS "Looking for Conduit (Hint: Conduit_ROOT = ${Conduit_ROOT})")
+
+  find_package(Conduit REQUIRED)
+endif()
+
 option(BUILD_SHARED_LIBS "Build fides with shared libraries" ON)
 
 option(FIDES_ENABLE_TESTING "Enable Fides Testing" ON)
@@ -55,7 +62,6 @@ option(FIDES_ENABLE_EXAMPLES "Build Fides Examples" ON)
 
 if(ADIOS2_HAVE_MPI)
   set(FIDES_USE_MPI TRUE)
-  set(MPI_DEFS FIDES_USE_MPI)
 
   # Fides explicitly includes <mpi.h> so we need to find it ourselves
   find_package(MPI REQUIRED COMPONENTS C)

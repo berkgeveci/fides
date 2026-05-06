@@ -6,7 +6,7 @@ viskores_add_target_information(test-basic
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-basic.cxx)
 target_compile_definitions(test-basic PRIVATE ${MPI_DEFS})
-target_link_libraries(test-basic PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-basic PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-basic
   COMMAND test-basic
     ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-2.json
@@ -19,7 +19,7 @@ viskores_add_target_information(test-explicit
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-explicit.cxx)
 target_compile_definitions(test-explicit PRIVATE ${MPI_DEFS})
-target_link_libraries(test-explicit PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-explicit PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-explicit
   COMMAND test-explicit
     ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-3.json
@@ -32,7 +32,7 @@ viskores_add_target_information(test-streaming
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-streaming.cxx)
 target_compile_definitions(test-streaming PRIVATE ${MPI_DEFS})
-target_link_libraries(test-streaming PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-streaming PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-streaming
   COMMAND test-streaming
     ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-2.json
@@ -48,7 +48,7 @@ viskores_add_target_information(test-streaming-separate-sources
                             DEVICE_SOURCES test-streaming-separate-sources.cxx)
 target_compile_definitions(test-streaming-separate-sources PRIVATE ${MPI_DEFS})
 target_link_libraries(test-streaming-separate-sources
-  PRIVATE fides adios2::adios2 ${MPI_LIBS}
+  PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS}
 )
 add_test(NAME test-streaming-separate-sources
   COMMAND test-streaming-separate-sources
@@ -62,7 +62,7 @@ viskores_add_target_information(test-time
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-time.cxx)
 target_compile_definitions(test-time PRIVATE ${MPI_DEFS})
-target_link_libraries(test-time PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-time PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-time
   COMMAND test-time
     ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-2.json
@@ -75,7 +75,7 @@ viskores_add_target_information(test-cartesian
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-cartesian.cxx)
 target_compile_definitions(test-cartesian PRIVATE ${MPI_DEFS})
-target_link_libraries(test-cartesian PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-cartesian PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-cartesian
   COMMAND test-cartesian
     ${CMAKE_CURRENT_SOURCE_DIR}/cartesian.json
@@ -87,7 +87,7 @@ viskores_add_target_information(test-write
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-write.cxx)
 target_compile_definitions(test-write PRIVATE ${MPI_DEFS})
-target_link_libraries(test-write PRIVATE fides adios2::adios2 fides_rapidjson ${MPI_LIBS})
+target_link_libraries(test-write PRIVATE fides adios2::adios2 fides_rapidjson ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-write
   COMMAND test-write
 )
@@ -98,7 +98,7 @@ viskores_add_target_information(test-write-with-config
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-write-with-config.cxx)
 target_compile_definitions(test-write-with-config PRIVATE ${MPI_DEFS})
-target_link_libraries(test-write-with-config PRIVATE fides adios2::adios2 viskores::source viskores::filter fides_rapidjson ${MPI_LIBS})
+target_link_libraries(test-write-with-config PRIVATE fides adios2::adios2 viskores::source viskores::filter fides_rapidjson ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-write-with-config
   COMMAND test-write-with-config
   ${CMAKE_CURRENT_SOURCE_DIR}/test-write-with-config.xml
@@ -110,7 +110,7 @@ viskores_add_target_information(test-structured
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-structured.cxx)
 target_compile_definitions(test-structured PRIVATE ${MPI_DEFS})
-target_link_libraries(test-structured PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-structured PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-structured
   COMMAND test-structured
     ${CMAKE_CURRENT_SOURCE_DIR}/structured.json
@@ -122,7 +122,7 @@ viskores_add_target_information(test-rectilinear
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-rectilinear.cxx)
 target_compile_definitions(test-rectilinear PRIVATE ${MPI_DEFS})
-target_link_libraries(test-rectilinear PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-rectilinear PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-rectilinear
   COMMAND test-rectilinear
     ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear.json
@@ -135,7 +135,7 @@ viskores_add_target_information(test-static-mesh
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-static-mesh.cxx)
 target_compile_definitions(test-static-mesh PRIVATE ${MPI_DEFS})
-target_link_libraries(test-static-mesh PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-static-mesh PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-static-mesh
   COMMAND test-static-mesh
     ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-2.json
@@ -148,7 +148,7 @@ viskores_add_target_information(test-inline
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-inline.cxx)
 target_compile_definitions(test-inline PRIVATE ${MPI_DEFS})
-target_link_libraries(test-inline PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-inline PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-inline
   COMMAND test-inline
     ${CMAKE_CURRENT_SOURCE_DIR}/test-inline.json
@@ -160,7 +160,7 @@ viskores_add_target_information(test-xgc
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-xgc.cxx)
 target_compile_definitions(test-xgc PRIVATE ${MPI_DEFS})
-target_link_libraries(test-xgc PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS})
+target_link_libraries(test-xgc PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-xgc
   COMMAND test-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json
@@ -172,7 +172,7 @@ viskores_add_target_information(test-gem
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-gem.cxx)
 target_compile_definitions(test-gem PRIVATE ${MPI_DEFS})
-target_link_libraries(test-gem PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS})
+target_link_libraries(test-gem PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-gem
   COMMAND test-gem
     ${CMAKE_CURRENT_SOURCE_DIR}/test-gem.json
@@ -185,7 +185,7 @@ viskores_add_target_information(test-groups
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-groups.cxx)
 target_compile_definitions(test-groups PRIVATE ${MPI_DEFS})
-target_link_libraries(test-groups PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS})
+target_link_libraries(test-groups PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-groups
   COMMAND test-groups
     ${CMAKE_CURRENT_SOURCE_DIR}/data
@@ -197,7 +197,7 @@ viskores_add_target_information(test-gtc
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-gtc.cxx)
 target_compile_definitions(test-gtc PRIVATE ${MPI_DEFS})
-target_link_libraries(test-gtc PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS})
+target_link_libraries(test-gtc PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-gtc
   COMMAND test-gtc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-gtc.json
@@ -209,7 +209,7 @@ viskores_add_target_information(test-gx
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-gx.cxx)
 target_compile_definitions(test-gx PRIVATE ${MPI_DEFS})
-target_link_libraries(test-gx PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS})
+target_link_libraries(test-gx PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-gx
   COMMAND test-gx
     ${CMAKE_CURRENT_SOURCE_DIR}/test-gx.json
@@ -222,7 +222,7 @@ viskores_add_target_information(test-composite
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-composite.cxx)
 target_compile_definitions(test-composite PRIVATE ${MPI_DEFS})
-target_link_libraries(test-composite PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-composite PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-composite
   COMMAND test-composite
     ${CMAKE_CURRENT_SOURCE_DIR}/test-composite-points.json
@@ -234,7 +234,7 @@ viskores_add_target_information(test-constructors
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-constructors.cxx)
 target_compile_definitions(test-constructors PRIVATE ${MPI_DEFS})
-target_link_libraries(test-constructors PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-constructors PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-constructors
   COMMAND test-constructors
     ${CMAKE_CURRENT_SOURCE_DIR}/
@@ -248,7 +248,7 @@ viskores_add_target_information(test-predefined-model
                             DEVICE_SOURCES test-predefined-models.cxx)
 
 target_compile_definitions(test-predefined-model PRIVATE ${MPI_DEFS})
-target_link_libraries(test-predefined-model PRIVATE fides adios2::adios2 fides_rapidjson ${MPI_LIBS})
+target_link_libraries(test-predefined-model PRIVATE fides adios2::adios2 fides_rapidjson ${MPI_LIBS} ${TEST_DEP_LIBS})
 target_include_directories(test-predefined-model PRIVATE ${CMAKE_SOURCE_DIR}/internal)
 add_test(NAME test-predefined-model-uniform
   COMMAND test-predefined-model

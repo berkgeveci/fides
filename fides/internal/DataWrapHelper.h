@@ -84,9 +84,18 @@ viskores::cont::UnknownArrayHandle RawArrayToUnknownArrayHandle(
 #if FIDES_USE_VTK
 /// For the VTK data type backend, since vtkPartitionedDataSet allows mutable access,
 /// we can wrap the vtkSmartPointer directly
-inline std::unique_ptr<DataContainer> Wrap(vtkPartitionedDataSet* ds)
+inline std::unique_ptr<DataContainer> Wrap(vtkSmartPointer<vtkPartitionedDataSet> ds)
 {
   return std::make_unique<ConcreteDataWrapper<fides::VTKCollection>>(ds);
+}
+#endif
+
+#if FIDES_USE_CONDUIT
+/// For the Conduit data type backend, take a Conduit node and yield exclusive
+/// ownership to the reader pipeline
+inline std::unique_ptr<DataContainer> Wrap(std::shared_ptr<fides::ConduitNode> node)
+{
+  return std::make_unique<ConcreteDataWrapper<std::shared_ptr<conduit::Node>>>(std::move(node));
 }
 #endif
 

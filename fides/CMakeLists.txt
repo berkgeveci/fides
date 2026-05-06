@@ -1,3 +1,4 @@
+
 # Base Fides sources
 set(fides_srcs
   internal/Array.cxx
@@ -14,8 +15,10 @@ set(fides_srcs
   internal/predefined/InternalMetadataSource.cxx
   internal/predefined/PredefinedDataModel.cxx
   internal/predefined/SupportedDataModels.cxx
+  ADIOSDataSource.cxx
   DataSetReader.cxx
-  DataSource.cxx
+  DataSourceFactory.cxx
+  ExternalDataRegistry.cxx
   FidesTypes.cxx
   FidesWriter.cxx
   Keys.cxx
@@ -52,12 +55,15 @@ if(FIDES_USE_VTK)
 endif()
 
 set(headers
+  ADIOSDataSource.h
   Configure.h
   DataContainer.h
   DataSetReader.h
   DataSetWriter.h
   DataSource.h
+  DataSourceFactory.h
   Deprecated.h
+  ExternalDataRegistry.h
   FidesTypes.h
   FidesWriter.h
   Keys.h
@@ -72,6 +78,18 @@ configure_file(
   @ONLY
 )
 
+if (FIDES_USE_CONDUIT)
+  list(APPEND headers
+    ConduitDataSource.h
+  )
+  list(APPEND fides_srcs
+    ConduitDataSource.cxx
+  )
+endif()
+
+# Tell CMake to keep external library paths (eg Conduit) in the RPATH upon install
+set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
+
 # The sole target
 add_library(fides ${fides_srcs} ${private_headers})
 
@@ -80,9 +98,8 @@ add_library(fides ${fides_srcs} ${private_headers})
 include(${FIDES_SOURCE_DIR}/cmake/fides_generate_export_header.cmake)
 fides_generate_export_header(fides)
 
-# Unconditionally link against adios and rapidjson
-target_link_libraries(fides PUBLIC adios2::adios2 PRIVATE fides_rapidjson)
 target_compile_definitions(fides PRIVATE ${ADIOS_DEFS})
+target_link_libraries(fides PUBLIC adios2::adios2 PRIVATE fides_rapidjson)
 
 if(FIDES_USE_MPI)
   # Fides directly includes <mpi.h>, so we need to explicitly link MPI to make sure
@@ -90,11 +107,15 @@ if(FIDES_USE_MPI)
   target_link_libraries(fides PUBLIC ${MPI_LIBS})
 endif()
 
+if (FIDES_USE_CONDUIT)
+  target_link_libraries(fides PRIVATE conduit::conduit)
+endif()
+
 # Set up include dirs with appropriate visibility
 target_include_directories(fides
   PUBLIC
     $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}>
-    $<BUILD_INTERFACE:${FIDES_BINARY_DIR}/fides>
+    $<BUILD_INTERFACE:${FIDES_BINARY_DIR}>
   PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/internal
     ${CMAKE_CURRENT_SOURCE_DIR}/internal/predefined
@@ -118,7 +139,7 @@ endif()
 
 # Backend specific settings
 if(FIDES_USE_VISKORES)
-  target_link_libraries(fides PUBLIC viskores::cont viskores::filter_clean_grid)
+  target_link_libraries(fides PRIVATE viskores::cont viskores::filter_clean_grid)
 
   viskores_add_target_information(fides
     DROP_UNUSED_SYMBOLS
@@ -134,7 +155,7 @@ if(FIDES_USE_VISKORES)
 endif()
 
 if(FIDES_USE_VTK)
-  target_link_libraries(fides PUBLIC VTK::CommonCore VTK::CommonDataModel)
+  target_link_libraries(fides PRIVATE VTK::CommonCore VTK::CommonDataModel)
 endif()
 
 # Packaging and installation logic

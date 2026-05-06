@@ -1,0 +1,67 @@
+{
+  "VTK_Rectilinear_Grid": {
+    "data_sources": [
+      {
+      "name": "source",
+      "type": "conduit"
+      }
+    ],
+    "coordinate_system" : {
+      "array" : {
+        "array_type" : "cartesian_product",
+        "x_array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "x"
+          },
+        "y_array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "y"
+          },
+        "z_array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "z"
+          }
+      }
+    },
+    "cell_set": {
+      "cell_set_type" : "structured",
+        "dimensions" : {
+          "source" : "variable_dimensions",
+          "data_source": "source",
+          "variable" : "scalars"
+          }
+    },
+    "fields": [
+      {
+        "name": "scalars",
+        "association": "points",
+        "array" : {
+          "array_type" : "basic",
+          "data_source": "source",
+          "variable" : "scalars"
+        }
+      }
+    ],
+    "variables": {
+      "scalars": {
+        "shape_path": "variables/scalars/shape",
+        "data_path": "variables/scalars/data"
+      },
+      "x": {
+        "shape_path": "variables/x/shape",
+        "data_path": "variables/x/data"
+      },
+      "y": {
+        "shape_path": "variables/y/shape",
+        "data_path": "variables/y/data"
+      },
+      "z": {
+        "shape_path": "variables/z/shape",
+        "data_path": "variables/z/data"
+      }
+    }
+  }
+}

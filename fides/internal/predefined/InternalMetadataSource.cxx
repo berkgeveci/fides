@@ -10,6 +10,7 @@
 
 #include <fides/internal/predefined/InternalMetadataSource.h>
 
+
 namespace fides
 {
 namespace predefined
@@ -18,7 +19,7 @@ namespace predefined
 namespace detail
 {
 
-std::string ReadSingleValue(std::shared_ptr<fides::io::DataSource> source,
+std::string ReadSingleValue(std::shared_ptr<fides::io::ADIOSDataSource> source,
                             const std::string& attrName)
 {
   if (source->GetAttributeType(attrName) != "string")
@@ -28,7 +29,7 @@ std::string ReadSingleValue(std::shared_ptr<fides::io::DataSource> source,
   auto attr = source->ReadAttribute<std::string>(attrName);
   if (attr.size() != 1)
   {
-    throw std::runtime_error("Fides was not able to read " + attrName + " from file " +
+    throw std::runtime_error("Fides was not able to read " + attrName + " from " +
                              source->FileName);
   }
   return attr[0];
@@ -38,14 +39,14 @@ std::string ReadSingleValue(std::shared_ptr<fides::io::DataSource> source,
 
 InternalMetadataSource::InternalMetadataSource(const std::string& filename)
 {
-  this->Source.reset(new fides::io::DataSource());
+  this->Source.reset(new fides::io::ADIOSDataSource());
   this->Source->Mode = fides::io::FileNameMode::Relative;
   this->Source->FileName = filename;
   this->Source->StreamingMode = false;
   this->Source->OpenSource(filename);
 }
 
-InternalMetadataSource::InternalMetadataSource(std::shared_ptr<fides::io::DataSource> source)
+InternalMetadataSource::InternalMetadataSource(std::shared_ptr<fides::io::ADIOSDataSource> source)
   : Source(source)
 {
 }

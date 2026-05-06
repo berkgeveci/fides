@@ -1,3 +1,22 @@
+set(TEST_DEP_LIBS "")
+
+if(FIDES_USE_VISKORES)
+  list(APPEND TEST_DEP_LIBS viskores::cont viskores::filter_clean_grid)
+endif()
+
+if(FIDES_USE_VTK)
+  # Append whichever VTK targets the tests actually need to verify data
+  list(APPEND TEST_DEP_LIBS VTK::CommonCore VTK::CommonDataModel)
+endif()
+
+if(FIDES_USE_CONDUIT)
+  list(APPEND TEST_DEP_LIBS conduit::conduit)
+  if (FIDES_USE_MPI)
+    list(APPEND TEST_DEP_LIBS conduit::conduit_mpi)
+  endif()
+endif()
+
+
 if(FIDES_USE_VISKORES)
   include(tests.viskores.cmake)
 endif()
@@ -54,27 +73,31 @@ add_test(NAME test-deprecated
 # the tiny consumer project.
 
 # To run the test, we need to tell the linker where to find any possible
-# dep libs at runtime. To build the list of paths, we extract the /lib
-# directories from the CMake config paths. To add a new optional dependency
-# to this search path, simply append the NAME of its directory variable
-# (e.g., NewPackage_DIR) to the OPTIONAL_DEP_VARIABLES list below.
+# dep libs at runtime. To add a new optional dependency to this search path,
+# simply append the NAME of its root directory variable (e.g., NewPackage_ROOT)
+# to the OPTIONAL_DEP_VARIABLES list below.
 set(OPTIONAL_DEP_VARIABLES
-  ADIOS2_DIR
-  Viskores_DIR
-  VTK_DIR
+  ADIOS2_ROOT
+  Viskores_ROOT
+  VTK_ROOT
+  Conduit_ROOT
 )
 set(CLEAN_ROOM_LIB_DIRS "")
 set(CLEAN_ROOM_PROGRAM_ARGS "${CMAKE_CURRENT_SOURCE_DIR}/structured.json")
 
 foreach(DEP_VAR_NAME IN LISTS OPTIONAL_DEP_VARIABLES)
-  # Check if the variable contains a value (the package was found)
+  # Check if the variable contains a value (the package ROOT was provided)
   if(${DEP_VAR_NAME})
-    # Double-dereference ${${...}} to extract the actual path string
-    get_filename_component(CONFIG_DIR "${${DEP_VAR_NAME}}" DIRECTORY)
-    get_filename_component(LIB_DIR "${CONFIG_DIR}" DIRECTORY)
-    list(APPEND CLEAN_ROOM_LIB_DIRS "${LIB_DIR}")
+    set(ROOT_DIR "${${DEP_VAR_NAME}}")
+    # Blindly add both lib and lib64 to cover different distro standards
+    list(APPEND CLEAN_ROOM_LIB_DIRS "${ROOT_DIR}/lib" "${ROOT_DIR}/lib64")
   endif()
 endforeach()
+
+# Clean up any potential duplicates if multiple deps share the same ROOT (like /usr/local)
+if(CLEAN_ROOM_LIB_DIRS)
+  list(REMOVE_DUPLICATES CLEAN_ROOM_LIB_DIRS)
+endif()
 
 # Convert the CMake list to a colon-separated string for Linux
 string(REPLACE ";" ":" CLEAN_ROOM_CONFIGURED_LD_PATH "${CLEAN_ROOM_LIB_DIRS}")
@@ -87,10 +110,75 @@ configure_file(
   @ONLY
 )
 
-# Tinally we can add the test
+# Finally we can add the test
 add_test(NAME test-fides-install
   COMMAND ${CMAKE_COMMAND}
     -P ${CMAKE_CURRENT_BINARY_DIR}/FidesInstallTest.cmake
 )
+
+if(FIDES_USE_CONDUIT)
+  # We need to create the directory at test time, not configure time, in
+  # order to run in gitlab ci (gitlab does not preserve empty directories
+  # in the artifact upload/download/extract process)
+  add_test(NAME setup-conduit-data-dir
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/data/conduit")
+  set_tests_properties(setup-conduit-data-dir PROPERTIES FIXTURES_SETUP CREATEDIRS)
+
+  add_executable(test-adios-to-conduit test-adios-to-conduit.cxx)
+  target_link_libraries(test-adios-to-conduit PRIVATE fides ${TEST_DEP_LIBS})
+
+  # Convert cartesian.bp to a Conduit node stored on disk as yaml
+  add_test(NAME cartesian-to-conduit
+    COMMAND test-adios-to-conduit
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/cartesian.bp
+      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/cartesian-conduit.yaml)
+
+  # Convert structured.bp to a Conduit node stored on disk as yaml
+  add_test(NAME structured-to-conduit
+    COMMAND test-adios-to-conduit
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/structured.bp
+      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/structured-conduit.yaml)
+
+  # Convert rectilinear.bp to a Conduit node stored on disk as yaml
+  add_test(NAME rectilinear-to-conduit
+    COMMAND test-adios-to-conduit
+      ${CMAKE_CURRENT_SOURCE_DIR}/data/rectilinear.bp
+      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/rectilinear-conduit.yaml)
+
+  set_tests_properties(cartesian-to-conduit PROPERTIES FIXTURES_REQUIRED CREATEDIRS)
+  set_tests_properties(structured-to-conduit PROPERTIES FIXTURES_REQUIRED CREATEDIRS)
+  set_tests_properties(rectilinear-to-conduit PROPERTIES FIXTURES_REQUIRED CREATEDIRS)
+
+  if (FIDES_USE_VISKORES)
+    set_tests_properties(cartesian-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
+    set_tests_properties(structured-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
+    set_tests_properties(rectilinear-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
+
+    add_executable(test-conduit-cartesian test-conduit-cartesian.cxx)
+    target_link_libraries(test-conduit-cartesian PRIVATE fides ${TEST_DEP_LIBS})
+    add_test(NAME test-conduit-cartesian
+      COMMAND test-conduit-cartesian
+        ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/cartesian-conduit.yaml
+        ${CMAKE_CURRENT_SOURCE_DIR}/cartesian-conduit.json)
+
+    add_executable(test-conduit-structured test-conduit-structured.cxx)
+    target_link_libraries(test-conduit-structured PRIVATE fides ${TEST_DEP_LIBS})
+    add_test(NAME test-conduit-structured
+      COMMAND test-conduit-structured
+        ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/structured-conduit.yaml
+        ${CMAKE_CURRENT_SOURCE_DIR}/structured-conduit.json)
+
+    add_executable(test-conduit-rectilinear test-conduit-rectilinear.cxx)
+    target_link_libraries(test-conduit-rectilinear PRIVATE fides ${TEST_DEP_LIBS})
+    add_test(NAME test-conduit-rectilinear
+      COMMAND test-conduit-rectilinear
+        ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/rectilinear-conduit.yaml
+        ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-conduit.json)
+
+    set_tests_properties(test-conduit-cartesian PROPERTIES FIXTURES_REQUIRED CONVERT)
+    set_tests_properties(test-conduit-structured PROPERTIES FIXTURES_REQUIRED CONVERT)
+    set_tests_properties(test-conduit-rectilinear PROPERTIES FIXTURES_REQUIRED CONVERT)
+  endif()
+endif()
 
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)
