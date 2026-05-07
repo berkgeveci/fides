@@ -151,6 +151,8 @@ bool TestMismatchedTypesWithEmptyRank()
   {
     // Leak the writer to prevent its destructor from calling EndStep/Close,
     // which would deadlock due to inconsistent ADIOS state across ranks.
+    // Discarding release()'s return value is the whole point here.
+    // NOLINTNEXTLINE(bugprone-unused-return-value)
     (void)writer.release();
 
     if (rank == 0)

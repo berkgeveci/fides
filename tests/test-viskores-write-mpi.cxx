@@ -153,7 +153,7 @@ bool TestEmptyRankUniform()
 
     if (output.GetNumberOfPartitions() > 0)
     {
-      auto ds = output.GetPartition(0);
+      const auto& ds = output.GetPartition(0);
       result = result &&
         Check(ds.GetNumberOfPoints() == 24,
               "empty-rank-uniform: wrong number of points " +
@@ -265,7 +265,7 @@ bool TestEmptyRankUnstructured()
 
     if (output.GetNumberOfPartitions() > 0)
     {
-      auto ds = output.GetPartition(0);
+      const auto& ds = output.GetPartition(0);
       result = result &&
         Check(ds.GetNumberOfPoints() == 4,
               "empty-rank-uns: wrong number of points " + std::to_string(ds.GetNumberOfPoints()));

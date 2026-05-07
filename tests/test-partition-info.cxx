@@ -795,6 +795,10 @@ int TestInvalidPartitions()
       std::cerr << "FAIL TestInvalidPartitions(no-begin-step): expected exception, got none\n";
       return 1;
     }
+    // Empty body is intentional — this is the success path; without this catch,
+    // the logic_error would fall through to the std::exception handler below
+    // and incorrectly fail the test.
+    // NOLINTNEXTLINE(bugprone-empty-catch)
     catch (const std::logic_error&)
     {
       // expected

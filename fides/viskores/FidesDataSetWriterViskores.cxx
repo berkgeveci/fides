@@ -157,7 +157,7 @@ RawArray WrapFlatArray(const viskores::cont::UnknownArrayHandle& handle, int num
 /// supported primitive types via FIDES_FOREACH_ATTRIBUTE_PRIMITIVE_STDTYPE_1ARG.
 RawArray ExtractFieldArray(const viskores::cont::Field& field)
 {
-  auto handle = field.GetData();
+  const auto& handle = field.GetData();
   int numComponents = static_cast<int>(handle.GetNumberOfComponentsFlat());
   if (numComponents <= 0)
   {
@@ -318,8 +318,8 @@ PartitionInfo ExtractPartition(const viskores::cont::DataSet& ds,
     pi.SingleCellShape = internal::ConvertCellShapeFromViskores(shape);
     pi.VertsPerCell = cs.GetNumberOfPointsInCell(0);
 
-    auto conn = cs.GetConnectivityArray(viskores::TopologyElementTagCell{},
-                                        viskores::TopologyElementTagPoint{});
+    const auto& conn = cs.GetConnectivityArray(viskores::TopologyElementTagCell{},
+                                               viskores::TopologyElementTagPoint{});
     pi.SingleTypeConnectivity =
       WrapBasicArray<viskores::Id>(viskores::cont::ArrayHandleBasic<viskores::Id>(conn));
   }
@@ -328,12 +328,12 @@ PartitionInfo ExtractPartition(const viskores::cont::DataSet& ds,
     pi.Cells = PartitionInfo::CellType::Explicit;
     auto cs = cellSet.AsCellSet<Explicit>();
 
-    auto shapes =
+    const auto& shapes =
       cs.GetShapesArray(viskores::TopologyElementTagCell{}, viskores::TopologyElementTagPoint{});
-    auto offsets =
+    const auto& offsets =
       cs.GetOffsetsArray(viskores::TopologyElementTagCell{}, viskores::TopologyElementTagPoint{});
-    auto conn = cs.GetConnectivityArray(viskores::TopologyElementTagCell{},
-                                        viskores::TopologyElementTagPoint{});
+    const auto& conn = cs.GetConnectivityArray(viskores::TopologyElementTagCell{},
+                                               viskores::TopologyElementTagPoint{});
 
     // Cell types: shapes is ArrayHandleBasic<UInt8>; CellShape values match
     // Viskores cell shape constants so this is a direct wrap.

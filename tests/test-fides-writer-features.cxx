@@ -176,6 +176,9 @@ int TestSetEngineParameters()
       std::cerr << "FAIL TestSetEngineParameters: expected logic_error for late call\n";
       return 1;
     }
+    // Empty body is intentional — catching the expected exception is the
+    // success path for this test.
+    // NOLINTNEXTLINE(bugprone-empty-catch)
     catch (const std::logic_error&)
     {
       // expected
@@ -194,6 +197,9 @@ int TestSetEngineParameters()
         << "FAIL TestSetEngineParameters: expected logic_error for late SetAdiosConfigFile\n";
       return 1;
     }
+    // Empty body is intentional — catching the expected exception is the
+    // success path for this test.
+    // NOLINTNEXTLINE(bugprone-empty-catch)
     catch (const std::logic_error&)
     {
       // expected
@@ -427,6 +433,9 @@ int TestMalformedPartitionInfo()
       std::cerr << "FAIL TestMalformedPartitionInfo(uniform-zero-dims): expected exception\n";
       return 1;
     }
+    // Empty body is intentional — catching the expected exception is the
+    // success path for this test.
+    // NOLINTNEXTLINE(bugprone-empty-catch)
     catch (const std::runtime_error&)
     {
       // expected — validation caught it before ADIOS ops
@@ -452,6 +461,9 @@ int TestMalformedPartitionInfo()
       std::cerr << "FAIL TestMalformedPartitionInfo(single-zero-vpc): expected exception\n";
       return 1;
     }
+    // Empty body is intentional — catching the expected exception is the
+    // success path for this test.
+    // NOLINTNEXTLINE(bugprone-empty-catch)
     catch (const std::runtime_error&)
     {
       // expected
@@ -479,6 +491,9 @@ int TestMalformedPartitionInfo()
       std::cerr << "FAIL TestMalformedPartitionInfo(explicit-no-conn): expected exception\n";
       return 1;
     }
+    // Empty body is intentional — catching the expected exception is the
+    // success path for this test.
+    // NOLINTNEXTLINE(bugprone-empty-catch)
     catch (const std::runtime_error&)
     {
       // expected
@@ -502,6 +517,9 @@ int TestMalformedPartitionInfo()
       std::cerr << "FAIL TestMalformedPartitionInfo(rect-missing-coords): expected exception\n";
       return 1;
     }
+    // Empty body is intentional — catching the expected exception is the
+    // success path for this test.
+    // NOLINTNEXTLINE(bugprone-empty-catch)
     catch (const std::runtime_error&)
     {
       // expected
@@ -531,6 +549,10 @@ int TestStepLifecycleErrors()
       std::cerr << "FAIL TestStepLifecycleErrors(write-before-begin): expected logic_error\n";
       return 1;
     }
+    // Empty body is intentional — this is the success path; without this catch,
+    // the logic_error would fall through to the std::exception handler below
+    // and incorrectly fail the test.
+    // NOLINTNEXTLINE(bugprone-empty-catch)
     catch (const std::logic_error&)
     {
       // expected
@@ -555,6 +577,10 @@ int TestStepLifecycleErrors()
       std::cerr << "FAIL TestStepLifecycleErrors(close-with-step-open): expected logic_error\n";
       return 1;
     }
+    // Empty body is intentional — this is the success path; without this catch,
+    // the logic_error would fall through to the std::exception handler below
+    // and incorrectly fail the test.
+    // NOLINTNEXTLINE(bugprone-empty-catch)
     catch (const std::logic_error&)
     {
       // expected
