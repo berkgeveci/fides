@@ -294,7 +294,9 @@ void VTKBuilder::Finalize()
       {
         // vtkImageData
         auto imageData = vtkSmartPointer<vtkImageData>::New();
-        imageData->SetDimensions(coordEntry->Dims[0], coordEntry->Dims[1], coordEntry->Dims[2]);
+        imageData->SetDimensions(static_cast<int>(coordEntry->Dims[0]),
+                                 static_cast<int>(coordEntry->Dims[1]),
+                                 static_cast<int>(coordEntry->Dims[2]));
         imageData->SetOrigin(coordEntry->Origin[0], coordEntry->Origin[1], coordEntry->Origin[2]);
         imageData->SetSpacing(
           coordEntry->Spacing[0], coordEntry->Spacing[1], coordEntry->Spacing[2]);
@@ -331,8 +333,9 @@ void VTKBuilder::Finalize()
         // Set dimensions from cell set entry
         if (cellSetEntry)
         {
-          structGrid->SetDimensions(
-            cellSetEntry->Dims[0], cellSetEntry->Dims[1], cellSetEntry->Dims[2]);
+          structGrid->SetDimensions(static_cast<int>(cellSetEntry->Dims[0]),
+                                    static_cast<int>(cellSetEntry->Dims[1]),
+                                    static_cast<int>(cellSetEntry->Dims[2]));
         }
 
         // Build vtkPoints from coordinate data

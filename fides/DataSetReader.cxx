@@ -729,7 +729,9 @@ public:
 #if FIDES_USE_VTK
     if (auto* ptr = dynamic_cast<fides::VTKBuilder*>(&builder))
     {
-      return fides::internal::Wrap(std::move(ptr->GetResult()));
+      // No std::move: GetResult() returns by value, so the prvalue is elided
+      // directly into Wrap's parameter. std::move would disable that elision.
+      return fides::internal::Wrap(ptr->GetResult());
     }
 #endif
 
