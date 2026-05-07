@@ -494,36 +494,9 @@ std::vector<size_t> CellSetStructured::Read(
   for (std::size_t i = 0; i < nArrays; i++)
   {
     const auto& raw = this->DimensionArrays[i];
-    int64_t dims[3] = { 0, 0, 0 };
-    if (raw.Type == fides::DataType::UInt64)
-    {
-      const auto* ptr = raw.GetPointer<std::size_t>();
-      dims[0] = static_cast<int64_t>(ptr[0]);
-      dims[1] = static_cast<int64_t>(ptr[1]);
-      dims[2] = static_cast<int64_t>(ptr[2]);
-    }
-    else if (raw.Type == fides::DataType::Int64)
-    {
-      const auto* ptr = raw.GetPointer<int64_t>();
-      dims[0] = static_cast<int64_t>(ptr[0]);
-      dims[1] = static_cast<int64_t>(ptr[1]);
-      dims[2] = static_cast<int64_t>(ptr[2]);
-    }
-    else if (raw.Type == fides::DataType::Int32)
-    {
-      const auto* ptr = raw.GetPointer<int32_t>();
-      dims[0] = static_cast<int64_t>(ptr[0]);
-      dims[1] = static_cast<int64_t>(ptr[1]);
-      dims[2] = static_cast<int64_t>(ptr[2]);
-    }
-    else
-    {
-      // Fallback: assume size_t
-      const auto* ptr = raw.GetPointer<std::size_t>();
-      dims[0] = static_cast<int64_t>(ptr[0]);
-      dims[1] = static_cast<int64_t>(ptr[1]);
-      dims[2] = static_cast<int64_t>(ptr[2]);
-    }
+    int64_t dims[3] = { static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(raw, 0)),
+                        static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(raw, 1)),
+                        static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(raw, 2)) };
     ret[i] = builder.CreateStructuredCellSet(dims);
   }
 
@@ -547,18 +520,16 @@ void CellSetStructured::ProcessViskores(std::vector<viskores::cont::DataSet>& pa
     }
 
     const auto& raw = this->DimensionArrays[i];
-    const auto* dimPtr = raw.GetPointer<std::size_t>();
-
-    viskores::Id3 dims(static_cast<viskores::Id>(dimPtr[0]),
-                       static_cast<viskores::Id>(dimPtr[1]),
-                       static_cast<viskores::Id>(dimPtr[2]));
+    viskores::Id3 dims(static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 0)),
+                       static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 1)),
+                       static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 2)));
     cellSet.SetPointDimensions(dims);
 
     if (raw.NumValues > 3)
     {
-      viskores::Id3 start(static_cast<viskores::Id>(dimPtr[3]),
-                          static_cast<viskores::Id>(dimPtr[4]),
-                          static_cast<viskores::Id>(dimPtr[5]));
+      viskores::Id3 start(static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 3)),
+                          static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 4)),
+                          static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 5)));
       cellSet.SetGlobalPointIndexStart(start);
     }
     ds.SetCellSet(cellSet);

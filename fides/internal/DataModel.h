@@ -81,6 +81,36 @@ protected:
   std::vector<fides::RawArray> Cache;
 };
 
+template <typename T>
+T GetRawArrayValueAs(const fides::RawArray& raw, size_t index)
+{
+  switch (raw.Type)
+  {
+    case fides::DataType::Float64:
+      return static_cast<T>(raw.GetValue<double>(index));
+    case fides::DataType::Float32:
+      return static_cast<T>(raw.GetValue<float>(index));
+    case fides::DataType::Int8:
+      return static_cast<T>(raw.GetValue<int8_t>(index));
+    case fides::DataType::Int16:
+      return static_cast<T>(raw.GetValue<int16_t>(index));
+    case fides::DataType::Int32:
+      return static_cast<T>(raw.GetValue<int32_t>(index));
+    case fides::DataType::Int64:
+      return static_cast<T>(raw.GetValue<int64_t>(index));
+    case fides::DataType::UInt8:
+      return static_cast<T>(raw.GetValue<uint8_t>(index));
+    case fides::DataType::UInt16:
+      return static_cast<T>(raw.GetValue<uint16_t>(index));
+    case fides::DataType::UInt32:
+      return static_cast<T>(raw.GetValue<uint32_t>(index));
+    case fides::DataType::UInt64:
+      return static_cast<T>(raw.GetValue<uint64_t>(index));
+    default:
+      throw std::runtime_error("GetRawArrayValueAs: unsupported data type");
+  }
+}
+
 #if FIDES_USE_VISKORES
 /// Utility function that returns an ArrayHandle with the data from `uah`.
 /// However, the returned ArrayHandle does not own data. The deleter of the Buffer is a no-op.

@@ -1,0 +1,34 @@
+{
+  "VTK_Inline_Uniform_Grid": {
+    "data_sources": [
+      {
+        "name": "source",
+        "filename_mode": "input"
+      }
+    ],
+    "coordinate_system": {
+      "array": {
+        "array_type": "uniform_point_coordinates",
+        "dimensions": {
+          "source": "array",
+          "values": [5, 4, 3]
+        },
+        "origin": {
+          "source": "array",
+          "values": [1.5, 2.5, 3.5]
+        },
+        "spacing": {
+          "source": "array",
+          "values": [0.5, 1.0, 2.0]
+        }
+      }
+    },
+    "cell_set": {
+      "cell_set_type": "structured",
+      "dimensions": {
+        "source": "array",
+        "values": [5, 4, 3]
+      }
+    }
+  }
+}

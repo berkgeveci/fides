@@ -66,7 +66,8 @@ public:
   // NOTE: Selections are currently ignored for data coming from Conduit
   std::vector<fides::RawArray> GetVariableDimensions(
     const std::string& varName,
-    const fides::metadata::MetaData& selections) override;
+    const fides::metadata::MetaData& selections,
+    fides::FieldAssociation association = fides::FieldAssociation::Points) override;
 
   std::vector<size_t> GetVariableShape(std::string& varName) override;
 

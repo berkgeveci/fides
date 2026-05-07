@@ -10,10 +10,31 @@
 
 #include <fides/internal/Value.h>
 
+#include <algorithm>
+
 namespace fides
 {
 namespace datamodel
 {
+
+namespace
+{
+
+fides::FieldAssociation ParseAssociation(const std::string& assoc, const std::string& objectName)
+{
+  if (assoc == "points")
+  {
+    return fides::FieldAssociation::Points;
+  }
+  if (assoc == "cell_set" || assoc == "cells")
+  {
+    return fides::FieldAssociation::Cells;
+  }
+
+  throw std::runtime_error(objectName + " provided unknown association: " + assoc);
+}
+
+}
 
 void Value::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -66,6 +87,16 @@ std::set<std::string> Value::GetGroupNames(
   return this->ValueImpl->GetGroupNames(paths, sources);
 }
 
+void ValueVariableDimensions::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
+{
+  this->DataModelBase::ProcessJSON(json, sources);
+
+  if (json.HasMember("association") && json["association"].IsString())
+  {
+    this->Association = ParseAssociation(json["association"].GetString(), this->ObjectName);
+  }
+}
+
 std::vector<fides::RawArray> ValueVariableDimensions::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
@@ -73,7 +104,34 @@ std::vector<fides::RawArray> ValueVariableDimensions::Read(
 {
   const auto& ds = sources[this->DataSourceName];
   ds->OpenSource(paths, this->DataSourceName);
-  return ds->GetVariableDimensions(this->VariableName, selections);
+  auto arrays = ds->GetVariableDimensions(this->VariableName, selections, this->Association);
+
+  if (this->Association != fides::FieldAssociation::Cells)
+  {
+    return arrays;
+  }
+
+  std::vector<fides::RawArray> adjustedArrays;
+  adjustedArrays.reserve(arrays.size());
+  for (const auto& array : arrays)
+  {
+    auto dims = fides::AllocateRawArray<std::size_t>(array.NumValues);
+    std::copy_n(
+      array.GetPointer<std::size_t>(), array.NumValues, dims.GetWritePointer<std::size_t>());
+    auto* ptr = dims.GetWritePointer<std::size_t>();
+    auto numDims = dims.NumValues;
+    if (numDims > 3)
+    {
+      numDims /= 2;
+    }
+    for (std::size_t i = 0; i < numDims; ++i)
+    {
+      ptr[i] += 1;
+    }
+    adjustedArrays.push_back(std::move(dims));
+  }
+
+  return adjustedArrays;
 }
 
 size_t ValueVariableDimensions::GetNumberOfBlocks(

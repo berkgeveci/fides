@@ -116,6 +116,19 @@ add_test(NAME test-structured
     ${CMAKE_CURRENT_SOURCE_DIR}/structured.json
 )
 
+add_executable(test-structured-dimensions test-structured-dimensions.cxx)
+viskores_add_target_information(test-structured-dimensions
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-structured-dimensions.cxx)
+target_compile_definitions(test-structured-dimensions PRIVATE ${MPI_DEFS})
+target_link_libraries(test-structured-dimensions PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
+add_test(NAME test-structured-dimensions
+  COMMAND test-structured-dimensions
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-inline-dim-values.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-structured-cell-association.json
+)
+
 add_executable(test-rectilinear test-rectilinear.cxx)
 viskores_add_target_information(test-rectilinear
                             DROP_UNUSED_SYMBOLS
@@ -281,7 +294,7 @@ add_test(NAME test-predefined-model-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
 )
 
-if(FIDES_USE_MPI)
+if(FIDES_USE_MPI AND TARGET fides_examples_sstWriter AND TARGET fides_examples_sstReader)
   add_test(NAME test-sst
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
       ${MPIEXEC_NUMPROC_FLAG} 4

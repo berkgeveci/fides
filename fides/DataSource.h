@@ -136,7 +136,8 @@ public:
   /// Unlike ReadVariable(), the values are accessible immediately.
   virtual std::vector<fides::RawArray> GetVariableDimensions(
     const std::string& varName,
-    const fides::metadata::MetaData& selections) = 0;
+    const fides::metadata::MetaData& selections,
+    fides::FieldAssociation association = fides::FieldAssociation::Points) = 0;
 
   /// Returns the total number of steps available to the data source.
   virtual size_t GetNumberOfSteps() { return 1; }

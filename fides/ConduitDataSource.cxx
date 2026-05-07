@@ -144,7 +144,8 @@ void ConduitDataSource::OpenSource(const std::string& token, bool fidesNotUsed(u
 
 std::vector<fides::RawArray> ConduitDataSource::GetVariableDimensions(
   const std::string& varName,
-  const fides::metadata::MetaData& fidesNotUsed(selections))
+  const fides::metadata::MetaData& fidesNotUsed(selections),
+  fides::FieldAssociation fidesNotUsed(association))
 {
   std::string shapePath = GetConduitPath(ConduitNodeType::Shape, varName, this->SchemaDocument);
 
