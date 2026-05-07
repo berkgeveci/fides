@@ -10,10 +10,8 @@
 
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-// TODO: Uncomment this line when the writer side has scrubbed all its public
-// TODO: headers so they don't leak backend types.
-// #include <fides/DataSetWriter.h>
 #include <fides/ExternalDataRegistry.h>
+#include <fides/FidesDataSetWriter.h>
 #include <fides/FidesTypes.h>
 #include <fides/Keys.h>
 #include <fides/MetaData.h>
