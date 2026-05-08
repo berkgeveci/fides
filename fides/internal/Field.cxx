@@ -144,6 +144,23 @@ std::vector<size_t> Field::Read(const std::unordered_map<std::string, std::strin
   return this->Array->Read(paths, sources, selections, builder);
 }
 
+void Field::CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                                DataSourcesType& sources,
+                                const fides::metadata::MetaData& selections,
+                                std::vector<ReadRequest>& out)
+{
+  this->Array->CollectReadRequests(paths, sources, selections, out);
+}
+
+std::vector<size_t> Field::EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                      DataSourcesType& sources,
+                                      const fides::metadata::MetaData& selections,
+                                      const ReadResultMap& results,
+                                      OutputBuilder& builder)
+{
+  return this->Array->EmitTokens(paths, sources, selections, results, builder);
+}
+
 void Field::PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections)
 {
   this->Array->PostRead(container, selections);

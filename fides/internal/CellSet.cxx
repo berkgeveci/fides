@@ -205,6 +205,23 @@ std::vector<size_t> CellSet::Read(const std::unordered_map<std::string, std::str
   return this->CellSetImpl->Read(paths, sources, selections, builder);
 }
 
+void CellSet::CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                                  DataSourcesType& sources,
+                                  const fides::metadata::MetaData& selections,
+                                  std::vector<ReadRequest>& out)
+{
+  this->CellSetImpl->CollectReadRequests(paths, sources, selections, out);
+}
+
+std::vector<size_t> CellSet::EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                        DataSourcesType& sources,
+                                        const fides::metadata::MetaData& selections,
+                                        const ReadResultMap& results,
+                                        OutputBuilder& builder)
+{
+  return this->CellSetImpl->EmitTokens(paths, sources, selections, results, builder);
+}
+
 void CellSet::PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections)
 {
   this->CellSetImpl->PostRead(container, selections);
@@ -235,6 +252,26 @@ void CellSetBase::PostRead(fides::DataContainer& container,
   throw std::runtime_error("ArrayBase::PostRead - Unknown backend in DataContainer.");
 }
 
+void CellSetBase::CollectReadRequests(const std::unordered_map<std::string, std::string>&,
+                                      DataSourcesType&,
+                                      const fides::metadata::MetaData&,
+                                      std::vector<ReadRequest>&)
+{
+  // Default: subclasses that haven't been converted to the two-pass
+  // flow contribute no requests. The default EmitTokens then falls back
+  // to the legacy Read.
+}
+
+std::vector<size_t> CellSetBase::EmitTokens(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections,
+  const ReadResultMap& /*results*/,
+  OutputBuilder& builder)
+{
+  return this->Read(paths, sources, selections, builder);
+}
+
 void CellSetSingleType::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
   this->CellSetBase::ProcessJSON(json, sources);
@@ -250,10 +287,57 @@ void CellSetSingleType::ProcessJSON(const rapidjson::Value& json, DataSourcesTyp
                                                         fides::GetCellShapeNumberOfPoints(shape));
 }
 
+namespace
+{
+ReadRequest MakeCellSetSingleTypeRequest(const std::string& dataSourceName,
+                                         const std::string& variableName,
+                                         const fides::metadata::MetaData& selections)
+{
+  ReadRequest req;
+  req.DataSourceName = dataSourceName;
+  req.VariableName = variableName;
+  req.IsVector = fides::io::IsVector::Auto;
+  req.MultiBlock = selections.Has(fides::keys::READ_AS_MULTIBLOCK()) &&
+    selections.Get<fides::metadata::Bool>(fides::keys::READ_AS_MULTIBLOCK()).Value;
+  req.Selection = SelectionKey::From(selections);
+  return req;
+}
+}
+
 std::vector<size_t> CellSetSingleType::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections,
+  OutputBuilder& builder)
+{
+  // Default DataObjectModel::Read drives CRR + Execute + Emit; this
+  // override is no longer reached when the orchestrator uses the
+  // two-phase API. Kept temporarily for any direct-Read call sites
+  // (none in DataSetModel after step 7).
+  std::vector<ReadRequest> reqs;
+  this->CollectReadRequests(paths, sources, selections, reqs);
+  ReadResultMap results = ReadPlan::Execute(reqs, paths, sources, selections);
+  return this->EmitTokens(paths, sources, selections, results, builder);
+}
+
+void CellSetSingleType::CollectReadRequests(
+  const std::unordered_map<std::string, std::string>& /*paths*/,
+  DataSourcesType& /*sources*/,
+  const fides::metadata::MetaData& selections,
+  std::vector<ReadRequest>& out)
+{
+  if (this->IsStatic && !this->CellSetCache.empty())
+  {
+    return;
+  }
+  out.push_back(MakeCellSetSingleTypeRequest(this->DataSourceName, this->VariableName, selections));
+}
+
+std::vector<size_t> CellSetSingleType::EmitTokens(
+  const std::unordered_map<std::string, std::string>& /*paths*/,
+  DataSourcesType& /*sources*/,
+  const fides::metadata::MetaData& selections,
+  const ReadResultMap& results,
   OutputBuilder& builder)
 {
   if (this->IsStatic && !this->CellSetCache.empty())
@@ -261,12 +345,14 @@ std::vector<size_t> CellSetSingleType::Read(
     return this->CellSetCache;
   }
 
-  // Temporarily setting IsStatic to false to avoid
-  // caching the array also.
-  bool isStatic = this->IsStatic;
-  this->IsStatic = false;
-  this->ConnectivityArrays = this->ReadSelf(paths, sources, selections);
-  this->IsStatic = isStatic;
+  auto req = MakeCellSetSingleTypeRequest(this->DataSourceName, this->VariableName, selections);
+  auto it = results.find(req);
+  if (it == results.end())
+  {
+    throw std::runtime_error("CellSetSingleType::EmitTokens: missing read result for variable '" +
+                             this->VariableName + "'.");
+  }
+  this->ConnectivityArrays = it->second;
 
   size_t nArrays = this->ConnectivityArrays.size();
   std::vector<size_t> cellSets(nArrays);
@@ -366,37 +452,80 @@ void CellSetExplicit::ProcessJSON(const rapidjson::Value& json, DataSourcesType&
     this->Connectivity->VariableName = conn["variable"].GetString();
 }
 
+namespace
+{
+ReadRequest MakeCellSetExplicitRequest(const std::string& dataSourceName,
+                                       const std::string& variableName,
+                                       const fides::metadata::MetaData& selections)
+{
+  ReadRequest req;
+  req.DataSourceName = dataSourceName;
+  req.VariableName = variableName;
+  req.IsVector = fides::io::IsVector::Auto;
+  req.MultiBlock = selections.Has(fides::keys::READ_AS_MULTIBLOCK()) &&
+    selections.Get<fides::metadata::Bool>(fides::keys::READ_AS_MULTIBLOCK()).Value;
+  req.Selection = SelectionKey::From(selections);
+  return req;
+}
+}
+
 std::vector<size_t> CellSetExplicit::Read(const std::unordered_map<std::string, std::string>& paths,
                                           DataSourcesType& sources,
                                           const fides::metadata::MetaData& selections,
                                           OutputBuilder& builder)
+{
+  std::vector<ReadRequest> reqs;
+  this->CollectReadRequests(paths, sources, selections, reqs);
+  ReadResultMap results = ReadPlan::Execute(reqs, paths, sources, selections);
+  return this->EmitTokens(paths, sources, selections, results, builder);
+}
+
+void CellSetExplicit::CollectReadRequests(
+  const std::unordered_map<std::string, std::string>& /*paths*/,
+  DataSourcesType& /*sources*/,
+  const fides::metadata::MetaData& selections,
+  std::vector<ReadRequest>& out)
+{
+  if (this->IsStatic && !this->CellSetCache.empty())
+  {
+    return;
+  }
+  out.push_back(MakeCellSetExplicitRequest(
+    this->Connectivity->DataSourceName, this->Connectivity->VariableName, selections));
+  out.push_back(MakeCellSetExplicitRequest(
+    this->NumberOfVertices->DataSourceName, this->NumberOfVertices->VariableName, selections));
+  out.push_back(MakeCellSetExplicitRequest(
+    this->CellTypes->DataSourceName, this->CellTypes->VariableName, selections));
+}
+
+std::vector<size_t> CellSetExplicit::EmitTokens(
+  const std::unordered_map<std::string, std::string>& /*paths*/,
+  DataSourcesType& /*sources*/,
+  const fides::metadata::MetaData& selections,
+  const ReadResultMap& results,
+  OutputBuilder& builder)
 {
   if (this->IsStatic && !this->CellSetCache.empty())
   {
     return this->CellSetCache;
   }
 
-  // Read raw arrays via data source for PostRead access and create builder tokens
-  {
-    const auto& ds = sources[this->Connectivity->DataSourceName];
-    ds->OpenSource(paths, this->Connectivity->DataSourceName);
-  }
-  this->ConnectivityArrays = sources[this->Connectivity->DataSourceName]->ReadVariable(
-    this->Connectivity->VariableName, selections);
+  auto lookup = [&](const std::string& src, const std::string& var) {
+    auto req = MakeCellSetExplicitRequest(src, var, selections);
+    auto it = results.find(req);
+    if (it == results.end())
+    {
+      throw std::runtime_error("CellSetExplicit::EmitTokens: missing read result for variable '" +
+                               var + "'.");
+    }
+    return it->second;
+  };
 
-  {
-    const auto& ds = sources[this->NumberOfVertices->DataSourceName];
-    ds->OpenSource(paths, this->NumberOfVertices->DataSourceName);
-  }
-  this->NumberOfVerticesArrays = sources[this->NumberOfVertices->DataSourceName]->ReadVariable(
-    this->NumberOfVertices->VariableName, selections);
-
-  {
-    const auto& ds = sources[this->CellTypes->DataSourceName];
-    ds->OpenSource(paths, this->CellTypes->DataSourceName);
-  }
-  this->CellTypesArrays = sources[this->CellTypes->DataSourceName]->ReadVariable(
-    this->CellTypes->VariableName, selections);
+  this->ConnectivityArrays =
+    lookup(this->Connectivity->DataSourceName, this->Connectivity->VariableName);
+  this->NumberOfVerticesArrays =
+    lookup(this->NumberOfVertices->DataSourceName, this->NumberOfVertices->VariableName);
+  this->CellTypesArrays = lookup(this->CellTypes->DataSourceName, this->CellTypes->VariableName);
 
   size_t nArrays = this->ConnectivityArrays.size();
   std::vector<size_t> cellSets(nArrays);

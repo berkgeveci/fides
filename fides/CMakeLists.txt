@@ -9,6 +9,7 @@ set(fides_srcs
   internal/DataWrapHelper.cxx
   internal/Field.cxx
   internal/OutputBuilder.cxx
+  internal/ReadPlan.cxx
   internal/Value.cxx
   internal/predefined/DataModelHelperFunctions.cxx
   internal/predefined/DataModelFactory.cxx
@@ -36,6 +37,7 @@ set(private_headers
   internal/DataWrapHelper.h
   internal/Field.h
   internal/OutputBuilder.h
+  internal/ReadPlan.h
   internal/Value.h
   internal/predefined/DataModelHelperFunctions.h
   internal/predefined/DataModelFactory.h

@@ -14,6 +14,7 @@
 #include <fides/DataContainer.h>
 #include <fides/internal/DataModel.h>
 #include <fides/internal/OutputBuilder.h>
+#include <fides/internal/ReadPlan.h>
 #include <fides/internal/Value.h>
 
 #if FIDES_USE_VISKORES
@@ -32,10 +33,33 @@ namespace datamodel
 struct ArrayBase : public DataModelBase
 {
   /// Reads data and creates arrays via the OutputBuilder. Returns tokens.
+  ///
+  /// Legacy single-pass entry point — issues \c DataSource reads inline.
+  /// Concrete subclasses are being converted to the two-pass
+  /// \c CollectReadRequests / \c EmitTokens flow; until conversion is
+  /// complete, the default \c EmitTokens implementation falls back to
+  /// calling \c Read.
   virtual std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
                                    DataSourcesType& sources,
                                    const fides::metadata::MetaData& selections,
                                    OutputBuilder& builder) = 0;
+
+  /// Two-pass plan phase: append the \c ReadRequest entries this array
+  /// needs to satisfy a subsequent \c EmitTokens call. Default: no-op
+  /// (subclass still uses legacy \c Read via the default \c EmitTokens).
+  virtual void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                                   DataSourcesType& sources,
+                                   const fides::metadata::MetaData& selections,
+                                   std::vector<ReadRequest>& out);
+
+  /// Two-pass emit phase: pull \c RawArrays out of \c results and emit
+  /// the corresponding \c OutputBuilder tokens. Default: ignores
+  /// \c results and delegates to legacy \c Read.
+  virtual std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                         DataSourcesType& sources,
+                                         const fides::metadata::MetaData& selections,
+                                         const ReadResultMap& results,
+                                         OutputBuilder& builder);
 
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
@@ -140,6 +164,19 @@ struct Array : public DataModelBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder);
 
+  /// Two-pass plan phase: forwards to the internal \c ArrayBase subclass.
+  void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           std::vector<ReadRequest>& out);
+
+  /// Two-pass emit phase: forwards to the internal \c ArrayBase subclass.
+  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 const ReadResultMap& results,
+                                 OutputBuilder& builder);
+
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
@@ -179,6 +216,17 @@ struct ArrayBasic : public ArrayBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
+  void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           std::vector<ReadRequest>& out) override;
+
+  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 const ReadResultMap& results,
+                                 OutputBuilder& builder) override;
+
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
   size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
@@ -191,6 +239,12 @@ struct ArrayBasic : public ArrayBase
                                       DataSourcesType&) override;
 
 private:
+  /// Build the \c ReadRequest this ArrayBasic would issue for a given
+  /// selections snapshot. Shared by \c CollectReadRequests and
+  /// \c EmitTokens so a request emitted in plan phase is bit-identical
+  /// to the one looked up in emit phase.
+  ReadRequest MakeReadRequest(const fides::metadata::MetaData& selections) const;
+
   fides::io::IsVector IsVector = fides::io::IsVector::Auto;
 };
 
@@ -259,6 +313,17 @@ struct ArrayCartesianProduct : public ArrayBase
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
 
+  void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           std::vector<ReadRequest>& out) override;
+
+  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 const ReadResultMap& results,
+                                 OutputBuilder& builder) override;
+
   /// Returns the number of blocks in the underlying variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
   /// Uses the number of blocks in the first (x) array.
@@ -286,6 +351,15 @@ struct ArrayComposite : public ArrayCartesianProduct
                            DataSourcesType& sources,
                            const fides::metadata::MetaData& selections,
                            OutputBuilder& builder) override;
+
+  /// Inherits CollectReadRequests from ArrayCartesianProduct (same X/Y/Z
+  /// child reads). Only EmitTokens differs — composite vs rectilinear
+  /// coords builder method.
+  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 const ReadResultMap& results,
+                                 OutputBuilder& builder) override;
 };
 
 #if FIDES_USE_VISKORES

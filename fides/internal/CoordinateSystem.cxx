@@ -58,6 +58,25 @@ std::vector<size_t> CoordinateSystem::Read(
   return this->Array->Read(paths, sources, selections, builder);
 }
 
+void CoordinateSystem::CollectReadRequests(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections,
+  std::vector<ReadRequest>& out)
+{
+  this->Array->CollectReadRequests(paths, sources, selections, out);
+}
+
+std::vector<size_t> CoordinateSystem::EmitTokens(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections,
+  const ReadResultMap& results,
+  OutputBuilder& builder)
+{
+  return this->Array->EmitTokens(paths, sources, selections, results, builder);
+}
+
 void CoordinateSystem::PostRead(fides::DataContainer& partitions,
                                 const fides::metadata::MetaData& selections)
 {
