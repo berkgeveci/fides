@@ -10,6 +10,7 @@
 
 #include <fides/internal/CellGridModel.h>
 
+#include <fides/ADIOSDataSource.h>
 #include <fides/DataSource.h>
 #include <fides/internal/CellGridAttribute.h>
 #include <fides/internal/OutputBuilder.h>
@@ -47,18 +48,33 @@ void SplitVariableName(const std::string& varName, std::string& group, std::stri
 }
 
 template <typename T>
-T ReadScalarAttribute(fides::io::DataSource& source, const std::string& name, T fallback)
+T ReadScalarAttribute(fides::io::ADIOSDataSource& source, const std::string& name, T fallback)
 {
   auto vec = source.ReadAttribute<T>(name);
   return vec.empty() ? fallback : vec.front();
 }
 
-std::string ReadStringAttribute(fides::io::DataSource& source,
+std::string ReadStringAttribute(fides::io::ADIOSDataSource& source,
                                 const std::string& name,
                                 const std::string& fallback = std::string())
 {
   auto vec = source.ReadAttribute<std::string>(name);
   return vec.empty() ? fallback : vec.front();
+}
+
+/// Cell-grid models are ADIOS-only — metadata reads pull from ADIOS2
+/// attributes, which only ADIOSDataSource exposes. Cast and throw with
+/// context if the configured source isn't ADIOS-backed.
+fides::io::ADIOSDataSource& AsAdiosSource(fides::io::DataSource& source,
+                                          const std::string& sourceName)
+{
+  auto* adios = dynamic_cast<fides::io::ADIOSDataSource*>(&source);
+  if (!adios)
+  {
+    throw std::runtime_error("cell_grid model requires an ADIOS2-backed data source; '" +
+                             sourceName + "' is not ADIOS-backed.");
+  }
+  return *adios;
 }
 
 /// Open a data source for cell-grid reads. Cell-grid metadata reads pull
@@ -156,18 +172,19 @@ size_t CellGridModel::GetNumberOfBlocks(const std::unordered_map<std::string, st
   }
   auto& source = *it->second;
   OpenAndPrepareForReads(source, paths, sourceName);
+  auto& adiosSource = AsAdiosSource(source, sourceName);
 
   // Find the first attribute / cell-type / values variable defined in the
   // file. Its ADIOS2 block count is the cellgrid partition count: every
   // per-(attr,ct) variable in a well-formed cellgrid file is written in
   // lockstep, so any defined values variable answers the question.
-  auto cellTypes = source.ReadAttribute<std::string>("cell_types");
+  auto cellTypes = adiosSource.ReadAttribute<std::string>("cell_types");
   for (const auto& attr : this->Attributes)
   {
     for (const auto& cellTypeName : cellTypes)
     {
       auto valuesVar =
-        ReadStringAttribute(source, attr->ObjectName + "/" + cellTypeName + "/values");
+        ReadStringAttribute(adiosSource, attr->ObjectName + "/" + cellTypeName + "/values");
       if (!valuesVar.empty())
       {
         return source.GetNumberOfBlocks(valuesVar);
@@ -240,8 +257,9 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
   }
   auto& primarySource = *primaryIt->second;
   OpenAndPrepareForReads(primarySource, paths, primarySourceName);
+  auto& primaryAdiosSource = AsAdiosSource(primarySource, primarySourceName);
 
-  auto cellTypes = primarySource.ReadAttribute<std::string>("cell_types");
+  auto cellTypes = primaryAdiosSource.ReadAttribute<std::string>("cell_types");
   if (cellTypes.empty())
   {
     throw std::runtime_error("cell_grid file is missing required ADIOS2 attribute 'cell_types'.");
@@ -251,7 +269,8 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
   std::map<std::string, std::string> shapeByCellType;
   for (const auto& cellTypeName : cellTypes)
   {
-    shapeByCellType[cellTypeName] = ReadStringAttribute(primarySource, cellTypeName + "/shape");
+    shapeByCellType[cellTypeName] =
+      ReadStringAttribute(primaryAdiosSource, cellTypeName + "/shape");
   }
 
   // Phase 1 — Plan: walk attributes, read structural ADIOS2 attributes
@@ -284,6 +303,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
     }
     auto& source = *attrSourceIt->second;
     OpenAndPrepareForReads(source, paths, attribute->DataSourceName);
+    auto& adiosSource = AsAdiosSource(source, attribute->DataSourceName);
 
     const bool useCachedValues = attribute->IsStaticValues && attribute->CachedValuesValid;
     const bool useCachedConn =
@@ -291,19 +311,19 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
 
     AttributeInfo info;
     info.Name = attribute->ObjectName;
-    info.Space = ReadStringAttribute(source, info.Name + "/space");
+    info.Space = ReadStringAttribute(adiosSource, info.Name + "/space");
     if (info.Space.empty())
     {
       throw std::runtime_error("cell_grid attribute '" + info.Name +
                                "' is missing in the file (no '/space' ADIOS2 attribute).");
     }
-    info.Components = ReadScalarAttribute<std::int32_t>(source, info.Name + "/components", 1);
-    info.IsShape = ReadScalarAttribute<std::int32_t>(source, info.Name + "/is_shape", 0) != 0;
+    info.Components = ReadScalarAttribute<std::int32_t>(adiosSource, info.Name + "/components", 1);
+    info.IsShape = ReadScalarAttribute<std::int32_t>(adiosSource, info.Name + "/is_shape", 0) != 0;
 
     for (const auto& cellTypeName : cellTypes)
     {
       const std::string prefix = info.Name + "/" + cellTypeName;
-      auto fnSpace = ReadStringAttribute(source, prefix + "/function_space");
+      auto fnSpace = ReadStringAttribute(adiosSource, prefix + "/function_space");
       if (fnSpace.empty())
       {
         // Attribute is not defined for this cell type — skip.
@@ -311,11 +331,11 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
       }
       PerCellTypeInfo perType;
       perType.FunctionSpace = fnSpace;
-      perType.Basis = ReadStringAttribute(source, prefix + "/basis");
-      perType.Order = ReadScalarAttribute<std::int32_t>(source, prefix + "/order", 1);
-      perType.DOFSharing = ReadStringAttribute(source, prefix + "/dof_sharing");
+      perType.Basis = ReadStringAttribute(adiosSource, prefix + "/basis");
+      perType.Order = ReadScalarAttribute<std::int32_t>(adiosSource, prefix + "/order", 1);
+      perType.DOFSharing = ReadStringAttribute(adiosSource, prefix + "/dof_sharing");
 
-      perType.ValuesVariable = ReadStringAttribute(source, prefix + "/values");
+      perType.ValuesVariable = ReadStringAttribute(adiosSource, prefix + "/values");
       if (!perType.ValuesVariable.empty())
       {
         SplitVariableName(perType.ValuesVariable, perType.ValuesGroup, perType.ValuesArrayName);
@@ -334,7 +354,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
         }
       }
 
-      perType.ConnVariable = ReadStringAttribute(source, prefix + "/connectivity");
+      perType.ConnVariable = ReadStringAttribute(adiosSource, prefix + "/connectivity");
       if (!perType.ConnVariable.empty())
       {
         SplitVariableName(perType.ConnVariable, perType.ConnGroup, perType.ConnArrayName);

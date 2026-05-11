@@ -32,7 +32,7 @@ viskores_add_target_information(test-streaming-bp5
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES test-streaming-bp5.cxx)
 target_compile_definitions(test-streaming-bp5 PRIVATE ${MPI_DEFS})
-target_link_libraries(test-streaming-bp5 PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-streaming-bp5 PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-streaming-bp5
   COMMAND test-streaming-bp5
     ${CMAKE_CURRENT_SOURCE_DIR}/streaming-dataset-bp5.json
