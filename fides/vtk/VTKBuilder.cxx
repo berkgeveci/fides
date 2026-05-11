@@ -161,29 +161,10 @@ OutT ReadRawValue(const RawArray& raw, size_t index)
   }
 }
 
+/// CellShape enum values match VTK cell type constants directly.
 int ConvertCellShapeToVTK(CellShape shape)
 {
-  switch (shape)
-  {
-    case CellShape::Vertex:
-      return VTK_VERTEX;
-    case CellShape::Line:
-      return VTK_LINE;
-    case CellShape::Triangle:
-      return VTK_TRIANGLE;
-    case CellShape::Quad:
-      return VTK_QUAD;
-    case CellShape::Tetra:
-      return VTK_TETRA;
-    case CellShape::Hexahedron:
-      return VTK_HEXAHEDRON;
-    case CellShape::Wedge:
-      return VTK_WEDGE;
-    case CellShape::Pyramid:
-      return VTK_PYRAMID;
-    default:
-      throw std::runtime_error("ConvertCellShapeToVTK: unsupported cell shape");
-  }
+  return static_cast<int>(shape);
 }
 
 } // end anon namespace
@@ -313,7 +294,9 @@ void VTKBuilder::Finalize()
       {
         // vtkImageData
         auto imageData = vtkSmartPointer<vtkImageData>::New();
-        imageData->SetDimensions(coordEntry->Dims[0], coordEntry->Dims[1], coordEntry->Dims[2]);
+        imageData->SetDimensions(static_cast<int>(coordEntry->Dims[0]),
+                                 static_cast<int>(coordEntry->Dims[1]),
+                                 static_cast<int>(coordEntry->Dims[2]));
         imageData->SetOrigin(coordEntry->Origin[0], coordEntry->Origin[1], coordEntry->Origin[2]);
         imageData->SetSpacing(
           coordEntry->Spacing[0], coordEntry->Spacing[1], coordEntry->Spacing[2]);
@@ -350,8 +333,9 @@ void VTKBuilder::Finalize()
         // Set dimensions from cell set entry
         if (cellSetEntry)
         {
-          structGrid->SetDimensions(
-            cellSetEntry->Dims[0], cellSetEntry->Dims[1], cellSetEntry->Dims[2]);
+          structGrid->SetDimensions(static_cast<int>(cellSetEntry->Dims[0]),
+                                    static_cast<int>(cellSetEntry->Dims[1]),
+                                    static_cast<int>(cellSetEntry->Dims[2]));
         }
 
         // Build vtkPoints from coordinate data
@@ -452,6 +436,12 @@ void VTKBuilder::Finalize()
       {
         if (cellSetType == CellSetEntry::Type::SingleType)
         {
+          // TODO: SingleType is currently restricted to the 8 linear shapes
+          // because the JSON shape vocabulary and ConvertCellShapeToVTK only
+          // know those. Extend the vocabulary + helpers to cover quadratic /
+          // Lagrange / Bezier types, and consider backing the cell-types
+          // array with vtkConstantArray<unsigned char> (an implicit array)
+          // so a uniform-type grid pays zero memory for cell types.
           auto connIt = this->StoredArrays.find(cellSetEntry->ConnToken);
           if (connIt == this->StoredArrays.end())
           {
@@ -483,15 +473,12 @@ void VTKBuilder::Finalize()
 
           vtkIdType nCells = static_cast<vtkIdType>(typesRaw.NumValues);
 
-          // Pass 1: Build cell types array
-          auto cellTypes = vtkSmartPointer<vtkUnsignedCharArray>::New();
-          cellTypes->SetNumberOfValues(nCells);
-          for (vtkIdType c = 0; c < nCells; c++)
-          {
-            uint8_t fidesType = ReadRawValue<uint8_t>(typesRaw, static_cast<size_t>(c));
-            int vtkCT = ConvertCellShapeToVTK(static_cast<CellShape>(fidesType));
-            cellTypes->SetValue(c, static_cast<unsigned char>(vtkCT));
-          }
+          // Cell types: zero-copy. The cell-types variable stores VTK
+          // cell-type IDs directly (e.g. 12 == VTK_HEXAHEDRON). For the
+          // linear shapes Fides supports, Viskores' cell shape IDs use
+          // the same numeric values, so files written by the legacy
+          // Viskores backend are compatible without translation.
+          auto cellTypes = MakeZeroCopyVTKArrayImpl<unsigned char>(typesRaw);
 
           // Pass 2: Build offsets array via prefix sum over nVerts.
           // Use the same integer width as connectivity for typed storage.

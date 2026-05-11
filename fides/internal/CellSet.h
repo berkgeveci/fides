@@ -77,17 +77,14 @@ struct CellSetBase : public DataModelBase
 
 protected:
 #if FIDES_USE_VISKORES
-  virtual void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
-                               const fides::metadata::MetaData& selections)
+  virtual void ProcessViskores(std::vector<viskores::cont::DataSet>&,
+                               const fides::metadata::MetaData&)
   {
   }
 #endif
 
 #if FIDES_USE_VTK
-  virtual void ProcessVTK(fides::VTKCollection& vtkData,
-                          const fides::metadata::MetaData& selections)
-  {
-  }
+  virtual void ProcessVTK(fides::VTKCollection&, const fides::metadata::MetaData&) {}
 #endif
 };
 

@@ -69,7 +69,7 @@ struct FIDES_EXPORT PartitionInfo
 
   // --- SingleType cells ---
   CellShape SingleCellShape = CellShape::Triangle;
-  int VertsPerCell = 0;
+  int64_t VertsPerCell = 0;
   RawArray SingleTypeConnectivity;
 
   // --- Explicit cells ---
@@ -155,6 +155,10 @@ struct FIDES_EXPORT PartitionInfo
       case CoordType::Rectilinear:
         return "rectilinear";
       case CoordType::Explicit:
+        if (Cells == CellType::Structured)
+        {
+          return "structured";
+        }
         if (Cells == CellType::SingleType)
         {
           return "unstructured_single";

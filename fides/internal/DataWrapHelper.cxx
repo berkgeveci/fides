@@ -56,67 +56,14 @@ fides::FieldAssociation ConvertFromViskoresFieldAssociation(
 
 viskores::UInt8 ConvertCellShapeToViskores(fides::CellShape shape)
 {
-  switch (shape)
-  {
-    case fides::CellShape::Vertex:
-      return viskores::CELL_SHAPE_VERTEX;
-    case fides::CellShape::Line:
-      return viskores::CELL_SHAPE_LINE;
-    case fides::CellShape::Triangle:
-      return viskores::CELL_SHAPE_TRIANGLE;
-    case fides::CellShape::Quad:
-      return viskores::CELL_SHAPE_QUAD;
-    case fides::CellShape::Tetra:
-      return viskores::CELL_SHAPE_TETRA;
-    case fides::CellShape::Hexahedron:
-      return viskores::CELL_SHAPE_HEXAHEDRON;
-    case fides::CellShape::Wedge:
-      return viskores::CELL_SHAPE_WEDGE;
-    case fides::CellShape::Pyramid:
-      return viskores::CELL_SHAPE_PYRAMID;
-    default:
-      throw std::runtime_error("Unknown CellShape for Viskores conversion");
-  }
+  // CellShape enum values match Viskores cell shape constants directly.
+  return static_cast<viskores::UInt8>(shape);
 }
 
 fides::CellShape ConvertCellShapeFromViskores(viskores::UInt8 cellShapeType)
 {
-  if (cellShapeType == viskores::CELL_SHAPE_VERTEX)
-  {
-    return fides::CellShape::Vertex;
-  }
-  else if (cellShapeType == viskores::CELL_SHAPE_LINE)
-  {
-    return fides::CellShape::Line;
-  }
-  else if (cellShapeType == viskores::CELL_SHAPE_TRIANGLE)
-  {
-    return fides::CellShape::Triangle;
-  }
-  else if (cellShapeType == viskores::CELL_SHAPE_QUAD)
-  {
-    return fides::CellShape::Quad;
-  }
-  else if (cellShapeType == viskores::CELL_SHAPE_TETRA)
-  {
-    return fides::CellShape::Tetra;
-  }
-  else if (cellShapeType == viskores::CELL_SHAPE_HEXAHEDRON)
-  {
-    return fides::CellShape::Hexahedron;
-  }
-  else if (cellShapeType == viskores::CELL_SHAPE_WEDGE)
-  {
-    return fides::CellShape::Wedge;
-  }
-  else if (cellShapeType == viskores::CELL_SHAPE_PYRAMID)
-  {
-    return fides::CellShape::Pyramid;
-  }
-  else
-  {
-    throw std::runtime_error("Unsupported Viskores cell shape type");
-  }
+  // CellShape enum values match Viskores cell shape constants directly.
+  return static_cast<fides::CellShape>(cellShapeType);
 }
 
 std::string ConvertViskoresCellTypeToFides(viskores::UInt8 cellShapeType)

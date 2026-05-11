@@ -16,6 +16,15 @@ if(FIDES_USE_CONDUIT)
   endif()
 endif()
 
+# Helper: give a test its own output directory under the build tree. The test
+# itself is responsible for cleaning up files from prior runs (via
+# std::filesystem::remove_all) so that .bp output persists between runs and
+# can be inspected manually (e.g. opened in ParaView).
+function(fides_test_workdir test_name)
+  set(_wd ${CMAKE_CURRENT_BINARY_DIR}/${test_name}-output)
+  file(MAKE_DIRECTORY ${_wd})
+  set_tests_properties(${test_name} PROPERTIES WORKING_DIRECTORY ${_wd})
+endfunction()
 
 if(FIDES_USE_VISKORES)
   include(tests.viskores.cmake)
@@ -26,6 +35,18 @@ if(FIDES_USE_VTK)
 endif()
 
 # Backend agnostic tests
+
+add_executable(test-partition-info test-partition-info.cxx)
+target_compile_definitions(test-partition-info PRIVATE ${MPI_DEFS})
+target_link_libraries(test-partition-info PRIVATE fides adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-partition-info
+  COMMAND test-partition-info)
+
+add_executable(test-fides-writer-features test-fides-writer-features.cxx)
+target_compile_definitions(test-fides-writer-features PRIVATE ${MPI_DEFS})
+target_link_libraries(test-fides-writer-features PRIVATE fides adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-fides-writer-features
+  COMMAND test-fides-writer-features)
 
 add_executable(validate-schema validate-schema.cxx)
 target_link_libraries(validate-schema PRIVATE fides_rapidjson)
@@ -187,6 +208,16 @@ if(FIDES_USE_CONDUIT)
     set_tests_properties(test-conduit-structured PROPERTIES FIXTURES_REQUIRED CONVERT)
     set_tests_properties(test-conduit-rectilinear PROPERTIES FIXTURES_REQUIRED CONVERT)
   endif()
+endif()
+
+if(FIDES_USE_MPI)
+  add_executable(test-mpi-type-validation test-mpi-type-validation.cxx)
+  target_link_libraries(test-mpi-type-validation PRIVATE fides adios2::adios2 ${MPI_LIBS})
+  add_test(NAME test-mpi-type-validation
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-mpi-type-validation>
+  )
+  fides_test_workdir(test-mpi-type-validation)
 endif()
 
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)

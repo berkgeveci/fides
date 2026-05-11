@@ -8,6 +8,8 @@
 //
 //============================================================================
 
+#include <fides/Deprecated.h>
+
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
@@ -22,6 +24,7 @@
 #include <viskores/cont/DataSetBuilderUniform.h>
 #include <viskores/cont/PartitionedDataSet.h>
 
+#include <filesystem>
 #include <numeric>
 #include <random>
 #include <string>
@@ -908,8 +911,6 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
 {
   int retVal = 0;
   const std::string fname = "test.bp";
-  std::stringstream ss;
-  ss << "rm -rf ./" << fname;
 
   for (const auto& numBlocks : numBlocksArray)
   {
@@ -929,10 +930,14 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
     {
       for (const auto& pds1 : vecPDS1)
       {
-        fides::io::DataSetWriter writer(fname);
-        if (!(wf.size() == 1 && wf[0] == "ALL"))
-          writer.SetWriteFields(wf);
-        writer.Write(pds1, "BPFile");
+        FIDES_DEPRECATED_SUPPRESS_BEGIN
+        {
+          fides::io::DataSetWriter writer(fname);
+          if (!(wf.size() == 1 && wf[0] == "ALL"))
+            writer.SetWriteFields(wf);
+          writer.Write(pds1, "BPFile");
+        }
+        FIDES_DEPRECATED_SUPPRESS_END
         auto pds2 = ReadData(numBlocks, rank, fname);
         retVal = ValidateDataSets(pds1, pds2, wf);
 
@@ -941,10 +946,11 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
 #endif
         if (rank == 0)
         {
-          int result = system(ss.str().c_str());
-          if (result != 0)
+          std::error_code ec;
+          std::filesystem::remove_all(fname, ec);
+          if (ec)
           {
-            std::cout << "rm command failed!\n";
+            std::cout << "remove_all failed: " << ec.message() << "\n";
           }
         }
 
@@ -967,8 +973,6 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
 {
   int retVal = 0;
   const std::string fname = "test.bp";
-  std::stringstream ss;
-  ss << "rm -rf ./" << fname;
 
   for (const auto& numBlocks : numBlocksArray)
   {
@@ -1003,24 +1007,29 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
 #endif
         if (rank == 0)
         {
-          int result = system(ss.str().c_str());
-          if (result != 0)
+          std::error_code ec;
+          std::filesystem::remove_all(fname, ec);
+          if (ec)
           {
-            std::cout << "rm command failed!\n";
+            std::cout << "remove_all failed: " << ec.message() << "\n";
           }
         }
 
         //Write each step.
-        fides::io::DataSetAppendWriter writer(fname);
-        if (!(wf.size() == 1 && wf[0] == "ALL"))
-          writer.SetWriteFields(wf);
-
-        for (std::size_t t = 0; t < nTime; t++)
+        FIDES_DEPRECATED_SUPPRESS_BEGIN
         {
-          auto pds = allPDS1[t][i];
-          writer.Write(pds, "BPFile");
+          fides::io::DataSetAppendWriter writer(fname);
+          if (!(wf.size() == 1 && wf[0] == "ALL"))
+            writer.SetWriteFields(wf);
+
+          for (std::size_t t = 0; t < nTime; t++)
+          {
+            auto pds = allPDS1[t][i];
+            writer.Write(pds, "BPFile");
+          }
+          writer.Close();
         }
-        writer.Close();
+        FIDES_DEPRECATED_SUPPRESS_END
 
         //Now, read them back in.
         auto blockSelection = CreateBlockSelection(rank, numBlocks);

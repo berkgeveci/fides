@@ -64,7 +64,7 @@ public:
   /// ADIOS engine parameters to be used. Currently, only the inline
   /// engine requires this to be called, which must happen before attempting
   /// to read.
-  virtual void SetDataSourceParameters(const DataSourceParams& params) {}
+  virtual void SetDataSourceParameters(const DataSourceParams& fidesNotUsed(params)) {}
 
   /// Prepare data source for reading. This needs to be called before
   /// any meta-data or heavy-data operations can be performed.
@@ -88,20 +88,20 @@ public:
 
   /// Returns the number of blocks (partitions) available from the
   /// data source for the given variable name.
-  virtual size_t GetNumberOfBlocks(const std::string& varName) { return 1; }
+  virtual size_t GetNumberOfBlocks(const std::string& fidesNotUsed(varName)) { return 1; }
 
   /// Returns the number of blocks (partitions) available from the
   /// data source for the given variable name inside the given path.
-  virtual size_t GetNumberOfBlocks(const std::string& varName, const std::string& group)
+  virtual size_t GetNumberOfBlocks(const std::string& fidesNotUsed(varName),
+                                   const std::string& fidesNotUsed(group))
   {
     return 1;
   }
 
   /// Returns all paths that contain a variable or attribute with the given name.
-  virtual std::set<std::string> GetGroupNames(const std::string& name) const
+  virtual std::set<std::string> GetGroupNames(const std::string& fidesNotUsed(name)) const
   {
-    std::set<std::string> s;
-    return std::move(s);
+    return std::set<std::string>{};
   }
 
   /// Prepares for reading the requested variable.

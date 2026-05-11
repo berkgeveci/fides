@@ -29,3 +29,15 @@ target_link_libraries(test-vtk-write PRIVATE fides ${MPI_LIBS} ${TEST_DEP_LIBS})
 add_test(NAME test-vtk-write
   COMMAND test-vtk-write
 )
+fides_test_workdir(test-vtk-write)
+
+if(FIDES_USE_MPI)
+  add_executable(test-vtk-write-mpi test-vtk-write-mpi.cxx)
+  target_link_libraries(test-vtk-write-mpi PRIVATE fides VTK::CommonCore VTK::CommonDataModel
+    ${MPI_LIBS})
+  add_test(NAME test-vtk-write-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 2 $<TARGET_FILE:test-vtk-write-mpi>
+  )
+  fides_test_workdir(test-vtk-write-mpi)
+endif()

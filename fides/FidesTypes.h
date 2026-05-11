@@ -154,17 +154,18 @@ enum class FieldAssociation
   WholeDataSet
 };
 
-/// Fides-owned cell shape enum. Maps to both Viskores and VTK cell types.
-enum class CellShape
+/// Fides-owned cell shape enum. Values match VTK and Viskores cell type constants
+/// so that conversion is a simple cast rather than a per-cell switch.
+enum class CellShape : uint8_t
 {
-  Vertex,
-  Line,
-  Triangle,
-  Quad,
-  Tetra,
-  Hexahedron,
-  Wedge,
-  Pyramid
+  Vertex = 1,
+  Line = 3,
+  Triangle = 5,
+  Quad = 9,
+  Tetra = 10,
+  Hexahedron = 12,
+  Wedge = 13,
+  Pyramid = 14
 };
 
 /// Fides-owned data type enum for RawArray.
@@ -298,7 +299,10 @@ struct FIDES_EXPORT RawArray
   }
 
   /// Total size in bytes.
-  size_t GetNumberOfBytes() const { return NumValues * NumComponents * SizeOfDataType(Type); }
+  size_t GetNumberOfBytes() const
+  {
+    return NumValues * static_cast<size_t>(NumComponents) * SizeOfDataType(Type);
+  }
 
   /// Whether this RawArray has data.
   bool IsValid() const { return Data != nullptr && NumValues > 0; }

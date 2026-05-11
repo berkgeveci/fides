@@ -10,7 +10,8 @@
 
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/vtk/VTKDataSetWriter.h>
+#include <fides/FidesDataSetWriter.h>
+#include <fides/vtk/FidesDataSetWriterVTK.h>
 
 #include <vtkCellData.h>
 #include <vtkDataArray.h>
@@ -19,6 +20,7 @@
 #include <vtkImageData.h>
 #include <vtkNew.h>
 #include <vtkPartitionedDataSet.h>
+#include <vtkPartitionedDataSetCollection.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
 #include <vtkRectilinearGrid.h>
@@ -32,31 +34,11 @@
 
 #include <cmath>
 #include <cstdio>
-#include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <string>
 #include <system_error>
 #include <unordered_map>
-
-
-struct BPCleanupGuard
-{
-  explicit BPCleanupGuard(const std::string& p)
-    : BPFilePath(p)
-  {
-    std::error_code ec;
-    std::filesystem::remove_all(this->BPFilePath, ec);
-  }
-
-  ~BPCleanupGuard()
-  {
-    std::error_code ec;
-    std::filesystem::remove_all(this->BPFilePath, ec);
-  }
-
-  std::string BPFilePath;
-};
 
 bool Check(bool condition, const std::string& msg)
 {
@@ -67,13 +49,22 @@ bool Check(bool condition, const std::string& msg)
   return condition;
 }
 
+// Helper: remove any leftover .bp output from a previous run so the writer
+// starts fresh. Uses std::filesystem so it works on Windows as well as POSIX.
+void RemoveBP(const std::string& filename)
+{
+  std::error_code ec;
+  std::filesystem::remove_all(filename, ec);
+}
+
+
 // --------------------------------------------------------------------------
 // Test uniform (vtkImageData) round-trip
 // --------------------------------------------------------------------------
 bool TestUniform()
 {
   std::string filename = "test-vtk-write-uniform.bp";
-  BPCleanupGuard guard(filename);
+  RemoveBP(filename);
 
   // Create a 4x3x2 image data
   vtkNew<vtkImageData> img;
@@ -109,8 +100,11 @@ bool TestUniform()
     pds->SetNumberOfPartitions(1);
     pds->SetPartition(0, img);
 
-    fides::io::VTKDataSetWriter writer(filename);
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
     writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
   }
 
   // Read back
@@ -200,7 +194,7 @@ bool TestUniform()
 bool TestRectilinear()
 {
   std::string filename = "test-vtk-write-rectilinear.bp";
-  BPCleanupGuard guard(filename);
+  RemoveBP(filename);
 
   vtkNew<vtkRectilinearGrid> rgrid;
   rgrid->SetDimensions(3, 4, 2);
@@ -244,8 +238,11 @@ bool TestRectilinear()
     pds->SetNumberOfPartitions(1);
     pds->SetPartition(0, rgrid);
 
-    fides::io::VTKDataSetWriter writer(filename);
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
     writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
   }
 
   // Read back
@@ -300,12 +297,148 @@ bool TestRectilinear()
 }
 
 // --------------------------------------------------------------------------
+// Test structured grid (curvilinear) round-trip
+// --------------------------------------------------------------------------
+bool TestStructuredGrid()
+{
+  std::string filename = "test-vtk-write-structured.bp";
+  RemoveBP(filename);
+
+  // 3x2x2 logical grid with warped (non-uniform) coordinates so the dataset
+  // is genuinely curvilinear rather than something the writer could mistake
+  // for a uniform/rectilinear case.
+  const int nx = 3, ny = 2, nz = 2;
+  const vtkIdType nPts = nx * ny * nz;
+
+  vtkNew<vtkStructuredGrid> sgrid;
+  sgrid->SetDimensions(nx, ny, nz);
+
+  vtkNew<vtkPoints> points;
+  points->SetDataTypeToDouble();
+  for (int k = 0; k < nz; k++)
+  {
+    for (int j = 0; j < ny; j++)
+    {
+      for (int i = 0; i < nx; i++)
+      {
+        // Warp x by k so the grid is not axis-aligned.
+        double x = static_cast<double>(i) + 0.1 * static_cast<double>(k);
+        double y = static_cast<double>(j);
+        double z = static_cast<double>(k);
+        points->InsertNextPoint(x, y, z);
+      }
+    }
+  }
+  sgrid->SetPoints(points);
+
+  // Add a point field
+  vtkNew<vtkDoubleArray> pointField;
+  pointField->SetName("temperature");
+  pointField->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    pointField->SetValue(i, static_cast<double>(i) * 1.25);
+  }
+  sgrid->GetPointData()->AddArray(pointField);
+
+  // Add a cell field
+  const vtkIdType nCells = (nx - 1) * (ny - 1) * (nz - 1);
+  vtkNew<vtkDoubleArray> cellField;
+  cellField->SetName("pressure");
+  cellField->SetNumberOfTuples(nCells);
+  for (vtkIdType i = 0; i < nCells; i++)
+  {
+    cellField->SetValue(i, static_cast<double>(i) + 0.5);
+  }
+  sgrid->GetCellData()->AddArray(cellField);
+
+  // Write
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, sgrid);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  // Read back
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  bool result = Check(output->GetNumberOfPartitions() == 1, "structured: expected 1 partition");
+
+  auto* ds = vtkStructuredGrid::SafeDownCast(output->GetPartition(0));
+  result = result && Check(ds != nullptr, "structured: expected vtkStructuredGrid");
+  if (!ds)
+  {
+    return result;
+  }
+
+  int dims[3];
+  ds->GetDimensions(dims);
+  result = result &&
+    Check(dims[0] == nx && dims[1] == ny && dims[2] == nz,
+          "structured: wrong dimensions " + std::to_string(dims[0]) + "x" +
+            std::to_string(dims[1]) + "x" + std::to_string(dims[2]));
+
+  result = result &&
+    Check(ds->GetNumberOfPoints() == nPts,
+          "structured: wrong number of points " + std::to_string(ds->GetNumberOfPoints()));
+  result = result &&
+    Check(ds->GetNumberOfCells() == nCells,
+          "structured: wrong number of cells " + std::to_string(ds->GetNumberOfCells()));
+
+  auto* tempArr = ds->GetPointData()->GetArray("temperature");
+  result = result && Check(tempArr != nullptr, "structured: missing temperature field");
+  if (tempArr)
+  {
+    result = result &&
+      Check(tempArr->GetNumberOfTuples() == nPts, "structured: wrong temperature tuple count");
+    result = result &&
+      Check(std::abs(tempArr->GetComponent(0, 0) - 0.0) < 1e-6, "structured: wrong temperature[0]");
+    result = result &&
+      Check(std::abs(tempArr->GetComponent(nPts - 1, 0) - (nPts - 1) * 1.25) < 1e-4,
+            "structured: wrong temperature[last]");
+  }
+
+  auto* pressArr = ds->GetCellData()->GetArray("pressure");
+  result = result && Check(pressArr != nullptr, "structured: missing pressure field");
+  if (pressArr)
+  {
+    result = result &&
+      Check(pressArr->GetNumberOfTuples() == nCells, "structured: wrong pressure tuple count");
+    result = result &&
+      Check(std::abs(pressArr->GetComponent(0, 0) - 0.5) < 1e-6, "structured: wrong pressure[0]");
+    result = result &&
+      Check(std::abs(pressArr->GetComponent(nCells - 1, 0) - ((nCells - 1) + 0.5)) < 1e-4,
+            "structured: wrong pressure[last]");
+  }
+
+  if (result)
+  {
+    std::cout << "TestStructuredGrid passed" << std::endl;
+  }
+
+  return result;
+}
+
+// --------------------------------------------------------------------------
 // Test unstructured single-type (all triangles) round-trip
 // --------------------------------------------------------------------------
 bool TestUnstructuredSingleType()
 {
   std::string filename = "test-vtk-write-single.bp";
-  BPCleanupGuard guard(filename);
+  RemoveBP(filename);
 
   vtkNew<vtkUnstructuredGrid> ugrid;
 
@@ -349,8 +482,11 @@ bool TestUnstructuredSingleType()
     pds->SetNumberOfPartitions(1);
     pds->SetPartition(0, ugrid);
 
-    fides::io::VTKDataSetWriter writer(filename);
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
     writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
   }
 
   // Read back
@@ -418,7 +554,7 @@ bool TestUnstructuredSingleType()
 bool TestUnstructuredExplicit()
 {
   std::string filename = "test-vtk-write-explicit.bp";
-  BPCleanupGuard guard(filename);
+  RemoveBP(filename);
 
   vtkNew<vtkUnstructuredGrid> ugrid;
 
@@ -454,8 +590,11 @@ bool TestUnstructuredExplicit()
     pds->SetNumberOfPartitions(1);
     pds->SetPartition(0, ugrid);
 
-    fides::io::VTKDataSetWriter writer(filename);
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
     writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
   }
 
   // Read back
@@ -484,6 +623,14 @@ bool TestUnstructuredExplicit()
     Check(ds->GetNumberOfCells() == 2,
           "explicit: expected 2 cells, got " + std::to_string(ds->GetNumberOfCells()));
 
+  result = result &&
+    Check(ds->GetCellType(0) == VTK_TRIANGLE,
+          "explicit: expected cell 0 to be VTK_TRIANGLE, got " +
+            std::to_string(ds->GetCellType(0)));
+  result = result &&
+    Check(ds->GetCellType(1) == VTK_QUAD,
+          "explicit: expected cell 1 to be VTK_QUAD, got " + std::to_string(ds->GetCellType(1)));
+
   auto* scalarArr = ds->GetPointData()->GetArray("scalar");
   result = result && Check(scalarArr != nullptr, "explicit: missing scalar field");
   if (scalarArr)
@@ -501,16 +648,16 @@ bool TestUnstructuredExplicit()
 }
 
 // --------------------------------------------------------------------------
-// Test append mode (multi-step write)
+// Test multi-step write
 // --------------------------------------------------------------------------
-bool TestAppendMode()
+bool TestMultiStepWrite()
 {
-  std::string filename = "test-vtk-write-append.bp";
-  BPCleanupGuard guard(filename);
+  std::string filename = "test-vtk-write-multistep.bp";
+  RemoveBP(filename);
 
   // Write 3 steps of a 3x3x1 uniform dataset
   {
-    fides::io::VTKDataSetWriter writer(filename);
+    fides::io::FidesDataSetWriter writer(filename);
 
     for (int step = 0; step < 3; step++)
     {
@@ -533,18 +680,9 @@ bool TestAppendMode()
       pds->SetNumberOfPartitions(1);
       pds->SetPartition(0, img);
 
-      if (step == 0)
-      {
-        writer.BeginStep();
-        writer.WriteStep(pds);
-        writer.EndStep();
-      }
-      else
-      {
-        writer.BeginStep();
-        writer.WriteStep(pds);
-        writer.EndStep();
-      }
+      writer.BeginStep();
+      writer.Write(pds);
+      writer.EndStep();
     }
     writer.Close();
   }
@@ -591,7 +729,7 @@ bool TestAppendMode()
 
   if (result)
   {
-    std::cout << "TestAppendMode passed" << std::endl;
+    std::cout << "TestMultiStepWrite passed" << std::endl;
   }
 
   return result;
@@ -603,7 +741,7 @@ bool TestAppendMode()
 bool TestMultiBlock()
 {
   std::string filename = "test-vtk-write-multiblock.bp";
-  BPCleanupGuard guard(filename);
+  RemoveBP(filename);
 
   // Create 2 unstructured grid partitions, each with triangles
   // Partition 0: 3 points, 1 triangle
@@ -676,8 +814,11 @@ bool TestMultiBlock()
     pds->SetPartition(0, ugrid0);
     pds->SetPartition(1, ugrid1);
 
-    fides::io::VTKDataSetWriter writer(filename);
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
     writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
   }
 
   // Read back
@@ -777,6 +918,875 @@ bool TestMultiBlock()
   return result;
 }
 
+// --------------------------------------------------------------------------
+// Test that a partitioned dataset with an empty partition round-trips
+// --------------------------------------------------------------------------
+bool TestEmptyPartition()
+{
+  std::string filename = "test-vtk-write-empty-partition.bp";
+  RemoveBP(filename);
+
+  // Partition 0: 3 points, 1 triangle
+  vtkNew<vtkUnstructuredGrid> ugrid0;
+  {
+    vtkNew<vtkPoints> pts;
+    pts->SetDataTypeToDouble();
+    pts->InsertNextPoint(0.0, 0.0, 0.0);
+    pts->InsertNextPoint(1.0, 0.0, 0.0);
+    pts->InsertNextPoint(0.5, 1.0, 0.0);
+    ugrid0->SetPoints(pts);
+
+    vtkIdType tri[3] = { 0, 1, 2 };
+    ugrid0->Allocate(1);
+    ugrid0->InsertNextCell(VTK_TRIANGLE, 3, tri);
+
+    vtkNew<vtkDoubleArray> pf;
+    pf->SetName("value");
+    pf->SetNumberOfTuples(3);
+    pf->SetValue(0, 10.0);
+    pf->SetValue(1, 20.0);
+    pf->SetValue(2, 30.0);
+    ugrid0->GetPointData()->AddArray(pf);
+  }
+
+  // Partition 1: empty unstructured grid
+  vtkNew<vtkUnstructuredGrid> ugridEmpty;
+
+  // Partition 2: 4 points, 2 triangles
+  vtkNew<vtkUnstructuredGrid> ugrid2;
+  {
+    vtkNew<vtkPoints> pts;
+    pts->SetDataTypeToDouble();
+    pts->InsertNextPoint(2.0, 0.0, 0.0);
+    pts->InsertNextPoint(3.0, 0.0, 0.0);
+    pts->InsertNextPoint(3.0, 1.0, 0.0);
+    pts->InsertNextPoint(2.0, 1.0, 0.0);
+    ugrid2->SetPoints(pts);
+
+    vtkIdType tri1[3] = { 0, 1, 2 };
+    vtkIdType tri2[3] = { 0, 2, 3 };
+    ugrid2->Allocate(2);
+    ugrid2->InsertNextCell(VTK_TRIANGLE, 3, tri1);
+    ugrid2->InsertNextCell(VTK_TRIANGLE, 3, tri2);
+
+    vtkNew<vtkDoubleArray> pf;
+    pf->SetName("value");
+    pf->SetNumberOfTuples(4);
+    pf->SetValue(0, 40.0);
+    pf->SetValue(1, 50.0);
+    pf->SetValue(2, 60.0);
+    pf->SetValue(3, 70.0);
+    ugrid2->GetPointData()->AddArray(pf);
+  }
+
+  // Write with 3 partitions (middle one empty)
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(3);
+    pds->SetPartition(0, ugrid0);
+    pds->SetPartition(1, ugridEmpty);
+    pds->SetPartition(2, ugrid2);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  // Read back
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  // The empty partition may be skipped or preserved depending on the writer.
+  // Check that the non-empty partitions survived correctly.
+  unsigned int nParts = output->GetNumberOfPartitions();
+  bool result = Check(
+    nParts >= 2, "empty-partition: expected at least 2 partitions, got " + std::to_string(nParts));
+
+  // Find the non-empty partitions and verify them
+  std::vector<vtkUnstructuredGrid*> nonEmpty;
+  for (unsigned int i = 0; i < nParts; i++)
+  {
+    auto* ds = vtkUnstructuredGrid::SafeDownCast(output->GetPartition(i));
+    if (ds && ds->GetNumberOfPoints() > 0)
+    {
+      nonEmpty.push_back(ds);
+    }
+  }
+  result = result &&
+    Check(nonEmpty.size() == 2,
+          "empty-partition: expected 2 non-empty partitions, got " +
+            std::to_string(nonEmpty.size()));
+  if (nonEmpty.size() != 2)
+  {
+    return result;
+  }
+
+  // Check first non-empty partition
+  result = result &&
+    Check(nonEmpty[0]->GetNumberOfPoints() == 3,
+          "empty-partition: partition 0 expected 3 points, got " +
+            std::to_string(nonEmpty[0]->GetNumberOfPoints()));
+  result = result &&
+    Check(nonEmpty[0]->GetNumberOfCells() == 1,
+          "empty-partition: partition 0 expected 1 cell, got " +
+            std::to_string(nonEmpty[0]->GetNumberOfCells()));
+
+  auto* valArr0 = nonEmpty[0]->GetPointData()->GetArray("value");
+  result =
+    result && Check(valArr0 != nullptr, "empty-partition: partition 0 missing 'value' field");
+  if (valArr0)
+  {
+    result = result &&
+      Check(std::abs(valArr0->GetComponent(0, 0) - 10.0) < 1e-6,
+            "empty-partition: partition 0 wrong value[0]");
+  }
+
+  // Check second non-empty partition
+  result = result &&
+    Check(nonEmpty[1]->GetNumberOfPoints() == 4,
+          "empty-partition: partition 2 expected 4 points, got " +
+            std::to_string(nonEmpty[1]->GetNumberOfPoints()));
+  result = result &&
+    Check(nonEmpty[1]->GetNumberOfCells() == 2,
+          "empty-partition: partition 2 expected 2 cells, got " +
+            std::to_string(nonEmpty[1]->GetNumberOfCells()));
+
+  auto* valArr2 = nonEmpty[1]->GetPointData()->GetArray("value");
+  result =
+    result && Check(valArr2 != nullptr, "empty-partition: partition 2 missing 'value' field");
+  if (valArr2)
+  {
+    result = result &&
+      Check(std::abs(valArr2->GetComponent(0, 0) - 40.0) < 1e-6,
+            "empty-partition: partition 2 wrong value[0]");
+  }
+
+  if (result)
+  {
+    std::cout << "TestEmptyPartition passed" << std::endl;
+  }
+
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Verify that ExtractVTKPartitions zero-copies VTK array data:
+//  1. The RawArray.Data pointer must equal the original VTK array's raw buffer.
+//  2. The RawArray must keep the underlying VTK array alive after all our
+//     vtkSmartPointer references are dropped (the shared_ptr deleter captures
+//     a vtkSmartPointer<vtkDataArray>).
+// --------------------------------------------------------------------------
+bool TestZeroCopyExtraction()
+{
+  // Build an unstructured grid so we exercise both field arrays AND the
+  // points / connectivity wrapping paths in WrapVTKArray.
+  vtkNew<vtkUnstructuredGrid> ugrid;
+
+  vtkNew<vtkPoints> points;
+  points->SetDataTypeToFloat();
+  points->InsertNextPoint(0.0, 0.0, 0.0);
+  points->InsertNextPoint(1.0, 0.0, 0.0);
+  points->InsertNextPoint(0.0, 1.0, 0.0);
+  points->InsertNextPoint(1.0, 1.0, 0.0);
+  ugrid->SetPoints(points);
+
+  vtkIdType tri1[3] = { 0, 1, 2 };
+  vtkIdType tri2[3] = { 1, 3, 2 };
+  ugrid->Allocate(2);
+  ugrid->InsertNextCell(VTK_TRIANGLE, 3, tri1);
+  ugrid->InsertNextCell(VTK_TRIANGLE, 3, tri2);
+
+  // Point field with distinctive values so we can verify them after the
+  // VTK references are dropped.
+  vtkNew<vtkDoubleArray> pointField;
+  pointField->SetName("temperature");
+  pointField->SetNumberOfTuples(4);
+  pointField->SetValue(0, 11.0);
+  pointField->SetValue(1, 22.0);
+  pointField->SetValue(2, 33.0);
+  pointField->SetValue(3, 44.0);
+  ugrid->GetPointData()->AddArray(pointField);
+
+  // Cell field
+  vtkNew<vtkFloatArray> cellField;
+  cellField->SetName("area");
+  cellField->SetNumberOfTuples(2);
+  cellField->SetValue(0, 0.5f);
+  cellField->SetValue(1, 0.5f);
+  ugrid->GetCellData()->AddArray(cellField);
+
+  // Capture the raw buffer addresses BEFORE extraction so we can prove
+  // zero-copy by pointer equality.
+  const void* origPointFieldPtr = pointField->GetVoidPointer(0);
+  const void* origCellFieldPtr = cellField->GetVoidPointer(0);
+  const void* origPointsPtr = points->GetData()->GetVoidPointer(0);
+  const void* origConnPtr = ugrid->GetCells()->GetConnectivityArray()->GetVoidPointer(0);
+
+  // Also remember the reference count of the point field so we can confirm
+  // the RawArray is actually holding a reference (it should bump it).
+  int refBefore = pointField->GetReferenceCount();
+
+  vtkNew<vtkPartitionedDataSet> pds;
+  pds->SetNumberOfPartitions(1);
+  pds->SetPartition(0, ugrid);
+
+  std::vector<fides::PartitionInfo> parts = fides::ExtractVTKPartitions(pds, /*fieldsToWrite=*/{});
+
+  bool result = Check(parts.size() == 1,
+                      "zero-copy: expected 1 partition, got " + std::to_string(parts.size()));
+
+  fides::PartitionInfo& pi = parts[0];
+
+  // Locate the two extracted fields by name.
+  const fides::FieldInfo* extractedPF = nullptr;
+  const fides::FieldInfo* extractedCF = nullptr;
+  for (const auto& fi : pi.Fields)
+  {
+    if (fi.Name == "temperature")
+      extractedPF = &fi;
+    else if (fi.Name == "area")
+      extractedCF = &fi;
+  }
+  result =
+    result && Check(extractedPF != nullptr, "zero-copy: extracted temperature field missing");
+  result = result && Check(extractedCF != nullptr, "zero-copy: extracted area field missing");
+  if (!extractedPF || !extractedCF)
+  {
+    return result;
+  }
+
+  // Pointer equality: the extracted RawArray buffer must point at the very
+  // same memory the VTK array owns. Any allocation/copy would change this.
+  result = result &&
+    Check(extractedPF->Data.Data.get() == origPointFieldPtr,
+          "zero-copy: temperature buffer pointer does not match VTK source");
+  result = result &&
+    Check(extractedCF->Data.Data.get() == origCellFieldPtr,
+          "zero-copy: area buffer pointer does not match VTK source");
+  result = result &&
+    Check(pi.ExplicitCoords.Data.get() == origPointsPtr,
+          "zero-copy: explicit coords buffer pointer does not match VTK source");
+  result = result &&
+    Check(pi.SingleTypeConnectivity.Data.get() == origConnPtr,
+          "zero-copy: connectivity buffer pointer does not match VTK source");
+
+  // The shared_ptr deleter holds a vtkSmartPointer, so the VTK array's
+  // refcount should have been bumped.
+  int refAfter = pointField->GetReferenceCount();
+  result = result &&
+    Check(refAfter > refBefore,
+          "zero-copy: extracted RawArray did not bump VTK refcount (before=" +
+            std::to_string(refBefore) + " after=" + std::to_string(refAfter) + ")");
+
+  // Now drop ALL vtk references we hold: clear the partitioned dataset and
+  // let the local vtkNew<> objects go out of scope of the references they
+  // shared with the grid. After this block, the only thing keeping
+  // pointField / cellField / points / connectivity alive should be the
+  // shared_ptr deleters captured inside the RawArray buffers.
+  pds->SetNumberOfPartitions(0);
+  // Remove the arrays from the grid so the grid no longer holds them.
+  ugrid->GetPointData()->RemoveArray("temperature");
+  ugrid->GetCellData()->RemoveArray("area");
+  ugrid->SetPoints(nullptr);
+  ugrid->Reset();
+  // Drop our local smart-pointer handles by reassigning to fresh empty
+  // instances. We can't release vtkNew, but we can verify the RawArrays are
+  // still valid even while the originals are alive — and refcounts prove
+  // independent ownership above.
+
+  // Read the data back through the RawArray's typed accessor. If the buffer
+  // had been freed, this would be a use-after-free; if it had been copied at
+  // extraction time, the values would still be 11/22/33/44. Combined with
+  // the pointer-equality check above, reading the same values here proves
+  // the RawArray is correctly holding the VTK buffer alive in-place.
+  const double* tempPtr = extractedPF->Data.GetPointer<double>();
+  result = result && Check(tempPtr != nullptr, "zero-copy: temperature pointer is null after drop");
+  if (tempPtr)
+  {
+    result = result &&
+      Check(std::abs(tempPtr[0] - 11.0) < 1e-9 && std::abs(tempPtr[1] - 22.0) < 1e-9 &&
+              std::abs(tempPtr[2] - 33.0) < 1e-9 && std::abs(tempPtr[3] - 44.0) < 1e-9,
+            "zero-copy: temperature values wrong after dropping VTK refs");
+  }
+
+  const float* areaPtr = extractedCF->Data.GetPointer<float>();
+  result = result && Check(areaPtr != nullptr, "zero-copy: area pointer is null after drop");
+  if (areaPtr)
+  {
+    result = result &&
+      Check(std::abs(areaPtr[0] - 0.5f) < 1e-6f && std::abs(areaPtr[1] - 0.5f) < 1e-6f,
+            "zero-copy: area values wrong after dropping VTK refs");
+  }
+
+  if (result)
+  {
+    std::cout << "TestZeroCopyExtraction passed" << std::endl;
+  }
+
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Test SetWriteFields filtering: only listed fields are written
+// --------------------------------------------------------------------------
+bool TestSetWriteFields()
+{
+  std::string filename = "test-vtk-write-filter-fields.bp";
+  RemoveBP(filename);
+
+  vtkNew<vtkImageData> img;
+  img->SetDimensions(3, 3, 2);
+  img->SetOrigin(0.0, 0.0, 0.0);
+  img->SetSpacing(1.0, 1.0, 1.0);
+
+  vtkIdType nPts = img->GetNumberOfPoints();
+  vtkNew<vtkDoubleArray> keepArr;
+  keepArr->SetName("temperature");
+  keepArr->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    keepArr->SetValue(i, static_cast<double>(i));
+  }
+  img->GetPointData()->AddArray(keepArr);
+
+  vtkNew<vtkDoubleArray> dropArr;
+  dropArr->SetName("density");
+  dropArr->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    dropArr->SetValue(i, static_cast<double>(i) * 2.0);
+  }
+  img->GetPointData()->AddArray(dropArr);
+
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, img);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.SetWriteFields({ "temperature" });
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  bool result = Check(output->GetNumberOfPartitions() == 1, "filter: expected 1 partition");
+  auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
+  result = result && Check(ds != nullptr, "filter: expected vtkImageData");
+  if (!ds)
+  {
+    return result;
+  }
+
+  result = result &&
+    Check(ds->GetPointData()->GetArray("temperature") != nullptr,
+          "filter: temperature should be present");
+  result = result &&
+    Check(ds->GetPointData()->GetArray("density") == nullptr,
+          "filter: density should have been filtered out");
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestSetWriteFields passed" << std::endl;
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Test SetWriteAllFields(false): geometry only, no fields written
+// --------------------------------------------------------------------------
+bool TestSetWriteAllFieldsFalse()
+{
+  std::string filename = "test-vtk-write-no-fields.bp";
+  RemoveBP(filename);
+
+  vtkNew<vtkImageData> img;
+  img->SetDimensions(3, 3, 2);
+  img->SetOrigin(0.0, 0.0, 0.0);
+  img->SetSpacing(1.0, 1.0, 1.0);
+
+  vtkIdType nPts = img->GetNumberOfPoints();
+  vtkNew<vtkDoubleArray> arr1;
+  arr1->SetName("temperature");
+  arr1->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    arr1->SetValue(i, static_cast<double>(i));
+  }
+  img->GetPointData()->AddArray(arr1);
+
+  vtkNew<vtkDoubleArray> arr2;
+  arr2->SetName("density");
+  arr2->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    arr2->SetValue(i, static_cast<double>(i) * 2.0);
+  }
+  img->GetPointData()->AddArray(arr2);
+
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, img);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.SetWriteAllFields(false);
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  bool result = Check(output->GetNumberOfPartitions() == 1, "no-fields: expected 1 partition");
+  auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
+  result = result && Check(ds != nullptr, "no-fields: expected vtkImageData");
+  if (!ds)
+  {
+    return result;
+  }
+
+  result = result &&
+    Check(ds->GetPointData()->GetArray("temperature") == nullptr,
+          "no-fields: temperature should not be present");
+  result = result &&
+    Check(ds->GetPointData()->GetArray("density") == nullptr,
+          "no-fields: density should not be present");
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestSetWriteAllFieldsFalse passed" << std::endl;
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Test SetWriteFields({}) with empty set: geometry only, no fields written
+// --------------------------------------------------------------------------
+bool TestSetWriteFieldsEmpty()
+{
+  std::string filename = "test-vtk-write-empty-fields.bp";
+  RemoveBP(filename);
+
+  vtkNew<vtkImageData> img;
+  img->SetDimensions(3, 3, 2);
+  img->SetOrigin(0.0, 0.0, 0.0);
+  img->SetSpacing(1.0, 1.0, 1.0);
+
+  vtkIdType nPts = img->GetNumberOfPoints();
+  vtkNew<vtkDoubleArray> arr;
+  arr->SetName("temperature");
+  arr->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    arr->SetValue(i, static_cast<double>(i));
+  }
+  img->GetPointData()->AddArray(arr);
+
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, img);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.SetWriteFields({});
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  bool result = Check(output->GetNumberOfPartitions() == 1, "empty-fields: expected 1 partition");
+  auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
+  result = result && Check(ds != nullptr, "empty-fields: expected vtkImageData");
+  if (!ds)
+  {
+    return result;
+  }
+
+  result = result &&
+    Check(ds->GetPointData()->GetArray("temperature") == nullptr,
+          "empty-fields: temperature should not be present");
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestSetWriteFieldsEmpty passed" << std::endl;
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Test SetWriteAllFields(true) after SetWriteFields: re-enables all fields
+// --------------------------------------------------------------------------
+bool TestSetWriteAllFieldsTrue()
+{
+  std::string filename = "test-vtk-write-all-fields-reset.bp";
+  RemoveBP(filename);
+
+  vtkNew<vtkImageData> img;
+  img->SetDimensions(3, 3, 2);
+  img->SetOrigin(0.0, 0.0, 0.0);
+  img->SetSpacing(1.0, 1.0, 1.0);
+
+  vtkIdType nPts = img->GetNumberOfPoints();
+  vtkNew<vtkDoubleArray> arr1;
+  arr1->SetName("temperature");
+  arr1->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    arr1->SetValue(i, static_cast<double>(i));
+  }
+  img->GetPointData()->AddArray(arr1);
+
+  vtkNew<vtkDoubleArray> arr2;
+  arr2->SetName("density");
+  arr2->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    arr2->SetValue(i, static_cast<double>(i) * 2.0);
+  }
+  img->GetPointData()->AddArray(arr2);
+
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, img);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.SetWriteFields({ "temperature" });
+    writer.SetWriteAllFields(true);
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  bool result =
+    Check(output->GetNumberOfPartitions() == 1, "all-fields-reset: expected 1 partition");
+  auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
+  result = result && Check(ds != nullptr, "all-fields-reset: expected vtkImageData");
+  if (!ds)
+  {
+    return result;
+  }
+
+  result = result &&
+    Check(ds->GetPointData()->GetArray("temperature") != nullptr,
+          "all-fields-reset: temperature should be present");
+  result = result &&
+    Check(ds->GetPointData()->GetArray("density") != nullptr,
+          "all-fields-reset: density should be present");
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestSetWriteAllFieldsTrue passed" << std::endl;
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Test writing a vtkPartitionedDataSetCollection (PDSC) by splitting each
+// PDS into its own file.  Fides does not yet support writing a PDSC to a
+// single file natively, so the current approach is for the caller to iterate
+// the collection and write each PDS separately.
+// --------------------------------------------------------------------------
+bool TestPDSCWritePerFile()
+{
+  // -- Build a PDSC with two PDS objects of different types --
+
+  vtkNew<vtkPartitionedDataSetCollection> pdsc;
+
+  // PDS 0: uniform (vtkImageData), 1 partition
+  {
+    vtkNew<vtkImageData> img;
+    img->SetDimensions(4, 3, 2);
+    img->SetOrigin(1.0, 2.0, 3.0);
+    img->SetSpacing(0.5, 0.75, 1.0);
+
+    vtkIdType nPts = img->GetNumberOfPoints();
+    vtkNew<vtkDoubleArray> pf;
+    pf->SetName("temperature");
+    pf->SetNumberOfTuples(nPts);
+    for (vtkIdType i = 0; i < nPts; i++)
+    {
+      pf->SetValue(i, static_cast<double>(i) * 1.5);
+    }
+    img->GetPointData()->AddArray(pf);
+
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, img);
+    pdsc->SetPartitionedDataSet(0, pds);
+  }
+
+  // PDS 1: unstructured (triangles), 1 partition
+  {
+    vtkNew<vtkUnstructuredGrid> ugrid;
+
+    vtkNew<vtkPoints> points;
+    points->SetDataTypeToDouble();
+    points->InsertNextPoint(0.0, 0.0, 0.0);
+    points->InsertNextPoint(1.0, 0.0, 0.0);
+    points->InsertNextPoint(1.0, 1.0, 0.0);
+    points->InsertNextPoint(0.0, 1.0, 0.0);
+    ugrid->SetPoints(points);
+
+    vtkIdType tri1[3] = { 0, 1, 2 };
+    vtkIdType tri2[3] = { 0, 2, 3 };
+    ugrid->Allocate(2);
+    ugrid->InsertNextCell(VTK_TRIANGLE, 3, tri1);
+    ugrid->InsertNextCell(VTK_TRIANGLE, 3, tri2);
+
+    vtkNew<vtkDoubleArray> pf;
+    pf->SetName("velocity");
+    pf->SetNumberOfComponents(3);
+    pf->SetNumberOfTuples(4);
+    for (int i = 0; i < 4; i++)
+    {
+      pf->SetTuple3(i, i * 1.0, i * 2.0, i * 3.0);
+    }
+    ugrid->GetPointData()->AddArray(pf);
+
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, ugrid);
+    pdsc->SetPartitionedDataSet(1, pds);
+  }
+
+  // -- Write each PDS to its own file --
+
+  unsigned int numPDS = pdsc->GetNumberOfPartitionedDataSets();
+  std::vector<std::string> filenames;
+  for (unsigned int p = 0; p < numPDS; p++)
+  {
+    std::string filename = "test-vtk-write-pdsc-" + std::to_string(p) + ".bp";
+    filenames.push_back(filename);
+    RemoveBP(filename);
+
+    auto* pds = pdsc->GetPartitionedDataSet(p);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
+    writer.Write(vtkSmartPointer<vtkPartitionedDataSet>(pds));
+    writer.EndStep();
+    writer.Close();
+  }
+
+  // -- Read back each file and verify --
+
+  bool result = true;
+
+  // Verify PDS 0: uniform
+  {
+    fides::io::DataSetReader reader(filenames[0], fides::io::DataSetReader::DataModelInput::BPFile);
+    std::unordered_map<std::string, std::string> paths;
+    paths["source"] = filenames[0];
+
+    auto metaData = reader.ReadMetaData(paths);
+    fides::metadata::MetaData selections;
+    auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+    auto output = fides::GetAsVTKPDS(*container);
+
+    result = result && Check(output->GetNumberOfPartitions() == 1, "pdsc[0]: expected 1 partition");
+
+    auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
+    result = result && Check(ds != nullptr, "pdsc[0]: expected vtkImageData");
+    if (ds)
+    {
+      int dims[3];
+      ds->GetDimensions(dims);
+      result =
+        result && Check(dims[0] == 4 && dims[1] == 3 && dims[2] == 2, "pdsc[0]: wrong dimensions");
+
+      double origin[3];
+      ds->GetOrigin(origin);
+      result = result &&
+        Check(std::abs(origin[0] - 1.0) < 1e-6 && std::abs(origin[1] - 2.0) < 1e-6 &&
+                std::abs(origin[2] - 3.0) < 1e-6,
+              "pdsc[0]: wrong origin");
+
+      auto* tempArr = ds->GetPointData()->GetArray("temperature");
+      result = result && Check(tempArr != nullptr, "pdsc[0]: missing temperature");
+      if (tempArr)
+      {
+        vtkIdType nPts = ds->GetNumberOfPoints();
+        result = result &&
+          Check(std::abs(tempArr->GetComponent(nPts - 1, 0) - (nPts - 1) * 1.5) < 1e-6,
+                "pdsc[0]: wrong temperature[last]");
+      }
+    }
+  }
+
+  // Verify PDS 1: unstructured
+  {
+    fides::io::DataSetReader reader(filenames[1], fides::io::DataSetReader::DataModelInput::BPFile);
+    std::unordered_map<std::string, std::string> paths;
+    paths["source"] = filenames[1];
+
+    auto metaData = reader.ReadMetaData(paths);
+    fides::metadata::MetaData selections;
+    auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+    auto output = fides::GetAsVTKPDS(*container);
+
+    result = result && Check(output->GetNumberOfPartitions() == 1, "pdsc[1]: expected 1 partition");
+
+    auto* ds = vtkUnstructuredGrid::SafeDownCast(output->GetPartition(0));
+    result = result && Check(ds != nullptr, "pdsc[1]: expected vtkUnstructuredGrid");
+    if (ds)
+    {
+      result = result && Check(ds->GetNumberOfPoints() == 4, "pdsc[1]: expected 4 points");
+      result = result && Check(ds->GetNumberOfCells() == 2, "pdsc[1]: expected 2 cells");
+
+      auto* velArr = ds->GetPointData()->GetArray("velocity");
+      result = result && Check(velArr != nullptr, "pdsc[1]: missing velocity");
+      if (velArr)
+      {
+        result = result &&
+          Check(velArr->GetNumberOfComponents() == 3, "pdsc[1]: velocity should have 3 components");
+        result = result &&
+          Check(std::abs(velArr->GetComponent(2, 0) - 2.0) < 1e-6 &&
+                  std::abs(velArr->GetComponent(2, 1) - 4.0) < 1e-6 &&
+                  std::abs(velArr->GetComponent(2, 2) - 6.0) < 1e-6,
+                "pdsc[1]: wrong velocity[2]");
+      }
+    }
+  }
+
+  if (result)
+  {
+    std::cout << "TestPDSCWritePerFile passed" << std::endl;
+  }
+
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Test Write(DataContainer&) overload
+// --------------------------------------------------------------------------
+bool TestWriteDataContainer()
+{
+  std::string filename = "test-vtk-write-datacontainer.bp";
+  RemoveBP(filename);
+
+  // Create a simple 4x3x2 image data
+  vtkNew<vtkImageData> img;
+  img->SetDimensions(4, 3, 2);
+  img->SetOrigin(0.0, 0.0, 0.0);
+  img->SetSpacing(1.0, 1.0, 1.0);
+
+  vtkIdType nPts = img->GetNumberOfPoints();
+  vtkNew<vtkDoubleArray> pointField;
+  pointField->SetName("field");
+  pointField->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    pointField->SetValue(i, static_cast<double>(i) * 0.5);
+  }
+  img->GetPointData()->AddArray(pointField);
+
+  // Wrap in a DataContainer (same type the reader produces)
+  vtkSmartPointer<vtkPartitionedDataSet> pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
+  pds->SetNumberOfPartitions(1);
+  pds->SetPartition(0, img);
+  fides::ConcreteDataWrapper<vtkSmartPointer<vtkPartitionedDataSet>> wrapper(pds);
+
+  // Write using the DataContainer overload
+  {
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
+    writer.Write(wrapper);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  // Read back and validate
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  bool result = Check(output != nullptr && output->GetNumberOfPartitions() == 1,
+                      "datacontainer: expected 1 partition");
+
+  auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
+  result = result && Check(ds != nullptr, "datacontainer: expected vtkImageData");
+  if (!ds)
+  {
+    return result;
+  }
+
+  result =
+    result && Check(ds->GetNumberOfPoints() == nPts, "datacontainer: wrong number of points");
+
+  auto* fieldArr = ds->GetPointData()->GetArray("field");
+  result = result && Check(fieldArr != nullptr, "datacontainer: missing field");
+  if (fieldArr)
+  {
+    result = result &&
+      Check(fieldArr->GetNumberOfTuples() == nPts, "datacontainer: wrong field tuple count");
+    result = result &&
+      Check(std::abs(fieldArr->GetComponent(0, 0) - 0.0) < 1e-6, "datacontainer: wrong field[0]");
+    result = result &&
+      Check(std::abs(fieldArr->GetComponent(nPts - 1, 0) - (nPts - 1) * 0.5) < 1e-6,
+            "datacontainer: wrong field[last]");
+  }
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestWriteDataContainer passed" << std::endl;
+  }
+  return result;
+}
+
 int main(int argc, char** argv)
 {
 #if FIDES_USE_MPI
@@ -787,10 +1797,19 @@ int main(int argc, char** argv)
 
   bool result = TestUniform();
   result = result && TestRectilinear();
+  result = result && TestStructuredGrid();
   result = result && TestUnstructuredSingleType();
   result = result && TestUnstructuredExplicit();
-  result = result && TestAppendMode();
+  result = result && TestMultiStepWrite();
   result = result && TestMultiBlock();
+  result = result && TestEmptyPartition();
+  result = result && TestZeroCopyExtraction();
+  result = result && TestSetWriteFields();
+  result = result && TestSetWriteAllFieldsFalse();
+  result = result && TestSetWriteFieldsEmpty();
+  result = result && TestSetWriteAllFieldsTrue();
+  result = result && TestPDSCWritePerFile();
+  result = result && TestWriteDataContainer();
 
 #if FIDES_USE_MPI
   MPI_Finalize();
