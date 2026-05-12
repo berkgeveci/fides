@@ -173,9 +173,44 @@ public:
     this->SchemaDocument = docptr;
   }
 
+  /// Read a metadata attribute (string-keyed leaf) from the data
+  /// source. The string key is interpreted by each backend: ADIOS2 maps
+  /// it to a same-named global attribute; Conduit maps it to a Node
+  /// path. Missing attributes return an empty vector — callers handle
+  /// that as "not present".
+  ///
+  /// Implemented for the two types the data models currently need
+  /// (string, std::int32_t) via per-type virtual hooks below; add a
+  /// specialization + matching virtual when a new type is needed.
+  template <typename T>
+  std::vector<T> ReadAttribute(const std::string& name);
+
+  /// Per-type backend hooks. Default returns an empty vector so a
+  /// backend without metadata support degrades gracefully.
+  virtual std::vector<std::string> ReadStringAttribute(const std::string& fidesNotUsed(name))
+  {
+    return {};
+  }
+  virtual std::vector<std::int32_t> ReadInt32Attribute(const std::string& fidesNotUsed(name))
+  {
+    return {};
+  }
+
 protected:
   std::shared_ptr<rapidjson::Document> SchemaDocument;
 };
+
+template <>
+inline std::vector<std::string> DataSource::ReadAttribute<std::string>(const std::string& name)
+{
+  return this->ReadStringAttribute(name);
+}
+
+template <>
+inline std::vector<std::int32_t> DataSource::ReadAttribute<std::int32_t>(const std::string& name)
+{
+  return this->ReadInt32Attribute(name);
+}
 
 }
 }
