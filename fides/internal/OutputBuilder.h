@@ -77,6 +77,22 @@ public:
                                        size_t numVertsArrayToken,
                                        size_t connectivityArrayToken);
 
+  /// Create a polydata cell set from up to four (offsets, connectivity)
+  /// array-token pairs, one per vtkPolyData cell-array role. Any role
+  /// may pass \c InvalidToken for both pair members, meaning "no cells of
+  /// that kind". The on-disk layout mirrors vtkCellArray's modern
+  /// offsets+connectivity format directly; cell-type semantics are
+  /// implicit per role + vertex count, so no per-cell type byte is
+  /// needed.
+  virtual size_t CreatePolyDataCellSet(size_t vertsOffsetsToken,
+                                       size_t vertsConnToken,
+                                       size_t linesOffsetsToken,
+                                       size_t linesConnToken,
+                                       size_t polysOffsetsToken,
+                                       size_t polysConnToken,
+                                       size_t stripsOffsetsToken,
+                                       size_t stripsConnToken);
+
   // --- Dataset assembly ---
 
   /// Create a new empty dataset. Returns token.
@@ -203,7 +219,8 @@ protected:
     {
       Structured,
       SingleType,
-      Explicit
+      Explicit,
+      PolyData
     };
     Type EntryType;
     // Structured:
@@ -216,6 +233,18 @@ protected:
     size_t TypesToken = 0;
     size_t NVertsToken = 0;
     size_t ConnTokenExplicit = 0;
+    // PolyData: four (offsets, connectivity) array-token pairs. Either
+    // token of a pair set to \c InvalidToken means "no cells of that
+    // kind" for this partition. Roles mirror vtkPolyData::SetVerts /
+    // SetLines / SetPolys / SetStrips.
+    size_t PolyVertsOffsetsToken = 0;
+    size_t PolyVertsConnToken = 0;
+    size_t PolyLinesOffsetsToken = 0;
+    size_t PolyLinesConnToken = 0;
+    size_t PolyPolysOffsetsToken = 0;
+    size_t PolyPolysConnToken = 0;
+    size_t PolyStripsOffsetsToken = 0;
+    size_t PolyStripsConnToken = 0;
   };
   std::unordered_map<size_t, CellSetEntry> StoredCellSets;
 

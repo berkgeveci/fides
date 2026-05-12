@@ -103,6 +103,30 @@ size_t OutputBuilder::CreateExplicitCellSet(size_t typesToken, size_t nVertsToke
   return token;
 }
 
+size_t OutputBuilder::CreatePolyDataCellSet(size_t vertsOffsetsToken,
+                                            size_t vertsConnToken,
+                                            size_t linesOffsetsToken,
+                                            size_t linesConnToken,
+                                            size_t polysOffsetsToken,
+                                            size_t polysConnToken,
+                                            size_t stripsOffsetsToken,
+                                            size_t stripsConnToken)
+{
+  size_t token = this->AllocToken();
+  CellSetEntry entry;
+  entry.EntryType = CellSetEntry::Type::PolyData;
+  entry.PolyVertsOffsetsToken = vertsOffsetsToken;
+  entry.PolyVertsConnToken = vertsConnToken;
+  entry.PolyLinesOffsetsToken = linesOffsetsToken;
+  entry.PolyLinesConnToken = linesConnToken;
+  entry.PolyPolysOffsetsToken = polysOffsetsToken;
+  entry.PolyPolysConnToken = polysConnToken;
+  entry.PolyStripsOffsetsToken = stripsOffsetsToken;
+  entry.PolyStripsConnToken = stripsConnToken;
+  this->StoredCellSets[token] = entry;
+  return token;
+}
+
 size_t OutputBuilder::CreateDataSet()
 {
   size_t token = this->AllocToken();

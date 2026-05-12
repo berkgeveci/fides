@@ -612,47 +612,27 @@ VTKExtraction ExtractVTKPartitions(vtkPartitionedDataSet* dataSets,
     {
       pi.Coordinates = PartitionInfo::CoordType::Explicit;
       pi.ExplicitCoords = ExtractPoints(pd->GetPoints());
+      pi.Cells = PartitionInfo::CellType::PolyData;
 
-      vtkIdType nVerts = pd->GetVerts() ? pd->GetVerts()->GetNumberOfCells() : 0;
-      vtkIdType nLines = pd->GetLines() ? pd->GetLines()->GetNumberOfCells() : 0;
-      vtkIdType nPolys = pd->GetPolys() ? pd->GetPolys()->GetNumberOfCells() : 0;
-      vtkIdType nStrips = pd->GetStrips() ? pd->GetStrips()->GetNumberOfCells() : 0;
-      vtkIdType nCells = pd->GetNumberOfCells();
-
-      if (nCells == 0)
-      {
-        pi.Cells = PartitionInfo::CellType::SingleType;
-      }
-      else if (nVerts == 0 && nLines == 0 && nStrips == 0 && nPolys > 0)
-      {
-        // Polys-only path. Only the homogeneous case is wired up here; a
-        // mixed-polygon-size polys array would land at VTK_POLYGON, which
-        // isn't in fides::CellShape yet. Heterogeneous polys (or any
-        // combination with verts/lines/strips) need an Explicit assembly
-        // pass with strip expansion to triangles -- that is a follow-up.
-        vtkCellArray* polys = pd->GetPolys();
-        vtkIdType vertsPerCell = polys->IsHomogeneous();
-        if (vertsPerCell <= 0)
+      // Mirror vtkPolyData's four cell arrays directly onto the
+      // PartitionInfo (offsets, connectivity) pairs. Any role with no
+      // cells stays as a default-constructed (empty) RawArray pair; the
+      // writer and reader skip it. Zero-copy throughout: no merging, no
+      // strip expansion, no synthetic per-cell type bytes -- the cell
+      // type semantics are implicit per role + per-cell vertex count,
+      // exactly how vtkCellArray already stores them.
+      auto wrapRole = [](vtkCellArray* ca, RawArray& offsetsOut, RawArray& connOut) {
+        if (!ca || ca->GetNumberOfCells() == 0)
         {
-          throw std::runtime_error("FidesDataSetWriter: vtkPolyData with mixed "
-                                   "polygon sizes is not yet supported");
+          return;
         }
-        pi.Cells = PartitionInfo::CellType::SingleType;
-        pi.VertsPerCell = static_cast<int>(vertsPerCell);
-        // vtkPolyData picks VTK_TRIANGLE for 3 verts, VTK_QUAD for 4, and
-        // VTK_POLYGON otherwise. Only the first two are in CellShape today.
-        int firstType = pd->GetCellType(0);
-        pi.SingleCellShape = ConvertVTKCellType(firstType);
-        pi.SingleTypeConnectivity = WrapVTKArray(polys->GetConnectivityArray());
-      }
-      else
-      {
-        // Could expand strips to triangles and merge all four cell arrays
-        // into one Explicit (mixed-type) record. Not yet implemented.
-        throw std::runtime_error("FidesDataSetWriter: vtkPolyData with verts/"
-                                 "lines/strips is not yet supported (only "
-                                 "homogeneous polys for now)");
-      }
+        offsetsOut = WrapVTKArray(ca->GetOffsetsArray());
+        connOut = WrapVTKArray(ca->GetConnectivityArray());
+      };
+      wrapRole(pd->GetVerts(), pi.PolyDataVertsOffsets, pi.PolyDataVertsConnectivity);
+      wrapRole(pd->GetLines(), pi.PolyDataLinesOffsets, pi.PolyDataLinesConnectivity);
+      wrapRole(pd->GetPolys(), pi.PolyDataPolysOffsets, pi.PolyDataPolysConnectivity);
+      wrapRole(pd->GetStrips(), pi.PolyDataStripsOffsets, pi.PolyDataStripsConnectivity);
     }
     else
     {

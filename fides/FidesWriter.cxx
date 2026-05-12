@@ -25,6 +25,7 @@
 #include FIDES_RAPIDJSON(rapidjson/stringbuffer.h)
 // clang-format on
 
+#include <array>
 #include <climits>
 #include <cstdint>
 #include <numeric>
@@ -446,6 +447,39 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
     std::string cellStr = ConvertCellShapeToString(info.SingleCellShape);
     fides::predefined::CreateUnstructuredSingleTypeCellset(alloc, inner, "connectivity", cellStr);
   }
+  else if (info.Cells == PartitionInfo::CellType::PolyData)
+  {
+    rapidjson::Value cellSetObj(rapidjson::kObjectType);
+    cellSetObj.AddMember("cell_set_type", "polydata", alloc);
+
+    // Emit a role object only when the corresponding _offsets / _connectivity
+    // variables exist on disk. Empty roles are simply absent from the
+    // schema; the reader treats absence as "no cells of that kind".
+    auto addRole = [&](const char* roleKey, bool present) {
+      if (!present)
+      {
+        return;
+      }
+      rapidjson::Value roleObj(rapidjson::kObjectType);
+      rapidjson::Value offsetsObj(rapidjson::kObjectType);
+      std::string offName = std::string(roleKey) + "_offsets";
+      fides::predefined::CreateArrayBasic(alloc, offsetsObj, "source", offName.c_str());
+      roleObj.AddMember("offsets", offsetsObj, alloc);
+      rapidjson::Value connObj(rapidjson::kObjectType);
+      std::string connName = std::string(roleKey) + "_connectivity";
+      fides::predefined::CreateArrayBasic(alloc, connObj, "source", connName.c_str());
+      roleObj.AddMember("connectivity", connObj, alloc);
+      rapidjson::Value roleKeyVal;
+      roleKeyVal.SetString(roleKey, alloc);
+      cellSetObj.AddMember(roleKeyVal, roleObj, alloc);
+    };
+    addRole("verts", info.PolyDataVertsOffsets.IsValid());
+    addRole("lines", info.PolyDataLinesOffsets.IsValid());
+    addRole("polys", info.PolyDataPolysOffsets.IsValid());
+    addRole("strips", info.PolyDataStripsOffsets.IsValid());
+
+    inner.AddMember("cell_set", cellSetObj, alloc);
+  }
   else
   {
     // Explicit cell set
@@ -578,6 +612,33 @@ std::string GenerateCellGridSchemaJSON(const CellGridPartitionInfo& info, bool h
   rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buf);
   doc.Accept(writer);
   return buf.GetString();
+}
+
+/// Accessor for one of vtkPolyData's four cell-array roles on a
+/// PartitionInfo, by role index 0..3 (verts, lines, polys, strips).
+/// Returns a (offsets, connectivity) pair of references. Both members
+/// of the pair will be invalid (default-constructed) when the role
+/// has no cells in this partition.
+struct PolyDataRoleRef
+{
+  const RawArray& Offsets;
+  const RawArray& Connectivity;
+};
+PolyDataRoleRef GetPolyDataRole(const PartitionInfo& p, int roleIdx)
+{
+  switch (roleIdx)
+  {
+    case 0:
+      return { p.PolyDataVertsOffsets, p.PolyDataVertsConnectivity };
+    case 1:
+      return { p.PolyDataLinesOffsets, p.PolyDataLinesConnectivity };
+    case 2:
+      return { p.PolyDataPolysOffsets, p.PolyDataPolysConnectivity };
+    case 3:
+      return { p.PolyDataStripsOffsets, p.PolyDataStripsConnectivity };
+    default:
+      throw std::runtime_error("GetPolyDataRole: invalid role index");
+  }
 }
 
 } // end anon namespace
@@ -769,6 +830,10 @@ struct FidesWriter::Impl
     {
       this->ComputeExplicitGlobalInfo(partitions);
     }
+    else if (this->GlobalCellType == PartitionInfo::CellType::PolyData)
+    {
+      this->ComputePolyDataGlobalInfo(partitions);
+    }
     // For explicit coords + structured cells (not uniform, not rectilinear)
     else if (this->GlobalCoordType == PartitionInfo::CoordType::Explicit &&
              this->GlobalCellType == PartitionInfo::CellType::Structured)
@@ -933,6 +998,87 @@ struct FidesWriter::Impl
     }
   }
 
+  void ComputePolyDataGlobalInfo(const std::vector<PartitionInfo>& partitions)
+  {
+    // Coords totals (same shape as the other explicit-coords paths).
+    std::vector<size_t> numCoords(static_cast<size_t>(this->NumRanks), 0);
+    size_t localCoords = 0;
+    for (const auto& p : partitions)
+    {
+      localCoords += p.NumberOfPoints();
+    }
+    numCoords[static_cast<size_t>(this->Rank)] = localCoords;
+#if FIDES_USE_MPI
+    MPI_Allreduce(
+      MPI_IN_PLACE, numCoords.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+#endif
+    this->TotalNumberOfCoords = 0;
+    for (int i = 0; i < this->NumRanks; i++)
+    {
+      this->TotalNumberOfCoords += numCoords[static_cast<size_t>(i)];
+    }
+    this->CoordOffset = 0;
+    for (int i = 0; i < this->Rank; i++)
+    {
+      this->CoordOffset += numCoords[static_cast<size_t>(i)];
+    }
+
+    // Per-role stream totals. Two streams per role (offsets, connectivity).
+    // Pack into one 8-wide MPI exchange for compactness.
+    constexpr int kRoles = 4;
+    std::vector<size_t> rankCounts(static_cast<size_t>(this->NumRanks) * kRoles * 2, 0);
+    for (int r = 0; r < kRoles; r++)
+    {
+      auto& role = this->PolyDataRoles[static_cast<size_t>(r)];
+      role.LocalOffsets = 0;
+      role.LocalConn = 0;
+      for (const auto& p : partitions)
+      {
+        auto ref = GetPolyDataRole(p, r);
+        role.LocalOffsets += ref.Offsets.NumValues;
+        role.LocalConn += ref.Connectivity.NumValues;
+        if (ref.Offsets.IsValid())
+        {
+          role.OffsetsType = ref.Offsets.Type;
+        }
+        if (ref.Connectivity.IsValid())
+        {
+          role.ConnType = ref.Connectivity.Type;
+        }
+      }
+      rankCounts[static_cast<size_t>(this->Rank) * kRoles * 2 + r * 2 + 0] = role.LocalOffsets;
+      rankCounts[static_cast<size_t>(this->Rank) * kRoles * 2 + r * 2 + 1] = role.LocalConn;
+    }
+#if FIDES_USE_MPI
+    MPI_Allreduce(MPI_IN_PLACE,
+                  rankCounts.data(),
+                  this->NumRanks * kRoles * 2,
+                  FIDES_MPI_SIZE_T,
+                  MPI_SUM,
+                  this->Comm);
+#endif
+    for (int r = 0; r < kRoles; r++)
+    {
+      auto& role = this->PolyDataRoles[static_cast<size_t>(r)];
+      role.TotalOffsets = 0;
+      role.TotalConn = 0;
+      role.OffsetsRankStart = 0;
+      role.ConnRankStart = 0;
+      for (int i = 0; i < this->NumRanks; i++)
+      {
+        const size_t off = rankCounts[static_cast<size_t>(i) * kRoles * 2 + r * 2 + 0];
+        const size_t con = rankCounts[static_cast<size_t>(i) * kRoles * 2 + r * 2 + 1];
+        role.TotalOffsets += off;
+        role.TotalConn += con;
+        if (i < this->Rank)
+        {
+          role.OffsetsRankStart += off;
+          role.ConnRankStart += con;
+        }
+      }
+    }
+  }
+
   void DefineVariables(const std::vector<PartitionInfo>& partitions)
   {
     if (partitions.empty() && this->TotalNumberOfDataSets == 0)
@@ -962,6 +1108,10 @@ struct FidesWriter::Impl
     else if (this->GlobalCellType == PartitionInfo::CellType::Explicit)
     {
       this->DefineExplicitVariables(rep);
+    }
+    else if (this->GlobalCellType == PartitionInfo::CellType::PolyData)
+    {
+      this->DefinePolyDataVariables(rep);
     }
 
     // Define field variables
@@ -1065,6 +1215,40 @@ struct FidesWriter::Impl
     offset = { this->ConnOffset };
     count = { this->LocalConns };
     DefineVariable(this->IO, "connectivity", connType, shape, offset, count);
+  }
+
+  void DefinePolyDataVariables(const PartitionInfo* rep)
+  {
+    DataType coordType =
+      (rep && rep->ExplicitCoords.IsValid()) ? rep->ExplicitCoords.Type : DataType::Float64;
+
+    std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
+    std::vector<size_t> offset = { this->CoordOffset, 0 };
+    std::vector<size_t> count = { this->LocalPoints, 3 };
+    DefineVariable(this->IO, "coordinates", coordType, shape, offset, count);
+
+    // Define two 1-D streams per role, but only when the role has any
+    // cells globally; this lets readers detect "no cells of this kind"
+    // by the absence of the variable.
+    for (const auto& role : this->PolyDataRoles)
+    {
+      if (role.TotalOffsets == 0)
+      {
+        continue;
+      }
+      DefineVariable(this->IO,
+                     role.Name + "_offsets",
+                     role.OffsetsType,
+                     { role.TotalOffsets },
+                     { role.OffsetsRankStart },
+                     { role.LocalOffsets });
+      DefineVariable(this->IO,
+                     role.Name + "_connectivity",
+                     role.ConnType,
+                     { role.TotalConn },
+                     { role.ConnRankStart },
+                     { role.LocalConn });
+    }
   }
 
   void DefineFieldVariables(const std::vector<PartitionInfo>& partitions)
@@ -1309,6 +1493,10 @@ struct FidesWriter::Impl
     {
       this->WriteSingleTypeCells(partitions);
     }
+    else if (this->GlobalCellType == PartitionInfo::CellType::PolyData)
+    {
+      this->WritePolyDataCells(partitions);
+    }
     else
     {
       this->WriteExplicitCells(partitions);
@@ -1386,6 +1574,58 @@ struct FidesWriter::Impl
       }
 
       cellOff += nCells;
+    }
+  }
+
+  void WritePolyDataCells(const std::vector<PartitionInfo>& partitions)
+  {
+    // Per-role write. Each role has its own running offset into the
+    // global offsets+connectivity streams; we advance them as we walk
+    // partitions on this rank. Skip roles with zero global cells (no
+    // variable was defined for them).
+    constexpr int kRoles = 4;
+    std::array<size_t, kRoles> offsetsCursor;
+    std::array<size_t, kRoles> connCursor;
+    for (int r = 0; r < kRoles; r++)
+    {
+      offsetsCursor[r] = this->PolyDataRoles[r].OffsetsRankStart;
+      connCursor[r] = this->PolyDataRoles[r].ConnRankStart;
+    }
+
+    for (const auto& p : partitions)
+    {
+      for (int r = 0; r < kRoles; r++)
+      {
+        if (this->PolyDataRoles[r].TotalOffsets == 0)
+        {
+          continue;
+        }
+        auto ref = GetPolyDataRole(p, r);
+        if (ref.Offsets.IsValid())
+        {
+          const size_t n = ref.Offsets.NumValues;
+          PutRawArray(this->IO,
+                      this->Engine,
+                      this->PolyDataRoles[r].Name + "_offsets",
+                      ref.Offsets,
+                      { this->PolyDataRoles[r].TotalOffsets },
+                      { offsetsCursor[r] },
+                      { n });
+          offsetsCursor[r] += n;
+        }
+        if (ref.Connectivity.IsValid())
+        {
+          const size_t n = ref.Connectivity.NumValues;
+          PutRawArray(this->IO,
+                      this->Engine,
+                      this->PolyDataRoles[r].Name + "_connectivity",
+                      ref.Connectivity,
+                      { this->PolyDataRoles[r].TotalConn },
+                      { connCursor[r] },
+                      { n });
+          connCursor[r] += n;
+        }
+      }
     }
   }
 
@@ -1865,6 +2105,28 @@ struct FidesWriter::Impl
   size_t TotalExplicitCells = 0;
   size_t TotalExplicitConns = 0;
   size_t CellOffset = 0;
+
+  // Polydata-specific. One (offsets, connectivity) stream per vtkPolyData
+  // cell-array role. Empty roles -- those with zero global cells across
+  // all ranks -- get no ADIOS2 variable defined.
+  struct PolyDataRoleTotals
+  {
+    std::string Name;        // "verts", "lines", "polys", "strips"
+    size_t LocalOffsets = 0; // this rank's offsets-array contribution
+    size_t LocalConn = 0;    // this rank's connectivity-array contribution
+    size_t TotalOffsets = 0; // global offsets count summed across ranks
+    size_t TotalConn = 0;    // global connectivity count summed across ranks
+    size_t OffsetsRankStart = 0;
+    size_t ConnRankStart = 0;
+    DataType OffsetsType = DataType::Int64;
+    DataType ConnType = DataType::Int64;
+  };
+  std::array<PolyDataRoleTotals, 4> PolyDataRoles = {
+    PolyDataRoleTotals{ "verts", 0, 0, 0, 0, 0, 0, DataType::Int64, DataType::Int64 },
+    PolyDataRoleTotals{ "lines", 0, 0, 0, 0, 0, 0, DataType::Int64, DataType::Int64 },
+    PolyDataRoleTotals{ "polys", 0, 0, 0, 0, 0, 0, DataType::Int64, DataType::Int64 },
+    PolyDataRoleTotals{ "strips", 0, 0, 0, 0, 0, 0, DataType::Int64, DataType::Int64 }
+  };
 
   // Buffers for uniform/rectilinear writes
   std::vector<size_t> DimsBuffer;

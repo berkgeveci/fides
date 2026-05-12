@@ -24,6 +24,7 @@
 #include <vtkImageData.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
+#include <vtkPolyData.h>
 #include <vtkRectilinearGrid.h>
 #include <vtkStringToken.h>
 #include <vtkStructuredGrid.h>
@@ -385,6 +386,102 @@ void VTKBuilder::Finalize()
         structGrid->SetPoints(points);
         this->DataSetsVec.push_back(structGrid);
       }
+    }
+    else if (cellSetType == CellSetEntry::Type::PolyData)
+    {
+      // vtkPolyData -- points from explicit coords, plus up to four
+      // vtkCellArrays for verts/lines/polys/strips. Any role whose
+      // token pair is InvalidToken (or absent from StoredArrays) is
+      // left as an empty vtkCellArray, which is the vtkPolyData
+      // default.
+      auto pd = vtkSmartPointer<vtkPolyData>::New();
+
+      auto points = vtkSmartPointer<vtkPoints>::New();
+      if (coordEntry)
+      {
+        if (coordType == CoordEntry::Type::Composite)
+        {
+          auto xIt = this->StoredArrays.find(coordEntry->XToken);
+          auto yIt = this->StoredArrays.find(coordEntry->YToken);
+          auto zIt = this->StoredArrays.find(coordEntry->ZToken);
+          if (xIt == this->StoredArrays.end() || yIt == this->StoredArrays.end() ||
+              zIt == this->StoredArrays.end())
+          {
+            throw std::runtime_error("VTKBuilder::Finalize: invalid composite coord tokens "
+                                     "for polydata partition");
+          }
+          if (xIt->second.Type == DataType::Float32)
+          {
+            auto soaArr = MakeSOAPointsArray<float>(xIt->second, yIt->second, zIt->second);
+            points->SetData(soaArr);
+          }
+          else
+          {
+            auto soaArr = MakeSOAPointsArray<double>(xIt->second, yIt->second, zIt->second);
+            points->SetData(soaArr);
+          }
+        }
+        else
+        {
+          throw std::runtime_error("VTKBuilder::Finalize: only Composite or Array coordinates "
+                                   "are supported with polydata");
+        }
+      }
+      else if (coordIt != dsToCoord.end())
+      {
+        auto arrIt = this->StoredArrays.find(coordIt->second);
+        if (arrIt != this->StoredArrays.end())
+        {
+          auto vtkArr = VTKBuilder::MakeVTKArray(arrIt->second);
+          vtkArr->SetNumberOfComponents(3);
+          points->SetData(vtkArr);
+        }
+      }
+      pd->SetPoints(points);
+
+      auto buildRole = [&](size_t offsetsToken, size_t connToken) -> vtkSmartPointer<vtkCellArray> {
+        if (offsetsToken == InvalidToken || connToken == InvalidToken)
+        {
+          return nullptr;
+        }
+        auto offIt = this->StoredArrays.find(offsetsToken);
+        auto connIt = this->StoredArrays.find(connToken);
+        if (offIt == this->StoredArrays.end() || connIt == this->StoredArrays.end())
+        {
+          return nullptr;
+        }
+        auto offArr = MakeConnectivityArray(offIt->second);
+        auto connArr = MakeConnectivityArray(connIt->second);
+        auto cellArray = vtkSmartPointer<vtkCellArray>::New();
+        cellArray->SetData(offArr, connArr);
+        return cellArray;
+      };
+
+      if (cellSetEntry)
+      {
+        if (auto ca =
+              buildRole(cellSetEntry->PolyVertsOffsetsToken, cellSetEntry->PolyVertsConnToken))
+        {
+          pd->SetVerts(ca);
+        }
+        if (auto ca =
+              buildRole(cellSetEntry->PolyLinesOffsetsToken, cellSetEntry->PolyLinesConnToken))
+        {
+          pd->SetLines(ca);
+        }
+        if (auto ca =
+              buildRole(cellSetEntry->PolyPolysOffsetsToken, cellSetEntry->PolyPolysConnToken))
+        {
+          pd->SetPolys(ca);
+        }
+        if (auto ca =
+              buildRole(cellSetEntry->PolyStripsOffsetsToken, cellSetEntry->PolyStripsConnToken))
+        {
+          pd->SetStrips(ca);
+        }
+      }
+
+      this->DataSetsVec.push_back(pd);
     }
     else
     {

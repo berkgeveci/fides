@@ -47,7 +47,8 @@ struct FIDES_EXPORT PartitionInfo
   {
     Structured,
     SingleType,
-    Explicit
+    Explicit,
+    PolyData
   };
 
   CoordType Coordinates = CoordType::Uniform;
@@ -77,6 +78,22 @@ struct FIDES_EXPORT PartitionInfo
   RawArray ExplicitCellTypes;
   RawArray ExplicitNumVerts;
   RawArray ExplicitConnectivity;
+
+  // --- PolyData cells ---
+  // Mirrors vtkPolyData's four independent cell arrays. Each role is an
+  // (offsets, connectivity) pair using vtkCellArray's modern layout
+  // (Offsets has nCells+1 entries; Connectivity is the concatenated
+  // index buffer). Any role's pair may be empty (no cells of that
+  // kind). Cell-type semantics are implicit per role + vertex count
+  // and don't need a separate type byte.
+  RawArray PolyDataVertsOffsets;
+  RawArray PolyDataVertsConnectivity;
+  RawArray PolyDataLinesOffsets;
+  RawArray PolyDataLinesConnectivity;
+  RawArray PolyDataPolysOffsets;
+  RawArray PolyDataPolysConnectivity;
+  RawArray PolyDataStripsOffsets;
+  RawArray PolyDataStripsConnectivity;
 
   // --- Fields ---
   std::vector<FieldInfo> Fields;
@@ -141,6 +158,16 @@ struct FIDES_EXPORT PartitionInfo
         return 0;
       case CellType::Explicit:
         return ExplicitCellTypes.NumValues;
+      case CellType::PolyData:
+      {
+        // Offsets has nCells+1 entries per role; subtract 1 per non-empty
+        // role. Empty roles contribute zero.
+        auto count = [](const RawArray& off) -> size_t {
+          return off.NumValues > 0 ? off.NumValues - 1 : 0;
+        };
+        return count(PolyDataVertsOffsets) + count(PolyDataLinesOffsets) +
+          count(PolyDataPolysOffsets) + count(PolyDataStripsOffsets);
+      }
       default:
         return 0;
     }
@@ -163,6 +190,10 @@ struct FIDES_EXPORT PartitionInfo
         if (Cells == CellType::SingleType)
         {
           return "unstructured_single";
+        }
+        if (Cells == CellType::PolyData)
+        {
+          return "polydata";
         }
         return "unstructured";
       default:
