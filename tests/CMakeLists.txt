@@ -208,6 +208,21 @@ if(FIDES_USE_CONDUIT)
     set_tests_properties(test-conduit-structured PROPERTIES FIXTURES_REQUIRED CONVERT)
     set_tests_properties(test-conduit-rectilinear PROPERTIES FIXTURES_REQUIRED CONVERT)
   endif()
+
+  if(FIDES_USE_VTK)
+    # cellgrid only produces VTK output (no Viskores backend); test it
+    # against an in-memory Conduit Node built right inside the test, so
+    # no fixture or conversion step is required.
+    add_executable(test-conduit-cellgrid test-conduit-cellgrid.cxx)
+    target_link_libraries(test-conduit-cellgrid PRIVATE fides
+      VTK::CommonCore VTK::CommonDataModel
+      VTK::FiltersCellGrid VTK::IOCellGrid
+      conduit::conduit
+      ${TEST_DEP_LIBS})
+    add_test(NAME test-conduit-cellgrid
+      COMMAND test-conduit-cellgrid
+        ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid.json)
+  endif()
 endif()
 
 if(FIDES_USE_MPI)
