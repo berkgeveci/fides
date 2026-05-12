@@ -1646,30 +1646,45 @@ struct FidesWriter::Impl
     }
   }
 
-  /// Put one ADIOS2 block per partition for each (attr, ct, role)
-  /// variable. Variable count is set per-Put via SetSelection so
-  /// partitions with different per-block sizes still produce one block
-  /// each.
+  /// Put one ADIOS2 block per partition for each unique (variable name)
+  /// referenced by any (attr, ct, role) tuple in that partition.
+  /// Variable count is set per-Put via SetSelection so partitions with
+  /// different per-block sizes still produce one block each.
+  ///
+  /// Within a single partition the same connectivity variable is
+  /// frequently referenced by many attributes (e.g. shape and every
+  /// scalar/vector field share "vtkDGHex/conn"). Without per-partition
+  /// dedup each shared variable would get N Puts, producing N stacked
+  /// blocks of identical data; the reader's "one block per partition"
+  /// assumption (anchored on the values variable) then disagrees with
+  /// the connectivity block count.
   void WriteCellGridVariables(const std::vector<CellGridPartitionInfo>& partitions)
   {
     for (const auto& part : partitions)
     {
+      std::set<std::string> putThisPartition;
+      auto putOnce = [&](const std::string& group, const std::string& name, const RawArray& data) {
+        if (data.NumValues == 0)
+        {
+          return;
+        }
+        const std::string varName = CellGridVariableName(group, name);
+        if (varName.empty())
+        {
+          return;
+        }
+        if (!putThisPartition.insert(varName).second)
+        {
+          return;
+        }
+        PutLocalRawArray(this->IO, this->Engine, varName, data);
+      };
       for (const auto& attr : part.Attributes)
       {
         for (const auto& perType : attr.PerCellType)
         {
-          if (perType.ValuesData.NumValues > 0)
-          {
-            const std::string varName =
-              CellGridVariableName(perType.ValuesGroup, perType.ValuesArrayName);
-            PutLocalRawArray(this->IO, this->Engine, varName, perType.ValuesData);
-          }
-          if (perType.ConnData.NumValues > 0)
-          {
-            const std::string varName =
-              CellGridVariableName(perType.ConnGroup, perType.ConnArrayName);
-            PutLocalRawArray(this->IO, this->Engine, varName, perType.ConnData);
-          }
+          putOnce(perType.ValuesGroup, perType.ValuesArrayName, perType.ValuesData);
+          putOnce(perType.ConnGroup, perType.ConnArrayName, perType.ConnData);
         }
       }
     }
