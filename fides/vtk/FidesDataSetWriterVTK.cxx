@@ -63,6 +63,80 @@ CellShape ConvertVTKCellType(int vtkType)
   }
 }
 
+/// One- or two-pair vertex-index swap applied per cell when remapping
+/// VTK_VOXEL / VTK_PIXEL connectivity to VTK_HEXAHEDRON / VTK_QUAD.
+struct CellVertexRemap
+{
+  int FirstPairA;
+  int FirstPairB;
+  int SecondPairA; // -1 if no second pair (e.g. pixel)
+  int SecondPairB;
+};
+// VTK_VOXEL ordering walks ijk monotonically; VTK_HEXAHEDRON walks the
+// bottom face CCW then the top face CCW. The two layouts differ by
+// swapping vertices 2<->3 on the bottom face and 6<->7 on the top.
+constexpr CellVertexRemap RemapVoxelToHex = { 2, 3, 6, 7 };
+// VTK_PIXEL -> VTK_QUAD differs by a single swap on the one face.
+constexpr CellVertexRemap RemapPixelToQuad = { 2, 3, -1, -1 };
+
+/// Build a new connectivity RawArray with the same element type as
+/// \c srcConn, applying \c remap per cell. Used to promote VTK_VOXEL /
+/// VTK_PIXEL cells to VTK_HEXAHEDRON / VTK_QUAD so the on-disk file
+/// uses a single CCW vertex ordering and reads back as a uniform
+/// hex/quad grid through the existing single-type path.
+RawArray RemapSingleTypeConnectivity(vtkDataArray* srcConn,
+                                     vtkIdType nCells,
+                                     int vertsPerCell,
+                                     const CellVertexRemap& remap)
+{
+  RawArray result;
+  auto remapTyped = [&](auto* typedConn) {
+    using ValueT = typename std::remove_pointer<decltype(typedConn)>::type::ValueType;
+    size_t total = static_cast<size_t>(nCells) * static_cast<size_t>(vertsPerCell);
+    result = AllocateRawArray<ValueT>(total, 1);
+    ValueT* dst = result.GetWritePointer<ValueT>();
+    auto src = vtk::DataArrayValueRange<1>(typedConn);
+    for (vtkIdType c = 0; c < nCells; c++)
+    {
+      const size_t base = static_cast<size_t>(c) * static_cast<size_t>(vertsPerCell);
+      for (int v = 0; v < vertsPerCell; v++)
+      {
+        dst[base + v] = static_cast<ValueT>(src[base + v]);
+      }
+      std::swap(dst[base + remap.FirstPairA], dst[base + remap.FirstPairB]);
+      if (remap.SecondPairA >= 0)
+      {
+        std::swap(dst[base + remap.SecondPairA], dst[base + remap.SecondPairB]);
+      }
+    }
+  };
+
+  using Dispatcher = vtkArrayDispatch::DispatchByValueType<vtkArrayDispatch::Integrals>;
+  if (!Dispatcher::Execute(srcConn, remapTyped))
+  {
+    // Unexpected element type. Fall back to int64 via vtkDataArray's
+    // component accessor so the code stays correct even if the dispatch
+    // table didn't cover this type.
+    size_t total = static_cast<size_t>(nCells) * static_cast<size_t>(vertsPerCell);
+    result = AllocateRawArray<int64_t>(total, 1);
+    int64_t* dst = result.GetWritePointer<int64_t>();
+    for (vtkIdType c = 0; c < nCells; c++)
+    {
+      const size_t base = static_cast<size_t>(c) * static_cast<size_t>(vertsPerCell);
+      for (int v = 0; v < vertsPerCell; v++)
+      {
+        dst[base + v] = static_cast<int64_t>(srcConn->GetComponent(base + v, 0));
+      }
+      std::swap(dst[base + remap.FirstPairA], dst[base + remap.FirstPairB]);
+      if (remap.SecondPairA >= 0)
+      {
+        std::swap(dst[base + remap.SecondPairA], dst[base + remap.SecondPairB]);
+      }
+    }
+  }
+  return result;
+}
+
 /// Wrap a VTK data array into a RawArray (zero-copy; keeps the vtkDataArray alive).
 RawArray WrapVTKArray(vtkDataArray* arr)
 {
@@ -115,6 +189,13 @@ RawArray WrapVTKArray(vtkDataArray* arr)
       break;
     case VTK_UNSIGNED_LONG_LONG:
       dtype = DataType::UInt64;
+      break;
+    case VTK_ID_TYPE:
+      // vtkIdType is a platform-dependent signed integer (typically int64_t
+      // on 64-bit builds, int32_t when VTK_USE_64BIT_IDS is off). Map to
+      // whichever underlying integer it is, since the byte layout is what
+      // ADIOS2 actually sees.
+      dtype = (sizeof(vtkIdType) == 8) ? DataType::Int64 : DataType::Int32;
       break;
     default:
       throw std::runtime_error("WrapVTKArray: unsupported VTK data type " +
@@ -450,12 +531,34 @@ VTKExtraction ExtractVTKPartitions(vtkPartitionedDataSet* dataSets,
         // can take this path.
         pi.Cells = PartitionInfo::CellType::SingleType;
         int firstType = ugrid->GetCellType(0);
-        pi.SingleCellShape = ConvertVTKCellType(firstType);
         pi.VertsPerCell = ugrid->GetCell(0)->GetNumberOfPoints();
-
-        // Zero-copy connectivity from the VTK cell array
         vtkCellArray* cells = ugrid->GetCells();
-        pi.SingleTypeConnectivity = WrapVTKArray(cells->GetConnectivityArray());
+
+        // Voxel and pixel are topologically identical to hex and quad but
+        // use VTK's ijk-sorted vertex ordering rather than the CCW ordering
+        // fides expects. Promote them here so the on-disk file uses a
+        // single ordering and reads back through the existing single-type
+        // hex/quad path; this is the same convention vtkUnstructuredGrid
+        // uses when it has to materialize a hex/quad surface from voxel
+        // input. Loses zero-copy on connectivity for these two types.
+        if (firstType == 11) // VTK_VOXEL
+        {
+          pi.SingleCellShape = CellShape::Hexahedron;
+          pi.SingleTypeConnectivity = RemapSingleTypeConnectivity(
+            cells->GetConnectivityArray(), nCells, pi.VertsPerCell, RemapVoxelToHex);
+        }
+        else if (firstType == 8) // VTK_PIXEL
+        {
+          pi.SingleCellShape = CellShape::Quad;
+          pi.SingleTypeConnectivity = RemapSingleTypeConnectivity(
+            cells->GetConnectivityArray(), nCells, pi.VertsPerCell, RemapPixelToQuad);
+        }
+        else
+        {
+          pi.SingleCellShape = ConvertVTKCellType(firstType);
+          // Zero-copy connectivity from the VTK cell array
+          pi.SingleTypeConnectivity = WrapVTKArray(cells->GetConnectivityArray());
+        }
       }
       else
       {
