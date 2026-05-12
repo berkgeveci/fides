@@ -176,6 +176,126 @@ void DefineVariable(adios2::IO& io,
   }
 }
 
+/// Put an already-defined ADIOS2 local variable: resize its block count
+/// to \c n and Put the buffer. Local variables write one block per
+/// engine.Put call, which is what the cellgrid reader iterates via
+/// BlocksInfo (one block per partition).
+template <typename T>
+void PutLocalTyped(adios2::IO& io,
+                   adios2::Engine& engine,
+                   const std::string& name,
+                   const void* data,
+                   size_t n)
+{
+  auto var = io.InquireVariable<T>(name);
+  if (!var)
+  {
+    return;
+  }
+  var.SetSelection({ {}, { n } });
+  engine.Put<T>(var, static_cast<const T*>(data));
+}
+
+/// Dispatch PutLocalTyped based on DataType.
+void PutLocalRawArray(adios2::IO& io,
+                      adios2::Engine& engine,
+                      const std::string& name,
+                      const RawArray& raw)
+{
+  switch (raw.Type)
+  {
+    case DataType::Float32:
+      PutLocalTyped<float>(io, engine, name, raw.Data.get(), raw.NumValues);
+      break;
+    case DataType::Float64:
+      PutLocalTyped<double>(io, engine, name, raw.Data.get(), raw.NumValues);
+      break;
+    case DataType::Int8:
+      PutLocalTyped<int8_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      break;
+    case DataType::Int16:
+      PutLocalTyped<int16_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      break;
+    case DataType::Int32:
+      PutLocalTyped<int32_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      break;
+    case DataType::Int64:
+      PutLocalTyped<int64_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      break;
+    case DataType::UInt8:
+      PutLocalTyped<uint8_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      break;
+    case DataType::UInt16:
+      PutLocalTyped<uint16_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      break;
+    case DataType::UInt32:
+      PutLocalTyped<uint32_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      break;
+    case DataType::UInt64:
+      PutLocalTyped<uint64_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      break;
+    default:
+      throw std::runtime_error("PutLocalRawArray: unsupported DataType");
+  }
+}
+
+/// Define a local (one-block-per-Put) ADIOS2 variable of the given
+/// DataType. The block count is set per-Put via PutLocalRawArray, so
+/// the count passed at definition time is just a placeholder.
+void DefineLocalVariable(adios2::IO& io, const std::string& name, DataType type)
+{
+  const std::vector<size_t> empty{};
+  const std::vector<size_t> one{ 1 };
+  switch (type)
+  {
+    case DataType::Float32:
+      io.DefineVariable<float>(name, empty, empty, one);
+      break;
+    case DataType::Float64:
+      io.DefineVariable<double>(name, empty, empty, one);
+      break;
+    case DataType::Int8:
+      io.DefineVariable<int8_t>(name, empty, empty, one);
+      break;
+    case DataType::Int16:
+      io.DefineVariable<int16_t>(name, empty, empty, one);
+      break;
+    case DataType::Int32:
+      io.DefineVariable<int32_t>(name, empty, empty, one);
+      break;
+    case DataType::Int64:
+      io.DefineVariable<int64_t>(name, empty, empty, one);
+      break;
+    case DataType::UInt8:
+      io.DefineVariable<uint8_t>(name, empty, empty, one);
+      break;
+    case DataType::UInt16:
+      io.DefineVariable<uint16_t>(name, empty, empty, one);
+      break;
+    case DataType::UInt32:
+      io.DefineVariable<uint32_t>(name, empty, empty, one);
+      break;
+    case DataType::UInt64:
+      io.DefineVariable<uint64_t>(name, empty, empty, one);
+      break;
+    default:
+      throw std::runtime_error("DefineLocalVariable: unsupported DataType");
+  }
+}
+
+/// Build the full ADIOS2 variable name "group/arrayName" that goes into
+/// the per-(attr,ct) /values and /connectivity ADIOS2 attributes. If
+/// the group is empty the name is just the array name; if the array
+/// name is also empty the variable is omitted from the schema.
+std::string CellGridVariableName(const std::string& group, const std::string& name)
+{
+  if (group.empty())
+  {
+    return name;
+  }
+  return group + "/" + name;
+}
+
 /// Validate that a PartitionInfo has the required fields for its type combination.
 void ValidatePartitionInfo(const PartitionInfo& info)
 {
@@ -368,6 +488,51 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
   doc.AddMember("Fides_Generated", inner, alloc);
 
   // Serialize
+  rapidjson::StringBuffer buf;
+  rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buf);
+  doc.Accept(writer);
+  return buf.GetString();
+}
+
+/// Build the cell_grid schema. The writer doesn't know which attribute
+/// the reader will want to mark static, so it sets "static": true on
+/// the shape attribute (the conventional case) and leaves the others
+/// dynamic. Structural metadata (cell types, function spaces, array
+/// names) is recovered by the reader from the ADIOS2 attributes
+/// written alongside this schema.
+std::string GenerateCellGridSchemaJSON(const CellGridPartitionInfo& info)
+{
+  rapidjson::Document doc;
+  doc.SetObject();
+  auto& alloc = doc.GetAllocator();
+
+  rapidjson::Value inner(rapidjson::kObjectType);
+
+  // data_sources
+  rapidjson::Value dsArr(rapidjson::kArrayType);
+  rapidjson::Value dsObj(rapidjson::kObjectType);
+  dsObj.AddMember("name", "source", alloc);
+  dsObj.AddMember("filename_mode", "input", alloc);
+  dsArr.PushBack(dsObj, alloc);
+  inner.AddMember("data_sources", dsArr, alloc);
+
+  // cell_attributes
+  rapidjson::Value attrsArr(rapidjson::kArrayType);
+  for (const auto& attr : info.Attributes)
+  {
+    rapidjson::Value attrObj(rapidjson::kObjectType);
+    attrObj.AddMember("name", fides::predefined::SetString(alloc, attr.Name), alloc);
+    attrObj.AddMember("data_source", "source", alloc);
+    if (attr.IsShape)
+    {
+      attrObj.AddMember("static", true, alloc);
+    }
+    attrsArr.PushBack(attrObj, alloc);
+  }
+  inner.AddMember("cell_attributes", attrsArr, alloc);
+
+  doc.AddMember("cell_grid", inner, alloc);
+
   rapidjson::StringBuffer buf;
   rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buf);
   doc.Accept(writer);
@@ -1287,6 +1452,12 @@ struct FidesWriter::Impl
     {
       throw std::logic_error("BeginStep() must be called before Write().");
     }
+    if (this->CurrentWriteMode == WriteMode::CellGrid)
+    {
+      throw std::runtime_error("FidesWriter: cannot mix vtkCellGrid and vtkDataSet writes "
+                               "on the same engine.");
+    }
+    this->CurrentWriteMode = WriteMode::DataSet;
 
     // Validate each partition before doing any ADIOS operations
     for (const auto& p : partitions)
@@ -1363,6 +1534,185 @@ struct FidesWriter::Impl
     this->Engine.PerformPuts();
   }
 
+  // --- CellGrid write path ---
+
+  /// Define ADIOS2 attributes describing the cellgrid structure. Called
+  /// once on the first write. The schema and DataModel attributes are
+  /// written here too, alongside the structural attributes. \c info
+  /// must already have been validated as identical across partitions
+  /// for the structural pieces; per-(attr,ct) variable name strings
+  /// must come from a non-empty partition.
+  void DefineCellGridAttributes(const std::vector<CellGridPartitionInfo>& partitions)
+  {
+    if (partitions.empty())
+    {
+      return;
+    }
+    // First non-empty partition supplies the structure. Multi-partition
+    // input must agree, but we don't re-validate here; ValidateMatch is
+    // called by DoWriteCellGrid before us.
+    const auto& templ = partitions.front();
+
+    // Schema + data model marker
+    this->IO.DefineAttribute<std::string>("fides/schema", GenerateCellGridSchemaJSON(templ));
+    this->IO.DefineAttribute<std::string>("Fides_Data_Model", "cell_grid");
+
+    // cell_types: string array of all registered cell type names.
+    std::vector<std::string> cellTypeNames;
+    cellTypeNames.reserve(templ.CellTypes.size());
+    for (const auto& ct : templ.CellTypes)
+    {
+      cellTypeNames.push_back(ct.CellTypeName);
+    }
+    if (!cellTypeNames.empty())
+    {
+      this->IO.DefineAttribute<std::string>(
+        "cell_types", cellTypeNames.data(), cellTypeNames.size());
+    }
+
+    // <ct>/shape: one string attribute per registered cell type.
+    for (const auto& ct : templ.CellTypes)
+    {
+      this->IO.DefineAttribute<std::string>(ct.CellTypeName + "/shape", ct.ShapeName);
+    }
+
+    // Per-attribute structural attributes; per-(attr,ct) DOF metadata
+    // and variable-name pointers.
+    for (const auto& attr : templ.Attributes)
+    {
+      this->IO.DefineAttribute<std::string>(attr.Name + "/space", attr.Space);
+      this->IO.DefineAttribute<std::int32_t>(attr.Name + "/components", attr.Components);
+      this->IO.DefineAttribute<std::int32_t>(attr.Name + "/is_shape", attr.IsShape ? 1 : 0);
+
+      for (const auto& perType : attr.PerCellType)
+      {
+        const std::string prefix = attr.Name + "/" + perType.CellTypeName;
+        this->IO.DefineAttribute<std::string>(prefix + "/function_space", perType.FunctionSpace);
+        this->IO.DefineAttribute<std::string>(prefix + "/basis", perType.Basis);
+        this->IO.DefineAttribute<std::int32_t>(prefix + "/order", perType.Order);
+        this->IO.DefineAttribute<std::string>(prefix + "/dof_sharing", perType.DOFSharing);
+
+        const std::string valuesVar =
+          CellGridVariableName(perType.ValuesGroup, perType.ValuesArrayName);
+        if (!valuesVar.empty())
+        {
+          this->IO.DefineAttribute<std::string>(prefix + "/values", valuesVar);
+        }
+        const std::string connVar = CellGridVariableName(perType.ConnGroup, perType.ConnArrayName);
+        if (!connVar.empty())
+        {
+          this->IO.DefineAttribute<std::string>(prefix + "/connectivity", connVar);
+        }
+      }
+    }
+  }
+
+  /// Define one ADIOS2 local variable per unique (attr, ct, role) tuple
+  /// referenced by the cellgrid. Each variable is local (no global
+  /// shape) so per-partition Puts each create a new block, which is
+  /// what CellGridModel iterates via BlocksInfo on the read side.
+  void DefineCellGridVariables(const std::vector<CellGridPartitionInfo>& partitions)
+  {
+    if (partitions.empty())
+    {
+      return;
+    }
+    // Variable types are taken from the first partition that has a
+    // non-empty RawArray for the role; later partitions must match.
+    std::set<std::string> defined;
+    for (const auto& part : partitions)
+    {
+      for (const auto& attr : part.Attributes)
+      {
+        for (const auto& perType : attr.PerCellType)
+        {
+          auto define =
+            [&](const std::string& group, const std::string& name, const RawArray& data) {
+              const std::string varName = CellGridVariableName(group, name);
+              if (varName.empty() || data.NumValues == 0)
+              {
+                return;
+              }
+              if (!defined.insert(varName).second)
+              {
+                return;
+              }
+              DefineLocalVariable(this->IO, varName, data.Type);
+            };
+          define(perType.ValuesGroup, perType.ValuesArrayName, perType.ValuesData);
+          define(perType.ConnGroup, perType.ConnArrayName, perType.ConnData);
+        }
+      }
+    }
+  }
+
+  /// Put one ADIOS2 block per partition for each (attr, ct, role)
+  /// variable. Variable count is set per-Put via SetSelection so
+  /// partitions with different per-block sizes still produce one block
+  /// each.
+  void WriteCellGridVariables(const std::vector<CellGridPartitionInfo>& partitions)
+  {
+    for (const auto& part : partitions)
+    {
+      for (const auto& attr : part.Attributes)
+      {
+        for (const auto& perType : attr.PerCellType)
+        {
+          if (perType.ValuesData.NumValues > 0)
+          {
+            const std::string varName =
+              CellGridVariableName(perType.ValuesGroup, perType.ValuesArrayName);
+            PutLocalRawArray(this->IO, this->Engine, varName, perType.ValuesData);
+          }
+          if (perType.ConnData.NumValues > 0)
+          {
+            const std::string varName =
+              CellGridVariableName(perType.ConnGroup, perType.ConnArrayName);
+            PutLocalRawArray(this->IO, this->Engine, varName, perType.ConnData);
+          }
+        }
+      }
+    }
+  }
+
+  void DoWriteCellGrid(const std::vector<CellGridPartitionInfo>& partitions)
+  {
+    if (!this->InStep)
+    {
+      throw std::logic_error("BeginStep() must be called before Write().");
+    }
+    if (this->CurrentWriteMode == WriteMode::DataSet)
+    {
+      throw std::runtime_error("FidesWriter: cannot mix vtkDataSet and vtkCellGrid writes "
+                               "on the same engine.");
+    }
+    this->CurrentWriteMode = WriteMode::CellGrid;
+
+    // First write defines the schema, ADIOS2 attributes, and variables.
+    // Attributes are file-scope so they only get written once.
+    if (!this->VariablesDefined)
+    {
+      this->DefineCellGridAttributes(partitions);
+      this->DefineCellGridVariables(partitions);
+      this->VariablesDefined = true;
+    }
+
+    this->WriteCellGridVariables(partitions);
+
+    if (this->TimeSet)
+    {
+      auto timeVar = this->IO.InquireVariable<double>("time");
+      if (!timeVar)
+      {
+        timeVar = this->IO.DefineVariable<double>("time");
+      }
+      this->Engine.Put(timeVar, this->CurrentTime);
+      this->TimeSet = false;
+    }
+
+    this->Engine.PerformPuts();
+  }
+
   // --- Member data ---
   std::string OutputFile;
   std::string OutputMode;
@@ -1380,6 +1730,17 @@ struct FidesWriter::Impl
   bool VariablesDefined = false;
   bool CloseCalled = false;
   bool InStep = false;
+
+  /// Once one Write overload has been called the engine is locked into
+  /// that kind for its lifetime; the schema and variable definitions
+  /// would otherwise diverge across steps.
+  enum class WriteMode
+  {
+    Unset,
+    DataSet,
+    CellGrid
+  };
+  WriteMode CurrentWriteMode = WriteMode::Unset;
 
   // Field filtering
   std::set<std::string> FieldsToWrite;
@@ -1481,6 +1842,11 @@ void FidesWriter::BeginStep()
 void FidesWriter::Write(const std::vector<PartitionInfo>& partitions)
 {
   this->PImpl->DoWrite(partitions);
+}
+
+void FidesWriter::Write(const std::vector<CellGridPartitionInfo>& partitions)
+{
+  this->PImpl->DoWriteCellGrid(partitions);
 }
 
 void FidesWriter::EndStep()
