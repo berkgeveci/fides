@@ -43,6 +43,34 @@ namespace fides
 namespace
 {
 
+/// Returns true if the given VTK cell type can be written via the
+/// SingleType fast path. The 8 linear shapes match fides::CellShape
+/// directly; VTK_VOXEL and VTK_PIXEL are accepted via a vertex-order
+/// remap on write (see RemapSingleTypeConnectivity below). Everything
+/// else (VTK_POLYGON, VTK_TRIANGLE_STRIP, VTK_POLY_VERTEX / POLY_LINE,
+/// higher-order shapes) is routed through the Explicit (mixed-type)
+/// path instead, which zero-copies the cell-types byte array verbatim
+/// and lets VTK construct whatever cells the bytes describe.
+bool CanWriteAsSingleType(int vtkType)
+{
+  switch (vtkType)
+  {
+    case 1:  // VTK_VERTEX
+    case 3:  // VTK_LINE
+    case 5:  // VTK_TRIANGLE
+    case 8:  // VTK_PIXEL (remapped to VTK_QUAD)
+    case 9:  // VTK_QUAD
+    case 10: // VTK_TETRA
+    case 11: // VTK_VOXEL (remapped to VTK_HEXAHEDRON)
+    case 12: // VTK_HEXAHEDRON
+    case 13: // VTK_WEDGE
+    case 14: // VTK_PYRAMID
+      return true;
+    default:
+      return false;
+  }
+}
+
 /// Convert VTK cell type to fides CellShape.
 /// CellShape enum values match VTK cell type constants directly.
 CellShape ConvertVTKCellType(int vtkType)
@@ -518,18 +546,24 @@ VTKExtraction ExtractVTKPartitions(vtkPartitionedDataSet* dataSets,
       pi.ExplicitCoords = ExtractPoints(ugrid->GetPoints());
 
       vtkIdType nCells = ugrid->GetNumberOfCells();
+      // Use the SingleType fast path only when the grid is homogeneous
+      // AND its cell type is one that the SingleType schema can express.
+      // Homogeneous-but-unsupported (e.g. all VTK_POLYGON or all
+      // VTK_TRIANGLE_STRIP) falls through to the Explicit path; the
+      // Explicit path zero-copies VTK's type byte array, so any cell
+      // type VTK itself can construct round-trips cleanly.
+      const bool homogeneousFast =
+        nCells > 0 && ugrid->IsHomogeneous() && CanWriteAsSingleType(ugrid->GetCellType(0));
       if (nCells == 0)
       {
         pi.Cells = PartitionInfo::CellType::SingleType;
       }
-      else if (ugrid->IsHomogeneous())
+      else if (homogeneousFast)
       {
-        // All cells are the same type
-        // TODO: SingleType currently throws for higher-order shapes because
-        // ConvertVTKCellType only knows the 8 linear ones. Extend the helper
-        // (and the corresponding fides::CellShape vocabulary) to cover
-        // quadratic / Lagrange / Bezier types so uniform higher-order grids
-        // can take this path.
+        // All cells are the same type and SingleType-supported.
+        // (Higher-order homogeneous shapes still take the Explicit fallback
+        // until fides::CellShape gains quadratic / Lagrange / Bezier
+        // entries -- correct, just not as compact on disk.)
         pi.Cells = PartitionInfo::CellType::SingleType;
         int firstType = ugrid->GetCellType(0);
         pi.VertsPerCell = ugrid->GetCell(0)->GetNumberOfPoints();
