@@ -1138,7 +1138,8 @@ bool TestZeroCopyExtraction()
   pds->SetNumberOfPartitions(1);
   pds->SetPartition(0, ugrid);
 
-  std::vector<fides::PartitionInfo> parts = fides::ExtractVTKPartitions(pds, /*fieldsToWrite=*/{});
+  auto extraction = fides::ExtractVTKPartitions(pds, /*fieldsToWrite=*/{});
+  auto& parts = extraction.DataSets;
 
   bool result = Check(parts.size() == 1,
                       "zero-copy: expected 1 partition, got " + std::to_string(parts.size()));

@@ -91,9 +91,17 @@ void FidesDataSetWriter::SetCurrentTime(double t)
 void FidesDataSetWriter::Write(const fides::VTKCollection& dataSets)
 {
 #if FIDES_USE_VTK
-  auto partitions = fides::ExtractVTKPartitions(
+  auto extraction = fides::ExtractVTKPartitions(
     dataSets.Get(), this->WriteAll ? std::set<std::string>() : this->FieldsToWrite);
-  this->Writer->Write(partitions);
+  if (!extraction.CellGrids.empty())
+  {
+    // CellGrid write path lands in a follow-up commit; the IR is now
+    // populated by ExtractVTKPartitions but FidesWriter doesn't know
+    // how to emit it yet.
+    throw std::runtime_error(
+      "FidesDataSetWriter: writing vtkCellGrid partitions is not yet implemented.");
+  }
+  this->Writer->Write(extraction.DataSets);
 #else
   (void)dataSets;
   throw std::runtime_error("Fides was not built with VTK support");

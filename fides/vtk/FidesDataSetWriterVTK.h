@@ -25,12 +25,24 @@ class vtkPartitionedDataSet;
 namespace fides
 {
 
-/// Extract PartitionInfo from a VTK partitioned dataset.
+/// Output of \c ExtractVTKPartitions: one vector per supported VTK
+/// partition kind. Exactly one of the vectors is populated per step;
+/// mixing vtkDataSet and vtkCellGrid partitions in the same input is
+/// rejected.
+struct VTKExtraction
+{
+  std::vector<PartitionInfo> DataSets;
+  std::vector<CellGridPartitionInfo> CellGrids;
+};
+
+/// Extract a VTKExtraction from a VTK partitioned dataset.
 /// @param dataSets     The VTK dataset to extract from.
-/// @param fieldsToWrite  If non-empty, only these fields are extracted.
-/// @return A vector of PartitionInfo, one per non-empty VTK partition.
-std::vector<PartitionInfo> ExtractVTKPartitions(vtkPartitionedDataSet* dataSets,
-                                                const std::set<std::string>& fieldsToWrite);
+/// @param fieldsToWrite  If non-empty, only these fields are extracted
+///                       (for vtkDataSet partitions).
+/// @return One PartitionInfo or CellGridPartitionInfo per non-empty
+///         VTK partition; an exception is thrown if both kinds appear.
+VTKExtraction ExtractVTKPartitions(vtkPartitionedDataSet* dataSets,
+                                   const std::set<std::string>& fieldsToWrite);
 
 } // namespace fides
 

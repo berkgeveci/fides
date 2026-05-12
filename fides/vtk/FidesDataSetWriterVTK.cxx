@@ -14,16 +14,21 @@
 
 #include <vtkArrayDispatch.h>
 #include <vtkCellArray.h>
+#include <vtkCellAttribute.h>
 #include <vtkCellData.h>
+#include <vtkCellGrid.h>
 #include <vtkCellTypes.h>
+#include <vtkDGCell.h>
 #include <vtkDataArray.h>
 #include <vtkDataArrayRange.h>
+#include <vtkDataSet.h>
 #include <vtkImageData.h>
 #include <vtkPartitionedDataSet.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
 #include <vtkRectilinearGrid.h>
 #include <vtkSmartPointer.h>
+#include <vtkStringToken.h>
 #include <vtkStructuredGrid.h>
 #include <vtkUnsignedCharArray.h>
 #include <vtkUnstructuredGrid.h>
@@ -213,10 +218,75 @@ void ExtractFields(vtkDataSet* ds,
 
 } // end anon namespace
 
-std::vector<PartitionInfo> ExtractVTKPartitions(vtkPartitionedDataSet* dataSets,
-                                                const std::set<std::string>& fieldsToWrite)
+/// Extract structural metadata (cell types + per-attribute /
+/// per-(attr,ct) DOF info) from a vtkCellGrid into a CellGridPartitionInfo.
+/// Array data is filled in by a separate pass (commit 3).
+CellGridPartitionInfo ExtractCellGridPartition(vtkCellGrid* cg)
 {
-  std::vector<PartitionInfo> result;
+  CellGridPartitionInfo info;
+
+  // Cell types and their shape names.
+  const auto cellTypeNames = cg->GetCellTypes();
+  info.CellTypes.reserve(cellTypeNames.size());
+  for (const auto& ctName : cellTypeNames)
+  {
+    CellGridPartitionInfo::CellTypeEntry entry;
+    entry.CellTypeName = ctName;
+    vtkStringToken ctToken(ctName);
+    if (auto* dgCell = vtkDGCell::SafeDownCast(cg->GetCellType(ctToken)))
+    {
+      entry.ShapeName = vtkDGCell::GetShapeName(dgCell->GetShape()).Data();
+    }
+    info.CellTypes.push_back(std::move(entry));
+  }
+
+  // Attributes + per-cell-type DOF metadata. Array roles are looked up
+  // here but the matching RawArray is left empty; commit 3 wraps it.
+  auto attrs = cg->GetCellAttributeList();
+  vtkCellAttribute* shapeAttr = cg->GetShapeAttribute();
+  info.Attributes.reserve(attrs.size());
+  for (const auto& attr : attrs)
+  {
+    CellGridPartitionInfo::Attribute attrInfo;
+    attrInfo.Name = attr->GetName().Data();
+    attrInfo.Space = attr->GetSpace().Data();
+    attrInfo.Components = attr->GetNumberOfComponents();
+    attrInfo.IsShape = (attr.GetPointer() == shapeAttr);
+
+    for (const auto& ctEntry : info.CellTypes)
+    {
+      vtkStringToken ctToken(ctEntry.CellTypeName);
+      auto cellTypeInfo = attr->GetCellTypeInfo(ctToken);
+      // Skip cell types this attribute isn't defined on. We use an empty
+      // FunctionSpace token as the signal — matches the reader, which
+      // gates per-(attr,ct) reads on a non-empty function_space ADIOS2
+      // attribute.
+      if (!cellTypeInfo.FunctionSpace.IsValid() || cellTypeInfo.FunctionSpace.Data().empty())
+      {
+        continue;
+      }
+
+      CellGridPartitionInfo::AttributePerType perType;
+      perType.CellTypeName = ctEntry.CellTypeName;
+      perType.FunctionSpace = cellTypeInfo.FunctionSpace.Data();
+      perType.Basis = cellTypeInfo.Basis.IsValid() ? cellTypeInfo.Basis.Data() : std::string();
+      perType.Order = cellTypeInfo.Order;
+      if (cellTypeInfo.DOFSharing.IsValid())
+      {
+        perType.DOFSharing = cellTypeInfo.DOFSharing.Data();
+      }
+      attrInfo.PerCellType.push_back(std::move(perType));
+    }
+    info.Attributes.push_back(std::move(attrInfo));
+  }
+
+  return info;
+}
+
+VTKExtraction ExtractVTKPartitions(vtkPartitionedDataSet* dataSets,
+                                   const std::set<std::string>& fieldsToWrite)
+{
+  VTKExtraction result;
   if (!dataSets)
   {
     return result;
@@ -225,7 +295,19 @@ std::vector<PartitionInfo> ExtractVTKPartitions(vtkPartitionedDataSet* dataSets,
   unsigned int nParts = dataSets->GetNumberOfPartitions();
   for (unsigned int i = 0; i < nParts; i++)
   {
-    vtkDataSet* ds = dataSets->GetPartition(i);
+    vtkDataObject* obj = dataSets->GetPartitionAsDataObject(i);
+    if (!obj)
+    {
+      continue;
+    }
+
+    if (auto* cg = vtkCellGrid::SafeDownCast(obj))
+    {
+      result.CellGrids.push_back(ExtractCellGridPartition(cg));
+      continue;
+    }
+
+    auto* ds = vtkDataSet::SafeDownCast(obj);
     if (!ds || ds->GetNumberOfPoints() == 0)
     {
       continue;
@@ -356,7 +438,17 @@ std::vector<PartitionInfo> ExtractVTKPartitions(vtkPartitionedDataSet* dataSets,
 
     // Extract fields
     ExtractFields(ds, pi.Fields, fieldsToWrite);
-    result.push_back(std::move(pi));
+    result.DataSets.push_back(std::move(pi));
+  }
+
+  // Mixed-kind input is rejected: the writer's bookkeeping (schema,
+  // partition offsets, ADIOS2 variable layout) is per-kind, and the
+  // upstream pipeline doesn't currently emit a mixed step. If support
+  // is needed later, this is the place to lift the restriction.
+  if (!result.DataSets.empty() && !result.CellGrids.empty())
+  {
+    throw std::runtime_error("FidesDataSetWriter: input vtkPartitionedDataSet mixes vtkDataSet and "
+                             "vtkCellGrid partitions; this is not supported.");
   }
 
   return result;
