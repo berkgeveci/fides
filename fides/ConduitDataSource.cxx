@@ -618,5 +618,77 @@ std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName,
   return shape;
 }
 
+std::vector<std::string> ConduitDataSource::ReadStringAttribute(const std::string& name)
+{
+  if (!this->Internals->Node)
+  {
+    return {};
+  }
+  conduit::Node& root = *this->Internals->Node;
+  if (!root.has_path(name))
+  {
+    return {};
+  }
+  conduit::Node& n = root[name];
+  // A list-of-strings (Conduit list with string children) is the
+  // analogue of an ADIOS2 string-array attribute -- used today for
+  // cell_types. Return one std::string per child.
+  if (n.dtype().is_list())
+  {
+    std::vector<std::string> result;
+    result.reserve(static_cast<size_t>(n.number_of_children()));
+    for (conduit::index_t i = 0; i < n.number_of_children(); i++)
+    {
+      const conduit::Node& child = n.child(i);
+      if (child.dtype().is_string())
+      {
+        result.push_back(child.as_string());
+      }
+    }
+    return result;
+  }
+  if (n.dtype().is_string())
+  {
+    return { n.as_string() };
+  }
+  return {};
+}
+
+std::vector<std::int32_t> ConduitDataSource::ReadInt32Attribute(const std::string& name)
+{
+  if (!this->Internals->Node)
+  {
+    return {};
+  }
+  conduit::Node& root = *this->Internals->Node;
+  if (!root.has_path(name))
+  {
+    return {};
+  }
+  conduit::Node& n = root[name];
+  // Lists of ints are symmetric with the string case but not exercised
+  // today; handle them anyway so future schema additions don't have
+  // to revisit this code.
+  if (n.dtype().is_list())
+  {
+    std::vector<std::int32_t> result;
+    result.reserve(static_cast<size_t>(n.number_of_children()));
+    for (conduit::index_t i = 0; i < n.number_of_children(); i++)
+    {
+      conduit::Node& child = n.child(i);
+      if (child.dtype().is_integer())
+      {
+        result.push_back(child.to_int32());
+      }
+    }
+    return result;
+  }
+  if (n.dtype().is_integer())
+  {
+    return { n.to_int32() };
+  }
+  return {};
+}
+
 }
 }
