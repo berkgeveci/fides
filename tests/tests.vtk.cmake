@@ -52,6 +52,15 @@ add_test(NAME test-vtk-write
 )
 fides_test_workdir(test-vtk-write)
 
+add_executable(test-vtk-cellgrid-write test-vtk-cellgrid-write.cxx)
+target_compile_definitions(test-vtk-cellgrid-write PRIVATE ${MPI_DEFS})
+target_link_libraries(test-vtk-cellgrid-write PRIVATE fides VTK::CommonCore
+  VTK::CommonDataModel VTK::FiltersCellGrid VTK::IOCellGrid ${MPI_LIBS})
+add_test(NAME test-vtk-cellgrid-write
+  COMMAND test-vtk-cellgrid-write
+)
+fides_test_workdir(test-vtk-cellgrid-write)
+
 if(FIDES_USE_MPI)
   add_executable(test-vtk-write-mpi test-vtk-write-mpi.cxx)
   target_link_libraries(test-vtk-write-mpi PRIVATE fides VTK::CommonCore VTK::CommonDataModel
