@@ -330,7 +330,9 @@ void CellSetSingleType::CollectReadRequests(
   const fides::metadata::MetaData& selections,
   std::vector<ReadRequest>& out)
 {
-  if (this->IsStatic && !this->CellSetCache.empty())
+  // Static-cache hit: nothing to read this pass; EmitTokens will reissue
+  // builder tokens from this->ConnectivityArrays.
+  if (this->IsStatic && !this->ConnectivityArrays.empty())
   {
     return;
   }
@@ -344,19 +346,20 @@ std::vector<size_t> CellSetSingleType::EmitTokens(
   const ReadResultMap& results,
   OutputBuilder& builder)
 {
-  if (this->IsStatic && !this->CellSetCache.empty())
+  // Builder tokens are scoped to one builder instance, so reissue them every
+  // step. For static cell sets, the raw connectivity arrays are reused from
+  // this->ConnectivityArrays; otherwise pull fresh ones from `results`.
+  if (!(this->IsStatic && !this->ConnectivityArrays.empty()))
   {
-    return this->CellSetCache;
+    auto req = MakeCellSetSingleTypeRequest(this->DataSourceName, this->VariableName, selections);
+    auto it = results.find(req);
+    if (it == results.end())
+    {
+      throw std::runtime_error("CellSetSingleType::EmitTokens: missing read result for variable '" +
+                               this->VariableName + "'.");
+    }
+    this->ConnectivityArrays = it->second;
   }
-
-  auto req = MakeCellSetSingleTypeRequest(this->DataSourceName, this->VariableName, selections);
-  auto it = results.find(req);
-  if (it == results.end())
-  {
-    throw std::runtime_error("CellSetSingleType::EmitTokens: missing read result for variable '" +
-                             this->VariableName + "'.");
-  }
-  this->ConnectivityArrays = it->second;
 
   size_t nArrays = this->ConnectivityArrays.size();
   std::vector<size_t> cellSets(nArrays);
@@ -370,10 +373,6 @@ std::vector<size_t> CellSetSingleType::EmitTokens(
     cellSets[i] = builder.CreateSingleTypeCellSet(shape, vertsPerCell, connToken);
   }
 
-  if (this->IsStatic)
-  {
-    this->CellSetCache = cellSets;
-  }
   return cellSets;
 }
 
@@ -490,7 +489,9 @@ void CellSetExplicit::CollectReadRequests(
   const fides::metadata::MetaData& selections,
   std::vector<ReadRequest>& out)
 {
-  if (this->IsStatic && !this->CellSetCache.empty())
+  // Static-cache hit: nothing to read this pass; EmitTokens will reissue
+  // builder tokens from the per-role raw-array members.
+  if (this->IsStatic && !this->ConnectivityArrays.empty())
   {
     return;
   }
@@ -509,27 +510,28 @@ std::vector<size_t> CellSetExplicit::EmitTokens(
   const ReadResultMap& results,
   OutputBuilder& builder)
 {
-  if (this->IsStatic && !this->CellSetCache.empty())
+  // Builder tokens are scoped to one builder instance, so reissue them every
+  // step. For static cell sets, the raw arrays are reused from the per-role
+  // members; otherwise pull fresh ones from `results`.
+  if (!(this->IsStatic && !this->ConnectivityArrays.empty()))
   {
-    return this->CellSetCache;
+    auto lookup = [&](const std::string& src, const std::string& var) {
+      auto req = MakeCellSetExplicitRequest(src, var, selections);
+      auto it = results.find(req);
+      if (it == results.end())
+      {
+        throw std::runtime_error("CellSetExplicit::EmitTokens: missing read result for variable '" +
+                                 var + "'.");
+      }
+      return it->second;
+    };
+
+    this->ConnectivityArrays =
+      lookup(this->Connectivity->DataSourceName, this->Connectivity->VariableName);
+    this->NumberOfVerticesArrays =
+      lookup(this->NumberOfVertices->DataSourceName, this->NumberOfVertices->VariableName);
+    this->CellTypesArrays = lookup(this->CellTypes->DataSourceName, this->CellTypes->VariableName);
   }
-
-  auto lookup = [&](const std::string& src, const std::string& var) {
-    auto req = MakeCellSetExplicitRequest(src, var, selections);
-    auto it = results.find(req);
-    if (it == results.end())
-    {
-      throw std::runtime_error("CellSetExplicit::EmitTokens: missing read result for variable '" +
-                               var + "'.");
-    }
-    return it->second;
-  };
-
-  this->ConnectivityArrays =
-    lookup(this->Connectivity->DataSourceName, this->Connectivity->VariableName);
-  this->NumberOfVerticesArrays =
-    lookup(this->NumberOfVertices->DataSourceName, this->NumberOfVertices->VariableName);
-  this->CellTypesArrays = lookup(this->CellTypes->DataSourceName, this->CellTypes->VariableName);
 
   size_t nArrays = this->ConnectivityArrays.size();
   std::vector<size_t> cellSets(nArrays);
@@ -540,11 +542,6 @@ std::vector<size_t> CellSetExplicit::EmitTokens(
     size_t numVertsToken = builder.CreateArray(this->NumberOfVerticesArrays[i]);
     size_t cellTypesToken = builder.CreateArray(this->CellTypesArrays[i]);
     cellSets[i] = builder.CreateExplicitCellSet(cellTypesToken, numVertsToken, connToken);
-  }
-
-  if (this->IsStatic)
-  {
-    this->CellSetCache = cellSets;
   }
 
   return cellSets;
