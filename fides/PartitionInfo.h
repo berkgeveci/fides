@@ -170,6 +170,60 @@ struct FIDES_EXPORT PartitionInfo
   }
 };
 
+/// Framework-independent description of one vtkCellGrid partition of a
+/// dataset. Mirrors the structure that the reader's CellGridModel
+/// produces on the read side: a list of cell types and a list of
+/// attributes, each attribute carrying per-cell-type DOF metadata plus
+/// values / connectivity RawArrays. The on-disk ADIOS2 layout is
+/// enumerated by FidesWriter when serializing.
+struct FIDES_EXPORT CellGridPartitionInfo
+{
+  /// One registered cell type (e.g. "vtkDGHex") and the geometric shape
+  /// it maps to (e.g. "hexahedron"). Order is preserved when emitting
+  /// the ADIOS2 \c cell_types attribute.
+  struct CellTypeEntry
+  {
+    std::string CellTypeName;
+    std::string ShapeName;
+  };
+
+  /// One (attribute, cell-type) DOF block. ValuesData / ConnData are the
+  /// zero-copy arrays to write; the matching \c <attr>/<ct>/values and
+  /// \c <attr>/<ct>/connectivity ADIOS2 attributes hold the full
+  /// variable name "group/arrayName" assembled from the *Group fields.
+  /// Either array may be empty when the function space omits that role
+  /// (e.g. HDIV / HCURL omit connectivity).
+  struct AttributePerType
+  {
+    std::string CellTypeName;
+    std::string FunctionSpace;
+    std::string Basis;
+    int Order = 1;
+    std::string DOFSharing;
+    std::string ValuesGroup;
+    std::string ValuesArrayName;
+    RawArray ValuesData;
+    std::string ConnGroup;
+    std::string ConnArrayName;
+    RawArray ConnData;
+  };
+
+  /// One cell attribute (e.g. the shape attribute, or a scalar field
+  /// defined across cell types). PerCellType only lists cell types where
+  /// the attribute is defined.
+  struct Attribute
+  {
+    std::string Name;
+    std::string Space;
+    int Components = 1;
+    bool IsShape = false;
+    std::vector<AttributePerType> PerCellType;
+  };
+
+  std::vector<CellTypeEntry> CellTypes;
+  std::vector<Attribute> Attributes;
+};
+
 } // namespace fides
 
 #endif // fides_PartitionInfo_H_
