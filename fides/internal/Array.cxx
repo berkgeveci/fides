@@ -725,19 +725,23 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
         spacingA[1] = GetRawArrayValueAs<double>(spacings[0], 1);
         spacingA[2] = GetRawArrayValueAs<double>(spacings[0], 2);
       }
-      // Shift origin to a local value. We have to do this because
-      // Viskores works with dimensions rather than extents and therefore
-      // needs local origin. Start indices are only available when the
-      // dimensions come from variable_dimensions.
+      // Pass the per-block start index through to the builder. The default
+      // OutputBuilder folds it into the stored origin (so Viskores, which
+      // works with dimensions rather than extents, sees a local origin per
+      // block). VTKBuilder stores Start separately and uses it to set
+      // per-partition extents while keeping the global origin shared, so
+      // sibling partitions in a vtkPartitionedDataSet have consistent
+      // extent semantics. Start values are only present in the raw array
+      // when the dimensions come from variable_dimensions.
+      int64_t startA[3] = { 0, 0, 0 };
       if (numDimValues >= 6)
       {
         for (int i = 0; i < 3; i++)
         {
-          originA[i] = originA[i] +
-            spacingA[i] * static_cast<double>(GetRawArrayValueAs<std::size_t>(dimRaw, i + 3));
+          startA[i] = static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(dimRaw, i + 3));
         }
       }
-      ret.push_back(builder.CreateUniformCoordinates(dimValues, originA, spacingA));
+      ret.push_back(builder.CreateUniformCoordinates(dimValues, originA, spacingA, startA));
     }
   }
   else

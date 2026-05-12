@@ -27,7 +27,8 @@ size_t OutputBuilder::CreateArray(const RawArray& raw)
 
 size_t OutputBuilder::CreateUniformCoordinates(const int64_t dims[3],
                                                const double origin[3],
-                                               const double spacing[3])
+                                               const double spacing[3],
+                                               const int64_t start[3])
 {
   size_t token = this->AllocToken();
   CoordEntry entry;
@@ -35,8 +36,15 @@ size_t OutputBuilder::CreateUniformCoordinates(const int64_t dims[3],
   for (int i = 0; i < 3; i++)
   {
     entry.Dims[i] = dims[i];
-    entry.Origin[i] = origin[i];
     entry.Spacing[i] = spacing[i];
+    // Default behavior: fold start into origin so downstream code that
+    // works in local coordinates (e.g. Viskores) sees the right per-block
+    // origin. VTKBuilder overrides this to preserve the global origin.
+    entry.Origin[i] = origin[i];
+    if (start)
+    {
+      entry.Origin[i] += spacing[i] * static_cast<double>(start[i]);
+    }
   }
   this->StoredCoords[token] = entry;
   return token;

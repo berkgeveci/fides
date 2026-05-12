@@ -46,9 +46,18 @@ public:
   virtual size_t CreateArray(const RawArray& raw);
 
   /// Create uniform (image) coordinates. Returns token.
+  ///
+  /// \c start is the per-block start index in the global grid (or
+  /// \c nullptr / all-zeros if not partitioned). The default
+  /// implementation shifts the stored origin by \c spacing*start so
+  /// downstream code that works in local coordinates (Viskores) sees
+  /// the correct per-block origin. The VTKBuilder override stores
+  /// \c start separately and uses it to set per-partition extents so
+  /// siblings in a vtkPartitionedDataSet share origin/spacing.
   virtual size_t CreateUniformCoordinates(const int64_t dims[3],
                                           const double origin[3],
-                                          const double spacing[3]);
+                                          const double spacing[3],
+                                          const int64_t start[3] = nullptr);
 
   /// Create rectilinear (cartesian product) coordinates from three
   /// axis-aligned arrays. Returns token.
@@ -204,6 +213,11 @@ protected:
     int64_t Dims[3] = { 0, 0, 0 };
     double Origin[3] = { 0, 0, 0 };
     double Spacing[3] = { 1, 1, 1 };
+    // Per-block start index in the global grid. Builders that produce
+    // partitioned-with-shared-origin output (VTKBuilder) use this to
+    // compute partition extents; builders that fold the start into the
+    // origin (the default) leave it at zero.
+    int64_t Start[3] = { 0, 0, 0 };
     // Rectilinear and Composite:
     size_t XToken = 0;
     size_t YToken = 0;

@@ -210,7 +210,8 @@ vtkSmartPointer<vtkDataArray> VTKBuilder::MakeVTKArray(const RawArray& raw)
 
 size_t VTKBuilder::CreateUniformCoordinates(const int64_t dims[3],
                                             const double origin[3],
-                                            const double spacing[3])
+                                            const double spacing[3],
+                                            const int64_t start[3])
 {
   if (dims[0] < 0 || dims[0] > INT_MAX || dims[1] < 0 || dims[1] > INT_MAX || dims[2] < 0 ||
       dims[2] > INT_MAX)
@@ -218,7 +219,23 @@ size_t VTKBuilder::CreateUniformCoordinates(const int64_t dims[3],
     throw std::invalid_argument("VTKBuilder::CreateUniformCoordinates: VTK uniform grid dimensions "
                                 "must be between 0 and INT_MAX.");
   }
-  return OutputBuilder::CreateUniformCoordinates(dims, origin, spacing);
+  // Store origin unshifted and keep start separately. Partitions inside a
+  // vtkPartitionedDataSet should share origin/spacing and differ only in
+  // extent, so Finalize uses Start+Dims to call SetExtent rather than
+  // folding Start into Origin (which would shift each partition into its
+  // own local coordinate system and break filters that compare extents).
+  size_t token = this->AllocToken();
+  CoordEntry entry;
+  entry.EntryType = CoordEntry::Type::Uniform;
+  for (int i = 0; i < 3; i++)
+  {
+    entry.Dims[i] = dims[i];
+    entry.Origin[i] = origin[i];
+    entry.Spacing[i] = spacing[i];
+    entry.Start[i] = start ? start[i] : 0;
+  }
+  this->StoredCoords[token] = entry;
+  return token;
 }
 
 size_t VTKBuilder::CreateStructuredCellSet(const int64_t dims[3])
@@ -304,9 +321,16 @@ void VTKBuilder::Finalize()
       {
         // vtkImageData
         auto imageData = vtkSmartPointer<vtkImageData>::New();
-        imageData->SetDimensions(static_cast<int>(coordEntry->Dims[0]),
-                                 static_cast<int>(coordEntry->Dims[1]),
-                                 static_cast<int>(coordEntry->Dims[2]));
+        // Use SetExtent (not SetDimensions) so sibling partitions in a
+        // vtkPartitionedDataSet share origin and differ only in extent.
+        const int64_t* s = coordEntry->Start;
+        const int64_t* d = coordEntry->Dims;
+        imageData->SetExtent(static_cast<int>(s[0]),
+                             static_cast<int>(s[0] + d[0] - 1),
+                             static_cast<int>(s[1]),
+                             static_cast<int>(s[1] + d[1] - 1),
+                             static_cast<int>(s[2]),
+                             static_cast<int>(s[2] + d[2] - 1));
         imageData->SetOrigin(coordEntry->Origin[0], coordEntry->Origin[1], coordEntry->Origin[2]);
         imageData->SetSpacing(
           coordEntry->Spacing[0], coordEntry->Spacing[1], coordEntry->Spacing[2]);
