@@ -31,14 +31,18 @@
 // FAIL accepts a streaming-insertion expression (e.g. `FAIL("got " << x)`),
 // so wrapping the argument in parentheses would break the chain — the
 // inner expression has a string literal as its leftmost operand and no
-// matching operator<< for `const char*`. Suppress the lint here.
-// NOLINTNEXTLINE(bugprone-macro-parentheses)
+// matching operator<< for `const char*`. The suppression below has to
+// wrap the whole macro definition (not just precede it) because
+// clang-tidy 18 reports the warning at the body line of the
+// multi-line macro, not the #define line.
+// NOLINTBEGIN(bugprone-macro-parentheses)
 #define FAIL(msg)                                                 \
   do                                                              \
   {                                                               \
     std::cerr << "FAIL " << __LINE__ << ": " << msg << std::endl; \
     retVal = 1;                                                   \
   } while (0)
+// NOLINTEND(bugprone-macro-parentheses)
 
 int main(int argc, char** argv)
 {
