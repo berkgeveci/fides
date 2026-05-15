@@ -113,7 +113,7 @@ public:
     : StreamingMode(streamSteps)
   {
 #if FIDES_USE_MPI
-    this->Comm = MPI_COMM_WORLD;
+    this->Comm = MPI_COMM_NULL;
 #endif
     this->SetupReader(dataModel, inputType, params, createSharedPoints);
   }
@@ -841,7 +841,7 @@ public:
   }
 
 #if FIDES_USE_MPI
-  MPI_Comm Comm;
+  MPI_Comm Comm = MPI_COMM_NULL;
 #endif
 
   std::shared_ptr<rapidjson::Document> DataModelDocument;

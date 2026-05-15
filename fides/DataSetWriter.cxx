@@ -43,6 +43,7 @@ FIDES_DEPRECATED_SUPPRESS_BEGIN
 #include <fides/internal/CellSet.h>
 #include <fides/internal/CoordinateSystem.h>
 #include <fides/internal/Field.h>
+#include <fides/internal/MpiHelper.h>
 
 #include <fides/DataSource.h>
 
@@ -63,6 +64,36 @@ FIDES_DEPRECATED_SUPPRESS_BEGIN
 #else
 // Pick a "safe" default
 #define FIDES_MPI_SIZE_T MPI_UNSIGNED_LONG
+#endif
+
+namespace
+{
+#if FIDES_USE_MPI
+template <typename WriterType, typename... Args>
+std::unique_ptr<WriterType> CreateWriter(MPI_Comm comm, bool appendMode, Args&&... args)
+{
+  if (comm != MPI_COMM_NULL)
+  {
+    return std::unique_ptr<WriterType>(
+      new WriterType(std::forward<Args>(args)..., comm, appendMode));
+  }
+  return std::unique_ptr<WriterType>(new WriterType(std::forward<Args>(args)..., appendMode));
+}
+#else
+template <typename WriterType, typename... Args>
+std::unique_ptr<WriterType> CreateWriter(bool appendMode, Args&&... args)
+{
+  return std::unique_ptr<WriterType>(new WriterType(std::forward<Args>(args)..., appendMode));
+}
+#endif
+}
+
+#if FIDES_USE_MPI
+#define FIDES_CREATE_WRITER(comm, WriterType, appendMode, ...) \
+  CreateWriter<WriterType>(comm, appendMode, __VA_ARGS__)
+#else
+#define FIDES_CREATE_WRITER(comm, WriterType, appendMode, ...) \
+  CreateWriter<WriterType>(appendMode, __VA_ARGS__)
 #endif
 
 template <typename T>
@@ -499,7 +530,6 @@ struct WriteFieldFunctor
     throw std::runtime_error(err);
   }
 };
-
 } // end anon namespace
 
 class DataSetWriter::GenericWriter
@@ -513,19 +543,11 @@ public:
     : DataSets(dataSets)
     , OutputFileName(fname)
 #if FIDES_USE_MPI
-    // leaving in this FIDES_USE_MPI check, as you could still use this ctor even if building with MPI
-    , Comm(MPI_COMM_WORLD)
-    , Adios(adiosConfig, Comm)
-#else
-    , Adios(adiosConfig)
+    , Comm(MPI_COMM_NULL)
 #endif
+    , Adios(adiosConfig)
     , FieldsToWriteSet(false)
   {
-#if FIDES_USE_MPI
-    MPI_Comm_rank(this->Comm, &this->Rank);
-    MPI_Comm_size(this->Comm, &this->NumRanks);
-#endif
-
     this->SetupAdios(outputMode, adiosConfig, appendMode);
   }
 
@@ -542,8 +564,8 @@ public:
     , Adios(adiosConfig, comm)
     , FieldsToWriteSet(false)
   {
-    MPI_Comm_rank(this->Comm, &this->Rank);
-    MPI_Comm_size(this->Comm, &this->NumRanks);
+    FIDES_SAFE_MPI(this->Comm, MPI_Comm_rank(this->Comm, &this->Rank));
+    FIDES_SAFE_MPI(this->Comm, MPI_Comm_size(this->Comm, &this->NumRanks));
 
     this->SetupAdios(outputMode, adiosConfig, appendMode);
   }
@@ -836,14 +858,13 @@ protected:
     this->DataSetsPerRank.resize(static_cast<size_t>(this->NumRanks), 0);
     this->DataSetsPerRank[static_cast<size_t>(this->Rank)] = this->NumberOfDataSets;
 
-#if FIDES_USE_MPI
-    MPI_Allreduce(MPI_IN_PLACE,
-                  this->DataSetsPerRank.data(),
-                  this->NumRanks,
-                  FIDES_MPI_SIZE_T,
-                  MPI_SUM,
-                  this->Comm);
-#endif
+    FIDES_SAFE_MPI(this->Comm,
+                   MPI_Allreduce(MPI_IN_PLACE,
+                                 this->DataSetsPerRank.data(),
+                                 this->NumRanks,
+                                 FIDES_MPI_SIZE_T,
+                                 MPI_SUM,
+                                 this->Comm));
 
     this->TotalNumberOfDataSets =
       std::accumulate(this->DataSetsPerRank.begin(), this->DataSetsPerRank.end(), std::size_t{ 0 });
@@ -865,12 +886,14 @@ protected:
       numCells[static_cast<size_t>(this->Rank)] += ds.GetCellSet().GetNumberOfCells();
     }
 
-#if FIDES_USE_MPI
-    MPI_Allreduce(
-      MPI_IN_PLACE, numPoints.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
-    MPI_Allreduce(
-      MPI_IN_PLACE, numCells.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
-#endif
+    FIDES_SAFE_MPI(
+      this->Comm,
+      MPI_Allreduce(
+        MPI_IN_PLACE, numPoints.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm));
+    FIDES_SAFE_MPI(
+      this->Comm,
+      MPI_Allreduce(
+        MPI_IN_PLACE, numCells.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm));
 
     this->TotalNumberOfPoints =
       std::accumulate(numPoints.begin(), numPoints.end(), std::size_t{ 0 });
@@ -1151,14 +1174,14 @@ protected:
     numCoordinates[this->Rank * 3 + 1] = this->NumYCoords;
     numCoordinates[this->Rank * 3 + 2] = this->NumZCoords;
 
-#if FIDES_USE_MPI
-    MPI_Allreduce(MPI_IN_PLACE,
-                  numCoordinates.data(),
-                  this->NumRanks * 3,
-                  FIDES_MPI_SIZE_T,
-                  MPI_SUM,
-                  this->Comm);
-#endif
+    FIDES_SAFE_MPI(this->Comm,
+                   MPI_Allreduce(MPI_IN_PLACE,
+                                 numCoordinates.data(),
+                                 this->NumRanks * 3,
+                                 FIDES_MPI_SIZE_T,
+                                 MPI_SUM,
+                                 this->Comm));
+
     this->TotalNumberOfXCoords = 0;
     this->TotalNumberOfYCoords = 0;
     this->TotalNumberOfZCoords = 0;
@@ -1320,16 +1343,25 @@ protected:
     numPtsInCell[this->Rank] = this->NumPointsInCell;
     cellShape[this->Rank] = static_cast<int>(this->CellShape);
 
-#if FIDES_USE_MPI
-    MPI_Allreduce(
-      MPI_IN_PLACE, numCoordinates.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
-    MPI_Allreduce(
-      MPI_IN_PLACE, numCells.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
-    MPI_Allreduce(
-      MPI_IN_PLACE, numPtsInCell.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
-    MPI_Allreduce(
-      MPI_IN_PLACE, cellShape.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
-#endif
+    FIDES_SAFE_MPI(this->Comm,
+                   MPI_Allreduce(MPI_IN_PLACE,
+                                 numCoordinates.data(),
+                                 this->NumRanks,
+                                 FIDES_MPI_SIZE_T,
+                                 MPI_SUM,
+                                 this->Comm));
+    FIDES_SAFE_MPI(
+      this->Comm,
+      MPI_Allreduce(
+        MPI_IN_PLACE, numCells.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm));
+    FIDES_SAFE_MPI(
+      this->Comm,
+      MPI_Allreduce(
+        MPI_IN_PLACE, numPtsInCell.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm));
+    FIDES_SAFE_MPI(
+      this->Comm,
+      MPI_Allreduce(
+        MPI_IN_PLACE, cellShape.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm));
 
     for (int i = 0; i < this->NumRanks; i++)
     {
@@ -1519,14 +1551,22 @@ protected:
     numCoordinates[this->Rank] = this->NumCoords;
     numCells[this->Rank] = this->NumCells;
     numConns[this->Rank] = this->NumConns;
-#if FIDES_USE_MPI
-    MPI_Allreduce(
-      MPI_IN_PLACE, numCoordinates.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
-    MPI_Allreduce(
-      MPI_IN_PLACE, numCells.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
-    MPI_Allreduce(
-      MPI_IN_PLACE, numConns.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
-#endif
+
+    FIDES_SAFE_MPI(this->Comm,
+                   MPI_Allreduce(MPI_IN_PLACE,
+                                 numCoordinates.data(),
+                                 this->NumRanks,
+                                 FIDES_MPI_SIZE_T,
+                                 MPI_SUM,
+                                 this->Comm));
+    FIDES_SAFE_MPI(
+      this->Comm,
+      MPI_Allreduce(
+        MPI_IN_PLACE, numCells.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm));
+    FIDES_SAFE_MPI(
+      this->Comm,
+      MPI_Allreduce(
+        MPI_IN_PLACE, numConns.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm));
 
     for (int i = 0; i < this->NumRanks; i++)
     {
@@ -1624,10 +1664,8 @@ unsigned char DataSetWriter::GetDataSetType(const viskores::cont::DataSet& ds)
 void DataSetWriter::SetDataSetType(const viskores::cont::PartitionedDataSet& dataSets)
 {
   int rank = 0, numRanks = 1;
-#if FIDES_USE_MPI
-  MPI_Comm_rank(this->Comm, &rank);
-  MPI_Comm_size(this->Comm, &numRanks);
-#endif
+  FIDES_SAFE_MPI(this->Comm, MPI_Comm_rank(this->Comm, &rank));
+  FIDES_SAFE_MPI(this->Comm, MPI_Comm_size(this->Comm, &numRanks));
 
   //Make sure all the datasets are the same.
   std::vector<unsigned char> myDataSetTypes;
@@ -1652,10 +1690,11 @@ void DataSetWriter::SetDataSetType(const viskores::cont::PartitionedDataSet& dat
 
   std::vector<unsigned char> allDataSetTypes(numRanks, DATASET_TYPE_NONE);
   allDataSetTypes[rank] = dataSetType;
-#if FIDES_USE_MPI
-  MPI_Allreduce(
-    MPI_IN_PLACE, allDataSetTypes.data(), numRanks, MPI_UNSIGNED_CHAR, MPI_BOR, this->Comm);
-#endif
+
+  FIDES_SAFE_MPI(
+    this->Comm,
+    MPI_Allreduce(
+      MPI_IN_PLACE, allDataSetTypes.data(), numRanks, MPI_UNSIGNED_CHAR, MPI_BOR, this->Comm));
 
   //If we OR these values all together, we will get the global dataset type.
   //There can be NONE, but all non NONE should be the same. If not, it's an error.
@@ -1700,59 +1739,64 @@ void DataSetWriter::WriteImpl(const viskores::cont::PartitionedDataSet& dataSets
   }
   else if (this->DataSetType == DATASET_TYPE_UNIFORM)
   {
-#if FIDES_USE_MPI
-    UniformDataSetWriter writeImpl(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm);
-#else
-    UniformDataSetWriter writeImpl(dataSets, this->OutputFile, outputMode, this->AdiosConfigFile);
-#endif
-    if (this->WriteFieldSet)
-      writeImpl.SetWriteFields(this->FieldsToWrite);
+    auto writeImpl = FIDES_CREATE_WRITER(this->Comm,
+                                         UniformDataSetWriter,
+                                         false,
+                                         dataSets,
+                                         this->OutputFile,
+                                         outputMode,
+                                         this->AdiosConfigFile);
 
-    writeImpl.Write();
-    writeImpl.Close();
+    if (this->WriteFieldSet)
+      writeImpl->SetWriteFields(this->FieldsToWrite);
+
+    writeImpl->Write();
+    writeImpl->Close();
   }
   else if (this->DataSetType == DATASET_TYPE_RECTILINEAR)
   {
-#if FIDES_USE_MPI
-    RectilinearDataSetWriter writeImpl(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm);
-#else
-    RectilinearDataSetWriter writeImpl(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile);
-#endif
+    auto writeImpl = FIDES_CREATE_WRITER(this->Comm,
+                                         RectilinearDataSetWriter,
+                                         false,
+                                         dataSets,
+                                         this->OutputFile,
+                                         outputMode,
+                                         this->AdiosConfigFile);
+
     if (this->WriteFieldSet)
-      writeImpl.SetWriteFields(this->FieldsToWrite);
-    writeImpl.Write();
-    writeImpl.Close();
+      writeImpl->SetWriteFields(this->FieldsToWrite);
+    writeImpl->Write();
+    writeImpl->Close();
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED_SINGLE)
   {
-#if FIDES_USE_MPI
-    UnstructuredSingleTypeDataSetWriter writeImpl(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm);
-#else
-    UnstructuredSingleTypeDataSetWriter writeImpl(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile);
-#endif
+    auto writeImpl = FIDES_CREATE_WRITER(this->Comm,
+                                         UnstructuredSingleTypeDataSetWriter,
+                                         false,
+                                         dataSets,
+                                         this->OutputFile,
+                                         outputMode,
+                                         this->AdiosConfigFile);
+
     if (this->WriteFieldSet)
-      writeImpl.SetWriteFields(this->FieldsToWrite);
-    writeImpl.Write();
-    writeImpl.Close();
+      writeImpl->SetWriteFields(this->FieldsToWrite);
+    writeImpl->Write();
+    writeImpl->Close();
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED)
   {
-#if FIDES_USE_MPI
-    UnstructuredExplicitDataSetWriter writeImpl(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm);
-#else
-    UnstructuredExplicitDataSetWriter writeImpl(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile);
-#endif
+    auto writeImpl = FIDES_CREATE_WRITER(this->Comm,
+                                         UnstructuredExplicitDataSetWriter,
+                                         false,
+                                         dataSets,
+                                         this->OutputFile,
+                                         outputMode,
+                                         this->AdiosConfigFile);
+
     if (this->WriteFieldSet)
-      writeImpl.SetWriteFields(this->FieldsToWrite);
-    writeImpl.Write();
-    writeImpl.Close();
+      writeImpl->SetWriteFields(this->FieldsToWrite);
+    writeImpl->Write();
+    writeImpl->Close();
   }
   else
   {
@@ -1814,43 +1858,43 @@ void DataSetAppendWriter::Initialize(const viskores::cont::PartitionedDataSet& d
   this->SetDataSetType(dataSets);
   if (this->DataSetType == DATASET_TYPE_UNIFORM)
   {
-#if FIDES_USE_MPI
-    this->Writer.reset(new DataSetWriter::UniformDataSetWriter(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm, true));
-#else
-    this->Writer.reset(new DataSetWriter::UniformDataSetWriter(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, true));
-#endif
+    this->Writer = FIDES_CREATE_WRITER(this->Comm,
+                                       DataSetWriter::UniformDataSetWriter,
+                                       true,
+                                       dataSets,
+                                       this->OutputFile,
+                                       outputMode,
+                                       this->AdiosConfigFile);
   }
   else if (this->DataSetType == DATASET_TYPE_RECTILINEAR)
   {
-#if FIDES_USE_MPI
-    this->Writer.reset(new DataSetWriter::RectilinearDataSetWriter(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm, true));
-#else
-    this->Writer.reset(new DataSetWriter::RectilinearDataSetWriter(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, true));
-#endif
+    this->Writer = FIDES_CREATE_WRITER(this->Comm,
+                                       DataSetWriter::RectilinearDataSetWriter,
+                                       true,
+                                       dataSets,
+                                       this->OutputFile,
+                                       outputMode,
+                                       this->AdiosConfigFile);
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED_SINGLE)
   {
-#if FIDES_USE_MPI
-    this->Writer.reset(new UnstructuredSingleTypeDataSetWriter(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm, true));
-#else
-    this->Writer.reset(new UnstructuredSingleTypeDataSetWriter(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, true));
-#endif
+    this->Writer = FIDES_CREATE_WRITER(this->Comm,
+                                       DataSetWriter::UnstructuredSingleTypeDataSetWriter,
+                                       true,
+                                       dataSets,
+                                       this->OutputFile,
+                                       outputMode,
+                                       this->AdiosConfigFile);
   }
   else if (this->DataSetType == DATASET_TYPE_UNSTRUCTURED)
   {
-#if FIDES_USE_MPI
-    this->Writer.reset(new UnstructuredExplicitDataSetWriter(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, this->Comm, true));
-#else
-    this->Writer.reset(new UnstructuredExplicitDataSetWriter(
-      dataSets, this->OutputFile, outputMode, this->AdiosConfigFile, true));
-#endif
+    this->Writer = FIDES_CREATE_WRITER(this->Comm,
+                                       DataSetWriter::UnstructuredExplicitDataSetWriter,
+                                       true,
+                                       dataSets,
+                                       this->OutputFile,
+                                       outputMode,
+                                       this->AdiosConfigFile);
   }
   else
   {

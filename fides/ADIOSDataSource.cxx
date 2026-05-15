@@ -76,7 +76,7 @@ namespace io
 ADIOSDataSource::ADIOSDataSource()
 {
 #if FIDES_USE_MPI
-  this->Comm = MPI_COMM_WORLD;
+  this->Comm = MPI_COMM_NULL;
 #endif
 }
 
