@@ -569,6 +569,11 @@ void VTKBuilder::Finalize()
       case FieldAssociation::WholeDataSet:
         ds->GetFieldData()->AddArray(vtkArr);
         break;
+      case FieldAssociation::CellGrid:
+        // Unreachable: cell-grid attributes are skipped above when the
+        // dataset is a vtkCellGrid (handled in FinalizeCellGrids). Listed
+        // explicitly to keep the switch exhaustive.
+        break;
     }
   }
 

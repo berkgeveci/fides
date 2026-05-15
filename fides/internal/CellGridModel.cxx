@@ -193,8 +193,9 @@ std::vector<fides::metadata::FieldInformation> CellGridModel::CollectFieldInform
   for (const auto& attr : this->Attributes)
   {
     // Cell-grid attributes don't map cleanly onto the traditional
-    // points/cells distinction; report them with WholeDataSet association.
-    result.emplace_back(attr->ObjectName, fides::FieldAssociation::WholeDataSet);
+    // points/cells distinction; tag them so consumers can present a
+    // dedicated selection UI separate from regular field data.
+    result.emplace_back(attr->ObjectName, fides::FieldAssociation::CellGrid);
   }
   return result;
 }

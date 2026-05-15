@@ -33,6 +33,11 @@ viskores::cont::Field::Association ConvertToViskoresFieldAssociation(fides::Fiel
       return viskores::cont::Field::Association::Cells;
     case fides::FieldAssociation::WholeDataSet:
       return viskores::cont::Field::Association::WholeDataSet;
+    case fides::FieldAssociation::CellGrid:
+      // Cell-grid attributes are routed through the cellgrid attribute
+      // pipeline, not through Viskores Field; map to WholeDataSet on the
+      // off chance a caller asks for the conversion.
+      return viskores::cont::Field::Association::WholeDataSet;
     default:
       throw std::runtime_error("Unknown FieldAssociation");
   }
