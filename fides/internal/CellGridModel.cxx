@@ -277,6 +277,35 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
     shapeByCellType[cellTypeName] = ReadStringAttribute(primarySource, cellTypeName + "/shape");
   }
 
+  // Honor a per-attribute selection passed in via the FIELDS metadata key.
+  // Filtering is active whenever FIELDS is present at all — that's how a
+  // consumer signals "I am being explicit about which fields to read."
+  // Only entries whose Association is FieldAssociation::CellGrid count
+  // toward cellgrid attribute selection; entries with other associations
+  // belong to other models (Points/Cells/WholeDataSet field data) and
+  // are ignored here.
+  //
+  // An empty CellGrid set under an active FIELDS therefore means "read
+  // no cellgrid attributes" (the user disabled all of them in the UI),
+  // not "read everything by default." Consumers that don't set FIELDS at
+  // all (e.g. Fides' own tests, which pass an empty MetaData) still get
+  // the read-everything fallback.
+  const bool filterByCellGridSelection = selections.Has(fides::keys::FIELDS());
+  std::set<std::string> selectedCellGridAttrs;
+  if (filterByCellGridSelection)
+  {
+    const auto& fieldsSel =
+      selections.Get<fides::metadata::Vector<fides::metadata::FieldInformation>>(
+        fides::keys::FIELDS());
+    for (const auto& f : fieldsSel.Data)
+    {
+      if (f.Association == fides::FieldAssociation::CellGrid)
+      {
+        selectedCellGridAttrs.insert(f.Name);
+      }
+    }
+  }
+
   // Phase 1 — Plan: walk attributes, read structural attributes
   // (cheap), and emit a ReadRequest for each variable (values /
   // connectivity) that isn't satisfied by the static cache. The
@@ -298,6 +327,12 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
 
   for (const auto& attribute : this->Attributes)
   {
+    if (filterByCellGridSelection &&
+        selectedCellGridAttrs.find(attribute->ObjectName) == selectedCellGridAttrs.end())
+    {
+      // User deselected this attribute; skip planning + reading it.
+      continue;
+    }
     auto attrSourceIt = sources.find(attribute->DataSourceName);
     if (attrSourceIt == sources.end() || !attrSourceIt->second)
     {
@@ -382,6 +417,17 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
 
     info.OwningAttribute = attribute.get();
     attrData.push_back(std::move(info));
+  }
+
+  // The user may have disabled every cellgrid attribute via the FIELDS
+  // selection. There's nothing to read, define, or emit; return without
+  // adding any cellgrid to the builder. Treating this as an error would
+  // break the perfectly reasonable workflow of unchecking all attributes
+  // in the GUI to inspect just the geometry of a non-cellgrid partition
+  // in the same dataset.
+  if (attrData.empty())
+  {
+    return;
   }
 
   // Phase 2 — Execute: one DataSource read per unique request. Two
