@@ -176,23 +176,36 @@ void DefineVariable(adios2::IO& io,
   }
 }
 
-/// Put an already-defined ADIOS2 local variable: resize its block count
-/// to \c n and Put the buffer. Local variables write one block per
-/// engine.Put call, which is what the cellgrid reader iterates via
-/// BlocksInfo (one block per partition).
+/// Put an already-defined ADIOS2 local variable: resize its block to
+/// \c numTuples (× \c numComp when > 1) and Put the buffer. Local variables
+/// write one block per engine.Put call, which is what the cellgrid reader
+/// iterates via BlocksInfo (one block per partition).
+///
+/// Multi-component data is stored as a 2-D block [numTuples, numComp] so
+/// the per-tuple stride is preserved on read. The reader counts tuples
+/// (e.g. cells via the connectivity variable's outer dimension), so a
+/// flat 1-D block would mis-report the cell count.
 template <typename T>
 void PutLocalTyped(adios2::IO& io,
                    adios2::Engine& engine,
                    const std::string& name,
                    const void* data,
-                   size_t n)
+                   size_t numTuples,
+                   size_t numComp = 1)
 {
   auto var = io.InquireVariable<T>(name);
   if (!var)
   {
     return;
   }
-  var.SetSelection({ {}, { n } });
+  if (numComp > 1)
+  {
+    var.SetSelection({ {}, { numTuples, numComp } });
+  }
+  else
+  {
+    var.SetSelection({ {}, { numTuples } });
+  }
   engine.Put<T>(var, static_cast<const T*>(data));
 }
 
@@ -202,37 +215,38 @@ void PutLocalRawArray(adios2::IO& io,
                       const std::string& name,
                       const RawArray& raw)
 {
+  const size_t nComp = raw.NumComponents > 1 ? static_cast<size_t>(raw.NumComponents) : 1;
   switch (raw.Type)
   {
     case DataType::Float32:
-      PutLocalTyped<float>(io, engine, name, raw.Data.get(), raw.NumValues);
+      PutLocalTyped<float>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
       break;
     case DataType::Float64:
-      PutLocalTyped<double>(io, engine, name, raw.Data.get(), raw.NumValues);
+      PutLocalTyped<double>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
       break;
     case DataType::Int8:
-      PutLocalTyped<int8_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      PutLocalTyped<int8_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
       break;
     case DataType::Int16:
-      PutLocalTyped<int16_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      PutLocalTyped<int16_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
       break;
     case DataType::Int32:
-      PutLocalTyped<int32_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      PutLocalTyped<int32_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
       break;
     case DataType::Int64:
-      PutLocalTyped<int64_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      PutLocalTyped<int64_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
       break;
     case DataType::UInt8:
-      PutLocalTyped<uint8_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      PutLocalTyped<uint8_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
       break;
     case DataType::UInt16:
-      PutLocalTyped<uint16_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      PutLocalTyped<uint16_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
       break;
     case DataType::UInt32:
-      PutLocalTyped<uint32_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      PutLocalTyped<uint32_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
       break;
     case DataType::UInt64:
-      PutLocalTyped<uint64_t>(io, engine, name, raw.Data.get(), raw.NumValues);
+      PutLocalTyped<uint64_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
       break;
     default:
       throw std::runtime_error("PutLocalRawArray: unsupported DataType");
