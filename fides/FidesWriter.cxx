@@ -404,9 +404,15 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
   dsArr.PushBack(dsObj, alloc);
   inner.AddMember("data_sources", dsArr, alloc);
 
-  // step_information
+  // step_information. When the writer's been told a time via SetCurrentTime
+  // we name the per-step "time" variable so the reader populates TIME_ARRAY
+  // (and consumers like ParaView surface real time values, not 0..N-1).
   rapidjson::Value stepInfo(rapidjson::kObjectType);
   stepInfo.AddMember("data_source", "source", alloc);
+  if (hasTime)
+  {
+    stepInfo.AddMember("variable", "time", alloc);
+  }
   inner.AddMember("step_information", stepInfo, alloc);
 
   // number_of_blocks
@@ -514,7 +520,7 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
 /// dynamic. Structural metadata (cell types, function spaces, array
 /// names) is recovered by the reader from the ADIOS2 attributes
 /// written alongside this schema.
-std::string GenerateCellGridSchemaJSON(const CellGridPartitionInfo& info)
+std::string GenerateCellGridSchemaJSON(const CellGridPartitionInfo& info, bool hasTime = false)
 {
   rapidjson::Document doc;
   doc.SetObject();
@@ -530,6 +536,20 @@ std::string GenerateCellGridSchemaJSON(const CellGridPartitionInfo& info)
   dsArr.PushBack(dsObj, alloc);
   inner.AddMember("data_sources", dsArr, alloc);
 
+  // step_information / step_variable -- only when SetCurrentTime was ever
+  // called on the writer. Without them the reader can't surface ADIOS2
+  // steps as VTK time steps even though they're present in the file.
+  // The "variable" field is required so the reader knows which ADIOS
+  // variable holds the per-step time values; "step_variable" is the
+  // companion array-shape block consumed by the same lookup path.
+  if (hasTime)
+  {
+    rapidjson::Value stepInfo(rapidjson::kObjectType);
+    stepInfo.AddMember("data_source", "source", alloc);
+    stepInfo.AddMember("variable", "time", alloc);
+    inner.AddMember("step_information", stepInfo, alloc);
+  }
+
   // cell_attributes
   rapidjson::Value attrsArr(rapidjson::kArrayType);
   for (const auto& attr : info.Attributes)
@@ -544,6 +564,13 @@ std::string GenerateCellGridSchemaJSON(const CellGridPartitionInfo& info)
     attrsArr.PushBack(attrObj, alloc);
   }
   inner.AddMember("cell_attributes", attrsArr, alloc);
+
+  if (hasTime)
+  {
+    rapidjson::Value timeObj(rapidjson::kObjectType);
+    fides::predefined::CreateArrayBasic(alloc, timeObj, "source", "time");
+    inner.AddMember("step_variable", timeObj, alloc);
+  }
 
   doc.AddMember("cell_grid", inner, alloc);
 
@@ -1567,8 +1594,12 @@ struct FidesWriter::Impl
     // called by DoWriteCellGrid before us.
     const auto& templ = partitions.front();
 
-    // Schema + data model marker
-    this->IO.DefineAttribute<std::string>("fides/schema", GenerateCellGridSchemaJSON(templ));
+    // Schema + data model marker. TimeEverSet propagates the existence of
+    // any prior SetCurrentTime call -- if the caller intends to use the
+    // step axis they MUST call SetCurrentTime before the first Write so
+    // the schema, written here, declares step_variable.
+    this->IO.DefineAttribute<std::string>("fides/schema",
+                                          GenerateCellGridSchemaJSON(templ, this->TimeEverSet));
     this->IO.DefineAttribute<std::string>("Fides_Data_Model", "cell_grid");
 
     // cell_types: string array of all registered cell type names.
