@@ -237,11 +237,19 @@ struct WriteExplicitCoordsFunctor
     auto coordsVar = io.template InquireVariable<T>("coordinates");
     coordsVar.SetShape({ totalNumberOfCoords, 3 });
 
+    std::size_t numCoords = static_cast<std::size_t>(array.GetNumberOfValues());
+    if (numCoords == 0)
+    {
+      // On some HPC systems, if we SetSelection on a rank with no data, it can
+      // end up writing a null array that will crash the reader (even though the
+      // same situation on e.g., a macbook, doesn't cause the same issue).
+      return;
+    }
+
     viskores::cont::ArrayHandleBasic<viskores::Vec<T, 3>> arr(array);
     const viskores::Vec<T, 3>* buffVec = arr.GetReadPointer();
     const T* buff = &buffVec[0][0];
 
-    std::size_t numCoords = static_cast<std::size_t>(array.GetNumberOfValues());
     // This is a way you can write chunks in.
     // Instead of buffering the entire dataset, and then writing it,
     // you can buffer subsets, and specify a "Box" offset.
