@@ -831,26 +831,58 @@ void CellSetStructured::ProcessViskores(std::vector<viskores::cont::DataSet>& pa
   {
     auto& ds = partitions[i];
 
-    viskores::cont::CellSetStructured<3> cellSet;
-    if (ds.GetCellSet().IsValid())
-    {
-      cellSet = ds.GetCellSet().AsCellSet<viskores::cont::CellSetStructured<3>>();
-    }
-
     const auto& raw = this->DimensionArrays[i];
-    viskores::Id3 dims(static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 0)),
-                       static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 1)),
-                       static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 2)));
-    cellSet.SetPointDimensions(dims);
-
-    if (raw.NumValues > 3)
+    viskores::Id dims[3] = { static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 0)),
+                             static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 1)),
+                             static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 2)) };
+    viskores::Id start[3] = { 0, 0, 0 };
+    bool hasStart = raw.NumValues > 3;
+    if (hasStart)
     {
-      viskores::Id3 start(static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 3)),
-                          static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 4)),
-                          static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 5)));
-      cellSet.SetGlobalPointIndexStart(start);
+      start[0] = static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 3));
+      start[1] = static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 4));
+      start[2] = static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 5));
     }
-    ds.SetCellSet(cellSet);
+
+    if (dims[2] > 1)
+    {
+      viskores::cont::CellSetStructured<3> cellSet;
+      if (ds.GetCellSet().IsValid() &&
+          ds.GetCellSet().IsType<viskores::cont::CellSetStructured<3>>())
+      {
+        cellSet = ds.GetCellSet().AsCellSet<viskores::cont::CellSetStructured<3>>();
+      }
+      cellSet.SetPointDimensions(viskores::Id3(dims[0], dims[1], dims[2]));
+      if (hasStart)
+        cellSet.SetGlobalPointIndexStart(viskores::Id3(start[0], start[1], start[2]));
+      ds.SetCellSet(cellSet);
+    }
+    else if (dims[1] > 1)
+    {
+      viskores::cont::CellSetStructured<2> cellSet;
+      if (ds.GetCellSet().IsValid() &&
+          ds.GetCellSet().IsType<viskores::cont::CellSetStructured<2>>())
+      {
+        cellSet = ds.GetCellSet().AsCellSet<viskores::cont::CellSetStructured<2>>();
+      }
+      cellSet.SetPointDimensions(viskores::Id2(dims[0], dims[1]));
+      if (hasStart)
+        cellSet.SetGlobalPointIndexStart(viskores::Id2(start[0], start[1]));
+      ds.SetCellSet(cellSet);
+    }
+    else
+    {
+      viskores::cont::CellSetStructured<1> cellSet;
+      if (ds.GetCellSet().IsValid() &&
+          ds.GetCellSet().IsType<viskores::cont::CellSetStructured<1>>())
+      {
+        cellSet = ds.GetCellSet().AsCellSet<viskores::cont::CellSetStructured<1>>();
+      }
+      cellSet.SetPointDimensions(dims[0]);
+      if (hasStart)
+        cellSet.SetGlobalPointIndexStart(start[0]);
+      ds.SetCellSet(cellSet);
+    }
   }
 }
 #endif // FIDES_USE_VISKORES
