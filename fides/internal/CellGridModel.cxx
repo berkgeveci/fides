@@ -17,6 +17,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -80,30 +81,42 @@ void OpenAndPrepareForReads(fides::io::DataSource& source,
   source.OpenSource(paths, sourceName);
 }
 
-/// Per-(attribute, cell-type) info collected during the read pass before
-/// per-block tokens are emitted to the OutputBuilder. Variable blocks are
+/// Per-(attribute, cell-type) metadata keys that are scalar structural
+/// fields rather than array roles. Everything else discovered under
+/// "{attr}/{ct}/" names an array role pointing at a data-source variable.
+bool IsReservedPerTypeKey(const std::string& key)
+{
+  return key == "function_space" || key == "basis" || key == "order" || key == "dof_sharing";
+}
+
+/// One array role on a (attribute, cell-type) pair. Variable blocks are
 /// stored as the deferred RawArray vectors returned by ReadVariable; the
 /// vector index is the block index.
+struct RoleInfo
+{
+  /// Full data-source variable name (group + '/' + array). Recorded even
+  /// when the cache supplies the data so the wire phase can reconstruct
+  /// the matching ReadRequest key.
+  std::string Variable;
+  std::string Group;
+  std::string ArrayName;
+  std::vector<fides::RawArray> Blocks;
+};
+
+/// Per-(attribute, cell-type) info collected during the read pass before
+/// per-block tokens are emitted to the OutputBuilder.
 struct PerCellTypeInfo
 {
   std::string FunctionSpace;
   std::string Basis;
   int Order = 1;
   std::string DOFSharing;
-  /// Full data-source variable name (group + '/' + array). Recorded even
-  /// when the cache supplies the data so the wire phase can reconstruct
-  /// the matching ReadRequest key.
-  std::string ValuesVariable;
-  std::string ValuesGroup;
-  std::string ValuesArrayName;
-  std::vector<fides::RawArray> ValuesBlocks;
-  std::string ConnVariable;
-  std::string ConnGroup;
-  std::string ConnArrayName;
-  std::vector<fides::RawArray> ConnBlocks;
-  /// Data source the values/conn reads were keyed against. Stored
-  /// per-cell-type for symmetry with the request key, even though
-  /// today every entry under one attribute uses the same source.
+  /// Array roles discovered for this pair, keyed by role name
+  /// ("values", "connectivity", "ghost", ...).
+  std::map<std::string, RoleInfo> Roles;
+  /// Data source the role reads were keyed against. Stored per-cell-type
+  /// for symmetry with the request key, even though today every entry
+  /// under one attribute uses the same source.
   std::string SourceForReads;
 };
 
@@ -288,10 +301,6 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
     auto& source = *attrSourceIt->second;
     OpenAndPrepareForReads(source, paths, attribute->DataSourceName);
 
-    const bool useCachedValues = attribute->IsStaticValues && attribute->CachedValuesValid;
-    const bool useCachedConn =
-      attribute->IsStaticConnectivity && attribute->CachedConnectivityValid;
-
     AttributeInfo info;
     info.Name = attribute->ObjectName;
     info.Space = ReadStringAttribute(source, info.Name + "/space");
@@ -318,42 +327,41 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
       perType.Order = ReadScalarAttribute<std::int32_t>(source, prefix + "/order", 1);
       perType.DOFSharing = ReadStringAttribute(source, prefix + "/dof_sharing");
 
-      perType.ValuesVariable = ReadStringAttribute(source, prefix + "/values");
-      if (!perType.ValuesVariable.empty())
+      // Discover the array roles this (attribute, cell-type) carries from
+      // the data source rather than assuming a fixed values/connectivity
+      // pair. Every child key under the prefix that isn't a reserved
+      // structural scalar names a role whose value is the variable name.
+      for (const auto& role : source.GetAttributeNames(prefix))
       {
-        SplitVariableName(perType.ValuesVariable, perType.ValuesGroup, perType.ValuesArrayName);
-        if (useCachedValues)
+        if (IsReservedPerTypeKey(role))
         {
-          auto it = attribute->CachedValues.find(cellTypeName);
-          if (it != attribute->CachedValues.end())
-          {
-            perType.ValuesBlocks = it->second;
-          }
+          continue;
         }
-        else
+        auto variable = ReadStringAttribute(source, prefix + "/" + role);
+        if (variable.empty())
         {
-          requests.push_back(
-            MakeCellGridRequest(attribute->DataSourceName, perType.ValuesVariable, selections));
+          continue;
         }
-      }
+        RoleInfo roleInfo;
+        roleInfo.Variable = variable;
+        SplitVariableName(variable, roleInfo.Group, roleInfo.ArrayName);
 
-      perType.ConnVariable = ReadStringAttribute(source, prefix + "/connectivity");
-      if (!perType.ConnVariable.empty())
-      {
-        SplitVariableName(perType.ConnVariable, perType.ConnGroup, perType.ConnArrayName);
-        if (useCachedConn)
+        const bool useCached =
+          attribute->IsRoleStatic(role) && attribute->ValidCachedRoles.count(role) > 0;
+        if (useCached)
         {
-          auto it = attribute->CachedConnectivity.find(cellTypeName);
-          if (it != attribute->CachedConnectivity.end())
+          auto& byCellType = attribute->CachedArraysByRole[role];
+          auto it = byCellType.find(cellTypeName);
+          if (it != byCellType.end())
           {
-            perType.ConnBlocks = it->second;
+            roleInfo.Blocks = it->second;
           }
         }
         else
         {
-          requests.push_back(
-            MakeCellGridRequest(attribute->DataSourceName, perType.ConnVariable, selections));
+          requests.push_back(MakeCellGridRequest(attribute->DataSourceName, variable, selections));
         }
+        perType.Roles.emplace(role, std::move(roleInfo));
       }
 
       perType.SourceForReads = attribute->DataSourceName;
@@ -368,53 +376,43 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
   // attributes naming the same variable share one read.
   ReadResultMap results = ReadPlan::Execute(requests, paths, sources, selections);
 
-  // Phase 3 — Wire results back into per-(attr, cell-type) RawArray
+  // Phase 3 — Wire results back into per-(attr, cell-type, role) RawArray
   // vectors. Cached entries are already populated; new reads come from
-  // the result map. Static roles get their cache populated here, and
-  // values vs connectivity are tracked independently so a schema can
-  // freeze just one of them.
+  // the result map. Each role's cache is tracked independently so a
+  // schema can freeze just one of them (e.g. connectivity) while letting
+  // others change every step.
   for (auto& info : attrData)
   {
     auto* attribute = info.OwningAttribute;
-    const bool useCachedValues = attribute->IsStaticValues && attribute->CachedValuesValid;
-    const bool useCachedConn =
-      attribute->IsStaticConnectivity && attribute->CachedConnectivityValid;
+    std::set<std::string> rolesPopulatedThisCall;
     for (auto& [cellTypeName, perType] : info.PerCellType)
     {
-      if (!perType.ValuesVariable.empty() && !useCachedValues)
+      for (auto& [role, roleInfo] : perType.Roles)
       {
-        auto req = MakeCellGridRequest(perType.SourceForReads, perType.ValuesVariable, selections);
+        const bool useCached =
+          attribute->IsRoleStatic(role) && attribute->ValidCachedRoles.count(role) > 0;
+        if (roleInfo.Variable.empty() || useCached)
+        {
+          continue;
+        }
+        auto req = MakeCellGridRequest(perType.SourceForReads, roleInfo.Variable, selections);
         auto it = results.find(req);
         if (it != results.end())
         {
-          perType.ValuesBlocks = it->second;
+          roleInfo.Blocks = it->second;
         }
-        if (attribute->IsStaticValues)
+        if (attribute->IsRoleStatic(role))
         {
-          attribute->CachedValues[cellTypeName] = perType.ValuesBlocks;
-        }
-      }
-      if (!perType.ConnVariable.empty() && !useCachedConn)
-      {
-        auto req = MakeCellGridRequest(perType.SourceForReads, perType.ConnVariable, selections);
-        auto it = results.find(req);
-        if (it != results.end())
-        {
-          perType.ConnBlocks = it->second;
-        }
-        if (attribute->IsStaticConnectivity)
-        {
-          attribute->CachedConnectivity[cellTypeName] = perType.ConnBlocks;
+          attribute->CachedArraysByRole[role][cellTypeName] = roleInfo.Blocks;
+          rolesPopulatedThisCall.insert(role);
         }
       }
     }
-    if (attribute->IsStaticValues && !attribute->CachedValuesValid)
+    // Mark each static role valid only after all of its cell types have
+    // been cached, so the next call's useCached check is consistent.
+    for (const auto& role : rolesPopulatedThisCall)
     {
-      attribute->CachedValuesValid = true;
-    }
-    if (attribute->IsStaticConnectivity && !attribute->CachedConnectivityValid)
-    {
-      attribute->CachedConnectivityValid = true;
+      attribute->ValidCachedRoles.insert(role);
     }
   }
 
@@ -426,14 +424,16 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
   {
     for (const auto& [_, perType] : info.PerCellType)
     {
-      if (!perType.ValuesBlocks.empty())
+      for (const auto& [role, roleInfo] : perType.Roles)
       {
-        nBlocks = perType.ValuesBlocks.size();
-        break;
+        if (!roleInfo.Blocks.empty())
+        {
+          nBlocks = roleInfo.Blocks.size();
+          break;
+        }
       }
-      if (!perType.ConnBlocks.empty())
+      if (nBlocks > 0)
       {
-        nBlocks = perType.ConnBlocks.size();
         break;
       }
     }
@@ -464,29 +464,23 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
 
       for (const auto& [cellTypeName, perType] : info.PerCellType)
       {
-        size_t valuesToken = OutputBuilder::InvalidToken;
-        if (blockIndex < perType.ValuesBlocks.size())
-        {
-          valuesToken = builder.CreateArray(perType.ValuesBlocks[blockIndex]);
-        }
-        size_t connToken = OutputBuilder::InvalidToken;
-        if (blockIndex < perType.ConnBlocks.size())
-        {
-          connToken = builder.CreateArray(perType.ConnBlocks[blockIndex]);
-        }
-
         builder.SetCellAttributeForType(attrToken,
                                         cellTypeName,
                                         perType.FunctionSpace,
                                         perType.Basis,
                                         perType.Order,
-                                        perType.DOFSharing,
-                                        perType.ValuesGroup,
-                                        perType.ValuesArrayName,
-                                        valuesToken,
-                                        perType.ConnGroup,
-                                        perType.ConnArrayName,
-                                        connToken);
+                                        perType.DOFSharing);
+
+        for (const auto& [role, roleInfo] : perType.Roles)
+        {
+          size_t arrayToken = OutputBuilder::InvalidToken;
+          if (blockIndex < roleInfo.Blocks.size())
+          {
+            arrayToken = builder.CreateArray(roleInfo.Blocks[blockIndex]);
+          }
+          builder.AddCellAttributeArrayForType(
+            attrToken, cellTypeName, role, roleInfo.Group, roleInfo.ArrayName, arrayToken);
+        }
       }
 
       builder.AddCellAttributeToCellGrid(cgToken, attrToken);

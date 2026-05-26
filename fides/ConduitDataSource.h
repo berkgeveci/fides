@@ -73,6 +73,9 @@ public:
 
   std::vector<size_t> GetVariableShape(std::string& varName, const std::string& group) override;
 
+  /// Returns the child names of the Conduit node at \c prefix.
+  std::set<std::string> GetAttributeNames(const std::string& prefix) override;
+
 protected:
   /// Look up a metadata leaf at the given Conduit Node path. List
   /// nodes are returned one string per child; a string scalar yields a

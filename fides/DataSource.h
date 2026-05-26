@@ -185,6 +185,19 @@ public:
   template <typename T>
   std::vector<T> ReadAttribute(const std::string& name);
 
+  /// Return the set of immediate child attribute names under the given
+  /// path prefix — i.e. the distinct first path components that appear
+  /// after "prefix/" among the data source's attribute names. For
+  /// ADIOS2 this scans the global attributes; for Conduit it lists the
+  /// children of the node at \c prefix. Used to discover the set of
+  /// array roles a cell attribute carries without hardcoding them.
+  /// Default returns an empty set so a backend without metadata
+  /// enumeration degrades gracefully.
+  virtual std::set<std::string> GetAttributeNames(const std::string& fidesNotUsed(prefix))
+  {
+    return {};
+  }
+
 protected:
   /// Per-type backend hooks behind the public \c ReadAttribute<T>
   /// template. Not meant to be called directly — go through

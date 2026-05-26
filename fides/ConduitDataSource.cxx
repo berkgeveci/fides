@@ -690,5 +690,33 @@ std::vector<std::int32_t> ConduitDataSource::ReadInt32Attribute(const std::strin
   return {};
 }
 
+std::set<std::string> ConduitDataSource::GetAttributeNames(const std::string& prefix)
+{
+  std::set<std::string> result;
+  if (!this->Internals->Node)
+  {
+    return result;
+  }
+  const conduit::Node& root = *this->Internals->Node;
+  const conduit::Node* node = nullptr;
+  if (prefix.empty())
+  {
+    node = &root;
+  }
+  else if (root.has_path(prefix))
+  {
+    node = &root[prefix];
+  }
+  if (!node)
+  {
+    return result;
+  }
+  for (const auto& name : node->child_names())
+  {
+    result.insert(name);
+  }
+  return result;
+}
+
 }
 }

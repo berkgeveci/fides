@@ -680,8 +680,10 @@ void VTKBuilder::FinalizeCellGrids()
       const CellAttributeEntry& attrEntry = entryIt->second;
       for (const auto& perType : attrEntry.PerCellType)
       {
-        materializeArray(perType.Values);
-        materializeArray(perType.Connectivity);
+        for (const auto& rolePair : perType.Roles)
+        {
+          materializeArray(rolePair.second);
+        }
       }
     }
 
@@ -695,6 +697,17 @@ void VTKBuilder::FinalizeCellGrids()
       {
         throw std::runtime_error("VTKBuilder::FinalizeCellGrids: unknown cell type '" +
                                  ct.CellTypeName + "'.");
+      }
+      // This path constructs the grid by hand and currently understands
+      // only the vtkDGCell family (every cell type VTK ships today). Reject
+      // any other vtkCellMetadata subclass loudly rather than producing a
+      // silently incomplete grid; generic (de)serialization through the
+      // cell-grid responder framework is tracked as future work.
+      if (!vtkDGCell::SafeDownCast(cell))
+      {
+        throw std::runtime_error(
+          "VTKBuilder::FinalizeCellGrids: cell type '" + ct.CellTypeName +
+          "' is not a vtkDGCell; responder-based deserialization is not yet implemented.");
       }
     }
 
@@ -731,13 +744,14 @@ void VTKBuilder::FinalizeCellGrids()
         {
           info.DOFSharing = vtkStringToken(perType.DOFSharing);
         }
-        if (auto valuesArr = materializeArray(perType.Values))
+        // Populate every role the (attribute, cell-type) carries, not just
+        // a fixed values/connectivity pair.
+        for (const auto& [role, ref] : perType.Roles)
         {
-          info.ArraysByRole["values"] = valuesArr;
-        }
-        if (auto connArr = materializeArray(perType.Connectivity))
-        {
-          info.ArraysByRole["connectivity"] = connArr;
+          if (auto arr = materializeArray(ref))
+          {
+            info.ArraysByRole[vtkStringToken(role)] = arr;
+          }
         }
         attribute->SetCellTypeInfo(cellTypeToken, info);
 
@@ -749,9 +763,13 @@ void VTKBuilder::FinalizeCellGrids()
           if (auto* dgCell = vtkDGCell::SafeDownCast(meta))
           {
             auto& spec = dgCell->GetCellSpec();
-            if (auto connArr = materializeArray(perType.Connectivity))
+            auto connIt = perType.Roles.find("connectivity");
+            if (connIt != perType.Roles.end())
             {
-              spec.Connectivity = connArr;
+              if (auto connArr = materializeArray(connIt->second))
+              {
+                spec.Connectivity = connArr;
+              }
             }
             // Match shape name to vtkDGCell::Shape enum (e.g. "hexahedron").
             for (const auto& ct : cgEntry.CellTypes)

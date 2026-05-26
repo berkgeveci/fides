@@ -1226,5 +1226,26 @@ std::string ADIOSDataSource::GetAttributeType(const std::string& attrName, const
   return itr->second["Type"];
 }
 
+std::set<std::string> ADIOSDataSource::GetAttributeNames(const std::string& prefix)
+{
+  std::set<std::string> result;
+  // Match "<prefix>/" so a prefix of "shape/vtkDGHex" does not also pick
+  // up a sibling like "shape/vtkDGHexFoo/...". An empty prefix lists the
+  // top-level components of every attribute name.
+  const std::string match = prefix.empty() ? std::string() : prefix + "/";
+  for (const auto& entry : this->AvailAtts)
+  {
+    const std::string& name = entry.first;
+    if (name.size() <= match.size() || name.compare(0, match.size(), match) != 0)
+    {
+      continue;
+    }
+    const std::string rest = name.substr(match.size());
+    const auto slash = rest.find('/');
+    result.insert(slash == std::string::npos ? rest : rest.substr(0, slash));
+  }
+  return result;
+}
+
 }
 }

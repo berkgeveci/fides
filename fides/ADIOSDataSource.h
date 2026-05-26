@@ -123,6 +123,10 @@ public:
   template <typename AttributeType>
   std::vector<AttributeType> ReadAttribute(const std::string& attrName);
 
+  /// Returns the immediate child attribute names under the given prefix
+  /// by scanning the IO's available attributes.
+  std::set<std::string> GetAttributeNames(const std::string& prefix) override;
+
 protected:
   /// Base-class hooks for polymorphic attribute reads. Forwarded to the
   /// existing concrete template so the existing call sites that hold a

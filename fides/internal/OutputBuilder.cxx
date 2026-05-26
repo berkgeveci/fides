@@ -184,13 +184,7 @@ void OutputBuilder::SetCellAttributeForType(size_t attrToken,
                                             const std::string& functionSpace,
                                             const std::string& basis,
                                             int order,
-                                            const std::string& dofSharing,
-                                            const std::string& valuesGroup,
-                                            const std::string& valuesArrayName,
-                                            size_t valuesArrayToken,
-                                            const std::string& connGroup,
-                                            const std::string& connArrayName,
-                                            size_t connArrayToken)
+                                            const std::string& dofSharing)
 {
   auto it = this->StoredCellAttributes.find(attrToken);
   if (it == this->StoredCellAttributes.end())
@@ -203,9 +197,32 @@ void OutputBuilder::SetCellAttributeForType(size_t attrToken,
   entry.Basis = basis;
   entry.Order = order;
   entry.DOFSharing = dofSharing;
-  entry.Values = { valuesGroup, valuesArrayName, valuesArrayToken };
-  entry.Connectivity = { connGroup, connArrayName, connArrayToken };
   it->second.PerCellType.push_back(std::move(entry));
+}
+
+void OutputBuilder::AddCellAttributeArrayForType(size_t attrToken,
+                                                 const std::string& cellTypeName,
+                                                 const std::string& role,
+                                                 const std::string& group,
+                                                 const std::string& arrayName,
+                                                 size_t arrayToken)
+{
+  auto it = this->StoredCellAttributes.find(attrToken);
+  if (it == this->StoredCellAttributes.end())
+  {
+    return;
+  }
+  // Attach to the most recently configured per-type entry matching
+  // cellTypeName (SetCellAttributeForType pushes one just before the
+  // AddCellAttributeArrayForType calls for that cell type).
+  for (auto rit = it->second.PerCellType.rbegin(); rit != it->second.PerCellType.rend(); ++rit)
+  {
+    if (rit->CellTypeName == cellTypeName)
+    {
+      rit->Roles[role] = { group, arrayName, arrayToken };
+      return;
+    }
+  }
 }
 
 void OutputBuilder::AddCellAttributeToCellGrid(size_t cgToken, size_t attrToken)

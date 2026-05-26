@@ -13,6 +13,7 @@
 
 #include <fides/FidesTypes.h>
 
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -117,25 +118,30 @@ public:
                                      int numComponents,
                                      bool isShape);
 
-  /// Configure a cell attribute on cells of one specific cell type. The
-  /// arrays for this (attribute, cell-type) pair are passed by their
-  /// (groupName, arrayName, arrayToken) triples; the group/array names
-  /// are how the corresponding arrays are organized inside the resulting
-  /// vtkCellGrid. \c valuesArrayToken or \c connArrayToken may be
-  /// \c InvalidToken when not applicable (e.g. HDIV/HCURL omit
-  /// connectivity). \c dofSharing may be empty for discontinuous DOFs.
+  /// Configure the structural metadata of a cell attribute on cells of
+  /// one specific cell type. The arrays this (attribute, cell-type) pair
+  /// carries are added separately via \c AddCellAttributeArrayForType,
+  /// one call per role. \c dofSharing may be empty for discontinuous
+  /// DOFs.
   virtual void SetCellAttributeForType(size_t attrToken,
                                        const std::string& cellTypeName,
                                        const std::string& functionSpace,
                                        const std::string& basis,
                                        int order,
-                                       const std::string& dofSharing,
-                                       const std::string& valuesGroup,
-                                       const std::string& valuesArrayName,
-                                       size_t valuesArrayToken,
-                                       const std::string& connGroup,
-                                       const std::string& connArrayName,
-                                       size_t connArrayToken);
+                                       const std::string& dofSharing);
+
+  /// Attach one array, identified by its vtkCellGrid \c role (e.g.
+  /// "values", "connectivity", "ghost"), to a previously-configured
+  /// (attribute, cell-type) pair. The (groupName, arrayName) pair is how
+  /// the array is organized inside the resulting vtkCellGrid;
+  /// \c arrayToken may be \c InvalidToken when the role is named in the
+  /// metadata but has no array data in this block.
+  virtual void AddCellAttributeArrayForType(size_t attrToken,
+                                            const std::string& cellTypeName,
+                                            const std::string& role,
+                                            const std::string& group,
+                                            const std::string& arrayName,
+                                            size_t arrayToken);
 
   /// Add a previously-created cell attribute to a cell grid.
   virtual void AddCellAttributeToCellGrid(size_t cgToken, size_t attrToken);
@@ -268,8 +274,10 @@ protected:
     std::string Basis;
     int Order = 0;
     std::string DOFSharing; // empty if discontinuous
-    CellAttributeArrayRef Values;
-    CellAttributeArrayRef Connectivity;
+    // Arrays keyed by their vtkCellGrid role ("values", "connectivity",
+    // "ghost", ...). A cell attribute may carry any number of roles; the
+    // set is discovered from the data source, not hardcoded.
+    std::map<std::string, CellAttributeArrayRef> Roles;
   };
 
   struct CellAttributeEntry
