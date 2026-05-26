@@ -31,9 +31,10 @@
 #endif
 
 #include <cstdint>
-#include <cstdlib>
+#include <filesystem>
 #include <iostream>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -199,12 +200,13 @@ int main(int argc, char** argv)
     FAIL("partition 0 is not a vtkCellGrid");
   }
 
-  // BP files are directories; std::remove can't delete them. Check the
-  // result so GCC's warn_unused_result on system() doesn't trip the
-  // warnings-as-errors CI gate; a failed cleanup is not fatal to the test.
-  if (std::system(("rm -rf " + fileName).c_str()) != 0)
+  // BP files are directories; remove the whole tree. The error_code
+  // overload keeps a failed cleanup non-fatal (and non-throwing).
+  std::error_code ec;
+  std::filesystem::remove_all(fileName, ec);
+  if (ec)
   {
-    std::cerr << "warning: failed to remove " << fileName << std::endl;
+    std::cerr << "warning: failed to remove " << fileName << ": " << ec.message() << std::endl;
   }
 
 #if FIDES_USE_MPI
