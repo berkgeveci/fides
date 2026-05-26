@@ -26,7 +26,7 @@ struct CellGridAttribute;
 /// \brief Top-level data model for vtkCellGrid (DG finite element) data.
 ///
 /// Schema lists only attribute names; cell types and per-cell-type metadata
-/// are discovered from ADIOS2 attributes at read time. Output goes through
+/// are discovered from attributes at read time. Output goes through
 /// the VTK backend; the resulting partition is a \c vtkCellGrid placed in
 /// the existing \c vtkPartitionedDataSet container. Peer of \c DataSetModel
 /// in the \c DataObjectModel hierarchy.

@@ -29,10 +29,10 @@ namespace datamodel
 namespace
 {
 
-/// Splits an ADIOS2 variable name like "coordinates/dg points" into the
-/// vtkCellGrid attribute group ("coordinates") and the array name within
-/// that group ("dg points"). The split is on the first '/'; group names
-/// don't contain slashes per the schema.
+/// Splits a data-source variable name like "coordinates/dg points" into
+/// the vtkCellGrid attribute group ("coordinates") and the array name
+/// within that group ("dg points"). The split is on the first '/'; group
+/// names don't contain slashes per the schema.
 void SplitVariableName(const std::string& varName, std::string& group, std::string& arrayName)
 {
   auto pos = varName.find('/');
@@ -62,9 +62,11 @@ std::string ReadStringAttribute(fides::io::DataSource& source,
 }
 
 /// Open a data source for cell-grid reads. Cell-grid metadata reads pull
-/// from ADIOS2 attributes; for those to be visible, the engine must
-/// either be in random-access mode (attributes processed at Open time)
-/// or have an active step (streaming mode + a prior BeginStep). The
+/// from the data source's attributes, which every backend must make
+/// visible once the source is open. Some backends impose extra
+/// conditions: ADIOS2, for instance, only surfaces attributes when the
+/// engine is in random-access mode (attributes processed at Open time)
+/// or has an active step (streaming mode + a prior BeginStep). The
 /// reader's streamSteps choice — propagated to the source's
 /// StreamingMode in DataSetReaderImpl::SetupReader — selects which mode
 /// is used at Open time, and in streaming mode the existing
@@ -81,16 +83,16 @@ void OpenAndPrepareForReads(fides::io::DataSource& source,
 /// Per-(attribute, cell-type) info collected during the read pass before
 /// per-block tokens are emitted to the OutputBuilder. Variable blocks are
 /// stored as the deferred RawArray vectors returned by ReadVariable; the
-/// vector index is the ADIOS2 block index.
+/// vector index is the block index.
 struct PerCellTypeInfo
 {
   std::string FunctionSpace;
   std::string Basis;
   int Order = 1;
   std::string DOFSharing;
-  /// Full ADIOS2 variable name (group + '/' + array). Recorded even when
-  /// the cache supplies the data so the wire phase can reconstruct the
-  /// matching ReadRequest key.
+  /// Full data-source variable name (group + '/' + array). Recorded even
+  /// when the cache supplies the data so the wire phase can reconstruct
+  /// the matching ReadRequest key.
   std::string ValuesVariable;
   std::string ValuesGroup;
   std::string ValuesArrayName;
@@ -255,7 +257,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
     shapeByCellType[cellTypeName] = ReadStringAttribute(primarySource, cellTypeName + "/shape");
   }
 
-  // Phase 1 — Plan: walk attributes, read structural ADIOS2 attributes
+  // Phase 1 — Plan: walk attributes, read structural attributes
   // (cheap), and emit a ReadRequest for each variable (values /
   // connectivity) that isn't satisfied by the static cache. The
   // PerCellTypeInfo records its variable name strings even when cached
@@ -416,7 +418,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
     }
   }
 
-  // Determine the partition (ADIOS2 block) count. Variables are written in
+  // Determine the partition (block) count. Variables are written in
   // lockstep, so the first non-empty block vector answers it. When a block
   // selection limits reads, the vector size is already filtered.
   size_t nBlocks = 0;
