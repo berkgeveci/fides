@@ -154,7 +154,7 @@ std::vector<fides::RawArray> ConduitDataSource::GetVariableDimensions(
     throw std::runtime_error("Conduit node pointer is null for variable " + varName);
   }
 
-  conduit::Node& n = *this->Internals->Node;
+  const conduit::Node& n = *this->Internals->Node;
 
   if (!n.has_path(shapePath))
   {
@@ -162,7 +162,7 @@ std::vector<fides::RawArray> ConduitDataSource::GetVariableDimensions(
                              varName);
   }
 
-  conduit::Node& nodeShape = n[shapePath];
+  const conduit::Node& nodeShape = n[shapePath];
   if (nodeShape.dtype().is_empty())
   {
     // Return an empty RawArray if there is no shape data
@@ -177,7 +177,7 @@ std::vector<fides::RawArray> ConduitDataSource::GetVariableDimensions(
   auto raw = fides::AllocateRawArray<size_t>(totalElements, 1);
   size_t* buffer = raw.template GetWritePointer<size_t>();
 
-  conduit::int64* shape = nodeShape.value();
+  const conduit::int64* shape = nodeShape.value();
 
   // Fill the first half with dimensions
   for (size_t i = 0; i < numShapeElements; ++i)
@@ -395,8 +395,8 @@ std::vector<fides::RawArray> GetScalarVariableInternal(std::shared_ptr<conduit::
     throw std::runtime_error("Invalid Conduit node pointer provided to GetScalarVariableInternal.");
   }
 
-  conduit::Node& root = *rootNode;
-  conduit::Node& nodeData = root[dataPath];
+  const conduit::Node& root = *rootNode;
+  const conduit::Node& nodeData = root[dataPath];
 
   const ConduitType* vecData = nodeData.value();
 
@@ -423,7 +423,7 @@ std::vector<fides::RawArray> ConduitDataSource::GetScalarVariable(
     throw std::runtime_error("Conduit node pointer is null for variable " + varName);
   }
 
-  conduit::Node& n = (*this->Internals->Node);
+  const conduit::Node& n = (*this->Internals->Node);
 
   if (!n.has_path(dataPath))
   {
@@ -436,8 +436,8 @@ std::vector<fides::RawArray> ConduitDataSource::GetScalarVariable(
                              varName);
   }
 
-  conduit::Node& nodeData = n[dataPath];
-  conduit::Node& nodeDataType = n[dataTypePath];
+  const conduit::Node& nodeData = n[dataPath];
+  const conduit::Node& nodeDataType = n[dataTypePath];
 
   const std::string& conduitType = nodeData.dtype().name();
   const std::string& type = nodeDataType.as_string();
@@ -468,17 +468,17 @@ std::vector<fides::RawArray> ReadVariableInternal(std::shared_ptr<conduit::Node>
     throw std::runtime_error("Invalid Conduit node pointer provided to ReadVariableInternal.");
   }
 
-  conduit::Node& root = *rootNode;
+  const conduit::Node& root = *rootNode;
 
-  conduit::Node& nodeShape = root[shapePath];
+  const conduit::Node& nodeShape = root[shapePath];
   std::vector<size_t> shape;
   if (!nodeShape.dtype().is_empty())
   {
-    conduit::int64* shapeVal = nodeShape.value();
+    const conduit::int64* shapeVal = nodeShape.value();
     shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
   }
 
-  conduit::Node& nodeData = root[dataPath];
+  const conduit::Node& nodeData = root[dataPath];
   size_t totalElements = nodeData.dtype().number_of_elements();
 
   // Determine vector detection
@@ -549,7 +549,7 @@ std::vector<fides::RawArray> ConduitDataSource::ReadVariable(
     throw std::runtime_error("Conduit node pointer is null for variable " + varName);
   }
 
-  conduit::Node& n = (*this->Internals->Node);
+  const conduit::Node& n = (*this->Internals->Node);
 
   if (!n.has_path(shapePath))
   {
@@ -568,8 +568,8 @@ std::vector<fides::RawArray> ConduitDataSource::ReadVariable(
                              varName);
   }
 
-  conduit::Node& nodeData = n[dataPath];
-  conduit::Node& nodeDataType = n[dataTypePath];
+  const conduit::Node& nodeData = n[dataPath];
+  const conduit::Node& nodeDataType = n[dataTypePath];
 
   const std::string& conduitType = nodeData.dtype().name();
   const std::string& type = nodeDataType.as_string();
@@ -597,7 +597,7 @@ std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName,
                                                         const std::string& fidesNotUsed(group))
 {
   std::string shapePath = GetConduitPath(ConduitNodeType::Shape, varName, this->SchemaDocument);
-  conduit::Node& n = (*this->Internals->Node);
+  const conduit::Node& n = (*this->Internals->Node);
 
   if (!n.has_path(shapePath))
   {
@@ -605,7 +605,7 @@ std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName,
                              varName);
   }
 
-  conduit::Node& nodeShape = n[shapePath];
+  const conduit::Node& nodeShape = n[shapePath];
 
   std::vector<size_t> shape;
   if (nodeShape.dtype().is_empty())
@@ -613,7 +613,7 @@ std::vector<size_t> ConduitDataSource::GetVariableShape(std::string& varName,
     return shape;
   }
 
-  conduit::int64* shapeVal = nodeShape.value();
+  const conduit::int64* shapeVal = nodeShape.value();
   shape.assign(shapeVal, shapeVal + nodeShape.dtype().number_of_elements());
   return shape;
 }
@@ -624,12 +624,12 @@ std::vector<std::string> ConduitDataSource::ReadStringAttribute(const std::strin
   {
     return {};
   }
-  conduit::Node& root = *this->Internals->Node;
+  const conduit::Node& root = *this->Internals->Node;
   if (!root.has_path(name))
   {
     return {};
   }
-  conduit::Node& n = root[name];
+  const conduit::Node& n = root[name];
   // A list-of-strings (Conduit list with string children) is the
   // analogue of an ADIOS2 string-array attribute -- used today for
   // cell_types. Return one std::string per child.
@@ -660,12 +660,12 @@ std::vector<std::int32_t> ConduitDataSource::ReadInt32Attribute(const std::strin
   {
     return {};
   }
-  conduit::Node& root = *this->Internals->Node;
+  const conduit::Node& root = *this->Internals->Node;
   if (!root.has_path(name))
   {
     return {};
   }
-  conduit::Node& n = root[name];
+  const conduit::Node& n = root[name];
   // Lists of ints are symmetric with the string case but not exercised
   // today; handle them anyway so future schema additions don't have
   // to revisit this code.
@@ -675,7 +675,7 @@ std::vector<std::int32_t> ConduitDataSource::ReadInt32Attribute(const std::strin
     result.reserve(static_cast<size_t>(n.number_of_children()));
     for (conduit::index_t i = 0; i < n.number_of_children(); i++)
     {
-      conduit::Node& child = n.child(i);
+      const conduit::Node& child = n.child(i);
       if (child.dtype().is_integer())
       {
         result.push_back(child.to_int32());
