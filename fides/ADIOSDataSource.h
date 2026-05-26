@@ -123,6 +123,25 @@ public:
   template <typename AttributeType>
   std::vector<AttributeType> ReadAttribute(const std::string& attrName);
 
+  /// Returns the immediate child attribute names under the given prefix
+  /// by scanning the IO's available attributes.
+  std::set<std::string> GetAttributeNames(const std::string& prefix) override;
+
+protected:
+  /// Base-class hooks for polymorphic attribute reads. Forwarded to the
+  /// existing concrete template so the existing call sites that hold a
+  /// shared_ptr<ADIOSDataSource> directly continue to use the optimized
+  /// direct path; callers that hold a DataSource& go through these.
+  std::vector<std::string> ReadStringAttribute(const std::string& attrName) override
+  {
+    return this->ReadAttribute<std::string>(attrName);
+  }
+  std::vector<std::int32_t> ReadInt32Attribute(const std::string& attrName) override
+  {
+    return this->ReadAttribute<std::int32_t>(attrName);
+  }
+
+public:
   /// \c FileNameMode determines how full file paths are formed
   /// when loading data. When the \c FileNameMode is set to \c Input,
   /// the argument to \c OpenSource() is used directly and the FileName

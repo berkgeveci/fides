@@ -26,6 +26,19 @@ add_test(NAME test-explicit
     ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
+add_executable(test-streaming-bp5 test-streaming-bp5.cxx)
+viskores_add_target_information(test-streaming-bp5
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-streaming-bp5.cxx)
+target_compile_definitions(test-streaming-bp5 PRIVATE ${MPI_DEFS})
+target_link_libraries(test-streaming-bp5 PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
+add_test(NAME test-streaming-bp5
+  COMMAND test-streaming-bp5
+    ${CMAKE_CURRENT_SOURCE_DIR}/streaming-dataset-bp5.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+
 add_executable(test-streaming test-streaming.cxx)
 viskores_add_target_information(test-streaming
                             DROP_UNUSED_SYMBOLS

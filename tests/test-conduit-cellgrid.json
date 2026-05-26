@@ -1,0 +1,14 @@
+{
+  "cell_grid": {
+    "data_sources": [
+      {
+        "name": "source",
+        "type": "conduit"
+      }
+    ],
+    "cell_attributes": [
+      { "name": "shape",   "data_source": "source", "static": true },
+      { "name": "scalar0", "data_source": "source" }
+    ]
+  }
+}

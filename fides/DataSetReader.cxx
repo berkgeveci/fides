@@ -41,6 +41,7 @@
 
 #include <fides/DataSource.h>
 #include <fides/Keys.h>
+#include <fides/internal/CellGridModel.h>
 #include <fides/internal/DataSetModel.h>
 #include <fides/internal/DataWrapHelper.h>
 
@@ -178,9 +179,14 @@ public:
       ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(it.second.get());
       if (adiosSrc)
       {
-        // Only ADIOSDataSource supports CreateSharedPoints
+        // Only ADIOSDataSource supports CreateSharedPoints / StreamingMode
         adiosSrc->CreateSharedPoints = createSharedPoints;
         adiosSrc->RelativePath = relativePath;
+        // Propagate the reader's streaming choice. ADIOSDataSource defaults
+        // StreamingMode=true, but the reader's streamSteps argument is the
+        // ground truth; downstream code (any path that opens a source) must
+        // see the right mode from the start, not after a per-method override.
+        adiosSrc->StreamingMode = this->StreamingMode;
       }
     }
 
@@ -560,8 +566,17 @@ public:
   void ReadJSON(rapidjson::Document& document)
   {
     auto m = document.GetObject().begin();
+    const std::string topKey = m->name.GetString();
     const rapidjson::Value& obj = m->value;
-    auto model = std::make_unique<fides::datamodel::DataSetModel>();
+    std::unique_ptr<fides::datamodel::DataObjectModel> model;
+    if (topKey == "cell_grid")
+    {
+      model = std::make_unique<fides::datamodel::CellGridModel>();
+    }
+    else
+    {
+      model = std::make_unique<fides::datamodel::DataSetModel>();
+    }
     if (!obj.HasMember("data_sources"))
     {
       throw std::runtime_error("Missing data_sources member.");
@@ -582,19 +597,6 @@ public:
   fides::metadata::MetaData ReadMetaData(const std::unordered_map<std::string, std::string>& paths,
                                          const std::string& groupName)
   {
-    if (!this->StreamingMode)
-    {
-      // for bp5, if we're reading random access, we have to specify it now
-      // otherwise we won't be able to read any variables or attributes
-      for (const auto& source : this->DataSources)
-      {
-        ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(source.second.get());
-        if (adiosSrc)
-        {
-          adiosSrc->StreamingMode = false;
-        }
-      }
-    }
     size_t nBlocks = this->Model->GetNumberOfBlocks(paths, this->DataSources, groupName);
     fides::metadata::MetaData metaData;
     fides::metadata::Size nBlocksM(nBlocks);
@@ -661,19 +663,6 @@ public:
 
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>& paths)
   {
-    if (!this->StreamingMode)
-    {
-      // for bp5, if we're reading random access, we have to specify it now
-      // otherwise we won't be able to read any variables or attributes
-      for (const auto& source : this->DataSources)
-      {
-        ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(source.second.get());
-        if (adiosSrc)
-        {
-          adiosSrc->StreamingMode = false;
-        }
-      }
-    }
     auto it = this->DataSources.find(this->StepSource);
     if (it != this->DataSources.end())
     {
@@ -691,6 +680,12 @@ public:
 
   std::unique_ptr<OutputBuilder> CreateBuilder(fides::DataSetType dsType) const
   {
+    if (this->Model && this->Model->RequiresVTK() && dsType != fides::DataSetType::VTK)
+    {
+      throw std::runtime_error(
+        "The active Fides data model only supports VTK output (e.g. a cell_grid "
+        "schema produces a vtkCellGrid). Pass fides::DataSetType::VTK to ReadDataSet.");
+    }
     if (dsType == fides::DataSetType::Viskores)
     {
 #if FIDES_USE_VISKORES
@@ -761,6 +756,20 @@ public:
   // DataSources are at the end of their Streams.
   StepStatus BeginStep(const std::unordered_map<std::string, std::string>& paths)
   {
+    // PrepareNextStep flips this->StreamingMode to true on first call even if
+    // the reader was constructed with streamSteps=false. Propagate so any
+    // source not yet opened is opened in streaming mode rather than the
+    // SetupReader-time setting; without this, BeginStep against a BP5 source
+    // opened in random-access mode throws. StreamingMode lives on
+    // ADIOSDataSource only, so cast first.
+    for (const auto& source : this->DataSources)
+    {
+      ADIOSDataSource* adiosSrc = dynamic_cast<ADIOSDataSource*>(source.second.get());
+      if (adiosSrc)
+      {
+        adiosSrc->StreamingMode = this->StreamingMode;
+      }
+    }
     // We can't have OpenSource and BeginStep in the same loop because if we have multiple
     // sources and they are SST, we may get a hang depending on the settings of SST.
     // Note that if the SST writer settings has RendezvousReaderCount >= 1, then we may

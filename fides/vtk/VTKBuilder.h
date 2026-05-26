@@ -13,7 +13,7 @@
 
 #include <fides/internal/OutputBuilder.h>
 
-#include <vtkDataSet.h>
+#include <vtkDataObject.h>
 #include <vtkPartitionedDataSet.h>
 #include <vtkSmartPointer.h>
 
@@ -49,10 +49,17 @@ public:
 
 private:
   // --- Built during Finalize ---
-  std::vector<vtkSmartPointer<vtkDataSet>> DataSetsVec;
+  // Holds vtkDataObject (not vtkDataSet) so cell grids — which derive from
+  // vtkDataObject directly, peer to vtkDataSet — can sit alongside the
+  // traditional dataset variants.
+  std::vector<vtkSmartPointer<vtkDataObject>> DataSetsVec;
 
   /// Create a vtkDataArray from a RawArray using zero-copy when possible.
   static vtkSmartPointer<vtkDataArray> MakeVTKArray(const RawArray& raw);
+
+  /// Builds a vtkCellGrid for each cellgrid token recorded by the cellgrid
+  /// model. Called from Finalize() after the traditional dataset loop.
+  void FinalizeCellGrids();
 };
 
 } // namespace fides

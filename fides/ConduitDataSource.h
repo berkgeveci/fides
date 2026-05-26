@@ -73,6 +73,20 @@ public:
 
   std::vector<size_t> GetVariableShape(std::string& varName, const std::string& group) override;
 
+  /// Returns the child names of the Conduit node at \c prefix.
+  std::set<std::string> GetAttributeNames(const std::string& prefix) override;
+
+protected:
+  /// Look up a metadata leaf at the given Conduit Node path. List
+  /// nodes are returned one string per child; a string scalar yields a
+  /// single-element vector. Missing paths or non-string types return
+  /// an empty vector.
+  std::vector<std::string> ReadStringAttribute(const std::string& name) override;
+
+  /// Like ReadStringAttribute, but for integer scalars / lists.
+  /// Accepts any int width (to_int32 converts on read).
+  std::vector<std::int32_t> ReadInt32Attribute(const std::string& name) override;
+
 private:
 #if FIDES_USE_MPI
   MPI_Comm Comm;

@@ -147,11 +147,17 @@ enum class StepStatus
 
 /// Fides-owned field association enum. Used in the output builder interface
 /// so that core code does not depend on Viskores or VTK enums.
+///
+/// \c CellGrid identifies attributes that live on a vtkCellGrid (DG finite
+/// element data); they don't fit the points/cells/whole-dataset triad and need
+/// to be surfaced separately so consumers can offer their own selection UI for
+/// them.
 enum class FieldAssociation
 {
   Points,
   Cells,
-  WholeDataSet
+  WholeDataSet,
+  CellGrid
 };
 
 /// Fides-owned cell shape enum. Values match VTK and Viskores cell type constants

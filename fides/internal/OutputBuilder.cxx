@@ -145,6 +145,100 @@ void OutputBuilder::AddPartition(size_t dsToken)
   this->PartitionTokens.push_back(dsToken);
 }
 
+size_t OutputBuilder::CreateCellGrid()
+{
+  size_t token = this->AllocToken();
+  this->StoredCellGrids[token] = CellGridEntry{};
+  return token;
+}
+
+void OutputBuilder::AddCellTypeToCellGrid(size_t cgToken,
+                                          const std::string& cellTypeName,
+                                          const std::string& shapeName)
+{
+  auto it = this->StoredCellGrids.find(cgToken);
+  if (it == this->StoredCellGrids.end())
+  {
+    return;
+  }
+  it->second.CellTypes.push_back({ cellTypeName, shapeName });
+}
+
+size_t OutputBuilder::CreateCellAttribute(const std::string& name,
+                                          const std::string& space,
+                                          int numComponents,
+                                          bool isShape)
+{
+  size_t token = this->AllocToken();
+  CellAttributeEntry entry;
+  entry.Name = name;
+  entry.Space = space;
+  entry.Components = numComponents;
+  entry.IsShape = isShape;
+  this->StoredCellAttributes[token] = std::move(entry);
+  return token;
+}
+
+void OutputBuilder::SetCellAttributeForType(size_t attrToken,
+                                            const std::string& cellTypeName,
+                                            const std::string& functionSpace,
+                                            const std::string& basis,
+                                            int order,
+                                            const std::string& dofSharing,
+                                            int64_t offset,
+                                            bool blanked)
+{
+  auto it = this->StoredCellAttributes.find(attrToken);
+  if (it == this->StoredCellAttributes.end())
+  {
+    return;
+  }
+  CellAttributePerTypeEntry entry;
+  entry.CellTypeName = cellTypeName;
+  entry.FunctionSpace = functionSpace;
+  entry.Basis = basis;
+  entry.Order = order;
+  entry.DOFSharing = dofSharing;
+  entry.Offset = offset;
+  entry.Blanked = blanked;
+  it->second.PerCellType.push_back(std::move(entry));
+}
+
+void OutputBuilder::AddCellAttributeArrayForType(size_t attrToken,
+                                                 const std::string& cellTypeName,
+                                                 const std::string& role,
+                                                 const std::string& group,
+                                                 const std::string& arrayName,
+                                                 size_t arrayToken)
+{
+  auto it = this->StoredCellAttributes.find(attrToken);
+  if (it == this->StoredCellAttributes.end())
+  {
+    return;
+  }
+  // Attach to the most recently configured per-type entry matching
+  // cellTypeName (SetCellAttributeForType pushes one just before the
+  // AddCellAttributeArrayForType calls for that cell type).
+  for (auto rit = it->second.PerCellType.rbegin(); rit != it->second.PerCellType.rend(); ++rit)
+  {
+    if (rit->CellTypeName == cellTypeName)
+    {
+      rit->Roles[role] = { group, arrayName, arrayToken };
+      return;
+    }
+  }
+}
+
+void OutputBuilder::AddCellAttributeToCellGrid(size_t cgToken, size_t attrToken)
+{
+  auto it = this->StoredCellGrids.find(cgToken);
+  if (it == this->StoredCellGrids.end())
+  {
+    return;
+  }
+  it->second.AttributeTokens.push_back(attrToken);
+}
+
 size_t OutputBuilder::GetArrayNumberOfValues(size_t arrayToken) const
 {
   auto it = this->StoredArrays.find(arrayToken);
@@ -177,5 +271,7 @@ void OutputBuilder::Reset()
   this->DataSetTokens.clear();
   this->DataSetTokenMap.clear();
   this->PartitionTokens.clear();
+  this->StoredCellGrids.clear();
+  this->StoredCellAttributes.clear();
 }
 } // end namespace fides

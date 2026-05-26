@@ -1,0 +1,13 @@
+{
+  "cell_grid": {
+    "data_sources": [
+      {
+        "name": "source",
+        "filename_mode": "input"
+      }
+    ],
+    "cell_attributes": [
+      { "name": "shape", "data_source": "source" }
+    ]
+  }
+}

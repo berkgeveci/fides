@@ -13,7 +13,10 @@
 
 #include <fides/FidesTypes.h>
 
+#include <map>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 #include <fides/fides_export.h>
 
@@ -93,6 +96,59 @@ public:
 
   /// Add a dataset as a partition to the output.
   virtual void AddPartition(size_t dataSetToken);
+
+  // --- CellGrid (vtkCellGrid / DG finite element) creation ---
+
+  /// Create an empty cell grid. Returns a token usable as a partition,
+  /// passed to AddPartition() once fully populated. Cell grids only
+  /// produce output through the VTK backend.
+  virtual size_t CreateCellGrid();
+
+  /// Register a cell type (e.g. "vtkDGHex") with shape (e.g. "hexahedron")
+  /// on the cell grid identified by \c cgToken.
+  virtual void AddCellTypeToCellGrid(size_t cgToken,
+                                     const std::string& cellTypeName,
+                                     const std::string& shapeName);
+
+  /// Create a cell attribute (e.g. shape, scalar field) for a cell grid.
+  /// Returns an attribute token used in subsequent SetCellAttributeForType
+  /// and AddCellAttributeToCellGrid calls.
+  virtual size_t CreateCellAttribute(const std::string& name,
+                                     const std::string& space,
+                                     int numComponents,
+                                     bool isShape);
+
+  /// Configure the structural metadata of a cell attribute on cells of
+  /// one specific cell type. The arrays this (attribute, cell-type) pair
+  /// carries are added separately via \c AddCellAttributeArrayForType,
+  /// one call per role. \c dofSharing may be empty for discontinuous
+  /// DOFs. \c offset and \c blanked feed the vtkDGCell source spec for
+  /// the shape attribute (the geometric source); they are ignored for
+  /// non-shape attributes and default to 0 / false.
+  virtual void SetCellAttributeForType(size_t attrToken,
+                                       const std::string& cellTypeName,
+                                       const std::string& functionSpace,
+                                       const std::string& basis,
+                                       int order,
+                                       const std::string& dofSharing,
+                                       int64_t offset = 0,
+                                       bool blanked = false);
+
+  /// Attach one array, identified by its vtkCellGrid \c role (e.g.
+  /// "values", "connectivity", "ghost"), to a previously-configured
+  /// (attribute, cell-type) pair. The (groupName, arrayName) pair is how
+  /// the array is organized inside the resulting vtkCellGrid;
+  /// \c arrayToken may be \c InvalidToken when the role is named in the
+  /// metadata but has no array data in this block.
+  virtual void AddCellAttributeArrayForType(size_t attrToken,
+                                            const std::string& cellTypeName,
+                                            const std::string& role,
+                                            const std::string& group,
+                                            const std::string& arrayName,
+                                            size_t arrayToken);
+
+  /// Add a previously-created cell attribute to a cell grid.
+  virtual void AddCellAttributeToCellGrid(size_t cgToken, size_t attrToken);
 
   // --- Query ---
 
@@ -192,6 +248,55 @@ protected:
   std::vector<size_t> PartitionTokens;
 
   std::unordered_map<size_t, size_t> DataSetTokenMap; // token -> index in DataSetsVec
+
+  // --- CellGrid storage ---
+
+  struct CellTypeRegistration
+  {
+    std::string CellTypeName;
+    std::string ShapeName;
+  };
+
+  struct CellGridEntry
+  {
+    std::vector<CellTypeRegistration> CellTypes;
+    std::vector<size_t> AttributeTokens; // ordered attribute tokens
+  };
+  std::unordered_map<size_t, CellGridEntry> StoredCellGrids;
+
+  struct CellAttributeArrayRef
+  {
+    std::string Group;
+    std::string ArrayName;
+    size_t Token = InvalidToken;
+  };
+
+  struct CellAttributePerTypeEntry
+  {
+    std::string CellTypeName;
+    std::string FunctionSpace;
+    std::string Basis;
+    int Order = 0;
+    std::string DOFSharing; // empty if discontinuous
+    // Arrays keyed by their vtkCellGrid role ("values", "connectivity",
+    // "ghost-node", ...). A cell attribute may carry any number of roles;
+    // the set is discovered from the data source, not hardcoded.
+    std::map<std::string, CellAttributeArrayRef> Roles;
+    // vtkDGCell source-spec scalars (meaningful only for the shape
+    // attribute, which drives the cell's geometric source).
+    int64_t Offset = 0;
+    bool Blanked = false;
+  };
+
+  struct CellAttributeEntry
+  {
+    std::string Name;
+    std::string Space;
+    int Components = 0;
+    bool IsShape = false;
+    std::vector<CellAttributePerTypeEntry> PerCellType;
+  };
+  std::unordered_map<size_t, CellAttributeEntry> StoredCellAttributes;
 
   size_t AllocToken() { return NextToken++; }
 };
