@@ -185,8 +185,11 @@ public:
   template <typename T>
   std::vector<T> ReadAttribute(const std::string& name);
 
-  /// Per-type backend hooks. Default returns an empty vector so a
-  /// backend without metadata support degrades gracefully.
+protected:
+  /// Per-type backend hooks behind the public \c ReadAttribute<T>
+  /// template. Not meant to be called directly — go through
+  /// \c ReadAttribute<T>. Default returns an empty vector so a backend
+  /// without metadata support degrades gracefully.
   virtual std::vector<std::string> ReadStringAttribute(const std::string& fidesNotUsed(name))
   {
     return {};
@@ -196,7 +199,6 @@ public:
     return {};
   }
 
-protected:
   std::shared_ptr<rapidjson::Document> SchemaDocument;
 };
 

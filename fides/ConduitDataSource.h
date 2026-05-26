@@ -73,6 +73,7 @@ public:
 
   std::vector<size_t> GetVariableShape(std::string& varName, const std::string& group) override;
 
+protected:
   /// Look up a metadata leaf at the given Conduit Node path. List
   /// nodes are returned one string per child; a string scalar yields a
   /// single-element vector. Missing paths or non-string types return

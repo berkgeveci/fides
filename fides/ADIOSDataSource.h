@@ -123,6 +123,7 @@ public:
   template <typename AttributeType>
   std::vector<AttributeType> ReadAttribute(const std::string& attrName);
 
+protected:
   /// Base-class hooks for polymorphic attribute reads. Forwarded to the
   /// existing concrete template so the existing call sites that hold a
   /// shared_ptr<ADIOSDataSource> directly continue to use the optimized
@@ -136,6 +137,7 @@ public:
     return this->ReadAttribute<std::int32_t>(attrName);
   }
 
+public:
   /// \c FileNameMode determines how full file paths are formed
   /// when loading data. When the \c FileNameMode is set to \c Input,
   /// the argument to \c OpenSource() is used directly and the FileName
