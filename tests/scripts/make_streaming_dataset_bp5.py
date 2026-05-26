@@ -13,11 +13,9 @@ import shutil
 import sys
 from pathlib import Path
 
+import adios2
 import numpy as np
-
-sys.path.insert(0, "/usr/local/scratch/installs/adios/master-release/lib/python3.13/site-packages")
-import adios2  # noqa: E402
-from adios2 import bindings  # noqa: E402
+from adios2 import bindings
 
 
 N_STEPS = 3
