@@ -41,12 +41,17 @@ namespace
 {
 int retVal = 0;
 
+// FAIL takes a streaming-insertion expression (e.g. FAIL("got " << x)), so
+// the argument cannot be parenthesized; suppress the resulting clang-tidy
+// bugprone-macro-parentheses warning around the whole definition.
+// NOLINTBEGIN(bugprone-macro-parentheses)
 #define FAIL(msg)                                                 \
   do                                                              \
   {                                                               \
     std::cerr << "FAIL " << __LINE__ << ": " << msg << std::endl; \
     retVal = 1;                                                   \
   } while (0)
+// NOLINTEND(bugprone-macro-parentheses)
 
 // Per-point ghost marks for the eight hex corners: four real, four ghost.
 const std::vector<std::uint8_t> kGhostMarks{ 0, 0, 0, 0, 1, 1, 1, 1 };
