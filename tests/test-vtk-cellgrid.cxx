@@ -45,17 +45,129 @@
   } while (0)
 // NOLINTEND(bugprone-macro-parentheses)
 
+// Reads the 2-step permuted-connectivity fixture (dgHexahedra-permconn.bp)
+// through the given schema and asserts that scalar0's connectivity is
+// frozen at its step-0 bytes (the cache engaged) while scalar0's values
+// still change between steps. The fixture permutes vtkDGHex/conn at step 1
+// and scales every float by 1.1 per step, so a reader that caches
+// connectivity sees the step-0 layout while values keep moving. Used to
+// prove that the two equivalent schema spellings of "freeze connectivity"
+// — "static_connectivity": true and "static_roles": ["connectivity"] —
+// behave identically.
+void CheckConnectivityCaching(const std::string& schemaPath,
+                              const std::string& bpPath,
+                              const std::string& label,
+                              int& retVal)
+{
+  fides::io::DataSetReader reader(schemaPath);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = bpPath;
+  fides::metadata::MetaData selections;
+
+  std::vector<int64_t> step0Conn;
+  std::vector<double> step0Vals;
+  const int expectedSteps = 2;
+  for (int step = 0; step < expectedSteps; ++step)
+  {
+    auto status = reader.PrepareNextStep(paths);
+    if (status != fides::StepStatus::OK)
+    {
+      FAIL(label << " step " << step << ": expected OK from PrepareNextStep, got "
+                 << static_cast<int>(status));
+      break;
+    }
+    auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+    auto output = fides::GetAsVTKPDS(*container);
+    if (!output || output->GetNumberOfPartitions() != 1)
+    {
+      FAIL(label << " step " << step << ": expected 1 partition");
+      continue;
+    }
+    auto* cg = vtkCellGrid::SafeDownCast(output->GetPartitionAsDataObject(0));
+    if (!cg)
+    {
+      FAIL(label << " step " << step << ": partition is not a vtkCellGrid");
+      continue;
+    }
+    auto* scalar0 = cg->GetCellAttributeByName("scalar0");
+    if (!scalar0)
+    {
+      FAIL(label << " step " << step << ": scalar0 missing");
+      continue;
+    }
+    auto info = scalar0->GetCellTypeInfo(vtkStringToken("vtkDGHex"));
+    auto* connArr = info.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("connectivity"));
+    auto* valsArr = info.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("values"));
+    if (!connArr || !valsArr)
+    {
+      FAIL(label << " step " << step << ": missing connectivity or values array");
+      continue;
+    }
+    std::vector<int64_t> conn;
+    conn.reserve(connArr->GetNumberOfTuples() * connArr->GetNumberOfComponents());
+    for (vtkIdType t = 0; t < connArr->GetNumberOfTuples(); ++t)
+    {
+      for (int c = 0; c < connArr->GetNumberOfComponents(); ++c)
+      {
+        conn.push_back(static_cast<int64_t>(connArr->GetComponent(t, c)));
+      }
+    }
+    std::vector<double> vals;
+    vals.reserve(valsArr->GetNumberOfTuples() * valsArr->GetNumberOfComponents());
+    for (vtkIdType t = 0; t < valsArr->GetNumberOfTuples(); ++t)
+    {
+      for (int c = 0; c < valsArr->GetNumberOfComponents(); ++c)
+      {
+        vals.push_back(valsArr->GetComponent(t, c));
+      }
+    }
+
+    if (step == 0)
+    {
+      step0Conn = std::move(conn);
+      step0Vals = std::move(vals);
+    }
+    else
+    {
+      if (conn != step0Conn)
+      {
+        FAIL(label << " step " << step
+                   << ": expected connectivity to match step 0 "
+                      "(cache should have engaged), but got different bytes");
+      }
+      // Values are scaled by 1.1 each step in the fixture, so they must
+      // NOT match step 0 — that proves only connectivity is frozen.
+      bool anyValueChanged = false;
+      for (size_t i = 0; i < vals.size() && i < step0Vals.size(); ++i)
+      {
+        if (std::abs(vals[i] - step0Vals[i]) > 1e-12)
+        {
+          anyValueChanged = true;
+          break;
+        }
+      }
+      if (!anyValueChanged)
+      {
+        FAIL(label << " step " << step
+                   << ": expected values to differ from step 0 "
+                      "(freezing connectivity must NOT freeze values), but they were identical");
+      }
+    }
+  }
+}
+
 int main(int argc, char** argv)
 {
 #if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
 
-  if (argc != 4)
+  if (argc != 5)
   {
     std::cerr << "Usage: " << argv[0] << " /path/to/test-vtk-cellgrid.json"
               << " /path/to/dataroot"
-              << " /path/to/test-vtk-cellgrid-static-conn.json\n";
+              << " /path/to/test-vtk-cellgrid-static-conn.json"
+              << " /path/to/test-vtk-cellgrid-static-roles.json\n";
     return 1;
   }
 
@@ -344,110 +456,14 @@ int main(int argc, char** argv)
     FAIL("streaming: expected EndOfStream after last step, got " << static_cast<int>(endStatus));
   }
 
-  // Per-role static-connectivity sub-case. Uses a 2-step BP fixture where
-  // vtkDGHex/conn is permuted at step 1 (per-cell index reversal); a
-  // reader that re-issues the connectivity read sees the permuted layout,
-  // a reader that caches step-0 connectivity sees the original layout.
-  // The schema marks scalar0 with "static_connectivity": true (and leaves
-  // its values dynamic), so step-1 scalar0 must show:
-  //   - connectivity bytewise equal to step 0  (cache engaged)
-  //   - values bytewise NOT equal to step 0    (values still dynamic)
-  fides::io::DataSetReader scReader(argv[3]);
-  std::unordered_map<std::string, std::string> scPaths;
-  scPaths["source"] = std::string(argv[2]) + "/dgHexahedra-permconn.bp";
-
-  std::vector<int64_t> step0Conn;
-  std::vector<double> step0Vals;
-  const int scExpectedSteps = 2;
-  for (int step = 0; step < scExpectedSteps; ++step)
-  {
-    auto status = scReader.PrepareNextStep(scPaths);
-    if (status != fides::StepStatus::OK)
-    {
-      FAIL("static-conn step " << step << ": expected OK from PrepareNextStep, got "
-                               << static_cast<int>(status));
-      break;
-    }
-    auto scContainer = scReader.ReadDataSet(scPaths, selections, fides::DataSetType::VTK);
-    auto scOutput = fides::GetAsVTKPDS(*scContainer);
-    if (!scOutput || scOutput->GetNumberOfPartitions() != 1)
-    {
-      FAIL("static-conn step " << step << ": expected 1 partition");
-      continue;
-    }
-    auto* scCg = vtkCellGrid::SafeDownCast(scOutput->GetPartitionAsDataObject(0));
-    if (!scCg)
-    {
-      FAIL("static-conn step " << step << ": partition is not a vtkCellGrid");
-      continue;
-    }
-    auto* scalar0 = scCg->GetCellAttributeByName("scalar0");
-    if (!scalar0)
-    {
-      FAIL("static-conn step " << step << ": scalar0 missing");
-      continue;
-    }
-    auto info = scalar0->GetCellTypeInfo(vtkStringToken("vtkDGHex"));
-    auto* connArr = info.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("connectivity"));
-    auto* valsArr = info.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("values"));
-    if (!connArr || !valsArr)
-    {
-      FAIL("static-conn step " << step << ": missing connectivity or values array");
-      continue;
-    }
-    std::vector<int64_t> conn;
-    conn.reserve(connArr->GetNumberOfTuples() * connArr->GetNumberOfComponents());
-    for (vtkIdType t = 0; t < connArr->GetNumberOfTuples(); ++t)
-    {
-      for (int c = 0; c < connArr->GetNumberOfComponents(); ++c)
-      {
-        conn.push_back(static_cast<int64_t>(connArr->GetComponent(t, c)));
-      }
-    }
-    std::vector<double> vals;
-    vals.reserve(valsArr->GetNumberOfTuples() * valsArr->GetNumberOfComponents());
-    for (vtkIdType t = 0; t < valsArr->GetNumberOfTuples(); ++t)
-    {
-      for (int c = 0; c < valsArr->GetNumberOfComponents(); ++c)
-      {
-        vals.push_back(valsArr->GetComponent(t, c));
-      }
-    }
-
-    if (step == 0)
-    {
-      step0Conn = std::move(conn);
-      step0Vals = std::move(vals);
-    }
-    else
-    {
-      if (conn != step0Conn)
-      {
-        FAIL("static-conn step "
-             << step
-             << ": expected connectivity to match step 0 "
-                "(static_connectivity cache should have engaged), but got different bytes");
-      }
-      // Values are scaled by 1.1 each step in the fixture, so they must
-      // NOT match step 0 — that proves values aren't being cached.
-      bool anyValueChanged = false;
-      for (size_t i = 0; i < vals.size() && i < step0Vals.size(); ++i)
-      {
-        if (std::abs(vals[i] - step0Vals[i]) > 1e-12)
-        {
-          anyValueChanged = true;
-          break;
-        }
-      }
-      if (!anyValueChanged)
-      {
-        FAIL("static-conn step "
-             << step
-             << ": expected values to differ from step 0 "
-                "(static_connectivity should NOT freeze values), but they were identical");
-      }
-    }
-  }
+  // Per-role connectivity-caching sub-cases. Both freeze scalar0's
+  // connectivity while leaving its values dynamic; they must behave
+  // identically. argv[3] spells it "static_connectivity": true; argv[4]
+  // spells it with the general "static_roles": ["connectivity"]. See
+  // CheckConnectivityCaching for the fixture and assertions.
+  const std::string permConnBp = std::string(argv[2]) + "/dgHexahedra-permconn.bp";
+  CheckConnectivityCaching(argv[3], permConnBp, "static-conn", retVal);
+  CheckConnectivityCaching(argv[4], permConnBp, "static-roles", retVal);
 
 #if FIDES_USE_MPI
   MPI_Finalize();

@@ -37,6 +37,20 @@ void CellGridAttribute::ProcessJSON(const rapidjson::Value& json, DataSourcesTyp
   {
     this->AllRolesStatic = true;
   }
+  // "static_roles" freezes an arbitrary set of roles by name (e.g.
+  // ["connectivity", "ghost"]). Listed roles are marked static; the
+  // named-key forms below can still override an individual entry (e.g.
+  // to set it false), so they are parsed after this.
+  if (json.HasMember("static_roles") && json["static_roles"].IsArray())
+  {
+    for (const auto& role : json["static_roles"].GetArray())
+    {
+      if (role.IsString())
+      {
+        this->StaticRoleOverrides[role.GetString()] = true;
+      }
+    }
+  }
   if (json.HasMember("static_values") && json["static_values"].IsBool())
   {
     this->StaticRoleOverrides["values"] = json["static_values"].GetBool();

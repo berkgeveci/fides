@@ -32,6 +32,7 @@ add_test(NAME test-vtk-cellgrid
     ${CMAKE_CURRENT_SOURCE_DIR}/test-vtk-cellgrid.json
     ${CMAKE_CURRENT_SOURCE_DIR}/data
     ${CMAKE_CURRENT_SOURCE_DIR}/test-vtk-cellgrid-static-conn.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-vtk-cellgrid-static-roles.json
 )
 
 add_executable(test-vtk-write test-vtk-write.cxx)
