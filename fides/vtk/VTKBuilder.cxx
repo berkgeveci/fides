@@ -745,9 +745,16 @@ void VTKBuilder::FinalizeCellGrids()
           info.DOFSharing = vtkStringToken(perType.DOFSharing);
         }
         // Populate every role the (attribute, cell-type) carries, not just
-        // a fixed values/connectivity pair.
+        // a fixed values/connectivity pair. "ghost-node" is a vtkDGCell
+        // source field (NodalGhostMarks), not a canonical attribute role,
+        // so it is wired into the CellSpec below and kept out of
+        // ArraysByRole.
         for (const auto& [role, ref] : perType.Roles)
         {
+          if (role == "ghost-node")
+          {
+            continue;
+          }
           if (auto arr = materializeArray(ref))
           {
             info.ArraysByRole[vtkStringToken(role)] = arr;
@@ -757,8 +764,8 @@ void VTKBuilder::FinalizeCellGrids()
 
         if (attrEntry.IsShape)
         {
-          // The shape attribute also drives the cell type's CellSpec so that
-          // the cellgrid can iterate cells geometrically.
+          // The shape attribute drives the cell type's geometric source
+          // (vtkDGCell::Source) so the cellgrid can iterate cells.
           auto* meta = cg->GetCellType(cellTypeToken);
           if (auto* dgCell = vtkDGCell::SafeDownCast(meta))
           {
@@ -771,6 +778,17 @@ void VTKBuilder::FinalizeCellGrids()
                 spec.Connectivity = connArr;
               }
             }
+            // NodalGhostMarks is present only for distributed-memory grids.
+            auto ghostIt = perType.Roles.find("ghost-node");
+            if (ghostIt != perType.Roles.end())
+            {
+              if (auto ghostArr = materializeArray(ghostIt->second))
+              {
+                spec.NodalGhostMarks = ghostArr;
+              }
+            }
+            spec.Offset = static_cast<vtkIdType>(perType.Offset);
+            spec.Blanked = perType.Blanked;
             // Match shape name to vtkDGCell::Shape enum (e.g. "hexahedron").
             for (const auto& ct : cgEntry.CellTypes)
             {

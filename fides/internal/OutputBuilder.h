@@ -122,13 +122,17 @@ public:
   /// one specific cell type. The arrays this (attribute, cell-type) pair
   /// carries are added separately via \c AddCellAttributeArrayForType,
   /// one call per role. \c dofSharing may be empty for discontinuous
-  /// DOFs.
+  /// DOFs. \c offset and \c blanked feed the vtkDGCell source spec for
+  /// the shape attribute (the geometric source); they are ignored for
+  /// non-shape attributes and default to 0 / false.
   virtual void SetCellAttributeForType(size_t attrToken,
                                        const std::string& cellTypeName,
                                        const std::string& functionSpace,
                                        const std::string& basis,
                                        int order,
-                                       const std::string& dofSharing);
+                                       const std::string& dofSharing,
+                                       int64_t offset = 0,
+                                       bool blanked = false);
 
   /// Attach one array, identified by its vtkCellGrid \c role (e.g.
   /// "values", "connectivity", "ghost"), to a previously-configured
@@ -275,9 +279,13 @@ protected:
     int Order = 0;
     std::string DOFSharing; // empty if discontinuous
     // Arrays keyed by their vtkCellGrid role ("values", "connectivity",
-    // "ghost", ...). A cell attribute may carry any number of roles; the
-    // set is discovered from the data source, not hardcoded.
+    // "ghost-node", ...). A cell attribute may carry any number of roles;
+    // the set is discovered from the data source, not hardcoded.
     std::map<std::string, CellAttributeArrayRef> Roles;
+    // vtkDGCell source-spec scalars (meaningful only for the shape
+    // attribute, which drives the cell's geometric source).
+    int64_t Offset = 0;
+    bool Blanked = false;
   };
 
   struct CellAttributeEntry

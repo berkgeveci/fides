@@ -86,7 +86,8 @@ void OpenAndPrepareForReads(fides::io::DataSource& source,
 /// "{attr}/{ct}/" names an array role pointing at a data-source variable.
 bool IsReservedPerTypeKey(const std::string& key)
 {
-  return key == "function_space" || key == "basis" || key == "order" || key == "dof_sharing";
+  return key == "function_space" || key == "basis" || key == "order" || key == "dof_sharing" ||
+    key == "offset" || key == "blanked";
 }
 
 /// One array role on a (attribute, cell-type) pair. Variable blocks are
@@ -112,8 +113,14 @@ struct PerCellTypeInfo
   int Order = 1;
   std::string DOFSharing;
   /// Array roles discovered for this pair, keyed by role name
-  /// ("values", "connectivity", "ghost", ...).
+  /// ("values", "connectivity", "ghost-node", ...). The "ghost-node"
+  /// role, when present on the shape attribute, drives the vtkDGCell
+  /// source's NodalGhostMarks; all other roles become attribute arrays.
   std::map<std::string, RoleInfo> Roles;
+  /// vtkDGCell source-spec scalars (read from the shape attribute's
+  /// "offset" / "blanked" metadata; default to 0 / false).
+  int64_t Offset = 0;
+  bool Blanked = false;
   /// Data source the role reads were keyed against. Stored per-cell-type
   /// for symmetry with the request key, even though today every entry
   /// under one attribute uses the same source.
@@ -326,6 +333,11 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
       perType.Basis = ReadStringAttribute(source, prefix + "/basis");
       perType.Order = ReadScalarAttribute<std::int32_t>(source, prefix + "/order", 1);
       perType.DOFSharing = ReadStringAttribute(source, prefix + "/dof_sharing");
+      // vtkDGCell source-spec scalars (only meaningful on the shape
+      // attribute). offset is read as int32 today — wide enough for the
+      // picking start-id of grids up to ~2B cells.
+      perType.Offset = ReadScalarAttribute<std::int32_t>(source, prefix + "/offset", 0);
+      perType.Blanked = ReadScalarAttribute<std::int32_t>(source, prefix + "/blanked", 0) != 0;
 
       // Discover the array roles this (attribute, cell-type) carries from
       // the data source rather than assuming a fixed values/connectivity
@@ -469,7 +481,9 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
                                         perType.FunctionSpace,
                                         perType.Basis,
                                         perType.Order,
-                                        perType.DOFSharing);
+                                        perType.DOFSharing,
+                                        perType.Offset,
+                                        perType.Blanked);
 
         for (const auto& [role, roleInfo] : perType.Roles)
         {

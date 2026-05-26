@@ -184,7 +184,9 @@ void OutputBuilder::SetCellAttributeForType(size_t attrToken,
                                             const std::string& functionSpace,
                                             const std::string& basis,
                                             int order,
-                                            const std::string& dofSharing)
+                                            const std::string& dofSharing,
+                                            int64_t offset,
+                                            bool blanked)
 {
   auto it = this->StoredCellAttributes.find(attrToken);
   if (it == this->StoredCellAttributes.end())
@@ -197,6 +199,8 @@ void OutputBuilder::SetCellAttributeForType(size_t attrToken,
   entry.Basis = basis;
   entry.Order = order;
   entry.DOFSharing = dofSharing;
+  entry.Offset = offset;
+  entry.Blanked = blanked;
   it->second.PerCellType.push_back(std::move(entry));
 }
 

@@ -35,6 +35,15 @@ add_test(NAME test-vtk-cellgrid
     ${CMAKE_CURRENT_SOURCE_DIR}/test-vtk-cellgrid-static-roles.json
 )
 
+add_executable(test-vtk-cellgrid-ghostspec test-vtk-cellgrid-ghostspec.cxx)
+target_compile_definitions(test-vtk-cellgrid-ghostspec PRIVATE ${MPI_DEFS})
+target_link_libraries(test-vtk-cellgrid-ghostspec PRIVATE fides adios2::adios2
+  VTK::CommonCore VTK::CommonDataModel VTK::FiltersCellGrid ${MPI_LIBS})
+add_test(NAME test-vtk-cellgrid-ghostspec
+  COMMAND test-vtk-cellgrid-ghostspec
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-vtk-cellgrid-ghostspec.json
+)
+
 add_executable(test-vtk-write test-vtk-write.cxx)
 target_compile_definitions(test-vtk-write PRIVATE ${MPI_DEFS})
 target_link_libraries(test-vtk-write PRIVATE fides ${MPI_LIBS} ${TEST_DEP_LIBS})
