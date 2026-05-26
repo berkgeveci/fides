@@ -1637,16 +1637,28 @@ struct FidesWriter::Impl
         this->IO.DefineAttribute<std::int32_t>(prefix + "/order", perType.Order);
         this->IO.DefineAttribute<std::string>(prefix + "/dof_sharing", perType.DOFSharing);
 
-        const std::string valuesVar =
-          CellGridVariableName(perType.ValuesGroup, perType.ValuesArrayName);
-        if (!valuesVar.empty())
+        // One <attr>/<ct>/<role> attribute per array role, holding the
+        // variable name the reader resolves the role's data through.
+        for (const auto& rolePair : perType.Roles)
         {
-          this->IO.DefineAttribute<std::string>(prefix + "/values", valuesVar);
+          const std::string varName =
+            CellGridVariableName(rolePair.second.Group, rolePair.second.ArrayName);
+          if (!varName.empty())
+          {
+            this->IO.DefineAttribute<std::string>(prefix + "/" + rolePair.first, varName);
+          }
         }
-        const std::string connVar = CellGridVariableName(perType.ConnGroup, perType.ConnArrayName);
-        if (!connVar.empty())
+
+        // vtkDGCell source-spec scalars, emitted only when non-default
+        // (matching vtkDGIOResponder); the reader defaults to 0 / false.
+        if (perType.Offset != 0)
         {
-          this->IO.DefineAttribute<std::string>(prefix + "/connectivity", connVar);
+          this->IO.DefineAttribute<std::int32_t>(prefix + "/offset",
+                                                 static_cast<std::int32_t>(perType.Offset));
+        }
+        if (perType.Blanked)
+        {
+          this->IO.DefineAttribute<std::int32_t>(prefix + "/blanked", 1);
         }
       }
     }
@@ -1671,21 +1683,21 @@ struct FidesWriter::Impl
       {
         for (const auto& perType : attr.PerCellType)
         {
-          auto define =
-            [&](const std::string& group, const std::string& name, const RawArray& data) {
-              const std::string varName = CellGridVariableName(group, name);
-              if (varName.empty() || data.NumValues == 0)
-              {
-                return;
-              }
-              if (!defined.insert(varName).second)
-              {
-                return;
-              }
-              DefineLocalVariable(this->IO, varName, data.Type);
-            };
-          define(perType.ValuesGroup, perType.ValuesArrayName, perType.ValuesData);
-          define(perType.ConnGroup, perType.ConnArrayName, perType.ConnData);
+          for (const auto& rolePair : perType.Roles)
+          {
+            const RawArray& data = rolePair.second.Data;
+            const std::string varName =
+              CellGridVariableName(rolePair.second.Group, rolePair.second.ArrayName);
+            if (varName.empty() || data.NumValues == 0)
+            {
+              continue;
+            }
+            if (!defined.insert(varName).second)
+            {
+              continue;
+            }
+            DefineLocalVariable(this->IO, varName, data.Type);
+          }
         }
       }
     }
@@ -1728,8 +1740,10 @@ struct FidesWriter::Impl
       {
         for (const auto& perType : attr.PerCellType)
         {
-          putOnce(perType.ValuesGroup, perType.ValuesArrayName, perType.ValuesData);
-          putOnce(perType.ConnGroup, perType.ConnArrayName, perType.ConnData);
+          for (const auto& rolePair : perType.Roles)
+          {
+            putOnce(rolePair.second.Group, rolePair.second.ArrayName, rolePair.second.Data);
+          }
         }
       }
     }

@@ -218,43 +218,37 @@ void ExtractFields(vtkDataSet* ds,
 
 } // end anon namespace
 
-/// Fill the (group, name, data) triple for one role array on a
-/// CellGridPartitionInfo::AttributePerType. \c group is the vtkCellGrid
-/// array-group the array belongs to (looked up via the precomputed
-/// \c arrayLocations map); \c name is the vtkDataArray's own name.
-/// Zero-copy via WrapVTKArray; missing arrays leave the fields empty.
-void FillRoleArray(const vtkCellAttribute::CellTypeInfo& cellTypeInfo,
-                   const std::unordered_map<vtkAbstractArray*, vtkStringToken>& arrayLocations,
-                   vtkStringToken role,
-                   std::string& outGroup,
-                   std::string& outName,
-                   RawArray& outData)
+/// Build a CellGridPartitionInfo::RoleArray for one (role, array) entry.
+/// The group is the vtkCellGrid array-group the array belongs to (looked
+/// up via the precomputed \c arrayLocations map); the name is the
+/// vtkDataArray's own name. Zero-copy via WrapVTKArray. Returns false
+/// (leaving \c out untouched) when the entry is not a vtkDataArray.
+bool BuildRoleArray(vtkAbstractArray* array,
+                    const std::unordered_map<vtkAbstractArray*, vtkStringToken>& arrayLocations,
+                    CellGridPartitionInfo::RoleArray& out)
 {
-  auto it = cellTypeInfo.ArraysByRole.find(role);
-  if (it == cellTypeInfo.ArraysByRole.end())
-  {
-    return;
-  }
-  auto* arr = vtkDataArray::SafeDownCast(it->second);
+  auto* arr = vtkDataArray::SafeDownCast(array);
   if (!arr)
   {
-    return;
+    return false;
   }
   if (arr->GetName())
   {
-    outName = arr->GetName();
+    out.ArrayName = arr->GetName();
   }
   auto locIt = arrayLocations.find(arr);
   if (locIt != arrayLocations.end())
   {
-    outGroup = locIt->second.Data();
+    out.Group = locIt->second.Data();
   }
-  outData = WrapVTKArray(arr);
+  out.Data = WrapVTKArray(arr);
+  return true;
 }
 
 /// Extract structural metadata (cell types + per-attribute /
-/// per-(attr,ct) DOF info) plus the values and connectivity arrays
-/// from a vtkCellGrid into a CellGridPartitionInfo.
+/// per-(attr,ct) DOF info), every attribute array role, and the
+/// shape attribute's vtkDGCell source spec from a vtkCellGrid into a
+/// CellGridPartitionInfo.
 CellGridPartitionInfo ExtractCellGridPartition(vtkCellGrid* cg)
 {
   CellGridPartitionInfo info;
@@ -274,15 +268,10 @@ CellGridPartitionInfo ExtractCellGridPartition(vtkCellGrid* cg)
     info.CellTypes.push_back(std::move(entry));
   }
 
-  // Precompute array -> group lookup once; both roles on every
-  // (attribute, cell-type) pair query it.
+  // Precompute array -> group lookup once; every role on every
+  // (attribute, cell-type) pair queries it.
   std::unordered_map<vtkAbstractArray*, vtkStringToken> arrayLocations;
   cg->MapArrayLocations(arrayLocations);
-
-  // Role tokens used by the reader. Defined once outside the loops so
-  // we don't re-hash on every per-type iteration.
-  const vtkStringToken kValuesRole("values");
-  const vtkStringToken kConnRole("connectivity");
 
   auto attrs = cg->GetCellAttributeList();
   vtkCellAttribute* shapeAttr = cg->GetShapeAttribute();
@@ -317,18 +306,48 @@ CellGridPartitionInfo ExtractCellGridPartition(vtkCellGrid* cg)
       {
         perType.DOFSharing = cellTypeInfo.DOFSharing.Data();
       }
-      FillRoleArray(cellTypeInfo,
-                    arrayLocations,
-                    kValuesRole,
-                    perType.ValuesGroup,
-                    perType.ValuesArrayName,
-                    perType.ValuesData);
-      FillRoleArray(cellTypeInfo,
-                    arrayLocations,
-                    kConnRole,
-                    perType.ConnGroup,
-                    perType.ConnArrayName,
-                    perType.ConnData);
+
+      // Every attribute array role (values, connectivity, ...). Role
+      // tokens always carry their string data here since they were
+      // created from role-name strings.
+      for (const auto& rolePair : cellTypeInfo.ArraysByRole)
+      {
+        if (!rolePair.first.HasData())
+        {
+          continue;
+        }
+        CellGridPartitionInfo::RoleArray roleArray;
+        if (BuildRoleArray(rolePair.second, arrayLocations, roleArray))
+        {
+          perType.Roles[rolePair.first.Data()] = std::move(roleArray);
+        }
+      }
+
+      // The shape attribute also owns the vtkDGCell source spec, which
+      // lives outside ArraysByRole: NodalGhostMarks (emitted as the
+      // "ghost-node" role), Offset, and Blanked.
+      if (attrInfo.IsShape)
+      {
+        if (auto* dgCell = vtkDGCell::SafeDownCast(cg->GetCellType(ctToken)))
+        {
+          const auto& spec = dgCell->GetCellSpec();
+          perType.Offset = static_cast<int64_t>(spec.Offset);
+          perType.Blanked = spec.Blanked;
+          if (spec.NodalGhostMarks)
+          {
+            CellGridPartitionInfo::RoleArray ghost;
+            if (BuildRoleArray(spec.NodalGhostMarks, arrayLocations, ghost))
+            {
+              if (ghost.ArrayName.empty())
+              {
+                ghost.ArrayName = "ghost-node";
+              }
+              perType.Roles["ghost-node"] = std::move(ghost);
+            }
+          }
+        }
+      }
+
       attrInfo.PerCellType.push_back(std::move(perType));
     }
     info.Attributes.push_back(std::move(attrInfo));

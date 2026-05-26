@@ -20,6 +20,7 @@
 #include <vtkCellAttribute.h>
 #include <vtkCellGrid.h>
 #include <vtkCellMetadata.h>
+#include <vtkDGCell.h>
 #include <vtkDGHex.h>
 #include <vtkDataArray.h>
 #include <vtkDataSetAttributes.h>
@@ -31,6 +32,7 @@
 #include <vtkSmartPointer.h>
 #include <vtkStringToken.h>
 #include <vtkTypeInt32Array.h>
+#include <vtkUnsignedCharArray.h>
 
 #if FIDES_USE_MPI
 #include <mpi.h>
@@ -135,6 +137,28 @@ vtkSmartPointer<vtkCellGrid> BuildMinimalCellGrid()
   shapeInfo.ArraysByRole[vtkStringToken("values")] = points;
   shapeInfo.ArraysByRole[vtkStringToken("connectivity")] = conn;
   shapeAttr->SetCellTypeInfo(vtkStringToken("vtkDGHex"), shapeInfo);
+
+  // vtkDGCell source-spec extras owned by the shape attribute: a nodal
+  // ghost-marks array (four real corners, four ghost) plus a non-zero
+  // pick offset and the blanked flag. These live on the CellSpec, not in
+  // ArraysByRole, and exercise the source-spec write/read paths.
+  auto ghost = vtkSmartPointer<vtkUnsignedCharArray>::New();
+  ghost->SetName("ghostnodes");
+  ghost->SetNumberOfComponents(1);
+  ghost->SetNumberOfTuples(8);
+  for (int i = 0; i < 8; i++)
+  {
+    ghost->SetValue(i, (i >= 4) ? 1 : 0);
+  }
+  cg->GetAttributes(vtkStringToken("vtkDGHex"))->AddArray(ghost);
+
+  if (auto* dgCell = vtkDGCell::SafeDownCast(cg->GetCellType(vtkStringToken("vtkDGHex"))))
+  {
+    auto& spec = dgCell->GetCellSpec();
+    spec.NodalGhostMarks = ghost;
+    spec.Offset = 7;
+    spec.Blanked = true;
+  }
 
   // scalar0 attribute: discontinuous, 8 DOFs per cell.
   auto scalar0Data = vtkSmartPointer<vtkDoubleArray>::New();
@@ -254,6 +278,44 @@ bool TestCellGridRoundTrip()
       }
       ok = ok && Check(valuesMatch, "round-trip: scalar0 values mismatch");
     }
+  }
+
+  // vtkDGCell source spec: NodalGhostMarks, Offset, and Blanked must
+  // round-trip, and the ghost-node array must NOT have leaked into the
+  // shape attribute's ArraysByRole (it is a source field, not a role).
+  auto* dgRead = vtkDGCell::SafeDownCast(readCg->GetCellType(vtkStringToken("vtkDGHex")));
+  ok = ok && Check(dgRead != nullptr, "round-trip: vtkDGHex metadata missing on read");
+  if (dgRead)
+  {
+    const auto& spec = dgRead->GetCellSpec();
+    ok = ok &&
+      Check(spec.Offset == 7,
+            "round-trip: source Offset mismatch (" + std::to_string(spec.Offset) + ")");
+    ok = ok && Check(spec.Blanked, "round-trip: source Blanked expected true");
+    auto* ghostRead = spec.NodalGhostMarks;
+    ok = ok && Check(ghostRead != nullptr, "round-trip: NodalGhostMarks missing");
+    if (ghostRead)
+    {
+      ok = ok &&
+        Check(ghostRead->GetNumberOfTuples() == 8, "round-trip: ghost marks wrong tuple count");
+      bool ghostMatch = true;
+      for (vtkIdType i = 0; i < 8 && i < ghostRead->GetNumberOfTuples(); i++)
+      {
+        if (std::abs(ghostRead->GetComponent(i, 0) - ((i >= 4) ? 1.0 : 0.0)) > 1e-12)
+        {
+          ghostMatch = false;
+          break;
+        }
+      }
+      ok = ok && Check(ghostMatch, "round-trip: ghost marks mismatch");
+    }
+  }
+  if (shapeRead)
+  {
+    auto info = shapeRead->GetCellTypeInfo(vtkStringToken("vtkDGHex"));
+    ok = ok &&
+      Check(info.ArraysByRole.find(vtkStringToken("ghost-node")) == info.ArraysByRole.end(),
+            "round-trip: ghost-node leaked into shape ArraysByRole");
   }
 
   if (ok)

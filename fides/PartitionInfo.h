@@ -13,6 +13,7 @@
 
 #include <fides/FidesTypes.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -187,12 +188,23 @@ struct FIDES_EXPORT CellGridPartitionInfo
     std::string ShapeName;
   };
 
-  /// One (attribute, cell-type) DOF block. ValuesData / ConnData are the
-  /// zero-copy arrays to write; the matching \c <attr>/<ct>/values and
-  /// \c <attr>/<ct>/connectivity ADIOS2 attributes hold the full
-  /// variable name "group/arrayName" assembled from the *Group fields.
-  /// Either array may be empty when the function space omits that role
-  /// (e.g. HDIV / HCURL omit connectivity).
+  /// One array on a (attribute, cell-type) pair, identified by its
+  /// vtkCellGrid role ("values", "connectivity", "ghost-node", ...).
+  /// \c Data is the zero-copy array to write; the matching
+  /// \c <attr>/<ct>/<role> ADIOS2 attribute holds the full variable name
+  /// "group/arrayName" assembled from \c Group + \c ArrayName.
+  struct RoleArray
+  {
+    std::string Group;
+    std::string ArrayName;
+    RawArray Data;
+  };
+
+  /// One (attribute, cell-type) DOF block. A cell attribute may carry any
+  /// number of array roles; the set is read off the vtkCellGrid rather
+  /// than assuming a fixed values/connectivity pair. \c Offset and
+  /// \c Blanked are vtkDGCell source-spec scalars, meaningful only for the
+  /// shape attribute (the geometric source).
   struct AttributePerType
   {
     std::string CellTypeName;
@@ -200,12 +212,9 @@ struct FIDES_EXPORT CellGridPartitionInfo
     std::string Basis;
     int Order = 1;
     std::string DOFSharing;
-    std::string ValuesGroup;
-    std::string ValuesArrayName;
-    RawArray ValuesData;
-    std::string ConnGroup;
-    std::string ConnArrayName;
-    RawArray ConnData;
+    std::map<std::string, RoleArray> Roles;
+    int64_t Offset = 0;
+    bool Blanked = false;
   };
 
   /// One cell attribute (e.g. the shape attribute, or a scalar field
