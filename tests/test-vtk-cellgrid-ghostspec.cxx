@@ -194,8 +194,13 @@ int main(int argc, char** argv)
     FAIL("partition 0 is not a vtkCellGrid");
   }
 
-  // BP files are directories; std::remove can't delete them.
-  std::system(("rm -rf " + fileName).c_str());
+  // BP files are directories; std::remove can't delete them. Check the
+  // result so GCC's warn_unused_result on system() doesn't trip the
+  // warnings-as-errors CI gate; a failed cleanup is not fatal to the test.
+  if (std::system(("rm -rf " + fileName).c_str()) != 0)
+  {
+    std::cerr << "warning: failed to remove " << fileName << std::endl;
+  }
 
 #if FIDES_USE_MPI
   MPI_Finalize();
