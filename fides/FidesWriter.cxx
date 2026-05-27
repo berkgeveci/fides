@@ -463,11 +463,11 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
       rapidjson::Value roleObj(rapidjson::kObjectType);
       rapidjson::Value offsetsObj(rapidjson::kObjectType);
       std::string offName = std::string(roleKey) + "_offsets";
-      fides::predefined::CreateArrayBasic(alloc, offsetsObj, "source", offName.c_str());
+      fides::predefined::CreateArrayBasic(alloc, offsetsObj, "source", offName);
       roleObj.AddMember("offsets", offsetsObj, alloc);
       rapidjson::Value connObj(rapidjson::kObjectType);
       std::string connName = std::string(roleKey) + "_connectivity";
-      fides::predefined::CreateArrayBasic(alloc, connObj, "source", connName.c_str());
+      fides::predefined::CreateArrayBasic(alloc, connObj, "source", connName);
       roleObj.AddMember("connectivity", connObj, alloc);
       rapidjson::Value roleKeyVal;
       roleKeyVal.SetString(roleKey, alloc);
