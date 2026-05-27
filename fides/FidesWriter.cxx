@@ -720,6 +720,15 @@ struct FidesWriter::Impl
     this->EngineOpen = true;
   }
 
+  /// Prefix an ADIOS2 variable name with the current collection item's
+  /// name (the variable group). Empty prefix (single-dataset write) leaves
+  /// the name bare, so legacy output is byte-identical.
+  std::string PrefixedName(const std::string& base) const
+  {
+    return this->ItemPrefix.empty() ? base : this->ItemPrefix + "/" + base;
+  }
+  std::string ItemPrefix;
+
   void ComputeGlobalBlockInfo(const std::vector<PartitionInfo>& partitions)
   {
     this->NumberOfDataSets = partitions.size();
@@ -1142,9 +1151,9 @@ struct FidesWriter::Impl
     std::vector<size_t> offset = { 3 * this->DataSetOffset };
     std::vector<size_t> size = { 3 * this->NumberOfDataSets };
 
-    this->IO.DefineVariable<size_t>("dims", shape, offset, size);
-    this->IO.DefineVariable<double>("origin", shape, offset, size);
-    this->IO.DefineVariable<double>("spacing", shape, offset, size);
+    this->IO.DefineVariable<size_t>(this->PrefixedName("dims"), shape, offset, size);
+    this->IO.DefineVariable<double>(this->PrefixedName("origin"), shape, offset, size);
+    this->IO.DefineVariable<double>(this->PrefixedName("spacing"), shape, offset, size);
   }
 
   void DefineStructuredExplicitVariables(const PartitionInfo* rep)
@@ -1155,13 +1164,13 @@ struct FidesWriter::Impl
     std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
     std::vector<size_t> offset = { this->CoordOffset, 0 };
     std::vector<size_t> count = { this->LocalPoints, 3 };
-    DefineVariable(this->IO, "coordinates", coordType, shape, offset, count);
+    DefineVariable(this->IO, this->PrefixedName("coordinates"), coordType, shape, offset, count);
 
     // Dims: 3 values per block
     shape = { 3 * this->TotalNumberOfDataSets };
     offset = { 3 * this->DataSetOffset };
     count = { 3 * this->NumberOfDataSets };
-    this->IO.DefineVariable<size_t>("dims", shape, offset, count);
+    this->IO.DefineVariable<size_t>(this->PrefixedName("dims"), shape, offset, count);
   }
 
   void DefineRectilinearVariables(const PartitionInfo* rep)
@@ -1171,24 +1180,24 @@ struct FidesWriter::Impl
     shape = { 3 * this->TotalNumberOfDataSets };
     offset = { 3 * this->DataSetOffset };
     size = { 3 * this->NumberOfDataSets };
-    this->IO.DefineVariable<size_t>("dims", shape, offset, size);
+    this->IO.DefineVariable<size_t>(this->PrefixedName("dims"), shape, offset, size);
 
     DataType coordType = (rep && rep->XCoords.IsValid()) ? rep->XCoords.Type : DataType::Float64;
 
     shape = { this->TotalXCoords };
     offset = { this->XCoordsOffset };
     size = { this->NumXCoords };
-    DefineVariable(this->IO, "x_array", coordType, shape, offset, size);
+    DefineVariable(this->IO, this->PrefixedName("x_array"), coordType, shape, offset, size);
 
     shape = { this->TotalYCoords };
     offset = { this->YCoordsOffset };
     size = { this->NumYCoords };
-    DefineVariable(this->IO, "y_array", coordType, shape, offset, size);
+    DefineVariable(this->IO, this->PrefixedName("y_array"), coordType, shape, offset, size);
 
     shape = { this->TotalZCoords };
     offset = { this->ZCoordsOffset };
     size = { this->NumZCoords };
-    DefineVariable(this->IO, "z_array", coordType, shape, offset, size);
+    DefineVariable(this->IO, this->PrefixedName("z_array"), coordType, shape, offset, size);
   }
 
   void DefineSingleTypeVariables(const PartitionInfo* rep)
@@ -1199,7 +1208,7 @@ struct FidesWriter::Impl
     std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
     std::vector<size_t> offset = { this->CoordOffset, 0 };
     std::vector<size_t> count = { this->LocalPoints, 3 };
-    DefineVariable(this->IO, "coordinates", coordType, shape, offset, count);
+    DefineVariable(this->IO, this->PrefixedName("coordinates"), coordType, shape, offset, count);
 
     // Connectivity
     DataType connType = (rep && rep->SingleTypeConnectivity.IsValid())
@@ -1208,7 +1217,7 @@ struct FidesWriter::Impl
     shape = { this->TotalNumberOfConnIds };
     offset = { this->ConnOffset };
     count = { this->LocalConns };
-    DefineVariable(this->IO, "connectivity", connType, shape, offset, count);
+    DefineVariable(this->IO, this->PrefixedName("connectivity"), connType, shape, offset, count);
   }
 
   void DefineExplicitVariables(const PartitionInfo* rep)
@@ -1219,12 +1228,16 @@ struct FidesWriter::Impl
     std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
     std::vector<size_t> offset = { this->CoordOffset, 0 };
     std::vector<size_t> count = { this->LocalPoints, 3 };
-    DefineVariable(this->IO, "coordinates", coordType, shape, offset, count);
+    DefineVariable(this->IO, this->PrefixedName("coordinates"), coordType, shape, offset, count);
 
-    this->IO.DefineVariable<uint8_t>(
-      "cell_types", { this->TotalExplicitCells }, { this->CellOffset }, { this->LocalCells });
-    this->IO.DefineVariable<int32_t>(
-      "num_verts", { this->TotalExplicitCells }, { this->CellOffset }, { this->LocalCells });
+    this->IO.DefineVariable<uint8_t>(this->PrefixedName("cell_types"),
+                                     { this->TotalExplicitCells },
+                                     { this->CellOffset },
+                                     { this->LocalCells });
+    this->IO.DefineVariable<int32_t>(this->PrefixedName("num_verts"),
+                                     { this->TotalExplicitCells },
+                                     { this->CellOffset },
+                                     { this->LocalCells });
 
     DataType connType = (rep && rep->ExplicitConnectivity.IsValid())
       ? rep->ExplicitConnectivity.Type
@@ -1232,7 +1245,7 @@ struct FidesWriter::Impl
     shape = { this->TotalExplicitConns };
     offset = { this->ConnOffset };
     count = { this->LocalConns };
-    DefineVariable(this->IO, "connectivity", connType, shape, offset, count);
+    DefineVariable(this->IO, this->PrefixedName("connectivity"), connType, shape, offset, count);
   }
 
   void DefinePolyDataVariables(const PartitionInfo* rep)
@@ -1312,7 +1325,8 @@ struct FidesWriter::Impl
           offset = { this->DataSetPointsOffset, 0 };
           count = { localPoints, numComp };
         }
-        DefineVariable(this->IO, field.Name, field.Data.Type, shape, offset, count);
+        DefineVariable(
+          this->IO, this->PrefixedName(field.Name), field.Data.Type, shape, offset, count);
         this->PointFieldNames.push_back(field.Name);
       }
       else if (field.Association == FieldAssociation::Cells)
@@ -1329,7 +1343,8 @@ struct FidesWriter::Impl
           offset = { this->DataSetCellsOffset, 0 };
           count = { localCells, numComp };
         }
-        DefineVariable(this->IO, field.Name, field.Data.Type, shape, offset, count);
+        DefineVariable(
+          this->IO, this->PrefixedName(field.Name), field.Data.Type, shape, offset, count);
         this->CellFieldNames.push_back(field.Name);
       }
     }
@@ -1390,9 +1405,9 @@ struct FidesWriter::Impl
     this->OriginsBuffer.resize(n * 3);
     this->SpacingsBuffer.resize(n * 3);
 
-    auto dimsVar = this->IO.InquireVariable<size_t>("dims");
-    auto originVar = this->IO.InquireVariable<double>("origin");
-    auto spacingVar = this->IO.InquireVariable<double>("spacing");
+    auto dimsVar = this->IO.InquireVariable<size_t>(this->PrefixedName("dims"));
+    auto originVar = this->IO.InquireVariable<double>(this->PrefixedName("origin"));
+    auto spacingVar = this->IO.InquireVariable<double>(this->PrefixedName("spacing"));
 
     std::vector<size_t> shape = { 3 * this->TotalNumberOfDataSets };
     dimsVar.SetShape(shape);
@@ -1428,7 +1443,7 @@ struct FidesWriter::Impl
     size_t n = partitions.size();
     this->DimsBuffer.resize(n * 3);
 
-    auto dimsVar = this->IO.InquireVariable<size_t>("dims");
+    auto dimsVar = this->IO.InquireVariable<size_t>(this->PrefixedName("dims"));
     dimsVar.SetShape({ 3 * this->TotalNumberOfDataSets });
 
     for (size_t i = 0; i < n; i++)
@@ -1438,12 +1453,27 @@ struct FidesWriter::Impl
       size_t ny = p.YCoords.NumValues;
       size_t nz = p.ZCoords.NumValues;
 
-      PutRawArray(
-        this->IO, this->Engine, "x_array", p.XCoords, { this->TotalXCoords }, { xcOff }, { nx });
-      PutRawArray(
-        this->IO, this->Engine, "y_array", p.YCoords, { this->TotalYCoords }, { ycOff }, { ny });
-      PutRawArray(
-        this->IO, this->Engine, "z_array", p.ZCoords, { this->TotalZCoords }, { zcOff }, { nz });
+      PutRawArray(this->IO,
+                  this->Engine,
+                  this->PrefixedName("x_array"),
+                  p.XCoords,
+                  { this->TotalXCoords },
+                  { xcOff },
+                  { nx });
+      PutRawArray(this->IO,
+                  this->Engine,
+                  this->PrefixedName("y_array"),
+                  p.YCoords,
+                  { this->TotalYCoords },
+                  { ycOff },
+                  { ny });
+      PutRawArray(this->IO,
+                  this->Engine,
+                  this->PrefixedName("z_array"),
+                  p.ZCoords,
+                  { this->TotalZCoords },
+                  { zcOff },
+                  { nz });
 
       adios2::Box<adios2::Dims> sel({ i * 3 + (3 * this->DataSetOffset) }, { 3 });
       dimsVar.SetSelection(sel);
@@ -1470,7 +1500,7 @@ struct FidesWriter::Impl
       size_t nPts = p.ExplicitCoords.NumValues;
       PutRawArray(this->IO,
                   this->Engine,
-                  "coordinates",
+                  this->PrefixedName("coordinates"),
                   p.ExplicitCoords,
                   { this->TotalNumberOfCoords, 3 },
                   { cOff, 0 },
@@ -1484,7 +1514,7 @@ struct FidesWriter::Impl
     size_t n = partitions.size();
     this->DimsBuffer.resize(n * 3);
 
-    auto dimsVar = this->IO.InquireVariable<size_t>("dims");
+    auto dimsVar = this->IO.InquireVariable<size_t>(this->PrefixedName("dims"));
     dimsVar.SetShape({ 3 * this->TotalNumberOfDataSets });
 
     for (size_t i = 0; i < n; i++)
@@ -1533,7 +1563,7 @@ struct FidesWriter::Impl
       size_t n = p.SingleTypeConnectivity.NumValues;
       PutRawArray(this->IO,
                   this->Engine,
-                  "connectivity",
+                  this->PrefixedName("connectivity"),
                   p.SingleTypeConnectivity,
                   { this->TotalNumberOfConnIds },
                   { connOff },
@@ -1547,8 +1577,8 @@ struct FidesWriter::Impl
     size_t cellOff = this->CellOffset;
     size_t connOff = this->ConnOffset;
 
-    auto shapesVar = this->IO.InquireVariable<uint8_t>("cell_types");
-    auto vertsVar = this->IO.InquireVariable<int32_t>("num_verts");
+    auto shapesVar = this->IO.InquireVariable<uint8_t>(this->PrefixedName("cell_types"));
+    auto vertsVar = this->IO.InquireVariable<int32_t>(this->PrefixedName("num_verts"));
 
     shapesVar.SetShape({ this->TotalExplicitCells });
     vertsVar.SetShape({ this->TotalExplicitCells });
@@ -1583,7 +1613,7 @@ struct FidesWriter::Impl
         size_t nConns = p.ExplicitConnectivity.NumValues;
         PutRawArray(this->IO,
                     this->Engine,
-                    "connectivity",
+                    this->PrefixedName("connectivity"),
                     p.ExplicitConnectivity,
                     { this->TotalExplicitConns },
                     { connOff },
@@ -1669,7 +1699,7 @@ struct FidesWriter::Impl
             {
               PutRawArray(this->IO,
                           this->Engine,
-                          varName,
+                          this->PrefixedName(varName),
                           f.Data,
                           { this->TotalNumberOfPoints },
                           { ptsOff },
@@ -1679,7 +1709,7 @@ struct FidesWriter::Impl
             {
               PutRawArray(this->IO,
                           this->Engine,
-                          varName,
+                          this->PrefixedName(varName),
                           f.Data,
                           { this->TotalNumberOfPoints, nComp },
                           { ptsOff, 0 },
@@ -1712,7 +1742,7 @@ struct FidesWriter::Impl
             {
               PutRawArray(this->IO,
                           this->Engine,
-                          varName,
+                          this->PrefixedName(varName),
                           f.Data,
                           { this->TotalNumberOfCells },
                           { cellsOff },
@@ -1722,7 +1752,7 @@ struct FidesWriter::Impl
             {
               PutRawArray(this->IO,
                           this->Engine,
-                          varName,
+                          this->PrefixedName(varName),
                           f.Data,
                           { this->TotalNumberOfCells, nComp },
                           { cellsOff, 0 },
