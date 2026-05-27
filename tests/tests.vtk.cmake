@@ -44,6 +44,13 @@ add_test(NAME test-vtk-cellgrid-ghostspec
     ${CMAKE_CURRENT_SOURCE_DIR}/test-vtk-cellgrid-ghostspec.json
 )
 
+add_executable(test-pdc-roundtrip test-pdc-roundtrip.cxx)
+target_compile_definitions(test-pdc-roundtrip PRIVATE ${MPI_DEFS})
+target_link_libraries(test-pdc-roundtrip PRIVATE fides adios2::adios2
+  VTK::CommonCore VTK::CommonDataModel ${MPI_LIBS})
+add_test(NAME test-pdc-roundtrip
+  COMMAND test-pdc-roundtrip)
+
 add_executable(test-vtk-write test-vtk-write.cxx)
 target_compile_definitions(test-vtk-write PRIVATE ${MPI_DEFS})
 target_link_libraries(test-vtk-write PRIVATE fides ${MPI_LIBS} ${TEST_DEP_LIBS})

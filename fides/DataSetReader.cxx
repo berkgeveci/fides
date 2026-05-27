@@ -896,10 +896,50 @@ public:
 
   void PostRead(DataContainer& container, const fides::metadata::MetaData& selections) const
   {
-    for (const auto& ds : this->Datasets)
+    if (!this->IsMultiDataset())
     {
-      ds.Model->PostRead(container, selections);
+      this->PrimaryModel().PostRead(container, selections);
+      return;
     }
+
+    // Multi-dataset: PostRead is per item, each against its own
+    // single-dataset container view, dispatched to the item's model.
+    // (For VTK the component ProcessVTK hooks are no-ops — the builder
+    // fully materializes — but we still route through PostRead for
+    // symmetry and future-proofing.)
+#if FIDES_USE_VISKORES
+    if (auto* coll = fides::GetDataAs<std::vector<viskores::cont::PartitionedDataSet>>(container))
+    {
+      for (size_t i = 0; i < coll->size() && i < this->ItemModels.size(); ++i)
+      {
+        std::vector<viskores::cont::DataSet> parts;
+        for (viskores::Id p = 0; p < (*coll)[i].GetNumberOfPartitions(); ++p)
+        {
+          parts.push_back((*coll)[i].GetPartition(p));
+        }
+        auto tmp = fides::internal::Wrap(std::move(parts));
+        this->ItemModels[i]->PostRead(*tmp, selections);
+        if (auto* mutated = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(*tmp))
+        {
+          (*coll)[i] = viskores::cont::PartitionedDataSet(*mutated);
+        }
+      }
+      return;
+    }
+#endif
+#if FIDES_USE_VTK
+    if (auto* pdc = fides::GetDataAs<fides::VTKPDC>(container))
+    {
+      const unsigned int n = (*pdc)->GetNumberOfPartitionedDataSets();
+      for (unsigned int i = 0; i < n && i < this->ItemModels.size(); ++i)
+      {
+        vtkSmartPointer<vtkPartitionedDataSet> pds = (*pdc)->GetPartitionedDataSet(i);
+        auto tmp = fides::internal::Wrap(pds);
+        this->ItemModels[i]->PostRead(*tmp, selections);
+      }
+      return;
+    }
+#endif
   }
 
   /// Any dataset requiring VTK forces the whole collection to VTK output.
@@ -949,10 +989,16 @@ public:
 
   std::unique_ptr<fides::DataContainer> WrapBuilderOutput(OutputBuilder& builder)
   {
+    const bool multiItem = builder.IsMultiItem();
+
     // Try to cast to ViskoresBuilder
 #if FIDES_USE_VISKORES
     if (auto* ptr = dynamic_cast<fides::ViskoresBuilder*>(&builder))
     {
+      if (multiItem)
+      {
+        return fides::internal::Wrap(ptr->GetResultCollection());
+      }
       return fides::internal::Wrap(std::move(ptr->GetDataSets()));
     }
 #endif
@@ -961,6 +1007,10 @@ public:
 #if FIDES_USE_VTK
     if (auto* ptr = dynamic_cast<fides::VTKBuilder*>(&builder))
     {
+      if (multiItem)
+      {
+        return fides::internal::Wrap(ptr->GetResultCollection());
+      }
       // No std::move: GetResult() returns by value, so the prvalue is elided
       // directly into Wrap's parameter. std::move would disable that elision.
       return fides::internal::Wrap(ptr->GetResult());
@@ -1126,6 +1176,7 @@ public:
     auto isWanted = [&](const std::string& name) {
       return wanted.empty() || wanted.count(name) > 0;
     };
+    this->ItemModels.clear();
 
     if (this->IsMultiDataset())
     {
@@ -1138,6 +1189,7 @@ public:
           continue;
         }
         builder.CreateItem(ds.Name);
+        this->ItemModels.push_back(ds.Model.get());
         fides::metadata::MetaData perDataset = selections;
         perDataset.Remove(fides::keys::DATASET_SELECTION());
         perDataset.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(ds.Name));
@@ -1167,6 +1219,7 @@ public:
             continue;
           }
           builder.CreateItem(g);
+          this->ItemModels.push_back(&model);
           fides::metadata::MetaData perGroup = selections;
           perGroup.Remove(fides::keys::DATASET_SELECTION());
           perGroup.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(g));
@@ -1197,6 +1250,9 @@ public:
   /// Optional assembly tree (multi-dataset schemas only).
   bool HasAssembly = false;
   fides::OutputBuilder::AssemblyNode Assembly;
+  /// Model backing each collection item, in CreateItem order. Populated
+  /// by ReadDataSetInternal so PostRead can run per item.
+  std::vector<fides::datamodel::DataObjectModel*> ItemModels;
   std::string StepSource;
   std::string TimeVariable;
   bool StreamingMode = false;

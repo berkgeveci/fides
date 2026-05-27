@@ -63,6 +63,7 @@ class PartitionedDataSet;
 template <typename T>
 class vtkSmartPointer;
 class vtkPartitionedDataSet;
+class vtkPartitionedDataSetCollection;
 #endif
 
 #if FIDES_USE_CONDUIT
@@ -78,20 +79,28 @@ namespace fides
 // Depending on support, use either type aliasing or opaque stubs
 #if FIDES_USE_VISKORES
 using ViskoresCollection = viskores::cont::PartitionedDataSet;
+// A multi-dataset (PDC) result: one PartitionedDataSet per collection
+// item. Viskores has no single container/assembly analogue.
+using ViskoresPartitionedCollection = std::vector<viskores::cont::PartitionedDataSet>;
 #else
 struct ViskoresMissingStub
 {
 };
 using ViskoresCollection = ViskoresMissingStub;
+using ViskoresPartitionedCollection = ViskoresMissingStub;
 #endif
 
 #if FIDES_USE_VTK
 using VTKCollection = vtkSmartPointer<vtkPartitionedDataSet>;
+// A multi-dataset (PDC) result: a vtkPartitionedDataSetCollection whose
+// items carry a vtkDataAssembly (names + schema-declared subtrees).
+using VTKPDC = vtkSmartPointer<vtkPartitionedDataSetCollection>;
 #else
 struct VTKMissingStub
 {
 };
 using VTKCollection = VTKMissingStub;
+using VTKPDC = VTKMissingStub;
 #endif
 
 #if FIDES_USE_CONDUIT
@@ -109,6 +118,11 @@ using ConduitCollection = ConduitMissingStub;
 FIDES_EXPORT ViskoresCollection GetAsViskoresPDS(DataContainer& container);
 FIDES_EXPORT VTKCollection GetAsVTKPDS(DataContainer& container);
 FIDES_EXPORT ConduitCollection GetAsConduit(DataContainer& container);
+
+/// Multi-dataset (PDC) output extractors — use when reading a
+/// `datasets[]` schema or a multi-group source.
+FIDES_EXPORT VTKPDC GetAsVTKPDC(DataContainer& container);
+FIDES_EXPORT ViskoresPartitionedCollection GetAsViskoresCollection(DataContainer& container);
 
 /// Public input wrappers
 FIDES_EXPORT std::shared_ptr<DataContainer> Wrap(const ViskoresCollection& dataset);
