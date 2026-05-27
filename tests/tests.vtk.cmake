@@ -58,6 +58,13 @@ target_link_libraries(test-pdc-write-roundtrip PRIVATE fides
 add_test(NAME test-pdc-write-roundtrip
   COMMAND test-pdc-write-roundtrip)
 
+add_executable(test-pdc-vtk-write test-pdc-vtk-write.cxx)
+target_compile_definitions(test-pdc-vtk-write PRIVATE ${MPI_DEFS})
+target_link_libraries(test-pdc-vtk-write PRIVATE fides
+  VTK::CommonCore VTK::CommonDataModel ${MPI_LIBS})
+add_test(NAME test-pdc-vtk-write
+  COMMAND test-pdc-vtk-write)
+
 add_executable(test-vtk-write test-vtk-write.cxx)
 target_compile_definitions(test-vtk-write PRIVATE ${MPI_DEFS})
 target_link_libraries(test-vtk-write PRIVATE fides ${MPI_LIBS} ${TEST_DEP_LIBS})
