@@ -243,7 +243,7 @@ std::vector<viskores::cont::DataSet>& ViskoresBuilder::GetDataSets()
 viskores::cont::PartitionedDataSet ViskoresBuilder::GetResult()
 {
   std::vector<viskores::cont::DataSet> partitions;
-  for (auto token : this->PartitionTokens)
+  for (auto token : this->LegacyPartitionTokens())
   {
     auto it = this->DataSetTokenMap.find(token);
     if (it != this->DataSetTokenMap.end())

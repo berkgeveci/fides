@@ -936,7 +936,7 @@ vtkSmartPointer<vtkPartitionedDataSet> VTKBuilder::GetResult()
 {
   auto pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
   unsigned int idx = 0;
-  for (auto token : this->PartitionTokens)
+  for (auto token : this->LegacyPartitionTokens())
   {
     auto it = this->DataSetTokenMap.find(token);
     if (it != this->DataSetTokenMap.end())
