@@ -106,6 +106,16 @@ using DataSourcesType = std::unordered_map<std::string, std::shared_ptr<DataSour
 class DataSetReader::DataSetReaderImpl
 {
 public:
+  /// One schema-declared dataset. A legacy single-dataset schema yields
+  /// one entry with an empty Name; a `datasets[]` schema yields one entry
+  /// per child, Name doubling as the ADIOS variable group prefix and the
+  /// DATASET_SELECTION key.
+  struct DatasetEntry
+  {
+    std::string Name;
+    std::unique_ptr<fides::datamodel::DataObjectModel> Model;
+  };
+
   DataSetReaderImpl(const std::string& dataModel,
                     DataModelInput inputType,
                     bool streamSteps,
@@ -339,7 +349,7 @@ public:
   void Cleanup()
   {
     this->DataSources.clear();
-    this->Model.reset();
+    this->Datasets.clear();
   }
 
   static rapidjson::Document GetJSONDocument(const std::string& dataModel, DataModelInput inputType)
@@ -563,51 +573,250 @@ public:
     }
   }
 
+  /// True when the schema declared a `datasets[]` block (multi-dataset
+  /// PDC). More than one entry, or one entry with a non-empty name.
+  bool IsMultiDataset() const
+  {
+    return this->Datasets.size() > 1 ||
+      (this->Datasets.size() == 1 && !this->Datasets.front().Name.empty());
+  }
+
+  /// The first/primary model — the single model for legacy schemas, or
+  /// the first dataset of a `datasets[]` schema (used for whole-schema
+  /// queries like step/time that are shared across PDC peers).
+  fides::datamodel::DataObjectModel& PrimaryModel() const { return *this->Datasets.front().Model; }
+
+  /// Build a model for a schema body, dispatching on required members:
+  /// `cell_attributes` → CellGridModel, `coordinate_system` → DataSetModel.
+  /// Works for legacy bodies and `datasets[]` entry bodies alike.
+  std::unique_ptr<fides::datamodel::DataObjectModel> BuildModelFor(const rapidjson::Value& obj)
+  {
+    const bool hasCellAttributes = obj.HasMember("cell_attributes");
+    const bool hasCoordinateSystem = obj.HasMember("coordinate_system");
+    if (hasCellAttributes && hasCoordinateSystem)
+    {
+      throw std::runtime_error("Schema contains both 'cell_attributes' and "
+                               "'coordinate_system' — model type is ambiguous.");
+    }
+    if (hasCellAttributes)
+    {
+      return std::make_unique<fides::datamodel::CellGridModel>();
+    }
+    if (hasCoordinateSystem)
+    {
+      return std::make_unique<fides::datamodel::DataSetModel>();
+    }
+    throw std::runtime_error("Schema must contain either 'cell_attributes' "
+                             "(cell_grid model) or 'coordinate_system' (dataset model).");
+  }
+
+  /// Recursively translate the JSON assembly tree into an
+  /// OutputBuilder::AssemblyNode, validating every leaf `datasets`
+  /// reference against the declared dataset names.
+  void ParseAssemblyTree(const rapidjson::Value& json,
+                         fides::OutputBuilder::AssemblyNode& out,
+                         const std::set<std::string>& declaredNames)
+  {
+    if (!json.IsObject())
+    {
+      throw std::runtime_error("Schema 'assembly' node must be an object.");
+    }
+    if (json.HasMember("name"))
+    {
+      if (!json["name"].IsString())
+      {
+        throw std::runtime_error("Schema 'assembly' node 'name' must be a string.");
+      }
+      out.Name = json["name"].GetString();
+    }
+    if (json.HasMember("datasets"))
+    {
+      if (!json["datasets"].IsArray())
+      {
+        throw std::runtime_error(
+          "Schema 'assembly' node 'datasets' must be an array of dataset name strings.");
+      }
+      std::set<std::string> seenHere;
+      for (const auto& ds : json["datasets"].GetArray())
+      {
+        if (!ds.IsString())
+        {
+          throw std::runtime_error("Schema 'assembly' 'datasets' entries must be strings.");
+        }
+        std::string name = ds.GetString();
+        if (declaredNames.count(name) == 0)
+        {
+          throw std::runtime_error("Schema 'assembly' references unknown dataset '" + name +
+                                   "'. Every name in a leaf 'datasets' list must match a "
+                                   "schema-declared datasets[].name.");
+        }
+        if (!seenHere.insert(name).second)
+        {
+          throw std::runtime_error("Schema 'assembly' leaf lists dataset '" + name +
+                                   "' twice. Each name may appear at most once per leaf.");
+        }
+        out.Datasets.push_back(name);
+      }
+    }
+    if (json.HasMember("children"))
+    {
+      if (!json["children"].IsArray())
+      {
+        throw std::runtime_error("Schema 'assembly' 'children' must be an array.");
+      }
+      for (const auto& child : json["children"].GetArray())
+      {
+        out.Children.emplace_back();
+        this->ParseAssemblyTree(child, out.Children.back(), declaredNames);
+      }
+    }
+  }
+
   void ReadJSON(rapidjson::Document& document)
   {
     auto m = document.GetObject().begin();
-    const std::string topKey = m->name.GetString();
     const rapidjson::Value& obj = m->value;
-    std::unique_ptr<fides::datamodel::DataObjectModel> model;
-    if (topKey == "cell_grid")
-    {
-      model = std::make_unique<fides::datamodel::CellGridModel>();
-    }
-    else
-    {
-      model = std::make_unique<fides::datamodel::DataSetModel>();
-    }
+
     if (!obj.HasMember("data_sources"))
     {
       throw std::runtime_error("Missing data_sources member.");
     }
     this->ProcessDataSources(obj["data_sources"].GetArray());
 
-    model->ProcessJSON(obj, this->DataSources);
+    this->Datasets.clear();
+    this->DataSetNames.clear();
+
+    if (obj.HasMember("datasets"))
+    {
+      // Multi-dataset (PDC) schema: a top-level `datasets[]` array, each
+      // entry a named child carrying its own `data_set` / `cell_grid`
+      // body (inline or wrapped). Name doubles as the ADIOS group prefix
+      // and the DATASET_SELECTION key.
+      const auto& datasets = obj["datasets"];
+      if (!datasets.IsArray())
+      {
+        throw std::runtime_error("Schema 'datasets' member must be an array.");
+      }
+      this->Datasets.reserve(datasets.Size());
+      for (rapidjson::SizeType i = 0; i < datasets.Size(); ++i)
+      {
+        const auto& entry = datasets[i];
+        if (!entry.IsObject() || !entry.HasMember("name"))
+        {
+          throw std::runtime_error("Schema 'datasets' entry " + std::to_string(i) +
+                                   " missing 'name'.");
+        }
+        const std::string name = entry["name"].GetString();
+        const rapidjson::Value* body = &entry;
+        if (entry.HasMember("data_set"))
+        {
+          body = &entry["data_set"];
+        }
+        else if (entry.HasMember("cell_grid"))
+        {
+          body = &entry["cell_grid"];
+        }
+        // PDC peers share one step axis; reject a per-dataset
+        // step_information that would silently disagree with the
+        // top-level StepSource.
+        if (body->HasMember("step_information") || entry.HasMember("step_information"))
+        {
+          throw std::runtime_error(
+            "step_information must be at the schema top level, not inside dataset '" + name +
+            "'. PDC peers share a single step axis; move it next to 'datasets'.");
+        }
+        auto model = this->BuildModelFor(*body);
+        model->ProcessJSON(*body, this->DataSources);
+        this->Datasets.push_back({ name, std::move(model) });
+        this->DataSetNames.push_back(name);
+      }
+    }
+    else
+    {
+      // Legacy single-dataset schema: the whole body IS the model body;
+      // one nameless entry.
+      auto model = this->BuildModelFor(obj);
+      model->ProcessJSON(obj, this->DataSources);
+      this->Datasets.push_back({ std::string{}, std::move(model) });
+    }
 
     if (obj.HasMember("step_information"))
     {
-      const auto& sinf = obj["step_information"];
-      this->ProcessStepInformation(sinf);
+      this->ProcessStepInformation(obj["step_information"]);
     }
 
-    this->Model = std::move(model);
+    // Optional top-level assembly (multi-dataset only). Name-referenced;
+    // validated against declared dataset names so typos fail at parse.
+    this->HasAssembly = false;
+    this->Assembly = fides::OutputBuilder::AssemblyNode{};
+    if (obj.HasMember("assembly"))
+    {
+      if (!this->IsMultiDataset())
+      {
+        throw std::runtime_error("Schema 'assembly' requires a multi-dataset 'datasets[]' block.");
+      }
+      std::set<std::string> declaredNames(this->DataSetNames.begin(), this->DataSetNames.end());
+      this->ParseAssemblyTree(obj["assembly"], this->Assembly, declaredNames);
+      this->HasAssembly = true;
+    }
   }
 
   fides::metadata::MetaData ReadMetaData(const std::unordered_map<std::string, std::string>& paths,
                                          const std::string& groupName)
   {
-    size_t nBlocks = this->Model->GetNumberOfBlocks(paths, this->DataSources, groupName);
     fides::metadata::MetaData metaData;
-    fides::metadata::Size nBlocksM(nBlocks);
-    metaData.Set(fides::keys::NUMBER_OF_BLOCKS(), nBlocksM);
 
-    auto fieldInfos = this->Model->CollectFieldInformation(this->MetadataSource, this->DataSources);
-    if (!fieldInfos.empty())
+    if (this->IsMultiDataset() && groupName.empty())
     {
+      // Aggregated view across all datasets: FIELDS is the union deduped
+      // by (name, association). NUMBER_OF_BLOCKS is per-dataset only —
+      // omit it here; callers query a specific dataset via
+      // ReadMetaData(<name>).
       fides::metadata::Vector<fides::metadata::FieldInformation> fields;
-      fields.Data = std::move(fieldInfos);
-      metaData.Set(fides::keys::FIELDS(), fields);
+      std::set<std::pair<std::string, fides::FieldAssociation>> seen;
+      for (const auto& ds : this->Datasets)
+      {
+        auto infos = ds.Model->CollectFieldInformation(this->MetadataSource, this->DataSources);
+        for (auto& f : infos)
+        {
+          if (seen.emplace(f.Name, f.Association).second)
+          {
+            fields.Data.push_back(std::move(f));
+          }
+        }
+      }
+      if (!fields.Data.empty())
+      {
+        metaData.Set(fides::keys::FIELDS(), fields);
+      }
+    }
+    else
+    {
+      // Single dataset, or a specific dataset/group requested. In
+      // multi-dataset mode the group name selects the dataset (its name
+      // is the group prefix); fall back to the primary model otherwise.
+      fides::datamodel::DataObjectModel* model = &this->PrimaryModel();
+      if (this->IsMultiDataset() && !groupName.empty())
+      {
+        for (const auto& ds : this->Datasets)
+        {
+          if (ds.Name == groupName)
+          {
+            model = ds.Model.get();
+            break;
+          }
+        }
+      }
+      size_t nBlocks = model->GetNumberOfBlocks(paths, this->DataSources, groupName);
+      metaData.Set(fides::keys::NUMBER_OF_BLOCKS(), fides::metadata::Size(nBlocks));
+
+      auto fieldInfos = model->CollectFieldInformation(this->MetadataSource, this->DataSources);
+      if (!fieldInfos.empty())
+      {
+        fides::metadata::Vector<fides::metadata::FieldInformation> fields;
+        fields.Data = std::move(fieldInfos);
+        metaData.Set(fides::keys::FIELDS(), fields);
+      }
     }
 
     auto it = this->DataSources.find(this->StepSource);
@@ -663,12 +872,18 @@ public:
 
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>& paths)
   {
+    // In multi-dataset mode the "groups" are the declared dataset names
+    // (the unification — dataset name = group prefix).
+    if (this->IsMultiDataset())
+    {
+      return std::set<std::string>(this->DataSetNames.begin(), this->DataSetNames.end());
+    }
     auto it = this->DataSources.find(this->StepSource);
     if (it != this->DataSources.end())
     {
       auto ds = it->second;
       ds->OpenSource(paths, this->StepSource);
-      return this->Model->GetGroupNames(paths, this->DataSources);
+      return this->PrimaryModel().GetGroupNames(paths, this->DataSources);
     }
     return {};
   }
@@ -681,12 +896,28 @@ public:
 
   void PostRead(DataContainer& container, const fides::metadata::MetaData& selections) const
   {
-    this->Model->PostRead(container, selections);
+    for (const auto& ds : this->Datasets)
+    {
+      ds.Model->PostRead(container, selections);
+    }
+  }
+
+  /// Any dataset requiring VTK forces the whole collection to VTK output.
+  bool RequiresVTK() const
+  {
+    for (const auto& ds : this->Datasets)
+    {
+      if (ds.Model && ds.Model->RequiresVTK())
+      {
+        return true;
+      }
+    }
+    return false;
   }
 
   std::unique_ptr<OutputBuilder> CreateBuilder(fides::DataSetType dsType) const
   {
-    if (this->Model && this->Model->RequiresVTK() && dsType != fides::DataSetType::VTK)
+    if (this->RequiresVTK() && dsType != fides::DataSetType::VTK)
     {
       throw std::runtime_error(
         "The active Fides data model only supports VTK output (e.g. a cell_grid "
@@ -848,11 +1079,106 @@ public:
   }
 
   // Core orchestration: reads data model objects into the OutputBuilder
+  /// Drop FIELDS entries the model does not own, so a caller selection
+  /// spanning PDC peers doesn't trip a sub-model's "unknown field" guard.
+  void FilterFieldsForModel(fides::metadata::MetaData& sel,
+                            fides::datamodel::DataObjectModel& model)
+  {
+    if (!sel.Has(fides::keys::FIELDS()))
+    {
+      return;
+    }
+    using FieldVec = fides::metadata::Vector<fides::metadata::FieldInformation>;
+    const auto& wanted = sel.Get<FieldVec>(fides::keys::FIELDS());
+    auto known = model.CollectFieldInformation(this->MetadataSource, this->DataSources);
+    std::set<std::pair<std::string, fides::FieldAssociation>> knownSet;
+    for (const auto& f : known)
+    {
+      knownSet.emplace(f.Name, f.Association);
+    }
+    FieldVec filtered;
+    for (const auto& f : wanted.Data)
+    {
+      if (knownSet.count({ f.Name, f.Association }))
+      {
+        filtered.Data.push_back(f);
+      }
+    }
+    sel.Set(fides::keys::FIELDS(), filtered);
+  }
+
   void ReadDataSetInternal(const std::unordered_map<std::string, std::string>& paths,
                            const fides::metadata::MetaData& selections,
                            fides::OutputBuilder& builder)
   {
-    this->Model->Read(paths, this->DataSources, selections, builder);
+    // DATASET_SELECTION: the unified item filter (empty/absent = all),
+    // applied to both the datasets[] path and the group-iteration path.
+    std::set<std::string> wanted;
+    if (selections.Has(fides::keys::DATASET_SELECTION()))
+    {
+      const auto& names = selections.Get<fides::metadata::Vector<fides::metadata::String>>(
+        fides::keys::DATASET_SELECTION());
+      for (const auto& n : names.Data)
+      {
+        wanted.insert(n.Data);
+      }
+    }
+    auto isWanted = [&](const std::string& name) {
+      return wanted.empty() || wanted.count(name) > 0;
+    };
+
+    if (this->IsMultiDataset())
+    {
+      // One collection item per selected datasets[] entry; the entry name
+      // is the ADIOS group prefix.
+      for (const auto& ds : this->Datasets)
+      {
+        if (!isWanted(ds.Name))
+        {
+          continue;
+        }
+        builder.CreateItem(ds.Name);
+        fides::metadata::MetaData perDataset = selections;
+        perDataset.Remove(fides::keys::DATASET_SELECTION());
+        perDataset.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(ds.Name));
+        this->FilterFieldsForModel(perDataset, *ds.Model);
+        ds.Model->Read(paths, this->DataSources, perDataset, builder);
+      }
+      if (this->HasAssembly)
+      {
+        builder.SetAssembly(this->Assembly);
+      }
+      return;
+    }
+
+    // Single-dataset schema. Group-iteration unification: a source with
+    // multiple ADIOS variable groups and no explicit GROUP_SELECTION
+    // produces one collection item per (selected) group.
+    auto& model = this->PrimaryModel();
+    if (!selections.Has(fides::keys::GROUP_SELECTION()))
+    {
+      auto groups = model.GetGroupNames(paths, this->DataSources);
+      if (groups.size() > 1)
+      {
+        for (const auto& g : groups)
+        {
+          if (!isWanted(g))
+          {
+            continue;
+          }
+          builder.CreateItem(g);
+          fides::metadata::MetaData perGroup = selections;
+          perGroup.Remove(fides::keys::DATASET_SELECTION());
+          perGroup.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(g));
+          model.Read(paths, this->DataSources, perGroup, builder);
+        }
+        return;
+      }
+    }
+
+    // Legacy single read (one group or fewer, or an explicit
+    // GROUP_SELECTION). Byte-identical to the pre-PDC path.
+    model.Read(paths, this->DataSources, selections, builder);
   }
 
 #if FIDES_USE_MPI
@@ -862,10 +1188,15 @@ public:
   std::shared_ptr<rapidjson::Document> DataModelDocument;
   DataSourcesType DataSources;
   std::shared_ptr<fides::predefined::InternalMetadataSource> MetadataSource = nullptr;
-  std::unique_ptr<fides::datamodel::DataObjectModel> Model;
+  /// Schema-declared datasets. Single-dataset schema = 1 entry, empty
+  /// Name; `datasets[]` schema = N named entries.
+  std::vector<DatasetEntry> Datasets;
   /// Schema-declared dataset names (`datasets[]` order). Empty for a
-  /// legacy single-dataset schema. Filled by ReadJSON in Phase 2.
+  /// legacy single-dataset schema (the "is this a PDC schema?" probe).
   std::vector<std::string> DataSetNames;
+  /// Optional assembly tree (multi-dataset schemas only).
+  bool HasAssembly = false;
+  fides::OutputBuilder::AssemblyNode Assembly;
   std::string StepSource;
   std::string TimeVariable;
   bool StreamingMode = false;

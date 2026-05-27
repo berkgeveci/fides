@@ -1,0 +1,152 @@
+//============================================================================
+//  Copyright (c) Kitware, Inc.
+//  All rights reserved.
+//  See LICENSE.txt for details.
+//  This software is distributed WITHOUT ANY WARRANTY; without even
+//  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+//  PURPOSE.  See the above copyright notice for more information.
+//
+//============================================================================
+
+// Schema-level tests for the multi-dataset (PDC) reader: datasets[] parse,
+// GetDataSetNames, step_information-in-body rejection, and assembly
+// validation. Parsing happens in the DataSetReader constructor, so an
+// invalid schema is expected to throw there. No data I/O.
+
+#include <fides/DataSetReader.h>
+
+#if FIDES_USE_MPI
+#include <mpi.h>
+#endif
+
+#include <iostream>
+#include <string>
+#include <vector>
+
+namespace
+{
+int retVal = 0;
+
+// msg is a streaming-insertion expression, so it can't be parenthesized;
+// suppress the clang-tidy bugprone-macro-parentheses warning it triggers.
+// NOLINTBEGIN(bugprone-macro-parentheses)
+#define CHECK(cond, msg)                                            \
+  do                                                                \
+  {                                                                 \
+    if (!(cond))                                                    \
+    {                                                               \
+      std::cerr << "FAIL " << __LINE__ << ": " << msg << std::endl; \
+      retVal = 1;                                                   \
+    }                                                               \
+  } while (0)
+// NOLINTEND(bugprone-macro-parentheses)
+
+using Input = fides::io::DataSetReader::DataModelInput;
+
+// Two cell_grid datasets sharing one source. cell_grid bodies keep the
+// parse trivial (CellGridModel needs only a cell_attributes array).
+const char* kTwoDatasets = R"({
+  "label": {
+    "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+    "datasets": [
+      { "name": "fluid", "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } },
+      { "name": "vapor", "cell_grid": { "cell_attributes": [ { "name": "scalar0", "data_source": "source" } ] } }
+    ]
+  }
+})";
+
+const char* kLegacySingle = R"({
+  "cell_grid": {
+    "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+    "cell_attributes": [ { "name": "shape", "data_source": "source" } ]
+  }
+})";
+
+const char* kStepInBody = R"({
+  "label": {
+    "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+    "datasets": [
+      { "name": "fluid", "cell_grid": {
+          "cell_attributes": [ { "name": "shape", "data_source": "source" } ],
+          "step_information": { "data_source": "source", "variable": "time" } } }
+    ]
+  }
+})";
+
+const char* kAssemblyGood = R"({
+  "label": {
+    "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+    "datasets": [
+      { "name": "fluid", "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } },
+      { "name": "vapor", "cell_grid": { "cell_attributes": [ { "name": "s", "data_source": "source" } ] } }
+    ],
+    "assembly": { "name": "root", "children": [
+      { "name": "by_role", "children": [
+        { "name": "carrier", "datasets": ["fluid"] },
+        { "name": "tracer",  "datasets": ["vapor"] } ] } ] }
+  }
+})";
+
+const char* kAssemblyBadName = R"({
+  "label": {
+    "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+    "datasets": [
+      { "name": "fluid", "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } }
+    ],
+    "assembly": { "name": "root", "datasets": ["nope"] }
+  }
+})";
+
+bool ConstructThrows(const char* json)
+{
+  try
+  {
+    fides::io::DataSetReader reader(json, Input::JSONString);
+    return false;
+  }
+  catch (const std::exception&)
+  {
+    return true;
+  }
+}
+}
+
+int main(int argc, char** argv)
+{
+#if FIDES_USE_MPI
+  MPI_Init(&argc, &argv);
+#else
+  (void)argc;
+  (void)argv;
+#endif
+
+  // datasets[] parse: GetDataSetNames returns the declared names in order.
+  {
+    fides::io::DataSetReader reader(kTwoDatasets, Input::JSONString);
+    auto names = reader.GetDataSetNames();
+    CHECK(names.size() == 2, "expected 2 dataset names, got " << names.size());
+    if (names.size() == 2)
+    {
+      CHECK(names[0] == "fluid", "expected names[0]==fluid, got " << names[0]);
+      CHECK(names[1] == "vapor", "expected names[1]==vapor, got " << names[1]);
+    }
+  }
+
+  // Legacy single-dataset schema: GetDataSetNames is empty.
+  {
+    fides::io::DataSetReader reader(kLegacySingle, Input::JSONString);
+    CHECK(reader.GetDataSetNames().empty(), "legacy schema should have no dataset names");
+  }
+
+  // step_information inside a dataset body must be rejected at parse time.
+  CHECK(ConstructThrows(kStepInBody), "step_information inside a dataset body should throw");
+
+  // A valid assembly parses; a bad dataset reference throws.
+  CHECK(!ConstructThrows(kAssemblyGood), "valid assembly should parse");
+  CHECK(ConstructThrows(kAssemblyBadName), "assembly with unknown dataset name should throw");
+
+#if FIDES_USE_MPI
+  MPI_Finalize();
+#endif
+  return retVal;
+}
