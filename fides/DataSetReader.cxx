@@ -673,6 +673,12 @@ public:
     return {};
   }
 
+  /// Schema-declared dataset names for a `datasets[]` schema, in
+  /// declaration order. Empty for a legacy single-dataset schema.
+  /// Populated by ReadJSON when the multi-dataset path lands (Phase 2);
+  /// empty until then.
+  std::vector<std::string> GetDataSetNames() const { return this->DataSetNames; }
+
   void PostRead(DataContainer& container, const fides::metadata::MetaData& selections) const
   {
     this->Model->PostRead(container, selections);
@@ -857,6 +863,9 @@ public:
   DataSourcesType DataSources;
   std::shared_ptr<fides::predefined::InternalMetadataSource> MetadataSource = nullptr;
   std::unique_ptr<fides::datamodel::DataObjectModel> Model;
+  /// Schema-declared dataset names (`datasets[]` order). Empty for a
+  /// legacy single-dataset schema. Filled by ReadJSON in Phase 2.
+  std::vector<std::string> DataSetNames;
   std::string StepSource;
   std::string TimeVariable;
   bool StreamingMode = false;
@@ -1005,6 +1014,11 @@ std::set<std::string> DataSetReader::GetGroupNames(
   const std::unordered_map<std::string, std::string>& paths)
 {
   return this->Impl->GetGroupNames(paths);
+}
+
+std::vector<std::string> DataSetReader::GetDataSetNames()
+{
+  return this->Impl->GetDataSetNames();
 }
 
 StepStatus DataSetReader::PrepareNextStep(const std::unordered_map<std::string, std::string>& paths)

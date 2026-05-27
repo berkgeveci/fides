@@ -184,6 +184,15 @@ public:
   /// Get all available group names.
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>& paths);
 
+  /// Get the schema-declared dataset names, in declaration order, for a
+  /// multi-dataset (`datasets[]`) schema. Returns an empty vector for a
+  /// legacy single-dataset schema; callers use that emptiness as the
+  /// "is this a multi-dataset (PDC) schema?" probe. Group-derived items
+  /// (a single-dataset schema read against a multi-group source) are not
+  /// reflected here — those names are only known after a read; use
+  /// \c GetGroupNames for that case.
+  std::vector<std::string> GetDataSetNames();
+
   /// Closes all open DataSources.
   void Close();
 
