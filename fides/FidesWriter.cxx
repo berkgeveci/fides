@@ -384,69 +384,45 @@ void ValidatePartitionInfo(const PartitionInfo& info)
   }
 }
 
-/// Generate a Fides schema JSON from PartitionInfo metadata.
-std::string GenerateSchemaJSON(const PartitionInfo& info,
-                               const std::set<std::string>& fieldsToWrite,
-                               size_t totalNumberOfBlocks,
-                               bool hasTime = false,
-                               bool writeAll = true)
+/// Fill a schema body object with number_of_blocks + coordinate_system +
+/// cell_set + fields (+ step_variable when hasTime). The variable
+/// references are bare; on read they are prefixed by the dataset/group
+/// name. Shared by the single-dataset and multi-dataset (datasets[])
+/// schema generators.
+void FillDataSetBody(const PartitionInfo& info,
+                     const std::set<std::string>& fieldsToWrite,
+                     size_t totalNumberOfBlocks,
+                     bool hasTime,
+                     bool writeAll,
+                     rapidjson::Document::AllocatorType& alloc,
+                     rapidjson::Value& body)
 {
-  rapidjson::Document doc;
-  doc.SetObject();
-  auto& alloc = doc.GetAllocator();
-
-  // The schema must be wrapped: { "ModelName": { ... } }
-  rapidjson::Value inner(rapidjson::kObjectType);
-
-  // data_sources
-  rapidjson::Value dsArr(rapidjson::kArrayType);
-  rapidjson::Value dsObj(rapidjson::kObjectType);
-  dsObj.AddMember("name", "source", alloc);
-  dsObj.AddMember("filename_mode", "input", alloc);
-  dsArr.PushBack(dsObj, alloc);
-  inner.AddMember("data_sources", dsArr, alloc);
-
-  // step_information. When the writer's been told a time via SetCurrentTime
-  // we name the per-step "time" variable so the reader populates TIME_ARRAY
-  // (and consumers like ParaView surface real time values, not 0..N-1).
-  rapidjson::Value stepInfo(rapidjson::kObjectType);
-  stepInfo.AddMember("data_source", "source", alloc);
-  if (hasTime)
-  {
-    stepInfo.AddMember("variable", "time", alloc);
-  }
-  inner.AddMember("step_information", stepInfo, alloc);
-
-  // number_of_blocks
-  inner.AddMember("number_of_blocks", static_cast<unsigned int>(totalNumberOfBlocks), alloc);
-
-  std::string modelType = info.GetDataModelTypeString();
+  body.AddMember("number_of_blocks", static_cast<unsigned int>(totalNumberOfBlocks), alloc);
 
   // coordinate_system
   if (info.Coordinates == PartitionInfo::CoordType::Uniform)
   {
-    fides::predefined::CreateArrayUniformPointCoordinates(
-      alloc, inner, "dims", "origin", "spacing");
+    fides::predefined::CreateArrayUniformPointCoordinates(alloc, body, "dims", "origin", "spacing");
   }
   else if (info.Coordinates == PartitionInfo::CoordType::Rectilinear)
   {
     fides::predefined::CreateArrayRectilinearPointCoordinates(
-      alloc, inner, "x_array", "y_array", "z_array");
+      alloc, body, "x_array", "y_array", "z_array");
   }
   else
   {
-    fides::predefined::CreateArrayUnstructuredPointCoordinates(alloc, inner, "coordinates");
+    fides::predefined::CreateArrayUnstructuredPointCoordinates(alloc, body, "coordinates");
   }
 
   // cell_set
   if (info.Cells == PartitionInfo::CellType::Structured)
   {
-    fides::predefined::CreateStructuredCellset(alloc, inner, "dims");
+    fides::predefined::CreateStructuredCellset(alloc, body, "dims");
   }
   else if (info.Cells == PartitionInfo::CellType::SingleType)
   {
     std::string cellStr = ConvertCellShapeToString(info.SingleCellShape);
-    fides::predefined::CreateUnstructuredSingleTypeCellset(alloc, inner, "connectivity", cellStr);
+    fides::predefined::CreateUnstructuredSingleTypeCellset(alloc, body, "connectivity", cellStr);
   }
   else if (info.Cells == PartitionInfo::CellType::PolyData)
   {
@@ -479,30 +455,22 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
     addRole("polys", info.PolyDataPolysOffsets.IsValid());
     addRole("strips", info.PolyDataStripsOffsets.IsValid());
 
-    inner.AddMember("cell_set", cellSetObj, alloc);
+    body.AddMember("cell_set", cellSetObj, alloc);
   }
   else
   {
-    // Explicit cell set
     rapidjson::Value cellSetObj(rapidjson::kObjectType);
     cellSetObj.AddMember("cell_set_type", "explicit", alloc);
-
-    // cell_types must be an Array object
     rapidjson::Value cellTypesObj(rapidjson::kObjectType);
     fides::predefined::CreateArrayBasic(alloc, cellTypesObj, "source", "cell_types");
     cellSetObj.AddMember("cell_types", cellTypesObj, alloc);
-
-    // number_of_vertices must be an Array object
     rapidjson::Value numVertsObj(rapidjson::kObjectType);
     fides::predefined::CreateArrayBasic(alloc, numVertsObj, "source", "num_verts");
     cellSetObj.AddMember("number_of_vertices", numVertsObj, alloc);
-
-    // connectivity must be an Array object
     rapidjson::Value connObj(rapidjson::kObjectType);
     fides::predefined::CreateArrayBasic(alloc, connObj, "source", "connectivity");
     cellSetObj.AddMember("connectivity", connObj, alloc);
-
-    inner.AddMember("cell_set", cellSetObj, alloc);
+    body.AddMember("cell_set", cellSetObj, alloc);
   }
 
   // fields
@@ -513,13 +481,10 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
     {
       continue;
     }
-
     rapidjson::Value fieldObj(rapidjson::kObjectType);
     fieldObj.AddMember("name", fides::predefined::SetString(alloc, field.Name), alloc);
-
     std::string assocStr = (field.Association == FieldAssociation::Points) ? "points" : "cell_set";
     fieldObj.AddMember("association", fides::predefined::SetString(alloc, assocStr), alloc);
-
     rapidjson::Value arrObj(rapidjson::kObjectType);
     fides::predefined::CreateArrayBasic(alloc,
                                         arrObj,
@@ -531,18 +496,151 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
     fieldObj.AddMember("array", arrObj, alloc);
     fieldsArr.PushBack(fieldObj, alloc);
   }
-  inner.AddMember("fields", fieldsArr, alloc);
+  body.AddMember("fields", fieldsArr, alloc);
 
   if (hasTime)
   {
     rapidjson::Value timeObj(rapidjson::kObjectType);
     fides::predefined::CreateArrayBasic(alloc, timeObj, "source", "time");
-    inner.AddMember("step_variable", timeObj, alloc);
+    body.AddMember("step_variable", timeObj, alloc);
   }
+}
+
+/// Generate a Fides schema JSON from PartitionInfo metadata.
+std::string GenerateSchemaJSON(const PartitionInfo& info,
+                               const std::set<std::string>& fieldsToWrite,
+                               size_t totalNumberOfBlocks,
+                               bool hasTime = false,
+                               bool writeAll = true)
+{
+  rapidjson::Document doc;
+  doc.SetObject();
+  auto& alloc = doc.GetAllocator();
+
+  // The schema must be wrapped: { "ModelName": { ... } }
+  rapidjson::Value inner(rapidjson::kObjectType);
+
+  rapidjson::Value dsArr(rapidjson::kArrayType);
+  rapidjson::Value dsObj(rapidjson::kObjectType);
+  dsObj.AddMember("name", "source", alloc);
+  dsObj.AddMember("filename_mode", "input", alloc);
+  dsArr.PushBack(dsObj, alloc);
+  inner.AddMember("data_sources", dsArr, alloc);
+
+  // step_information. When the writer's been told a time via SetCurrentTime
+  // we name the per-step "time" variable so the reader populates TIME_ARRAY
+  // (and consumers like ParaView surface real time values, not 0..N-1).
+  rapidjson::Value stepInfo(rapidjson::kObjectType);
+  stepInfo.AddMember("data_source", "source", alloc);
+  if (hasTime)
+  {
+    stepInfo.AddMember("variable", "time", alloc);
+  }
+  inner.AddMember("step_information", stepInfo, alloc);
+
+  FillDataSetBody(info, fieldsToWrite, totalNumberOfBlocks, hasTime, writeAll, alloc, inner);
 
   doc.AddMember("Fides_Generated", inner, alloc);
 
-  // Serialize
+  rapidjson::StringBuffer buf;
+  rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buf);
+  doc.Accept(writer);
+  return buf.GetString();
+}
+
+/// Recursively translate an AssemblyNode into the schema's "assembly"
+/// JSON shape (name / datasets / children). Mirror of the reader's
+/// ParseAssemblyTree.
+void AppendAssemblyJSON(const fides::AssemblyNode& node,
+                        rapidjson::Document::AllocatorType& alloc,
+                        rapidjson::Value& out)
+{
+  if (!node.Name.empty())
+  {
+    out.AddMember("name", fides::predefined::SetString(alloc, node.Name), alloc);
+  }
+  if (!node.Datasets.empty())
+  {
+    rapidjson::Value dsArr(rapidjson::kArrayType);
+    for (const auto& d : node.Datasets)
+    {
+      dsArr.PushBack(fides::predefined::SetString(alloc, d), alloc);
+    }
+    out.AddMember("datasets", dsArr, alloc);
+  }
+  if (!node.Children.empty())
+  {
+    rapidjson::Value childArr(rapidjson::kArrayType);
+    for (const auto& c : node.Children)
+    {
+      rapidjson::Value childObj(rapidjson::kObjectType);
+      AppendAssemblyJSON(c, alloc, childObj);
+      childArr.PushBack(childObj, alloc);
+    }
+    out.AddMember("children", childArr, alloc);
+  }
+}
+
+/// Generate a multi-dataset (datasets[]) schema: shared data_sources +
+/// step_information at the top, one datasets[] entry per item (body via
+/// FillDataSetBody), and an optional assembly tree.
+std::string GenerateCollectionSchemaJSON(const std::vector<CollectionItem>& items,
+                                         const std::vector<size_t>& blocksPerItem,
+                                         bool hasTime,
+                                         const fides::AssemblyNode* assembly)
+{
+  rapidjson::Document doc;
+  doc.SetObject();
+  auto& alloc = doc.GetAllocator();
+  rapidjson::Value inner(rapidjson::kObjectType);
+
+  rapidjson::Value dsArr(rapidjson::kArrayType);
+  rapidjson::Value dsObj(rapidjson::kObjectType);
+  dsObj.AddMember("name", "source", alloc);
+  dsObj.AddMember("filename_mode", "input", alloc);
+  dsArr.PushBack(dsObj, alloc);
+  inner.AddMember("data_sources", dsArr, alloc);
+
+  // Same time-variable naming as the single-dataset path.
+  rapidjson::Value stepInfo(rapidjson::kObjectType);
+  stepInfo.AddMember("data_source", "source", alloc);
+  if (hasTime)
+  {
+    stepInfo.AddMember("variable", "time", alloc);
+  }
+  inner.AddMember("step_information", stepInfo, alloc);
+
+  if (assembly)
+  {
+    rapidjson::Value assemblyObj(rapidjson::kObjectType);
+    AppendAssemblyJSON(*assembly, alloc, assemblyObj);
+    inner.AddMember("assembly", assemblyObj, alloc);
+  }
+
+  rapidjson::Value datasetsArr(rapidjson::kArrayType);
+  for (size_t i = 0; i < items.size(); ++i)
+  {
+    if (items[i].Partitions.empty())
+    {
+      continue;
+    }
+    rapidjson::Value entry(rapidjson::kObjectType);
+    entry.AddMember("name", fides::predefined::SetString(alloc, items[i].Name), alloc);
+    rapidjson::Value body(rapidjson::kObjectType);
+    FillDataSetBody(items[i].Partitions.front(),
+                    {},
+                    i < blocksPerItem.size() ? blocksPerItem[i] : items[i].Partitions.size(),
+                    hasTime,
+                    /*writeAll=*/true,
+                    alloc,
+                    body);
+    entry.AddMember("data_set", body, alloc);
+    datasetsArr.PushBack(entry, alloc);
+  }
+  inner.AddMember("datasets", datasetsArr, alloc);
+
+  doc.AddMember("Fides_Generated", inner, alloc);
+
   rapidjson::StringBuffer buf;
   rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buf);
   doc.Accept(writer);
@@ -1781,10 +1879,11 @@ struct FidesWriter::Impl
     {
       throw std::logic_error("BeginStep() must be called before Write().");
     }
-    if (this->CurrentWriteMode == WriteMode::CellGrid)
+    if (this->CurrentWriteMode == WriteMode::CellGrid ||
+        this->CurrentWriteMode == WriteMode::Collection)
     {
-      throw std::runtime_error("FidesWriter: cannot mix vtkCellGrid and vtkDataSet writes "
-                               "on the same engine.");
+      throw std::runtime_error("FidesWriter: cannot mix vtkDataSet writes with "
+                               "vtkCellGrid or WriteCollection on the same engine.");
     }
     this->CurrentWriteMode = WriteMode::DataSet;
 
@@ -2037,16 +2136,102 @@ struct FidesWriter::Impl
     }
   }
 
+  /// Write a multi-dataset (PDC) collection: each item's partitions are
+  /// written under the item name as a variable group prefix, and a single
+  /// datasets[] schema (with optional assembly) is emitted once.
+  void DoWriteCollection(const std::vector<CollectionItem>& items, const AssemblyNode* assembly)
+  {
+    if (!this->InStep)
+    {
+      throw std::logic_error("BeginStep() must be called before Write().");
+    }
+    if (this->CurrentWriteMode == WriteMode::DataSet ||
+        this->CurrentWriteMode == WriteMode::CellGrid)
+    {
+      throw std::runtime_error("FidesWriter: cannot mix WriteCollection with vtkDataSet "
+                               "or vtkCellGrid writes on the same engine.");
+    }
+    this->CurrentWriteMode = WriteMode::Collection;
+
+    std::vector<size_t> blocksPerItem(items.size(), 0);
+    for (size_t idx = 0; idx < items.size(); ++idx)
+    {
+      const auto& item = items[idx];
+      const auto& partitions = item.Partitions;
+      this->ItemPrefix = item.Name;
+
+      for (const auto& p : partitions)
+      {
+        ValidatePartitionInfo(p);
+      }
+      if (!partitions.empty())
+      {
+        auto coordType = partitions[0].Coordinates;
+        auto cellType = partitions[0].Cells;
+        for (size_t i = 1; i < partitions.size(); ++i)
+        {
+          if (partitions[i].Coordinates != coordType || partitions[i].Cells != cellType)
+          {
+            throw std::runtime_error("All partitions of dataset '" + item.Name +
+                                     "' must share CoordType and CellType.");
+          }
+        }
+      }
+
+      this->ComputeGlobalBlockInfo(partitions);
+      blocksPerItem[idx] = this->TotalNumberOfDataSets;
+
+      this->LocalPoints = 0;
+      this->LocalCells = 0;
+      this->LocalConns = 0;
+      for (const auto& p : partitions)
+      {
+        this->LocalPoints += p.NumberOfPoints();
+        this->LocalCells += p.NumberOfCells();
+        if (this->GlobalCellType == PartitionInfo::CellType::SingleType)
+        {
+          this->LocalConns += p.SingleTypeConnectivity.NumValues;
+        }
+        else if (this->GlobalCellType == PartitionInfo::CellType::Explicit)
+        {
+          this->LocalConns += p.ExplicitConnectivity.NumValues;
+        }
+      }
+
+      if (this->DefinedItemPrefixes.insert(item.Name).second)
+      {
+        this->DefineVariables(partitions);
+      }
+      this->WriteCoordinates(partitions);
+      this->WriteCells(partitions);
+      this->WriteFields(partitions);
+    }
+    this->ItemPrefix.clear();
+
+    // Emit the datasets[] schema once (attributes are write-once).
+    if (!this->CollectionSchemaWritten)
+    {
+      std::string schema =
+        GenerateCollectionSchemaJSON(items, blocksPerItem, this->TimeEverSet, assembly);
+      this->IO.DefineAttribute<std::string>("fides/schema", schema);
+      this->IO.DefineAttribute<std::string>("Fides_Data_Model", "dataset");
+      this->CollectionSchemaWritten = true;
+    }
+
+    this->Engine.PerformPuts();
+  }
+
   void DoWriteCellGrid(const std::vector<CellGridPartitionInfo>& partitions)
   {
     if (!this->InStep)
     {
       throw std::logic_error("BeginStep() must be called before Write().");
     }
-    if (this->CurrentWriteMode == WriteMode::DataSet)
+    if (this->CurrentWriteMode == WriteMode::DataSet ||
+        this->CurrentWriteMode == WriteMode::Collection)
     {
-      throw std::runtime_error("FidesWriter: cannot mix vtkDataSet and vtkCellGrid writes "
-                               "on the same engine.");
+      throw std::runtime_error("FidesWriter: cannot mix vtkCellGrid writes with "
+                               "vtkDataSet or WriteCollection on the same engine.");
     }
     this->CurrentWriteMode = WriteMode::CellGrid;
 
@@ -2090,6 +2275,10 @@ struct FidesWriter::Impl
   bool AdiosCreated = false;
   bool EngineOpen = false;
   bool VariablesDefined = false;
+  // Multi-dataset (PDC) write state: which item prefixes have had their
+  // variables defined, and whether the collection schema was emitted.
+  std::set<std::string> DefinedItemPrefixes;
+  bool CollectionSchemaWritten = false;
   bool CloseCalled = false;
   bool InStep = false;
 
@@ -2100,7 +2289,8 @@ struct FidesWriter::Impl
   {
     Unset,
     DataSet,
-    CellGrid
+    CellGrid,
+    Collection
   };
   WriteMode CurrentWriteMode = WriteMode::Unset;
 
@@ -2231,6 +2421,12 @@ void FidesWriter::Write(const std::vector<PartitionInfo>& partitions)
 void FidesWriter::Write(const std::vector<CellGridPartitionInfo>& partitions)
 {
   this->PImpl->DoWriteCellGrid(partitions);
+}
+
+void FidesWriter::WriteCollection(const std::vector<CollectionItem>& items,
+                                  const AssemblyNode* assembly)
+{
+  this->PImpl->DoWriteCollection(items, assembly);
 }
 
 void FidesWriter::EndStep()
