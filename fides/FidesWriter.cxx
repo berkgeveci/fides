@@ -384,21 +384,17 @@ void ValidatePartitionInfo(const PartitionInfo& info)
   }
 }
 
-/// Fill a schema body object with number_of_blocks + coordinate_system +
-/// cell_set + fields (+ step_variable when hasTime). The variable
-/// references are bare; on read they are prefixed by the dataset/group
-/// name. Shared by the single-dataset and multi-dataset (datasets[])
-/// schema generators.
+/// Fill a schema body object with coordinate_system + cell_set + fields
+/// (+ step_variable when hasTime). The variable references are bare; on
+/// read they are prefixed by the dataset/group name. Shared by the
+/// single-dataset and multi-dataset (datasets[]) schema generators.
 void FillDataSetBody(const PartitionInfo& info,
                      const std::set<std::string>& fieldsToWrite,
-                     size_t totalNumberOfBlocks,
                      bool hasTime,
                      bool writeAll,
                      rapidjson::Document::AllocatorType& alloc,
                      rapidjson::Value& body)
 {
-  body.AddMember("number_of_blocks", static_cast<unsigned int>(totalNumberOfBlocks), alloc);
-
   // coordinate_system
   if (info.Coordinates == PartitionInfo::CoordType::Uniform)
   {
@@ -509,7 +505,6 @@ void FillDataSetBody(const PartitionInfo& info,
 /// Generate a Fides schema JSON from PartitionInfo metadata.
 std::string GenerateSchemaJSON(const PartitionInfo& info,
                                const std::set<std::string>& fieldsToWrite,
-                               size_t totalNumberOfBlocks,
                                bool hasTime = false,
                                bool writeAll = true)
 {
@@ -538,7 +533,7 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
   }
   inner.AddMember("step_information", stepInfo, alloc);
 
-  FillDataSetBody(info, fieldsToWrite, totalNumberOfBlocks, hasTime, writeAll, alloc, inner);
+  FillDataSetBody(info, fieldsToWrite, hasTime, writeAll, alloc, inner);
 
   doc.AddMember("Fides_Generated", inner, alloc);
 
@@ -585,7 +580,6 @@ void AppendAssemblyJSON(const fides::AssemblyNode& node,
 /// step_information at the top, one datasets[] entry per item (body via
 /// FillDataSetBody), and an optional assembly tree.
 std::string GenerateCollectionSchemaJSON(const std::vector<CollectionItem>& items,
-                                         const std::vector<size_t>& blocksPerItem,
                                          bool hasTime,
                                          const fides::AssemblyNode* assembly)
 {
@@ -629,7 +623,6 @@ std::string GenerateCollectionSchemaJSON(const std::vector<CollectionItem>& item
     rapidjson::Value body(rapidjson::kObjectType);
     FillDataSetBody(items[i].Partitions.front(),
                     {},
-                    i < blocksPerItem.size() ? blocksPerItem[i] : items[i].Partitions.size(),
                     hasTime,
                     /*writeAll=*/true,
                     alloc,
@@ -1463,11 +1456,8 @@ struct FidesWriter::Impl
 
     if (this->Rank == rankWithDS && !partitions.empty())
     {
-      std::string schema = GenerateSchemaJSON(partitions[0],
-                                              this->FieldsToWrite,
-                                              this->TotalNumberOfDataSets,
-                                              this->TimeEverSet,
-                                              this->WriteAll);
+      std::string schema =
+        GenerateSchemaJSON(partitions[0], this->FieldsToWrite, this->TimeEverSet, this->WriteAll);
       this->IO.DefineAttribute<std::string>("fides/schema", schema);
 
       // Also write the data model type as an attribute
@@ -2153,7 +2143,6 @@ struct FidesWriter::Impl
     }
     this->CurrentWriteMode = WriteMode::Collection;
 
-    std::vector<size_t> blocksPerItem(items.size(), 0);
     for (size_t idx = 0; idx < items.size(); ++idx)
     {
       const auto& item = items[idx];
@@ -2179,7 +2168,6 @@ struct FidesWriter::Impl
       }
 
       this->ComputeGlobalBlockInfo(partitions);
-      blocksPerItem[idx] = this->TotalNumberOfDataSets;
 
       this->LocalPoints = 0;
       this->LocalCells = 0;
@@ -2211,8 +2199,7 @@ struct FidesWriter::Impl
     // Emit the datasets[] schema once (attributes are write-once).
     if (!this->CollectionSchemaWritten)
     {
-      std::string schema =
-        GenerateCollectionSchemaJSON(items, blocksPerItem, this->TimeEverSet, assembly);
+      std::string schema = GenerateCollectionSchemaJSON(items, this->TimeEverSet, assembly);
       this->IO.DefineAttribute<std::string>("fides/schema", schema);
       this->IO.DefineAttribute<std::string>("Fides_Data_Model", "dataset");
       this->CollectionSchemaWritten = true;
@@ -2505,7 +2492,7 @@ std::string FidesWriter::GenerateSchema(const std::vector<PartitionInfo>& partit
     return "{}";
   }
   std::set<std::string> noFilter;
-  return GenerateSchemaJSON(partitions[0], noFilter, partitions.size(), false, true);
+  return GenerateSchemaJSON(partitions[0], noFilter, false, true);
 }
 
 } // namespace fides
