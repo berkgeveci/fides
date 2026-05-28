@@ -800,7 +800,10 @@ std::vector<size_t> CellSetStructured::Read(
   const fides::metadata::MetaData& selections,
   OutputBuilder& builder)
 {
-  this->DimensionArrays = this->Dimensions->Read(paths, sources, selections);
+  // Sync: dims are dereferenced inline below via GetRawArrayValueAs<>,
+  // before the next EndStep() / PerformGets() flush.
+  this->DimensionArrays =
+    this->Dimensions->Read(paths, sources, selections, fides::io::ReadMode::Sync);
 
   std::size_t nArrays = this->DimensionArrays.size();
   std::vector<size_t> ret(nArrays);
@@ -920,10 +923,15 @@ std::vector<size_t> CellSetXGC::Read(const std::unordered_map<std::string, std::
     ds->OpenSource(paths, this->CellConnectivity->DataSourceName);
   }
 
-  // Pass IsVector::No so the connectivity is read as a flat 1D array
+  // Pass IsVector::No so the connectivity is read as a flat 1D array.
+  // Sync: RawArrayToUnknownArrayHandle below deep-copies inline (CopyFlag::On)
+  // before the next EndStep() / PerformGets() flush.
   std::vector<fides::RawArray> connectivityRaw =
     sources[this->CellConnectivity->DataSourceName]->ReadVariable(
-      this->CellConnectivity->VariableName, newSelections, fides::io::IsVector::No);
+      this->CellConnectivity->VariableName,
+      newSelections,
+      fides::io::IsVector::No,
+      fides::io::ReadMode::Sync);
 
   if (connectivityRaw.size() != 1)
   {
@@ -948,10 +956,15 @@ std::vector<size_t> CellSetXGC::Read(const std::unordered_map<std::string, std::
     ds->OpenSource(paths, this->PlaneConnectivity->DataSourceName);
   }
 
-  // Pass IsVector::No here as well
+  // Pass IsVector::No here as well.
+  // Sync: RawArrayToUnknownArrayHandle below deep-copies inline (CopyFlag::On)
+  // before the next EndStep() / PerformGets() flush.
   std::vector<fides::RawArray> planeConnectivityRaw =
     sources[this->PlaneConnectivity->DataSourceName]->ReadVariable(
-      this->PlaneConnectivity->VariableName, newSelections, fides::io::IsVector::No);
+      this->PlaneConnectivity->VariableName,
+      newSelections,
+      fides::io::IsVector::No,
+      fides::io::ReadMode::Sync);
 
   if (planeConnectivityRaw.size() > 1)
   {
@@ -1164,8 +1177,10 @@ std::vector<size_t> CellSetGTC::Read(const std::unordered_map<std::string, std::
       const auto& ds = sources[this->IGrid->DataSourceName];
       ds->OpenSource(paths, this->IGrid->DataSourceName);
     }
-    std::vector<fides::RawArray> igridRaw =
-      sources[this->IGrid->DataSourceName]->ReadVariable(this->IGrid->VariableName, selections);
+    // Sync: ArrayCopy below dereferences the RawArray inline,
+    // before the next EndStep() / PerformGets() flush.
+    std::vector<fides::RawArray> igridRaw = sources[this->IGrid->DataSourceName]->ReadVariable(
+      this->IGrid->VariableName, selections, fides::io::IsVector::Auto, fides::io::ReadMode::Sync);
     if (igridRaw.size() != 1)
     {
       throw std::runtime_error("igrid object not found for GTC CellSet.");
@@ -1182,9 +1197,13 @@ std::vector<size_t> CellSetGTC::Read(const std::unordered_map<std::string, std::
       const auto& ds = sources[this->IndexShift->DataSourceName];
       ds->OpenSource(paths, this->IndexShift->DataSourceName);
     }
+    // Sync: ArrayCopy below dereferences the RawArray inline,
+    // before the next EndStep() / PerformGets() flush.
     std::vector<fides::RawArray> indexShiftRaw =
       sources[this->IndexShift->DataSourceName]->ReadVariable(this->IndexShift->VariableName,
-                                                              selections);
+                                                              selections,
+                                                              fides::io::IsVector::Auto,
+                                                              fides::io::ReadMode::Sync);
     if (indexShiftRaw.size() != 1)
     {
       throw std::runtime_error("index_shift object not found for GTC CellSet.");

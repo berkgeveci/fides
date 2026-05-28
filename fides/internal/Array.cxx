@@ -688,18 +688,19 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
 
   if (this->DefinedFromVariableShape)
   {
-    // In this situation we can do everything now instead of waiting for
-    // the PostRead
-    std::vector<fides::RawArray> dims = this->Dimensions->Read(paths, sources, selections);
+    // Sync: dims/origins/spacings are dereferenced inline below via
+    // GetRawArrayValueAs<>, before the next EndStep() / PerformGets() flush.
+    std::vector<fides::RawArray> dims =
+      this->Dimensions->Read(paths, sources, selections, fides::io::ReadMode::Sync);
     std::vector<fides::RawArray> origins;
     if (this->Origin)
     {
-      origins = this->Origin->Read(paths, sources, selections);
+      origins = this->Origin->Read(paths, sources, selections, fides::io::ReadMode::Sync);
     }
     std::vector<fides::RawArray> spacings;
     if (this->Spacing)
     {
-      spacings = this->Spacing->Read(paths, sources, selections);
+      spacings = this->Spacing->Read(paths, sources, selections, fides::io::ReadMode::Sync);
     }
 
     size_t nDims = dims.size();
@@ -747,11 +748,13 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
   else
   {
     // Per-block dims/origin/spacing from ADIOS variables.
-    // With Sync reads, data is available immediately so we can create
-    // coordinate tokens now rather than deferring to PostRead.
-    this->DimensionArrays = this->Dimensions->Read(paths, sources, selections);
-    this->OriginArrays = this->Origin->Read(paths, sources, selections);
-    this->SpacingArrays = this->Spacing->Read(paths, sources, selections);
+    // Sync: dimRaw/originRaw/spacingRaw are dereferenced inline below via
+    // GetRawArrayValueAs<>, before the next EndStep() / PerformGets() flush.
+    this->DimensionArrays =
+      this->Dimensions->Read(paths, sources, selections, fides::io::ReadMode::Sync);
+    this->OriginArrays = this->Origin->Read(paths, sources, selections, fides::io::ReadMode::Sync);
+    this->SpacingArrays =
+      this->Spacing->Read(paths, sources, selections, fides::io::ReadMode::Sync);
 
     size_t nBlocks = this->DimensionArrays.size();
     ret.reserve(nBlocks);
