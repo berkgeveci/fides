@@ -41,6 +41,7 @@ set(private_headers
   internal/DataSetModel.h
   internal/DataWrapHelper.h
   internal/Field.h
+  internal/MpiHelper.h
   internal/OutputBuilder.h
   internal/ReadPlan.h
   internal/Value.h

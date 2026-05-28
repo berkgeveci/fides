@@ -61,6 +61,16 @@ auto metaData = reader.ReadMetaData(tokens);
 auto container = reader.ReadDataSet(tokens, metaData);
 ```
 
+### MPI Usage
+
+Fides does not use MPI unless requested to do so by an application. Requesting
+Fides to use MPI involves the following:
+
+1. Building Fides with MPI enabled (`-DFIDES_USE_MPI=ON`)
+2. Choosing the mpi-enabled constructor when instantiating a reader or writer
+
+Applications are responsible for initializing and finalizing MPI.
+
 ### Code organization
 
 Many Fides classes do not need to be seen or used by consuming applications or libraries. These classes are kept private using the following rules:

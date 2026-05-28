@@ -112,7 +112,7 @@ protected:
   std::set<std::string> FieldsToWrite;
   bool WriteFieldSet;
 #if FIDES_USE_MPI
-  MPI_Comm Comm = MPI_COMM_WORLD;
+  MPI_Comm Comm = MPI_COMM_NULL;
 #endif
   std::string AdiosConfigFile;
 };
