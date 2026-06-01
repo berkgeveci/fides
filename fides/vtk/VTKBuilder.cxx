@@ -10,6 +10,7 @@
 
 #include <fides/vtk/VTKBuilder.h>
 
+#include <vtkArrayDispatch.h>
 #include <vtkCellArray.h>
 #include <vtkCellAttribute.h>
 #include <vtkCellData.h>
@@ -17,6 +18,7 @@
 #include <vtkCellMetadata.h>
 #include <vtkCellType.h>
 #include <vtkDGCell.h>
+#include <vtkDataArrayRange.h>
 #include <vtkDataSet.h>
 #include <vtkDataSetAttributes.h>
 #include <vtkFiltersCellGrid.h>
