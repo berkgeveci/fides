@@ -61,6 +61,12 @@ public:
   /// BeginStep() must have been called first.
   void Write(const std::vector<PartitionInfo>& partitions);
 
+  /// Write cellgrid partition data for the current step. A FidesWriter
+  /// is single-kind: once one of the two Write overloads has been
+  /// called, the other will throw to keep the schema consistent across
+  /// steps.
+  void Write(const std::vector<CellGridPartitionInfo>& partitions);
+
   /// Close the current step. Must be called after Write() and before the next
   /// BeginStep() or Close().
   void EndStep();

@@ -13,6 +13,7 @@
 
 #include <fides/FidesTypes.h>
 
+#include <map>
 #include <string>
 #include <vector>
 
@@ -46,7 +47,8 @@ struct FIDES_EXPORT PartitionInfo
   {
     Structured,
     SingleType,
-    Explicit
+    Explicit,
+    PolyData
   };
 
   CoordType Coordinates = CoordType::Uniform;
@@ -76,6 +78,22 @@ struct FIDES_EXPORT PartitionInfo
   RawArray ExplicitCellTypes;
   RawArray ExplicitNumVerts;
   RawArray ExplicitConnectivity;
+
+  // --- PolyData cells ---
+  // Mirrors vtkPolyData's four independent cell arrays. Each role is an
+  // (offsets, connectivity) pair using vtkCellArray's modern layout
+  // (Offsets has nCells+1 entries; Connectivity is the concatenated
+  // index buffer). Any role's pair may be empty (no cells of that
+  // kind). Cell-type semantics are implicit per role + vertex count
+  // and don't need a separate type byte.
+  RawArray PolyDataVertsOffsets;
+  RawArray PolyDataVertsConnectivity;
+  RawArray PolyDataLinesOffsets;
+  RawArray PolyDataLinesConnectivity;
+  RawArray PolyDataPolysOffsets;
+  RawArray PolyDataPolysConnectivity;
+  RawArray PolyDataStripsOffsets;
+  RawArray PolyDataStripsConnectivity;
 
   // --- Fields ---
   std::vector<FieldInfo> Fields;
@@ -140,6 +158,16 @@ struct FIDES_EXPORT PartitionInfo
         return 0;
       case CellType::Explicit:
         return ExplicitCellTypes.NumValues;
+      case CellType::PolyData:
+      {
+        // Offsets has nCells+1 entries per role; subtract 1 per non-empty
+        // role. Empty roles contribute zero.
+        auto count = [](const RawArray& off) -> size_t {
+          return off.NumValues > 0 ? off.NumValues - 1 : 0;
+        };
+        return count(PolyDataVertsOffsets) + count(PolyDataLinesOffsets) +
+          count(PolyDataPolysOffsets) + count(PolyDataStripsOffsets);
+      }
       default:
         return 0;
     }
@@ -163,11 +191,77 @@ struct FIDES_EXPORT PartitionInfo
         {
           return "unstructured_single";
         }
+        if (Cells == CellType::PolyData)
+        {
+          return "polydata";
+        }
         return "unstructured";
       default:
         return "unsupported";
     }
   }
+};
+
+/// Framework-independent description of one vtkCellGrid partition of a
+/// dataset. Mirrors the structure that the reader's CellGridModel
+/// produces on the read side: a list of cell types and a list of
+/// attributes, each attribute carrying per-cell-type DOF metadata plus
+/// values / connectivity RawArrays. The on-disk ADIOS2 layout is
+/// enumerated by FidesWriter when serializing.
+struct FIDES_EXPORT CellGridPartitionInfo
+{
+  /// One registered cell type (e.g. "vtkDGHex") and the geometric shape
+  /// it maps to (e.g. "hexahedron"). Order is preserved when emitting
+  /// the ADIOS2 \c cell_types attribute.
+  struct CellTypeEntry
+  {
+    std::string CellTypeName;
+    std::string ShapeName;
+  };
+
+  /// One array on a (attribute, cell-type) pair, identified by its
+  /// vtkCellGrid role ("values", "connectivity", "ghost-node", ...).
+  /// \c Data is the zero-copy array to write; the matching
+  /// \c <attr>/<ct>/<role> ADIOS2 attribute holds the full variable name
+  /// "group/arrayName" assembled from \c Group + \c ArrayName.
+  struct RoleArray
+  {
+    std::string Group;
+    std::string ArrayName;
+    RawArray Data;
+  };
+
+  /// One (attribute, cell-type) DOF block. A cell attribute may carry any
+  /// number of array roles; the set is read off the vtkCellGrid rather
+  /// than assuming a fixed values/connectivity pair. \c Offset and
+  /// \c Blanked are vtkDGCell source-spec scalars, meaningful only for the
+  /// shape attribute (the geometric source).
+  struct AttributePerType
+  {
+    std::string CellTypeName;
+    std::string FunctionSpace;
+    std::string Basis;
+    int Order = 1;
+    std::string DOFSharing;
+    std::map<std::string, RoleArray> Roles;
+    int64_t Offset = 0;
+    bool Blanked = false;
+  };
+
+  /// One cell attribute (e.g. the shape attribute, or a scalar field
+  /// defined across cell types). PerCellType only lists cell types where
+  /// the attribute is defined.
+  struct Attribute
+  {
+    std::string Name;
+    std::string Space;
+    int Components = 1;
+    bool IsShape = false;
+    std::vector<AttributePerType> PerCellType;
+  };
+
+  std::vector<CellTypeEntry> CellTypes;
+  std::vector<Attribute> Attributes;
 };
 
 } // namespace fides

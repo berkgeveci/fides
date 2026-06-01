@@ -91,9 +91,19 @@ void FidesDataSetWriter::SetCurrentTime(double t)
 void FidesDataSetWriter::Write(const fides::VTKCollection& dataSets)
 {
 #if FIDES_USE_VTK
-  auto partitions = fides::ExtractVTKPartitions(
+  auto extraction = fides::ExtractVTKPartitions(
     dataSets.Get(), this->WriteAll ? std::set<std::string>() : this->FieldsToWrite);
-  this->Writer->Write(partitions);
+  // ExtractVTKPartitions throws if both kinds are present in one step,
+  // so exactly one of these vectors is non-empty here (or both are
+  // empty, which also means "nothing to do").
+  if (!extraction.CellGrids.empty())
+  {
+    this->Writer->Write(extraction.CellGrids);
+  }
+  else
+  {
+    this->Writer->Write(extraction.DataSets);
+  }
 #else
   (void)dataSets;
   throw std::runtime_error("Fides was not built with VTK support");

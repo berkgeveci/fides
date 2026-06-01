@@ -220,6 +220,63 @@ protected:
   std::vector<fides::RawArray> ConnectivityArrays;
 };
 
+/// \brief Class to read polydata cell sets.
+///
+/// Polydata partitions are represented as four optional (offsets,
+/// connectivity) pairs, one per vtkPolyData cell-array role (verts,
+/// lines, polys, strips). Any pair may be absent if the partition has
+/// no cells of that kind. Cell-type semantics are implicit per role +
+/// vertex count, so no per-cell type byte is stored.
+struct CellSetPolyData : public CellSetBase
+{
+  /// Overridden to handle CellSetPolyData specific items.
+  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
+
+  /// Reads and returns cell set tokens via the OutputBuilder.
+  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder) override;
+
+  void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           std::vector<ReadRequest>& out) override;
+
+  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 const ReadResultMap& results,
+                                 OutputBuilder& builder) override;
+
+#if FIDES_USE_VISKORES
+  /// Viskores has no native polydata. Flatten the four cell-array roles
+  /// into a single CellSetExplicit so downstream Viskores filters can
+  /// still consume the data; strips are expanded to triangles.
+  void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
+                       const fides::metadata::MetaData& selections) override;
+#endif
+
+  /// One vtkPolyData cell-array role. \c Offsets / \c Connectivity are
+  /// non-null when the role appears in the JSON schema; the raw vectors
+  /// are populated by EmitTokens after the read plan executes. Public so
+  /// helpers in CellSet.cxx can populate it during ProcessJSON.
+  struct Role
+  {
+    std::unique_ptr<Array> Offsets;
+    std::unique_ptr<Array> Connectivity;
+    std::vector<fides::RawArray> OffsetsArrays;
+    std::vector<fides::RawArray> ConnArrays;
+    bool Present() const { return Offsets != nullptr && Connectivity != nullptr; }
+  };
+
+protected:
+  Role Verts;
+  Role Lines;
+  Role Polys;
+  Role Strips;
+};
+
 /// \brief Class to read structured grids.
 ///
 /// This class implements the \c CellSetBase API for reading

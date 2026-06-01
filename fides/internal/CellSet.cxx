@@ -176,6 +176,10 @@ void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources
   {
     this->CellSetImpl.reset(new CellSetExplicit());
   }
+  else if (cellSetType == "polydata")
+  {
+    this->CellSetImpl.reset(new CellSetPolyData());
+  }
 #if FIDES_USE_VISKORES
   else if (cellSetType == "xgc")
   {
@@ -326,7 +330,9 @@ void CellSetSingleType::CollectReadRequests(
   const fides::metadata::MetaData& selections,
   std::vector<ReadRequest>& out)
 {
-  if (this->IsStatic && !this->CellSetCache.empty())
+  // Static-cache hit: nothing to read this pass; EmitTokens will reissue
+  // builder tokens from this->ConnectivityArrays.
+  if (this->IsStatic && !this->ConnectivityArrays.empty())
   {
     return;
   }
@@ -340,19 +346,20 @@ std::vector<size_t> CellSetSingleType::EmitTokens(
   const ReadResultMap& results,
   OutputBuilder& builder)
 {
-  if (this->IsStatic && !this->CellSetCache.empty())
+  // Builder tokens are scoped to one builder instance, so reissue them every
+  // step. For static cell sets, the raw connectivity arrays are reused from
+  // this->ConnectivityArrays; otherwise pull fresh ones from `results`.
+  if (!(this->IsStatic && !this->ConnectivityArrays.empty()))
   {
-    return this->CellSetCache;
+    auto req = MakeCellSetSingleTypeRequest(this->DataSourceName, this->VariableName, selections);
+    auto it = results.find(req);
+    if (it == results.end())
+    {
+      throw std::runtime_error("CellSetSingleType::EmitTokens: missing read result for variable '" +
+                               this->VariableName + "'.");
+    }
+    this->ConnectivityArrays = it->second;
   }
-
-  auto req = MakeCellSetSingleTypeRequest(this->DataSourceName, this->VariableName, selections);
-  auto it = results.find(req);
-  if (it == results.end())
-  {
-    throw std::runtime_error("CellSetSingleType::EmitTokens: missing read result for variable '" +
-                             this->VariableName + "'.");
-  }
-  this->ConnectivityArrays = it->second;
 
   size_t nArrays = this->ConnectivityArrays.size();
   std::vector<size_t> cellSets(nArrays);
@@ -366,10 +373,6 @@ std::vector<size_t> CellSetSingleType::EmitTokens(
     cellSets[i] = builder.CreateSingleTypeCellSet(shape, vertsPerCell, connToken);
   }
 
-  if (this->IsStatic)
-  {
-    this->CellSetCache = cellSets;
-  }
   return cellSets;
 }
 
@@ -486,7 +489,9 @@ void CellSetExplicit::CollectReadRequests(
   const fides::metadata::MetaData& selections,
   std::vector<ReadRequest>& out)
 {
-  if (this->IsStatic && !this->CellSetCache.empty())
+  // Static-cache hit: nothing to read this pass; EmitTokens will reissue
+  // builder tokens from the per-role raw-array members.
+  if (this->IsStatic && !this->ConnectivityArrays.empty())
   {
     return;
   }
@@ -505,27 +510,28 @@ std::vector<size_t> CellSetExplicit::EmitTokens(
   const ReadResultMap& results,
   OutputBuilder& builder)
 {
-  if (this->IsStatic && !this->CellSetCache.empty())
+  // Builder tokens are scoped to one builder instance, so reissue them every
+  // step. For static cell sets, the raw arrays are reused from the per-role
+  // members; otherwise pull fresh ones from `results`.
+  if (!(this->IsStatic && !this->ConnectivityArrays.empty()))
   {
-    return this->CellSetCache;
+    auto lookup = [&](const std::string& src, const std::string& var) {
+      auto req = MakeCellSetExplicitRequest(src, var, selections);
+      auto it = results.find(req);
+      if (it == results.end())
+      {
+        throw std::runtime_error("CellSetExplicit::EmitTokens: missing read result for variable '" +
+                                 var + "'.");
+      }
+      return it->second;
+    };
+
+    this->ConnectivityArrays =
+      lookup(this->Connectivity->DataSourceName, this->Connectivity->VariableName);
+    this->NumberOfVerticesArrays =
+      lookup(this->NumberOfVertices->DataSourceName, this->NumberOfVertices->VariableName);
+    this->CellTypesArrays = lookup(this->CellTypes->DataSourceName, this->CellTypes->VariableName);
   }
-
-  auto lookup = [&](const std::string& src, const std::string& var) {
-    auto req = MakeCellSetExplicitRequest(src, var, selections);
-    auto it = results.find(req);
-    if (it == results.end())
-    {
-      throw std::runtime_error("CellSetExplicit::EmitTokens: missing read result for variable '" +
-                               var + "'.");
-    }
-    return it->second;
-  };
-
-  this->ConnectivityArrays =
-    lookup(this->Connectivity->DataSourceName, this->Connectivity->VariableName);
-  this->NumberOfVerticesArrays =
-    lookup(this->NumberOfVertices->DataSourceName, this->NumberOfVertices->VariableName);
-  this->CellTypesArrays = lookup(this->CellTypes->DataSourceName, this->CellTypes->VariableName);
 
   size_t nArrays = this->ConnectivityArrays.size();
   std::vector<size_t> cellSets(nArrays);
@@ -536,11 +542,6 @@ std::vector<size_t> CellSetExplicit::EmitTokens(
     size_t numVertsToken = builder.CreateArray(this->NumberOfVerticesArrays[i]);
     size_t cellTypesToken = builder.CreateArray(this->CellTypesArrays[i]);
     cellSets[i] = builder.CreateExplicitCellSet(cellTypesToken, numVertsToken, connToken);
-  }
-
-  if (this->IsStatic)
-  {
-    this->CellSetCache = cellSets;
   }
 
   return cellSets;
@@ -595,6 +596,190 @@ void CellSetExplicit::ProcessViskores(std::vector<viskores::cont::DataSet>& part
     this->NumberOfVerticesArrays.clear();
     this->CellTypesArrays.clear();
   }
+}
+#endif // FIDES_USE_VISKORES
+
+namespace
+{
+// Parse one optional polydata role (e.g. "polys": {"offsets": {...},
+// "connectivity": {...}}). When the role key is absent, leave the role
+// empty; the writer reads no requests and emits InvalidToken pairs for
+// it. When the role key is present, both "offsets" and "connectivity"
+// must be provided.
+void ProcessPolyDataRole(CellSetPolyData::Role& role,
+                         const rapidjson::Value& parent,
+                         const char* roleName,
+                         DataSourcesType& sources)
+{
+  if (!parent.HasMember(roleName))
+  {
+    return;
+  }
+  const auto& roleObj = parent[roleName];
+  if (!roleObj.IsObject())
+  {
+    throw std::runtime_error(std::string("polydata cell_set: '") + roleName +
+                             "' must be an object");
+  }
+  auto parseSub = [&](const char* key) {
+    if (!roleObj.HasMember(key) || !roleObj[key].IsObject())
+    {
+      throw std::runtime_error(std::string("polydata cell_set: '") + roleName +
+                               "' must provide a '" + key + "' object");
+    }
+    const auto& sub = roleObj[key];
+    auto arr = std::make_unique<Array>();
+    arr->ProcessJSON(sub, sources);
+    if (sub.HasMember("data_source"))
+    {
+      arr->DataSourceName = sub["data_source"].GetString();
+    }
+    if (sub.HasMember("variable"))
+    {
+      arr->VariableName = sub["variable"].GetString();
+    }
+    return arr;
+  };
+  role.Offsets = parseSub("offsets");
+  role.Connectivity = parseSub("connectivity");
+}
+
+ReadRequest MakeCellSetPolyDataRequest(const std::string& dataSourceName,
+                                       const std::string& variableName,
+                                       const fides::metadata::MetaData& selections)
+{
+  ReadRequest req;
+  req.DataSourceName = dataSourceName;
+  req.VariableName = variableName;
+  req.IsVector = fides::io::IsVector::Auto;
+  req.MultiBlock = selections.Has(fides::keys::READ_AS_MULTIBLOCK()) &&
+    selections.Get<fides::metadata::Bool>(fides::keys::READ_AS_MULTIBLOCK()).Value;
+  req.Selection = SelectionKey::From(selections);
+  return req;
+}
+} // namespace
+
+void CellSetPolyData::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
+{
+  ProcessPolyDataRole(this->Verts, json, "verts", sources);
+  ProcessPolyDataRole(this->Lines, json, "lines", sources);
+  ProcessPolyDataRole(this->Polys, json, "polys", sources);
+  ProcessPolyDataRole(this->Strips, json, "strips", sources);
+}
+
+std::vector<size_t> CellSetPolyData::Read(const std::unordered_map<std::string, std::string>& paths,
+                                          DataSourcesType& sources,
+                                          const fides::metadata::MetaData& selections,
+                                          OutputBuilder& builder)
+{
+  std::vector<ReadRequest> reqs;
+  this->CollectReadRequests(paths, sources, selections, reqs);
+  ReadResultMap results = ReadPlan::Execute(reqs, paths, sources, selections);
+  return this->EmitTokens(paths, sources, selections, results, builder);
+}
+
+void CellSetPolyData::CollectReadRequests(
+  const std::unordered_map<std::string, std::string>& /*paths*/,
+  DataSourcesType& /*sources*/,
+  const fides::metadata::MetaData& selections,
+  std::vector<ReadRequest>& out)
+{
+  auto addRole = [&](const Role& role) {
+    if (!role.Present())
+    {
+      return;
+    }
+    out.push_back(MakeCellSetPolyDataRequest(
+      role.Offsets->DataSourceName, role.Offsets->VariableName, selections));
+    out.push_back(MakeCellSetPolyDataRequest(
+      role.Connectivity->DataSourceName, role.Connectivity->VariableName, selections));
+  };
+  addRole(this->Verts);
+  addRole(this->Lines);
+  addRole(this->Polys);
+  addRole(this->Strips);
+}
+
+std::vector<size_t> CellSetPolyData::EmitTokens(
+  const std::unordered_map<std::string, std::string>& /*paths*/,
+  DataSourcesType& /*sources*/,
+  const fides::metadata::MetaData& selections,
+  const ReadResultMap& results,
+  OutputBuilder& builder)
+{
+  auto lookup = [&](const std::string& src,
+                    const std::string& var) -> std::vector<fides::RawArray> {
+    auto req = MakeCellSetPolyDataRequest(src, var, selections);
+    auto it = results.find(req);
+    if (it == results.end())
+    {
+      throw std::runtime_error("CellSetPolyData::EmitTokens: missing read result for variable '" +
+                               var + "'.");
+    }
+    return it->second;
+  };
+
+  auto materializeRole = [&](Role& role) {
+    if (!role.Present())
+    {
+      role.OffsetsArrays.clear();
+      role.ConnArrays.clear();
+      return;
+    }
+    role.OffsetsArrays = lookup(role.Offsets->DataSourceName, role.Offsets->VariableName);
+    role.ConnArrays = lookup(role.Connectivity->DataSourceName, role.Connectivity->VariableName);
+  };
+  materializeRole(this->Verts);
+  materializeRole(this->Lines);
+  materializeRole(this->Polys);
+  materializeRole(this->Strips);
+
+  // Determine partition count from whichever role is present. Empty
+  // polydata (no roles populated) still produces one partition per
+  // block — but we have nothing to read in that case, so the caller
+  // would have to fall back to the coord-system block count. Use the
+  // first role with data; if none, emit zero partitions.
+  size_t nParts = 0;
+  for (Role* r : { &this->Verts, &this->Lines, &this->Polys, &this->Strips })
+  {
+    if (!r->OffsetsArrays.empty())
+    {
+      nParts = r->OffsetsArrays.size();
+      break;
+    }
+  }
+
+  std::vector<size_t> cellSets(nParts);
+  for (size_t i = 0; i < nParts; i++)
+  {
+    auto roleTokens = [&](const Role& role) -> std::pair<size_t, size_t> {
+      if (!role.Present() || i >= role.OffsetsArrays.size() || i >= role.ConnArrays.size())
+      {
+        return { OutputBuilder::InvalidToken, OutputBuilder::InvalidToken };
+      }
+      return { builder.CreateArray(role.OffsetsArrays[i]),
+               builder.CreateArray(role.ConnArrays[i]) };
+    };
+    auto vOC = roleTokens(this->Verts);
+    auto lOC = roleTokens(this->Lines);
+    auto pOC = roleTokens(this->Polys);
+    auto sOC = roleTokens(this->Strips);
+    cellSets[i] = builder.CreatePolyDataCellSet(
+      vOC.first, vOC.second, lOC.first, lOC.second, pOC.first, pOC.second, sOC.first, sOC.second);
+  }
+  return cellSets;
+}
+
+#if FIDES_USE_VISKORES
+void CellSetPolyData::ProcessViskores(std::vector<viskores::cont::DataSet>& /*partitions*/,
+                                      const fides::metadata::MetaData& /*selections*/)
+{
+  // Viskores has no native polydata; flattening the four roles into a
+  // single CellSetExplicit (with strip expansion) is left as a follow-up
+  // until a Viskores polydata consumer materializes. Polydata reads via
+  // the VTK backend work; the Viskores backend currently throws.
+  throw std::runtime_error("CellSetPolyData::ProcessViskores: polydata is not yet supported "
+                           "by the Viskores backend; use the VTK backend.");
 }
 #endif // FIDES_USE_VISKORES
 

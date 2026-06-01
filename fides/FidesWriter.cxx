@@ -26,6 +26,7 @@
 #include FIDES_RAPIDJSON(rapidjson/stringbuffer.h)
 // clang-format on
 
+#include <array>
 #include <climits>
 #include <cstdint>
 #include <numeric>
@@ -177,6 +178,140 @@ void DefineVariable(adios2::IO& io,
   }
 }
 
+/// Put an already-defined ADIOS2 local variable: resize its block to
+/// \c numTuples (× \c numComp when > 1) and Put the buffer. Local variables
+/// write one block per engine.Put call, which is what the cellgrid reader
+/// iterates via BlocksInfo (one block per partition).
+///
+/// Multi-component data is stored as a 2-D block [numTuples, numComp] so
+/// the per-tuple stride is preserved on read. The reader counts tuples
+/// (e.g. cells via the connectivity variable's outer dimension), so a
+/// flat 1-D block would mis-report the cell count.
+template <typename T>
+void PutLocalTyped(adios2::IO& io,
+                   adios2::Engine& engine,
+                   const std::string& name,
+                   const void* data,
+                   size_t numTuples,
+                   size_t numComp = 1)
+{
+  auto var = io.InquireVariable<T>(name);
+  if (!var)
+  {
+    return;
+  }
+  if (numComp > 1)
+  {
+    var.SetSelection({ {}, { numTuples, numComp } });
+  }
+  else
+  {
+    var.SetSelection({ {}, { numTuples } });
+  }
+  engine.Put<T>(var, static_cast<const T*>(data));
+}
+
+/// Dispatch PutLocalTyped based on DataType.
+void PutLocalRawArray(adios2::IO& io,
+                      adios2::Engine& engine,
+                      const std::string& name,
+                      const RawArray& raw)
+{
+  const size_t nComp = raw.NumComponents > 1 ? static_cast<size_t>(raw.NumComponents) : 1;
+  switch (raw.Type)
+  {
+    case DataType::Float32:
+      PutLocalTyped<float>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
+      break;
+    case DataType::Float64:
+      PutLocalTyped<double>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
+      break;
+    case DataType::Int8:
+      PutLocalTyped<int8_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
+      break;
+    case DataType::Int16:
+      PutLocalTyped<int16_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
+      break;
+    case DataType::Int32:
+      PutLocalTyped<int32_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
+      break;
+    case DataType::Int64:
+      PutLocalTyped<int64_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
+      break;
+    case DataType::UInt8:
+      PutLocalTyped<uint8_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
+      break;
+    case DataType::UInt16:
+      PutLocalTyped<uint16_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
+      break;
+    case DataType::UInt32:
+      PutLocalTyped<uint32_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
+      break;
+    case DataType::UInt64:
+      PutLocalTyped<uint64_t>(io, engine, name, raw.Data.get(), raw.NumValues, nComp);
+      break;
+    default:
+      throw std::runtime_error("PutLocalRawArray: unsupported DataType");
+  }
+}
+
+/// Define a local (one-block-per-Put) ADIOS2 variable of the given
+/// DataType. The block count is set per-Put via PutLocalRawArray, so
+/// the count passed at definition time is just a placeholder.
+void DefineLocalVariable(adios2::IO& io, const std::string& name, DataType type)
+{
+  const std::vector<size_t> empty{};
+  const std::vector<size_t> one{ 1 };
+  switch (type)
+  {
+    case DataType::Float32:
+      io.DefineVariable<float>(name, empty, empty, one);
+      break;
+    case DataType::Float64:
+      io.DefineVariable<double>(name, empty, empty, one);
+      break;
+    case DataType::Int8:
+      io.DefineVariable<int8_t>(name, empty, empty, one);
+      break;
+    case DataType::Int16:
+      io.DefineVariable<int16_t>(name, empty, empty, one);
+      break;
+    case DataType::Int32:
+      io.DefineVariable<int32_t>(name, empty, empty, one);
+      break;
+    case DataType::Int64:
+      io.DefineVariable<int64_t>(name, empty, empty, one);
+      break;
+    case DataType::UInt8:
+      io.DefineVariable<uint8_t>(name, empty, empty, one);
+      break;
+    case DataType::UInt16:
+      io.DefineVariable<uint16_t>(name, empty, empty, one);
+      break;
+    case DataType::UInt32:
+      io.DefineVariable<uint32_t>(name, empty, empty, one);
+      break;
+    case DataType::UInt64:
+      io.DefineVariable<uint64_t>(name, empty, empty, one);
+      break;
+    default:
+      throw std::runtime_error("DefineLocalVariable: unsupported DataType");
+  }
+}
+
+/// Build the full ADIOS2 variable name "group/arrayName" that goes into
+/// the per-(attr,ct) /values and /connectivity ADIOS2 attributes. If
+/// the group is empty the name is just the array name; if the array
+/// name is also empty the variable is omitted from the schema.
+std::string CellGridVariableName(const std::string& group, const std::string& name)
+{
+  if (group.empty())
+  {
+    return name;
+  }
+  return group + "/" + name;
+}
+
 /// Validate that a PartitionInfo has the required fields for its type combination.
 void ValidatePartitionInfo(const PartitionInfo& info)
 {
@@ -271,9 +406,15 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
   dsArr.PushBack(dsObj, alloc);
   inner.AddMember("data_sources", dsArr, alloc);
 
-  // step_information
+  // step_information. When the writer's been told a time via SetCurrentTime
+  // we name the per-step "time" variable so the reader populates TIME_ARRAY
+  // (and consumers like ParaView surface real time values, not 0..N-1).
   rapidjson::Value stepInfo(rapidjson::kObjectType);
   stepInfo.AddMember("data_source", "source", alloc);
+  if (hasTime)
+  {
+    stepInfo.AddMember("variable", "time", alloc);
+  }
   inner.AddMember("step_information", stepInfo, alloc);
 
   // number_of_blocks
@@ -306,6 +447,39 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
   {
     std::string cellStr = ConvertCellShapeToString(info.SingleCellShape);
     fides::predefined::CreateUnstructuredSingleTypeCellset(alloc, inner, "connectivity", cellStr);
+  }
+  else if (info.Cells == PartitionInfo::CellType::PolyData)
+  {
+    rapidjson::Value cellSetObj(rapidjson::kObjectType);
+    cellSetObj.AddMember("cell_set_type", "polydata", alloc);
+
+    // Emit a role object only when the corresponding _offsets / _connectivity
+    // variables exist on disk. Empty roles are simply absent from the
+    // schema; the reader treats absence as "no cells of that kind".
+    auto addRole = [&](const char* roleKey, bool present) {
+      if (!present)
+      {
+        return;
+      }
+      rapidjson::Value roleObj(rapidjson::kObjectType);
+      rapidjson::Value offsetsObj(rapidjson::kObjectType);
+      std::string offName = std::string(roleKey) + "_offsets";
+      fides::predefined::CreateArrayBasic(alloc, offsetsObj, "source", offName);
+      roleObj.AddMember("offsets", offsetsObj, alloc);
+      rapidjson::Value connObj(rapidjson::kObjectType);
+      std::string connName = std::string(roleKey) + "_connectivity";
+      fides::predefined::CreateArrayBasic(alloc, connObj, "source", connName);
+      roleObj.AddMember("connectivity", connObj, alloc);
+      rapidjson::Value roleKeyVal;
+      roleKeyVal.SetString(roleKey, alloc);
+      cellSetObj.AddMember(roleKeyVal, roleObj, alloc);
+    };
+    addRole("verts", info.PolyDataVertsOffsets.IsValid());
+    addRole("lines", info.PolyDataLinesOffsets.IsValid());
+    addRole("polys", info.PolyDataPolysOffsets.IsValid());
+    addRole("strips", info.PolyDataStripsOffsets.IsValid());
+
+    inner.AddMember("cell_set", cellSetObj, alloc);
   }
   else
   {
@@ -373,6 +547,99 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
   rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buf);
   doc.Accept(writer);
   return buf.GetString();
+}
+
+/// Build the cell_grid schema. The writer doesn't know which attribute
+/// the reader will want to mark static, so it sets "static": true on
+/// the shape attribute (the conventional case) and leaves the others
+/// dynamic. Structural metadata (cell types, function spaces, array
+/// names) is recovered by the reader from the ADIOS2 attributes
+/// written alongside this schema.
+std::string GenerateCellGridSchemaJSON(const CellGridPartitionInfo& info, bool hasTime = false)
+{
+  rapidjson::Document doc;
+  doc.SetObject();
+  auto& alloc = doc.GetAllocator();
+
+  rapidjson::Value inner(rapidjson::kObjectType);
+
+  // data_sources
+  rapidjson::Value dsArr(rapidjson::kArrayType);
+  rapidjson::Value dsObj(rapidjson::kObjectType);
+  dsObj.AddMember("name", "source", alloc);
+  dsObj.AddMember("filename_mode", "input", alloc);
+  dsArr.PushBack(dsObj, alloc);
+  inner.AddMember("data_sources", dsArr, alloc);
+
+  // step_information / step_variable -- only when SetCurrentTime was ever
+  // called on the writer. Without them the reader can't surface ADIOS2
+  // steps as VTK time steps even though they're present in the file.
+  // The "variable" field is required so the reader knows which ADIOS
+  // variable holds the per-step time values; "step_variable" is the
+  // companion array-shape block consumed by the same lookup path.
+  if (hasTime)
+  {
+    rapidjson::Value stepInfo(rapidjson::kObjectType);
+    stepInfo.AddMember("data_source", "source", alloc);
+    stepInfo.AddMember("variable", "time", alloc);
+    inner.AddMember("step_information", stepInfo, alloc);
+  }
+
+  // cell_attributes
+  rapidjson::Value attrsArr(rapidjson::kArrayType);
+  for (const auto& attr : info.Attributes)
+  {
+    rapidjson::Value attrObj(rapidjson::kObjectType);
+    attrObj.AddMember("name", fides::predefined::SetString(alloc, attr.Name), alloc);
+    attrObj.AddMember("data_source", "source", alloc);
+    if (attr.IsShape)
+    {
+      attrObj.AddMember("static", true, alloc);
+    }
+    attrsArr.PushBack(attrObj, alloc);
+  }
+  inner.AddMember("cell_attributes", attrsArr, alloc);
+
+  if (hasTime)
+  {
+    rapidjson::Value timeObj(rapidjson::kObjectType);
+    fides::predefined::CreateArrayBasic(alloc, timeObj, "source", "time");
+    inner.AddMember("step_variable", timeObj, alloc);
+  }
+
+  doc.AddMember("cell_grid", inner, alloc);
+
+  rapidjson::StringBuffer buf;
+  rapidjson::PrettyWriter<rapidjson::StringBuffer> writer(buf);
+  doc.Accept(writer);
+  return buf.GetString();
+}
+
+/// Accessor for one of vtkPolyData's four cell-array roles on a
+/// PartitionInfo, by role index 0..3 (verts, lines, polys, strips).
+/// Returns a (offsets, connectivity) pair of references. Both members
+/// of the pair will be invalid (default-constructed) when the role
+/// has no cells in this partition.
+struct PolyDataRoleRef
+{
+  const RawArray& Offsets;
+  const RawArray& Connectivity;
+};
+PolyDataRoleRef GetPolyDataRole(const PartitionInfo& p, int roleIdx)
+{
+  switch (roleIdx)
+  {
+    case 0:
+      return { p.PolyDataVertsOffsets, p.PolyDataVertsConnectivity };
+    case 1:
+      return { p.PolyDataLinesOffsets, p.PolyDataLinesConnectivity };
+    case 2:
+      return { p.PolyDataPolysOffsets, p.PolyDataPolysConnectivity };
+    case 3:
+      return { p.PolyDataStripsOffsets, p.PolyDataStripsConnectivity };
+    default:
+      throw std::runtime_error("GetPolyDataRole: invalid role index");
+  }
 }
 
 } // end anon namespace
@@ -571,6 +838,10 @@ struct FidesWriter::Impl
     {
       this->ComputeExplicitGlobalInfo(partitions);
     }
+    else if (this->GlobalCellType == PartitionInfo::CellType::PolyData)
+    {
+      this->ComputePolyDataGlobalInfo(partitions);
+    }
     // For explicit coords + structured cells (not uniform, not rectilinear)
     else if (this->GlobalCoordType == PartitionInfo::CoordType::Explicit &&
              this->GlobalCellType == PartitionInfo::CellType::Structured)
@@ -745,6 +1016,87 @@ struct FidesWriter::Impl
     }
   }
 
+  void ComputePolyDataGlobalInfo(const std::vector<PartitionInfo>& partitions)
+  {
+    // Coords totals (same shape as the other explicit-coords paths).
+    std::vector<size_t> numCoords(static_cast<size_t>(this->NumRanks), 0);
+    size_t localCoords = 0;
+    for (const auto& p : partitions)
+    {
+      localCoords += p.NumberOfPoints();
+    }
+    numCoords[static_cast<size_t>(this->Rank)] = localCoords;
+#if FIDES_USE_MPI
+    MPI_Allreduce(
+      MPI_IN_PLACE, numCoords.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
+#endif
+    this->TotalNumberOfCoords = 0;
+    for (int i = 0; i < this->NumRanks; i++)
+    {
+      this->TotalNumberOfCoords += numCoords[static_cast<size_t>(i)];
+    }
+    this->CoordOffset = 0;
+    for (int i = 0; i < this->Rank; i++)
+    {
+      this->CoordOffset += numCoords[static_cast<size_t>(i)];
+    }
+
+    // Per-role stream totals. Two streams per role (offsets, connectivity).
+    // Pack into one 8-wide MPI exchange for compactness.
+    constexpr int kRoles = 4;
+    std::vector<size_t> rankCounts(static_cast<size_t>(this->NumRanks) * kRoles * 2, 0);
+    for (int r = 0; r < kRoles; r++)
+    {
+      auto& role = this->PolyDataRoles[static_cast<size_t>(r)];
+      role.LocalOffsets = 0;
+      role.LocalConn = 0;
+      for (const auto& p : partitions)
+      {
+        auto ref = GetPolyDataRole(p, r);
+        role.LocalOffsets += ref.Offsets.NumValues;
+        role.LocalConn += ref.Connectivity.NumValues;
+        if (ref.Offsets.IsValid())
+        {
+          role.OffsetsType = ref.Offsets.Type;
+        }
+        if (ref.Connectivity.IsValid())
+        {
+          role.ConnType = ref.Connectivity.Type;
+        }
+      }
+      rankCounts[static_cast<size_t>(this->Rank) * kRoles * 2 + r * 2 + 0] = role.LocalOffsets;
+      rankCounts[static_cast<size_t>(this->Rank) * kRoles * 2 + r * 2 + 1] = role.LocalConn;
+    }
+#if FIDES_USE_MPI
+    MPI_Allreduce(MPI_IN_PLACE,
+                  rankCounts.data(),
+                  this->NumRanks * kRoles * 2,
+                  FIDES_MPI_SIZE_T,
+                  MPI_SUM,
+                  this->Comm);
+#endif
+    for (int r = 0; r < kRoles; r++)
+    {
+      auto& role = this->PolyDataRoles[static_cast<size_t>(r)];
+      role.TotalOffsets = 0;
+      role.TotalConn = 0;
+      role.OffsetsRankStart = 0;
+      role.ConnRankStart = 0;
+      for (int i = 0; i < this->NumRanks; i++)
+      {
+        const size_t off = rankCounts[static_cast<size_t>(i) * kRoles * 2 + r * 2 + 0];
+        const size_t con = rankCounts[static_cast<size_t>(i) * kRoles * 2 + r * 2 + 1];
+        role.TotalOffsets += off;
+        role.TotalConn += con;
+        if (i < this->Rank)
+        {
+          role.OffsetsRankStart += off;
+          role.ConnRankStart += con;
+        }
+      }
+    }
+  }
+
   void DefineVariables(const std::vector<PartitionInfo>& partitions)
   {
     if (partitions.empty() && this->TotalNumberOfDataSets == 0)
@@ -774,6 +1126,10 @@ struct FidesWriter::Impl
     else if (this->GlobalCellType == PartitionInfo::CellType::Explicit)
     {
       this->DefineExplicitVariables(rep);
+    }
+    else if (this->GlobalCellType == PartitionInfo::CellType::PolyData)
+    {
+      this->DefinePolyDataVariables(rep);
     }
 
     // Define field variables
@@ -877,6 +1233,40 @@ struct FidesWriter::Impl
     offset = { this->ConnOffset };
     count = { this->LocalConns };
     DefineVariable(this->IO, "connectivity", connType, shape, offset, count);
+  }
+
+  void DefinePolyDataVariables(const PartitionInfo* rep)
+  {
+    DataType coordType =
+      (rep && rep->ExplicitCoords.IsValid()) ? rep->ExplicitCoords.Type : DataType::Float64;
+
+    std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
+    std::vector<size_t> offset = { this->CoordOffset, 0 };
+    std::vector<size_t> count = { this->LocalPoints, 3 };
+    DefineVariable(this->IO, "coordinates", coordType, shape, offset, count);
+
+    // Define two 1-D streams per role, but only when the role has any
+    // cells globally; this lets readers detect "no cells of this kind"
+    // by the absence of the variable.
+    for (const auto& role : this->PolyDataRoles)
+    {
+      if (role.TotalOffsets == 0)
+      {
+        continue;
+      }
+      DefineVariable(this->IO,
+                     role.Name + "_offsets",
+                     role.OffsetsType,
+                     { role.TotalOffsets },
+                     { role.OffsetsRankStart },
+                     { role.LocalOffsets });
+      DefineVariable(this->IO,
+                     role.Name + "_connectivity",
+                     role.ConnType,
+                     { role.TotalConn },
+                     { role.ConnRankStart },
+                     { role.LocalConn });
+    }
   }
 
   void DefineFieldVariables(const std::vector<PartitionInfo>& partitions)
@@ -1121,6 +1511,10 @@ struct FidesWriter::Impl
     {
       this->WriteSingleTypeCells(partitions);
     }
+    else if (this->GlobalCellType == PartitionInfo::CellType::PolyData)
+    {
+      this->WritePolyDataCells(partitions);
+    }
     else
     {
       this->WriteExplicitCells(partitions);
@@ -1198,6 +1592,58 @@ struct FidesWriter::Impl
       }
 
       cellOff += nCells;
+    }
+  }
+
+  void WritePolyDataCells(const std::vector<PartitionInfo>& partitions)
+  {
+    // Per-role write. Each role has its own running offset into the
+    // global offsets+connectivity streams; we advance them as we walk
+    // partitions on this rank. Skip roles with zero global cells (no
+    // variable was defined for them).
+    constexpr int kRoles = 4;
+    std::array<size_t, kRoles> offsetsCursor;
+    std::array<size_t, kRoles> connCursor;
+    for (int r = 0; r < kRoles; r++)
+    {
+      offsetsCursor[r] = this->PolyDataRoles[r].OffsetsRankStart;
+      connCursor[r] = this->PolyDataRoles[r].ConnRankStart;
+    }
+
+    for (const auto& p : partitions)
+    {
+      for (int r = 0; r < kRoles; r++)
+      {
+        if (this->PolyDataRoles[r].TotalOffsets == 0)
+        {
+          continue;
+        }
+        auto ref = GetPolyDataRole(p, r);
+        if (ref.Offsets.IsValid())
+        {
+          const size_t n = ref.Offsets.NumValues;
+          PutRawArray(this->IO,
+                      this->Engine,
+                      this->PolyDataRoles[r].Name + "_offsets",
+                      ref.Offsets,
+                      { this->PolyDataRoles[r].TotalOffsets },
+                      { offsetsCursor[r] },
+                      { n });
+          offsetsCursor[r] += n;
+        }
+        if (ref.Connectivity.IsValid())
+        {
+          const size_t n = ref.Connectivity.NumValues;
+          PutRawArray(this->IO,
+                      this->Engine,
+                      this->PolyDataRoles[r].Name + "_connectivity",
+                      ref.Connectivity,
+                      { this->PolyDataRoles[r].TotalConn },
+                      { connCursor[r] },
+                      { n });
+          connCursor[r] += n;
+        }
+      }
     }
   }
 
@@ -1305,6 +1751,12 @@ struct FidesWriter::Impl
     {
       throw std::logic_error("BeginStep() must be called before Write().");
     }
+    if (this->CurrentWriteMode == WriteMode::CellGrid)
+    {
+      throw std::runtime_error("FidesWriter: cannot mix vtkCellGrid and vtkDataSet writes "
+                               "on the same engine.");
+    }
+    this->CurrentWriteMode = WriteMode::DataSet;
 
     // Validate each partition before doing any ADIOS operations
     for (const auto& p : partitions)
@@ -1381,6 +1833,218 @@ struct FidesWriter::Impl
     this->Engine.PerformPuts();
   }
 
+  // --- CellGrid write path ---
+
+  /// Define ADIOS2 attributes describing the cellgrid structure. Called
+  /// once on the first write. The schema and DataModel attributes are
+  /// written here too, alongside the structural attributes. \c info
+  /// must already have been validated as identical across partitions
+  /// for the structural pieces; per-(attr,ct) variable name strings
+  /// must come from a non-empty partition.
+  void DefineCellGridAttributes(const std::vector<CellGridPartitionInfo>& partitions)
+  {
+    if (partitions.empty())
+    {
+      return;
+    }
+    // First non-empty partition supplies the structure. Multi-partition
+    // input must agree, but we don't re-validate here; ValidateMatch is
+    // called by DoWriteCellGrid before us.
+    const auto& templ = partitions.front();
+
+    // Schema + data model marker. TimeEverSet propagates the existence of
+    // any prior SetCurrentTime call -- if the caller intends to use the
+    // step axis they MUST call SetCurrentTime before the first Write so
+    // the schema, written here, declares step_variable.
+    this->IO.DefineAttribute<std::string>("fides/schema",
+                                          GenerateCellGridSchemaJSON(templ, this->TimeEverSet));
+    this->IO.DefineAttribute<std::string>("Fides_Data_Model", "cell_grid");
+
+    // cell_types: string array of all registered cell type names.
+    std::vector<std::string> cellTypeNames;
+    cellTypeNames.reserve(templ.CellTypes.size());
+    for (const auto& ct : templ.CellTypes)
+    {
+      cellTypeNames.push_back(ct.CellTypeName);
+    }
+    if (!cellTypeNames.empty())
+    {
+      this->IO.DefineAttribute<std::string>(
+        "cell_types", cellTypeNames.data(), cellTypeNames.size());
+    }
+
+    // <ct>/shape: one string attribute per registered cell type.
+    for (const auto& ct : templ.CellTypes)
+    {
+      this->IO.DefineAttribute<std::string>(ct.CellTypeName + "/shape", ct.ShapeName);
+    }
+
+    // Per-attribute structural attributes; per-(attr,ct) DOF metadata
+    // and variable-name pointers.
+    for (const auto& attr : templ.Attributes)
+    {
+      this->IO.DefineAttribute<std::string>(attr.Name + "/space", attr.Space);
+      this->IO.DefineAttribute<std::int32_t>(attr.Name + "/components", attr.Components);
+      this->IO.DefineAttribute<std::int32_t>(attr.Name + "/is_shape", attr.IsShape ? 1 : 0);
+
+      for (const auto& perType : attr.PerCellType)
+      {
+        const std::string prefix = attr.Name + "/" + perType.CellTypeName;
+        this->IO.DefineAttribute<std::string>(prefix + "/function_space", perType.FunctionSpace);
+        this->IO.DefineAttribute<std::string>(prefix + "/basis", perType.Basis);
+        this->IO.DefineAttribute<std::int32_t>(prefix + "/order", perType.Order);
+        this->IO.DefineAttribute<std::string>(prefix + "/dof_sharing", perType.DOFSharing);
+
+        // One <attr>/<ct>/<role> attribute per array role, holding the
+        // variable name the reader resolves the role's data through.
+        for (const auto& rolePair : perType.Roles)
+        {
+          const std::string varName =
+            CellGridVariableName(rolePair.second.Group, rolePair.second.ArrayName);
+          if (!varName.empty())
+          {
+            this->IO.DefineAttribute<std::string>(prefix + "/" + rolePair.first, varName);
+          }
+        }
+
+        // vtkDGCell source-spec scalars, emitted only when non-default
+        // (matching vtkDGIOResponder); the reader defaults to 0 / false.
+        if (perType.Offset != 0)
+        {
+          this->IO.DefineAttribute<std::int32_t>(prefix + "/offset",
+                                                 static_cast<std::int32_t>(perType.Offset));
+        }
+        if (perType.Blanked)
+        {
+          this->IO.DefineAttribute<std::int32_t>(prefix + "/blanked", 1);
+        }
+      }
+    }
+  }
+
+  /// Define one ADIOS2 local variable per unique (attr, ct, role) tuple
+  /// referenced by the cellgrid. Each variable is local (no global
+  /// shape) so per-partition Puts each create a new block, which is
+  /// what CellGridModel iterates via BlocksInfo on the read side.
+  void DefineCellGridVariables(const std::vector<CellGridPartitionInfo>& partitions)
+  {
+    if (partitions.empty())
+    {
+      return;
+    }
+    // Variable types are taken from the first partition that has a
+    // non-empty RawArray for the role; later partitions must match.
+    std::set<std::string> defined;
+    for (const auto& part : partitions)
+    {
+      for (const auto& attr : part.Attributes)
+      {
+        for (const auto& perType : attr.PerCellType)
+        {
+          for (const auto& rolePair : perType.Roles)
+          {
+            const RawArray& data = rolePair.second.Data;
+            const std::string varName =
+              CellGridVariableName(rolePair.second.Group, rolePair.second.ArrayName);
+            if (varName.empty() || data.NumValues == 0)
+            {
+              continue;
+            }
+            if (!defined.insert(varName).second)
+            {
+              continue;
+            }
+            DefineLocalVariable(this->IO, varName, data.Type);
+          }
+        }
+      }
+    }
+  }
+
+  /// Put one ADIOS2 block per partition for each unique (variable name)
+  /// referenced by any (attr, ct, role) tuple in that partition.
+  /// Variable count is set per-Put via SetSelection so partitions with
+  /// different per-block sizes still produce one block each.
+  ///
+  /// Within a single partition the same connectivity variable is
+  /// frequently referenced by many attributes (e.g. shape and every
+  /// scalar/vector field share "vtkDGHex/conn"). Without per-partition
+  /// dedup each shared variable would get N Puts, producing N stacked
+  /// blocks of identical data; the reader's "one block per partition"
+  /// assumption (anchored on the values variable) then disagrees with
+  /// the connectivity block count.
+  void WriteCellGridVariables(const std::vector<CellGridPartitionInfo>& partitions)
+  {
+    for (const auto& part : partitions)
+    {
+      std::set<std::string> putThisPartition;
+      auto putOnce = [&](const std::string& group, const std::string& name, const RawArray& data) {
+        if (data.NumValues == 0)
+        {
+          return;
+        }
+        const std::string varName = CellGridVariableName(group, name);
+        if (varName.empty())
+        {
+          return;
+        }
+        if (!putThisPartition.insert(varName).second)
+        {
+          return;
+        }
+        PutLocalRawArray(this->IO, this->Engine, varName, data);
+      };
+      for (const auto& attr : part.Attributes)
+      {
+        for (const auto& perType : attr.PerCellType)
+        {
+          for (const auto& rolePair : perType.Roles)
+          {
+            putOnce(rolePair.second.Group, rolePair.second.ArrayName, rolePair.second.Data);
+          }
+        }
+      }
+    }
+  }
+
+  void DoWriteCellGrid(const std::vector<CellGridPartitionInfo>& partitions)
+  {
+    if (!this->InStep)
+    {
+      throw std::logic_error("BeginStep() must be called before Write().");
+    }
+    if (this->CurrentWriteMode == WriteMode::DataSet)
+    {
+      throw std::runtime_error("FidesWriter: cannot mix vtkDataSet and vtkCellGrid writes "
+                               "on the same engine.");
+    }
+    this->CurrentWriteMode = WriteMode::CellGrid;
+
+    // First write defines the schema, ADIOS2 attributes, and variables.
+    // Attributes are file-scope so they only get written once.
+    if (!this->VariablesDefined)
+    {
+      this->DefineCellGridAttributes(partitions);
+      this->DefineCellGridVariables(partitions);
+      this->VariablesDefined = true;
+    }
+
+    this->WriteCellGridVariables(partitions);
+
+    if (this->TimeSet)
+    {
+      auto timeVar = this->IO.InquireVariable<double>("time");
+      if (!timeVar)
+      {
+        timeVar = this->IO.DefineVariable<double>("time");
+      }
+      this->Engine.Put(timeVar, this->CurrentTime);
+      this->TimeSet = false;
+    }
+
+    this->Engine.PerformPuts();
+  }
+
   // --- Member data ---
   std::string OutputFile;
   std::string OutputMode;
@@ -1398,6 +2062,17 @@ struct FidesWriter::Impl
   bool VariablesDefined = false;
   bool CloseCalled = false;
   bool InStep = false;
+
+  /// Once one Write overload has been called the engine is locked into
+  /// that kind for its lifetime; the schema and variable definitions
+  /// would otherwise diverge across steps.
+  enum class WriteMode
+  {
+    Unset,
+    DataSet,
+    CellGrid
+  };
+  WriteMode CurrentWriteMode = WriteMode::Unset;
 
   // Field filtering
   std::set<std::string> FieldsToWrite;
@@ -1449,6 +2124,28 @@ struct FidesWriter::Impl
   size_t TotalExplicitConns = 0;
   size_t CellOffset = 0;
 
+  // Polydata-specific. One (offsets, connectivity) stream per vtkPolyData
+  // cell-array role. Empty roles -- those with zero global cells across
+  // all ranks -- get no ADIOS2 variable defined.
+  struct PolyDataRoleTotals
+  {
+    std::string Name;        // "verts", "lines", "polys", "strips"
+    size_t LocalOffsets = 0; // this rank's offsets-array contribution
+    size_t LocalConn = 0;    // this rank's connectivity-array contribution
+    size_t TotalOffsets = 0; // global offsets count summed across ranks
+    size_t TotalConn = 0;    // global connectivity count summed across ranks
+    size_t OffsetsRankStart = 0;
+    size_t ConnRankStart = 0;
+    DataType OffsetsType = DataType::Int64;
+    DataType ConnType = DataType::Int64;
+  };
+  std::array<PolyDataRoleTotals, 4> PolyDataRoles = {
+    PolyDataRoleTotals{ "verts", 0, 0, 0, 0, 0, 0, DataType::Int64, DataType::Int64 },
+    PolyDataRoleTotals{ "lines", 0, 0, 0, 0, 0, 0, DataType::Int64, DataType::Int64 },
+    PolyDataRoleTotals{ "polys", 0, 0, 0, 0, 0, 0, DataType::Int64, DataType::Int64 },
+    PolyDataRoleTotals{ "strips", 0, 0, 0, 0, 0, 0, DataType::Int64, DataType::Int64 }
+  };
+
   // Buffers for uniform/rectilinear writes
   std::vector<size_t> DimsBuffer;
   std::vector<double> OriginsBuffer;
@@ -1499,6 +2196,11 @@ void FidesWriter::BeginStep()
 void FidesWriter::Write(const std::vector<PartitionInfo>& partitions)
 {
   this->PImpl->DoWrite(partitions);
+}
+
+void FidesWriter::Write(const std::vector<CellGridPartitionInfo>& partitions)
+{
+  this->PImpl->DoWriteCellGrid(partitions);
 }
 
 void FidesWriter::EndStep()

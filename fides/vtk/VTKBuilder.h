@@ -37,7 +37,8 @@ public:
   // --- OutputBuilder interface ---
   size_t CreateUniformCoordinates(const int64_t dims[3],
                                   const double origin[3],
-                                  const double spacing[3]) override;
+                                  const double spacing[3],
+                                  const int64_t start[3] = nullptr) override;
   size_t CreateStructuredCellSet(const int64_t dims[3]) override;
   void Reset() override;
   void Finalize() override;

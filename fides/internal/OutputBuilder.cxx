@@ -27,7 +27,8 @@ size_t OutputBuilder::CreateArray(const RawArray& raw)
 
 size_t OutputBuilder::CreateUniformCoordinates(const int64_t dims[3],
                                                const double origin[3],
-                                               const double spacing[3])
+                                               const double spacing[3],
+                                               const int64_t start[3])
 {
   size_t token = this->AllocToken();
   CoordEntry entry;
@@ -35,8 +36,15 @@ size_t OutputBuilder::CreateUniformCoordinates(const int64_t dims[3],
   for (int i = 0; i < 3; i++)
   {
     entry.Dims[i] = dims[i];
-    entry.Origin[i] = origin[i];
     entry.Spacing[i] = spacing[i];
+    // Default behavior: fold start into origin so downstream code that
+    // works in local coordinates (e.g. Viskores) sees the right per-block
+    // origin. VTKBuilder overrides this to preserve the global origin.
+    entry.Origin[i] = origin[i];
+    if (start)
+    {
+      entry.Origin[i] += spacing[i] * static_cast<double>(start[i]);
+    }
   }
   this->StoredCoords[token] = entry;
   return token;
@@ -99,6 +107,30 @@ size_t OutputBuilder::CreateExplicitCellSet(size_t typesToken, size_t nVertsToke
   entry.TypesToken = typesToken;
   entry.NVertsToken = nVertsToken;
   entry.ConnTokenExplicit = connToken;
+  this->StoredCellSets[token] = entry;
+  return token;
+}
+
+size_t OutputBuilder::CreatePolyDataCellSet(size_t vertsOffsetsToken,
+                                            size_t vertsConnToken,
+                                            size_t linesOffsetsToken,
+                                            size_t linesConnToken,
+                                            size_t polysOffsetsToken,
+                                            size_t polysConnToken,
+                                            size_t stripsOffsetsToken,
+                                            size_t stripsConnToken)
+{
+  size_t token = this->AllocToken();
+  CellSetEntry entry;
+  entry.EntryType = CellSetEntry::Type::PolyData;
+  entry.PolyVertsOffsetsToken = vertsOffsetsToken;
+  entry.PolyVertsConnToken = vertsConnToken;
+  entry.PolyLinesOffsetsToken = linesOffsetsToken;
+  entry.PolyLinesConnToken = linesConnToken;
+  entry.PolyPolysOffsetsToken = polysOffsetsToken;
+  entry.PolyPolysConnToken = polysConnToken;
+  entry.PolyStripsOffsetsToken = stripsOffsetsToken;
+  entry.PolyStripsConnToken = stripsConnToken;
   this->StoredCellSets[token] = entry;
   return token;
 }

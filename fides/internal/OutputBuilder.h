@@ -46,9 +46,18 @@ public:
   virtual size_t CreateArray(const RawArray& raw);
 
   /// Create uniform (image) coordinates. Returns token.
+  ///
+  /// \c start is the per-block start index in the global grid (or
+  /// \c nullptr / all-zeros if not partitioned). The default
+  /// implementation shifts the stored origin by \c spacing*start so
+  /// downstream code that works in local coordinates (Viskores) sees
+  /// the correct per-block origin. The VTKBuilder override stores
+  /// \c start separately and uses it to set per-partition extents so
+  /// siblings in a vtkPartitionedDataSet share origin/spacing.
   virtual size_t CreateUniformCoordinates(const int64_t dims[3],
                                           const double origin[3],
-                                          const double spacing[3]);
+                                          const double spacing[3],
+                                          const int64_t start[3] = nullptr);
 
   /// Create rectilinear (cartesian product) coordinates from three
   /// axis-aligned arrays. Returns token.
@@ -76,6 +85,22 @@ public:
   virtual size_t CreateExplicitCellSet(size_t cellTypesArrayToken,
                                        size_t numVertsArrayToken,
                                        size_t connectivityArrayToken);
+
+  /// Create a polydata cell set from up to four (offsets, connectivity)
+  /// array-token pairs, one per vtkPolyData cell-array role. Any role
+  /// may pass \c InvalidToken for both pair members, meaning "no cells of
+  /// that kind". The on-disk layout mirrors vtkCellArray's modern
+  /// offsets+connectivity format directly; cell-type semantics are
+  /// implicit per role + vertex count, so no per-cell type byte is
+  /// needed.
+  virtual size_t CreatePolyDataCellSet(size_t vertsOffsetsToken,
+                                       size_t vertsConnToken,
+                                       size_t linesOffsetsToken,
+                                       size_t linesConnToken,
+                                       size_t polysOffsetsToken,
+                                       size_t polysConnToken,
+                                       size_t stripsOffsetsToken,
+                                       size_t stripsConnToken);
 
   // --- Dataset assembly ---
 
@@ -188,6 +213,11 @@ protected:
     int64_t Dims[3] = { 0, 0, 0 };
     double Origin[3] = { 0, 0, 0 };
     double Spacing[3] = { 1, 1, 1 };
+    // Per-block start index in the global grid. Builders that produce
+    // partitioned-with-shared-origin output (VTKBuilder) use this to
+    // compute partition extents; builders that fold the start into the
+    // origin (the default) leave it at zero.
+    int64_t Start[3] = { 0, 0, 0 };
     // Rectilinear and Composite:
     size_t XToken = 0;
     size_t YToken = 0;
@@ -203,7 +233,8 @@ protected:
     {
       Structured,
       SingleType,
-      Explicit
+      Explicit,
+      PolyData
     };
     Type EntryType;
     // Structured:
@@ -216,6 +247,18 @@ protected:
     size_t TypesToken = 0;
     size_t NVertsToken = 0;
     size_t ConnTokenExplicit = 0;
+    // PolyData: four (offsets, connectivity) array-token pairs. Either
+    // token of a pair set to \c InvalidToken means "no cells of that
+    // kind" for this partition. Roles mirror vtkPolyData::SetVerts /
+    // SetLines / SetPolys / SetStrips.
+    size_t PolyVertsOffsetsToken = 0;
+    size_t PolyVertsConnToken = 0;
+    size_t PolyLinesOffsetsToken = 0;
+    size_t PolyLinesConnToken = 0;
+    size_t PolyPolysOffsetsToken = 0;
+    size_t PolyPolysConnToken = 0;
+    size_t PolyStripsOffsetsToken = 0;
+    size_t PolyStripsConnToken = 0;
   };
   std::unordered_map<size_t, CellSetEntry> StoredCellSets;
 
