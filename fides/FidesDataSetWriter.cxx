@@ -196,7 +196,17 @@ void FidesDataSetWriter::WriteCollection(const fides::VTKPDC& pdc)
     {
       item.Name = p->GetMetaData(i)->Get(vtkCompositeDataSet::NAME());
     }
-    item.Partitions = fides::ExtractVTKPartitions(p->GetPartitionedDataSet(i), fields);
+    auto extraction = fides::ExtractVTKPartitions(p->GetPartitionedDataSet(i), fields);
+    // WriteCollection currently only carries DataSet items; cellgrid PDC
+    // items are a separate (not-yet-implemented) feature. Reject early
+    // with a clear error rather than silently dropping the cellgrid.
+    if (!extraction.CellGrids.empty())
+    {
+      throw std::runtime_error("WriteCollection: dataset '" + item.Name +
+                               "' contains vtkCellGrid partitions; multi-item PDCs containing "
+                               "cellgrids are not yet supported.");
+    }
+    item.Partitions = std::move(extraction.DataSets);
     slotToName.push_back(item.Name);
     items.push_back(std::move(item));
   }

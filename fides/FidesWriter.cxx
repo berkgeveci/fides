@@ -1126,10 +1126,10 @@ struct FidesWriter::Impl
       localCoords += p.NumberOfPoints();
     }
     numCoords[static_cast<size_t>(this->Rank)] = localCoords;
-#if FIDES_USE_MPI
-    MPI_Allreduce(
-      MPI_IN_PLACE, numCoords.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm);
-#endif
+    FIDES_SAFE_MPI(
+      this->Comm,
+      MPI_Allreduce(
+        MPI_IN_PLACE, numCoords.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm));
     this->TotalNumberOfCoords = 0;
     for (int i = 0; i < this->NumRanks; i++)
     {
@@ -1167,14 +1167,13 @@ struct FidesWriter::Impl
       rankCounts[static_cast<size_t>(this->Rank) * kRoles * 2 + r * 2 + 0] = role.LocalOffsets;
       rankCounts[static_cast<size_t>(this->Rank) * kRoles * 2 + r * 2 + 1] = role.LocalConn;
     }
-#if FIDES_USE_MPI
-    MPI_Allreduce(MPI_IN_PLACE,
-                  rankCounts.data(),
-                  this->NumRanks * kRoles * 2,
-                  FIDES_MPI_SIZE_T,
-                  MPI_SUM,
-                  this->Comm);
-#endif
+    FIDES_SAFE_MPI(this->Comm,
+                   MPI_Allreduce(MPI_IN_PLACE,
+                                 rankCounts.data(),
+                                 this->NumRanks * kRoles * 2,
+                                 FIDES_MPI_SIZE_T,
+                                 MPI_SUM,
+                                 this->Comm));
     for (int r = 0; r < kRoles; r++)
     {
       auto& role = this->PolyDataRoles[static_cast<size_t>(r)];
@@ -1347,7 +1346,7 @@ struct FidesWriter::Impl
     std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
     std::vector<size_t> offset = { this->CoordOffset, 0 };
     std::vector<size_t> count = { this->LocalPoints, 3 };
-    DefineVariable(this->IO, "coordinates", coordType, shape, offset, count);
+    DefineVariable(this->IO, this->PrefixedName("coordinates"), coordType, shape, offset, count);
 
     // Define two 1-D streams per role, but only when the role has any
     // cells globally; this lets readers detect "no cells of this kind"
@@ -1359,13 +1358,13 @@ struct FidesWriter::Impl
         continue;
       }
       DefineVariable(this->IO,
-                     role.Name + "_offsets",
+                     this->PrefixedName(role.Name + "_offsets"),
                      role.OffsetsType,
                      { role.TotalOffsets },
                      { role.OffsetsRankStart },
                      { role.LocalOffsets });
       DefineVariable(this->IO,
-                     role.Name + "_connectivity",
+                     this->PrefixedName(role.Name + "_connectivity"),
                      role.ConnType,
                      { role.TotalConn },
                      { role.ConnRankStart },
@@ -1742,7 +1741,7 @@ struct FidesWriter::Impl
           const size_t n = ref.Offsets.NumValues;
           PutRawArray(this->IO,
                       this->Engine,
-                      this->PolyDataRoles[r].Name + "_offsets",
+                      this->PrefixedName(this->PolyDataRoles[r].Name + "_offsets"),
                       ref.Offsets,
                       { this->PolyDataRoles[r].TotalOffsets },
                       { offsetsCursor[r] },
@@ -1754,7 +1753,7 @@ struct FidesWriter::Impl
           const size_t n = ref.Connectivity.NumValues;
           PutRawArray(this->IO,
                       this->Engine,
-                      this->PolyDataRoles[r].Name + "_connectivity",
+                      this->PrefixedName(this->PolyDataRoles[r].Name + "_connectivity"),
                       ref.Connectivity,
                       { this->PolyDataRoles[r].TotalConn },
                       { connCursor[r] },

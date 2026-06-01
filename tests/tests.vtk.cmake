@@ -72,6 +72,13 @@ target_link_libraries(test-pdc-collection-read PRIVATE fides
 add_test(NAME test-pdc-collection-read
   COMMAND test-pdc-collection-read ${CMAKE_CURRENT_SOURCE_DIR}/data)
 
+add_executable(test-pdc-polydata-write test-pdc-polydata-write.cxx)
+target_compile_definitions(test-pdc-polydata-write PRIVATE ${MPI_DEFS})
+target_link_libraries(test-pdc-polydata-write PRIVATE fides
+  VTK::CommonCore VTK::CommonDataModel ${MPI_LIBS})
+add_test(NAME test-pdc-polydata-write
+  COMMAND test-pdc-polydata-write)
+
 add_executable(test-vtk-write test-vtk-write.cxx)
 target_compile_definitions(test-vtk-write PRIVATE ${MPI_DEFS})
 target_link_libraries(test-vtk-write PRIVATE fides ${MPI_LIBS} ${TEST_DEP_LIBS})
