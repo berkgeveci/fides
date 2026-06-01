@@ -60,10 +60,13 @@ class PartitionedDataSet;
 #endif
 
 #if FIDES_USE_VTK
+#include <vtkABINamespace.h>
+VTK_ABI_NAMESPACE_BEGIN
 template <typename T>
 class vtkSmartPointer;
 class vtkPartitionedDataSet;
 class vtkPartitionedDataSetCollection;
+VTK_ABI_NAMESPACE_END
 #endif
 
 #if FIDES_USE_CONDUIT

@@ -21,7 +21,10 @@
 #include <unordered_map>
 #include <vector>
 
+#include <vtkABINamespace.h>
+VTK_ABI_NAMESPACE_BEGIN
 class vtkDataArray;
+VTK_ABI_NAMESPACE_END
 
 namespace fides
 {
