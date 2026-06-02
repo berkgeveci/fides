@@ -31,6 +31,7 @@
 #include <mpi.h>
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -117,18 +118,18 @@ void WriteFixture(const std::string& fileName)
 // Direct children of a node, by name.
 bool HasChildNamed(vtkDataAssembly* a, int parent, const std::string& name, int* outChild = nullptr)
 {
-  for (int c : a->GetChildNodes(parent, /*traverse_subtree=*/false))
-  {
-    if (name == a->GetNodeName(c))
+  const auto children = a->GetChildNodes(parent, /*traverse_subtree=*/false);
+  return std::any_of(children.begin(), children.end(), [&](int c) {
+    if (name != a->GetNodeName(c))
     {
-      if (outChild)
-      {
-        *outChild = c;
-      }
-      return true;
+      return false;
     }
-  }
-  return false;
+    if (outChild)
+    {
+      *outChild = c;
+    }
+    return true;
+  });
 }
 }
 

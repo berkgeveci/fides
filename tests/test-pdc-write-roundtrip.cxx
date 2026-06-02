@@ -30,6 +30,7 @@
 #include <mpi.h>
 #endif
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <iostream>
@@ -78,14 +79,9 @@ fides::PartitionInfo MakeUniform(double base)
 
 bool HasChildNamed(vtkDataAssembly* a, int parent, const std::string& name)
 {
-  for (int c : a->GetChildNodes(parent, /*traverse_subtree=*/false))
-  {
-    if (name == a->GetNodeName(c))
-    {
-      return true;
-    }
-  }
-  return false;
+  const auto children = a->GetChildNodes(parent, /*traverse_subtree=*/false);
+  return std::any_of(
+    children.begin(), children.end(), [&](int c) { return name == a->GetNodeName(c); });
 }
 }
 
