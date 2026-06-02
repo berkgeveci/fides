@@ -698,6 +698,7 @@ public:
         throw std::runtime_error("Schema 'datasets' member must be an array.");
       }
       this->Datasets.reserve(datasets.Size());
+      std::set<std::string> seenNames;
       for (rapidjson::SizeType i = 0; i < datasets.Size(); ++i)
       {
         const auto& entry = datasets[i];
@@ -707,6 +708,11 @@ public:
                                    " missing 'name'.");
         }
         const std::string name = entry["name"].GetString();
+        if (!seenNames.insert(name).second)
+        {
+          throw std::runtime_error("Schema 'datasets' lists name '" + name +
+                                   "' twice. Each entry must have a unique name.");
+        }
         const rapidjson::Value* body = &entry;
         if (entry.HasMember("data_set"))
         {
@@ -888,11 +894,27 @@ public:
     return {};
   }
 
-  /// Schema-declared dataset names for a `datasets[]` schema, in
-  /// declaration order. Empty for a legacy single-dataset schema.
-  /// Populated by ReadJSON when the multi-dataset path lands (Phase 2);
-  /// empty until then.
-  std::vector<std::string> GetDataSetNames() const { return this->DataSetNames; }
+  /// Unified item enumeration. For a `datasets[]` schema returns the
+  /// schema-declared names in declaration order; \c paths is ignored.
+  /// For a single-dataset schema read against a multi-group `.bp`,
+  /// queries the step source via \c GetGroupNames and returns the
+  /// discovered groups in name-sorted order. With an empty \c paths and
+  /// a single-dataset schema, no source can be opened so the result is
+  /// empty.
+  std::vector<std::string> GetDataSetNames(
+    const std::unordered_map<std::string, std::string>& paths)
+  {
+    if (this->IsMultiDataset())
+    {
+      return this->DataSetNames;
+    }
+    if (paths.empty())
+    {
+      return {};
+    }
+    auto groups = this->GetGroupNames(paths);
+    return std::vector<std::string>(groups.begin(), groups.end());
+  }
 
   void PostRead(DataContainer& container, const fides::metadata::MetaData& selections) const
   {
@@ -1403,9 +1425,10 @@ std::set<std::string> DataSetReader::GetGroupNames(
   return this->Impl->GetGroupNames(paths);
 }
 
-std::vector<std::string> DataSetReader::GetDataSetNames()
+std::vector<std::string> DataSetReader::GetDataSetNames(
+  const std::unordered_map<std::string, std::string>& paths)
 {
-  return this->Impl->GetDataSetNames();
+  return this->Impl->GetDataSetNames(paths);
 }
 
 StepStatus DataSetReader::PrepareNextStep(const std::unordered_map<std::string, std::string>& paths)

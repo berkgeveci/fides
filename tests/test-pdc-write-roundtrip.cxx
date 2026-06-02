@@ -185,6 +185,31 @@ int main(int argc, char** argv)
   std::error_code ec;
   std::filesystem::remove_all(fileName, ec);
 
+  // Two items with the same name share an ADIOS variable group prefix
+  // and would silently overwrite each other; the writer must throw.
+  {
+    const std::string dupFile = "pdc-write-roundtrip-dup.bp";
+    std::filesystem::remove_all(dupFile, ec);
+    std::vector<fides::CollectionItem> dupItems;
+    dupItems.push_back({ "fluid", { MakeUniform(0.0) } });
+    dupItems.push_back({ "fluid", { MakeUniform(50.0) } });
+    fides::FidesWriter dupWriter(dupFile, "BPFile");
+    dupWriter.BeginStep();
+    bool threw = false;
+    try
+    {
+      dupWriter.WriteCollection(dupItems, nullptr);
+    }
+    catch (const std::exception&)
+    {
+      threw = true;
+    }
+    CHECK(threw, "WriteCollection should reject duplicate item names");
+    dupWriter.EndStep();
+    dupWriter.Close();
+    std::filesystem::remove_all(dupFile, ec);
+  }
+
 #if FIDES_USE_MPI
   MPI_Finalize();
 #endif

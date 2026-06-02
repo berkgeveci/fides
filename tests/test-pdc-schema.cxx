@@ -62,6 +62,19 @@ const char* kLegacySingle = R"({
   }
 })";
 
+// Two datasets[] entries with the same name. The item name doubles as
+// the ADIOS variable group prefix, so duplicates would silently
+// overwrite each other.
+const char* kDuplicateName = R"({
+  "label": {
+    "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+    "datasets": [
+      { "name": "fluid", "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } },
+      { "name": "fluid", "cell_grid": { "cell_attributes": [ { "name": "scalar0", "data_source": "source" } ] } }
+    ]
+  }
+})";
+
 const char* kStepInBody = R"({
   "label": {
     "data_sources": [ { "name": "source", "filename_mode": "input" } ],
@@ -137,6 +150,9 @@ int main(int argc, char** argv)
     fides::io::DataSetReader reader(kLegacySingle, Input::JSONString);
     CHECK(reader.GetDataSetNames().empty(), "legacy schema should have no dataset names");
   }
+
+  // Two datasets[] entries with the same name must be rejected at parse time.
+  CHECK(ConstructThrows(kDuplicateName), "datasets[] with a duplicate item name should throw");
 
   // step_information inside a dataset body must be rejected at parse time.
   CHECK(ConstructThrows(kStepInBody), "step_information inside a dataset body should throw");

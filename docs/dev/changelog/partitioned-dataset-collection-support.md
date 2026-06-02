@@ -87,14 +87,17 @@ single group for the single-dataset path.
 `DataSetReader` exposes the available item names directly:
 
 ```cpp
-std::vector<std::string> names = reader.GetDataSetNames();
+std::vector<std::string> names = reader.GetDataSetNames(paths);
 ```
 
 For schemas with a `datasets[]` array this returns the schema-declared
-item names. For single-dataset schemas read against a `.bp` containing
-multiple ADIOS2 variable groups this returns the discovered group
-names (so the same selection API works in both cases). For traditional
-single-group inputs it returns one entry.
+item names in declaration order; `paths` is ignored. For single-dataset
+schemas read against a `.bp` containing multiple ADIOS2 variable groups
+this opens the step source and returns the discovered groups in
+name-sorted order. The returned names are exactly the keys consumed by
+`DATASET_SELECTION`, so the same selection API works in both cases. With
+an empty `paths` and a single-dataset schema the result is empty (the
+source can't be opened) — pass real `paths` to enumerate.
 
 ### Reading a collection
 

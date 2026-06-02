@@ -2142,6 +2142,21 @@ struct FidesWriter::Impl
     }
     this->CurrentWriteMode = WriteMode::Collection;
 
+    // Each item's name becomes its ADIOS variable group prefix; duplicates
+    // would silently overwrite the first item's variables. Reject early
+    // with a clear error.
+    {
+      std::set<std::string> seenNames;
+      for (const auto& item : items)
+      {
+        if (!seenNames.insert(item.Name).second)
+        {
+          throw std::runtime_error("WriteCollection: duplicate item name '" + item.Name +
+                                   "'. Each item in a collection must have a unique name.");
+        }
+      }
+    }
+
     for (size_t idx = 0; idx < items.size(); ++idx)
     {
       const auto& item = items[idx];
@@ -2200,7 +2215,7 @@ struct FidesWriter::Impl
     {
       std::string schema = GenerateCollectionSchemaJSON(items, this->TimeEverSet, assembly);
       this->IO.DefineAttribute<std::string>("fides/schema", schema);
-      this->IO.DefineAttribute<std::string>("Fides_Data_Model", "dataset");
+      this->IO.DefineAttribute<std::string>("Fides_Data_Model", "collection");
       this->CollectionSchemaWritten = true;
     }
 
