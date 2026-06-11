@@ -76,6 +76,15 @@ class Node;
 namespace fides
 {
 
+/// Reserved name of the assembly subtree the reader synthesizes on top
+/// of any schema-declared subtrees in a multi-dataset (PDC) result; it
+/// holds one leaf per named collection item. Writers must skip a
+/// subtree with this exact name when re-serializing an assembly, and
+/// user schemas must not declare a node with this name (rejected at
+/// parse time). The leading double underscore + "fides" prefix keeps
+/// it out of the user's natural namespace.
+FIDES_EXPORT extern const char* const kAutoNamesAssemblySubtree;
+
 // Depending on support, use either type aliasing or opaque stubs
 #if FIDES_USE_VISKORES
 using ViskoresCollection = viskores::cont::PartitionedDataSet;

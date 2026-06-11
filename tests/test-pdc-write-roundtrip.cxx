@@ -173,7 +173,8 @@ int main(int argc, char** argv)
     if (asm_)
     {
       int root = vtkDataAssembly::GetRootNode();
-      CHECK(HasChildNamed(asm_, root, "names"), "assembly missing auto 'names' subtree");
+      CHECK(HasChildNamed(asm_, root, fides::kAutoNamesAssemblySubtree),
+            "assembly missing auto-names subtree");
       CHECK(HasChildNamed(asm_, root, "by_role"), "assembly missing schema 'by_role' subtree");
     }
   }

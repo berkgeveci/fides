@@ -21,6 +21,7 @@
 
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/FidesTypes.h>
 
 #include <vtkCompositeDataSet.h>
 #include <vtkDataArray.h>
@@ -188,7 +189,8 @@ int main(int argc, char** argv)
   if (a)
   {
     int root = vtkDataAssembly::GetRootNode();
-    CHECK(FindChild(a, root, "names") >= 0, "missing synthesized 'names' subtree");
+    CHECK(FindChild(a, root, fides::kAutoNamesAssemblySubtree) >= 0,
+          "missing synthesized auto-names subtree");
     int byRole = FindChild(a, root, "by_role");
     CHECK(byRole >= 0, "missing schema 'by_role' subtree");
     if (byRole >= 0)

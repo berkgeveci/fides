@@ -28,6 +28,8 @@
 namespace fides
 {
 
+const char* const kAutoNamesAssemblySubtree = "__fides_auto_names";
+
 CellShape ConvertStringToCellShape(const std::string& cellShapeName)
 {
   if (cellShapeName == "vertex")

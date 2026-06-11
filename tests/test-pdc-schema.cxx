@@ -93,6 +93,22 @@ const char* kReservedDatasetName = R"({
   }
 })";
 
+// Assembly node name equal to the Fides-reserved auto-names subtree.
+// A user-declared subtree with this name would collide with the
+// reader-synthesized one (and the writer would silently skip it on
+// re-serialize).
+const char* kReservedAutoNamesAssemblyChild = R"({
+  "label": {
+    "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+    "datasets": [
+      { "name": "fluid", "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } }
+    ],
+    "assembly": { "name": "root", "children": [
+      { "name": "__fides_auto_names", "datasets": ["fluid"] }
+    ] }
+  }
+})";
+
 // Assembly node name with an illegal character ('/').
 const char* kInvalidAssemblyName = R"({
   "label": {
@@ -208,6 +224,8 @@ int main(int argc, char** argv)
         "datasets[].name in VTK's reserved 'da*' namespace should throw");
   CHECK(ConstructThrows(kInvalidAssemblyName),
         "assembly node name with an illegal character should throw");
+  CHECK(ConstructThrows(kReservedAutoNamesAssemblyChild),
+        "assembly node named '__fides_auto_names' should throw");
 
   // Two datasets[] entries with the same name must be rejected at parse time.
   CHECK(ConstructThrows(kDuplicateName), "datasets[] with a duplicate item name should throw");

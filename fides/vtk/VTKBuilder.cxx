@@ -1008,11 +1008,14 @@ vtkSmartPointer<vtkPartitionedDataSetCollection> VTKBuilder::GetResultCollection
     }
   }
 
-  // Always attach an assembly with a synthesized "names" subtree (one
-  // leaf per named item), plus any schema-declared subtrees as siblings.
+  // Always attach an assembly with a synthesized auto-names subtree
+  // (one leaf per named item), plus any schema-declared subtrees as
+  // siblings. The subtree's reserved name keeps it out of the user's
+  // assembly namespace; schemas declaring a node with this name are
+  // rejected at parse time, and the writer skips it on re-serialize.
   auto assembly = vtkSmartPointer<vtkDataAssembly>::New();
   assembly->Initialize();
-  int namesNode = assembly->AddNode("names");
+  int namesNode = assembly->AddNode(fides::kAutoNamesAssemblySubtree);
   for (unsigned int i = 0; i < nItems; ++i)
   {
     const std::string& name = this->GetItemName(i);

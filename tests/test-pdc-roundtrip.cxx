@@ -16,6 +16,7 @@
 
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/FidesTypes.h>
 
 #include <adios2.h>
 
@@ -195,7 +196,8 @@ int main(int argc, char** argv)
     {
       int root = vtkDataAssembly::GetRootNode();
       int namesNode = -1;
-      CHECK(HasChildNamed(asm_, root, "names", &namesNode), "assembly missing 'names' subtree");
+      CHECK(HasChildNamed(asm_, root, fides::kAutoNamesAssemblySubtree, &namesNode),
+            "assembly missing auto-names subtree");
       if (namesNode >= 0)
       {
         CHECK(asm_->GetChildNodes(namesNode, false).size() == 2, "'names' should have 2 leaves");

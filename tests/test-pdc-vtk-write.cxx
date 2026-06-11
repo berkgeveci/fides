@@ -17,6 +17,7 @@
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/FidesDataSetWriter.h>
+#include <fides/FidesTypes.h>
 
 #include <vtkDataArray.h>
 #include <vtkDataAssembly.h>
@@ -157,7 +158,7 @@ int main(int argc, char** argv)
     if (a)
     {
       int root = vtkDataAssembly::GetRootNode();
-      CHECK(HasChildNamed(a, root, "names"), "missing auto 'names' subtree");
+      CHECK(HasChildNamed(a, root, fides::kAutoNamesAssemblySubtree), "missing auto-names subtree");
       CHECK(HasChildNamed(a, root, "by_role"), "missing round-tripped 'by_role' subtree");
     }
   }

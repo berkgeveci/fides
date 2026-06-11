@@ -40,7 +40,7 @@ namespace
 {
 /// Recursively translate a vtkDataAssembly node into a fides::AssemblyNode,
 /// resolving dataset slot indices to item names via \c slotToName. The
-/// reader-injected "names" subtree is skipped by the caller so it does not
+/// reader-injected auto-names subtree is skipped by the caller so it does not
 /// accumulate on re-write.
 void ConvertAssemblyNode(vtkDataAssembly* a,
                          int node,
@@ -211,8 +211,8 @@ void FidesDataSetWriter::WriteCollection(const fides::VTKPDC& pdc)
     items.push_back(std::move(item));
   }
 
-  // Translate the schema-declared assembly subtrees (everything under the
-  // root except the reader-synthesized "names" subtree, which is
+  // Translate the schema-declared assembly subtrees (everything under
+  // the root except the reader-synthesized auto-names subtree, which is
   // regenerated on read).
   fides::AssemblyNode assembly;
   bool hasAssembly = false;
@@ -224,7 +224,7 @@ void FidesDataSetWriter::WriteCollection(const fides::VTKPDC& pdc)
     for (int child : a->GetChildNodes(root, /*traverse_subtree=*/false))
     {
       const char* cn = a->GetNodeName(child);
-      if (cn && std::string(cn) == "names")
+      if (cn && std::string(cn) == fides::kAutoNamesAssemblySubtree)
       {
         continue;
       }

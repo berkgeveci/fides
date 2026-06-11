@@ -682,6 +682,12 @@ public:
           "underscores, hyphens, or periods; and the names \"da*\" (longer than "
           "two characters) are reserved by VTK.");
       }
+      if (out.Name == fides::kAutoNamesAssemblySubtree)
+      {
+        throw std::runtime_error(
+          "Schema 'assembly' node name '" + out.Name +
+          "' is reserved by Fides for the reader-synthesized auto-names subtree.");
+      }
     }
     if (json.HasMember("datasets"))
     {
