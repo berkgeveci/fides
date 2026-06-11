@@ -72,6 +72,40 @@ const char* kMultipleRoots = R"({
                "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } }
 })";
 
+// datasets[].name with an illegal character ('/'); would otherwise be
+// silently mangled into the materialized vtkDataAssembly.
+const char* kInvalidDatasetName = R"({
+  "label": {
+    "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+    "datasets": [
+      { "name": "bad/name", "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } }
+    ]
+  }
+})";
+
+// datasets[].name in VTK's reserved "da*" namespace.
+const char* kReservedDatasetName = R"({
+  "label": {
+    "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+    "datasets": [
+      { "name": "database", "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } }
+    ]
+  }
+})";
+
+// Assembly node name with an illegal character ('/').
+const char* kInvalidAssemblyName = R"({
+  "label": {
+    "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+    "datasets": [
+      { "name": "fluid", "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } }
+    ],
+    "assembly": { "name": "root", "children": [
+      { "name": "by/role", "datasets": ["fluid"] }
+    ] }
+  }
+})";
+
 // Two datasets[] entries with the same name. The item name doubles as
 // the ADIOS variable group prefix, so duplicates would silently
 // overwrite each other.
@@ -163,6 +197,17 @@ int main(int argc, char** argv)
 
   // A schema with two top-level root keys is ambiguous and must be rejected.
   CHECK(ConstructThrows(kMultipleRoots), "schema with multiple top-level root keys should throw");
+
+  // Schema names must be valid vtkDataAssembly node names. Invalid
+  // characters in a dataset name, a reserved "da*" name, and an
+  // invalid character in an assembly node name must all throw at parse
+  // time rather than be silently mangled downstream.
+  CHECK(ConstructThrows(kInvalidDatasetName),
+        "datasets[].name with an illegal character should throw");
+  CHECK(ConstructThrows(kReservedDatasetName),
+        "datasets[].name in VTK's reserved 'da*' namespace should throw");
+  CHECK(ConstructThrows(kInvalidAssemblyName),
+        "assembly node name with an illegal character should throw");
 
   // Two datasets[] entries with the same name must be rejected at parse time.
   CHECK(ConstructThrows(kDuplicateName), "datasets[] with a duplicate item name should throw");

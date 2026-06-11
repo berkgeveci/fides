@@ -971,7 +971,11 @@ void AddAssemblySubtree(vtkDataAssembly* assembly,
   int self = parent;
   if (!node.Name.empty())
   {
-    self = assembly->AddNode(vtkDataAssembly::MakeValidNodeName(node.Name.c_str()).c_str(), parent);
+    // Names that flow through OutputBuilder::AssemblyNode were
+    // validated against vtkDataAssembly's rules at schema-parse time
+    // (DataSetReader's IsValidAssemblyNodeName), so they don't need
+    // mangling here.
+    self = assembly->AddNode(node.Name.c_str(), parent);
   }
   for (const auto& dsName : node.Datasets)
   {

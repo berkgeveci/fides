@@ -58,6 +58,45 @@ std::string baseFileName(std::string const& path)
   return path.substr(path.find_last_of("/\\") + 1);
 }
 
+/// True iff \c name would be accepted by vtkDataAssembly::IsNodeNameValid.
+///
+/// Mirrors VTK's rules here (rather than calling into VTK directly,
+/// which fides_core does not link against): first char must be a
+/// letter or '_'; subsequent chars must be letters, digits, '_', '-',
+/// or '.'; the name must not be empty; and names that start with "da"
+/// and are longer than 2 characters are reserved by VTK for internal
+/// <dataset> tags (e.g. "data", "database", "dataset"). Validating
+/// schema-supplied names at parse time means users hit a clean error
+/// at the source of the problem rather than seeing their identifiers
+/// silently mangled into the materialized vtkDataAssembly.
+bool IsValidAssemblyNodeName(const std::string& name)
+{
+  if (name.empty())
+  {
+    return false;
+  }
+  if (name.size() > 2 && name[0] == 'd' && name[1] == 'a')
+  {
+    return false; // reserved (matches vtkDataAssembly::IsNodeNameReserved)
+  }
+  const char c0 = name[0];
+  if (!((c0 >= 'a' && c0 <= 'z') || (c0 >= 'A' && c0 <= 'Z') || c0 == '_'))
+  {
+    return false;
+  }
+  for (size_t i = 1; i < name.size(); ++i)
+  {
+    const char c = name[i];
+    const bool ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+      c == '_' || c == '-' || c == '.';
+    if (!ok)
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// Extracts a double value from a RawArray element, regardless of the underlying type.
 double GetRawArrayValueAsDouble(const fides::RawArray& raw, size_t index)
 {
@@ -634,6 +673,15 @@ public:
         throw std::runtime_error("Schema 'assembly' node 'name' must be a string.");
       }
       out.Name = json["name"].GetString();
+      if (!IsValidAssemblyNodeName(out.Name))
+      {
+        throw std::runtime_error(
+          "Schema 'assembly' node name '" + out.Name +
+          "' is not a valid vtkDataAssembly node name. Names must start with a "
+          "letter or underscore; subsequent characters may be letters, digits, "
+          "underscores, hyphens, or periods; and the names \"da*\" (longer than "
+          "two characters) are reserved by VTK.");
+      }
     }
     if (json.HasMember("datasets"))
     {
@@ -725,6 +773,15 @@ public:
                                    " missing 'name'.");
         }
         const std::string name = entry["name"].GetString();
+        if (!IsValidAssemblyNodeName(name))
+        {
+          throw std::runtime_error(
+            "Schema 'datasets' entry name '" + name +
+            "' is not a valid vtkDataAssembly node name. Names must start with a "
+            "letter or underscore; subsequent characters may be letters, digits, "
+            "underscores, hyphens, or periods; and the names \"da*\" (longer than "
+            "two characters) are reserved by VTK.");
+        }
         if (!seenNames.insert(name).second)
         {
           throw std::runtime_error("Schema 'datasets' lists name '" + name +
