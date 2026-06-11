@@ -96,6 +96,11 @@ target_link_libraries(test-deprecated PRIVATE fides ${MPI_LIBS})
 add_test(NAME test-deprecated
   COMMAND test-deprecated)
 
+add_executable(test-pdc-schema test-pdc-schema.cxx)
+target_link_libraries(test-pdc-schema PRIVATE fides ${MPI_LIBS})
+add_test(NAME test-pdc-schema
+  COMMAND test-pdc-schema)
+
 # To test a Fides installation, we will build a tiny consumer project against
 # an installed version of Fides. The test cmake script will install fides
 # (whatever the current build configuration is), then configure, build and run

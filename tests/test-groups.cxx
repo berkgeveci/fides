@@ -16,6 +16,8 @@
 #if FIDES_USE_MPI
 #include <mpi.h>
 #endif
+#include <iostream>
+#include <set>
 #include <string>
 #include <unordered_map>
 
@@ -32,6 +34,20 @@ int main(int argc, char** argv)
   paths["source"] = filename;
 
   auto groups = reader.GetGroupNames(paths);
+
+  // GetDataSetNames(paths) on a single-dataset schema with a multi-group
+  // source must return the same set of names as GetGroupNames(paths).
+  // (For datasets[] schemas it returns the declared names instead;
+  // covered by test-pdc-schema / test-pdc-roundtrip / etc.)
+  auto datasetNames = reader.GetDataSetNames(paths);
+  if (std::set<std::string>(datasetNames.begin(), datasetNames.end()) != groups)
+  {
+    std::cerr << "GetDataSetNames(paths) (" << datasetNames.size()
+              << " entries) does not match GetGroupNames(paths) (" << groups.size()
+              << " entries) for a single-dataset schema." << std::endl;
+    retVal |= 1;
+  }
+
   for (const auto& group : { "IOSS/assemblies/Conglomerate/Top/Prime/mesh_2",
                              "IOSS/assemblies/Conglomerate/Top/Prime/mesh_3",
                              "IOSS/assemblies/Conglomerate/Top/Prime/mesh_5",

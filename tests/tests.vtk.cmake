@@ -44,6 +44,41 @@ add_test(NAME test-vtk-cellgrid-ghostspec
     ${CMAKE_CURRENT_SOURCE_DIR}/test-vtk-cellgrid-ghostspec.json
 )
 
+add_executable(test-pdc-roundtrip test-pdc-roundtrip.cxx)
+target_compile_definitions(test-pdc-roundtrip PRIVATE ${MPI_DEFS})
+target_link_libraries(test-pdc-roundtrip PRIVATE fides adios2::adios2
+  VTK::CommonCore VTK::CommonDataModel ${MPI_LIBS})
+add_test(NAME test-pdc-roundtrip
+  COMMAND test-pdc-roundtrip)
+
+add_executable(test-pdc-write-roundtrip test-pdc-write-roundtrip.cxx)
+target_compile_definitions(test-pdc-write-roundtrip PRIVATE ${MPI_DEFS})
+target_link_libraries(test-pdc-write-roundtrip PRIVATE fides
+  VTK::CommonCore VTK::CommonDataModel ${MPI_LIBS})
+add_test(NAME test-pdc-write-roundtrip
+  COMMAND test-pdc-write-roundtrip)
+
+add_executable(test-pdc-vtk-write test-pdc-vtk-write.cxx)
+target_compile_definitions(test-pdc-vtk-write PRIVATE ${MPI_DEFS})
+target_link_libraries(test-pdc-vtk-write PRIVATE fides
+  VTK::CommonCore VTK::CommonDataModel ${MPI_LIBS})
+add_test(NAME test-pdc-vtk-write
+  COMMAND test-pdc-vtk-write)
+
+add_executable(test-pdc-collection-read test-pdc-collection-read.cxx)
+target_compile_definitions(test-pdc-collection-read PRIVATE ${MPI_DEFS})
+target_link_libraries(test-pdc-collection-read PRIVATE fides
+  VTK::CommonCore VTK::CommonDataModel ${MPI_LIBS})
+add_test(NAME test-pdc-collection-read
+  COMMAND test-pdc-collection-read ${CMAKE_CURRENT_SOURCE_DIR}/data)
+
+add_executable(test-pdc-polydata-write test-pdc-polydata-write.cxx)
+target_compile_definitions(test-pdc-polydata-write PRIVATE ${MPI_DEFS})
+target_link_libraries(test-pdc-polydata-write PRIVATE fides
+  VTK::CommonCore VTK::CommonDataModel ${MPI_LIBS})
+add_test(NAME test-pdc-polydata-write
+  COMMAND test-pdc-polydata-write)
+
 add_executable(test-vtk-write test-vtk-write.cxx)
 target_compile_definitions(test-vtk-write PRIVATE ${MPI_DEFS})
 target_link_libraries(test-vtk-write PRIVATE fides ${MPI_LIBS} ${TEST_DEP_LIBS})
