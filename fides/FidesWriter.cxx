@@ -2157,6 +2157,47 @@ struct FidesWriter::Impl
       }
     }
 
+    // Cross-rank consensus on the collection structure. The per-item loop
+    // below makes collective calls (ComputeGlobalBlockInfo and the Puts
+    // inside Write*), so any disagreement on item count would deadlock.
+    // Disagreement on names or order is silent corruption: each rank
+    // would route Puts under a different ADIOS variable group prefix at
+    // the same loop index. VTK's PDC contract is that the outer
+    // structure (count, names, order) is identical across ranks, but
+    // VTK doesn't enforce this and the lower-level WriteCollection API
+    // accepts arbitrary item vectors; verify it here. Both values are
+    // packed into one Allreduce(MIN)/(MAX) pair to keep this two
+    // collectives total.
+    {
+      std::string concat;
+      for (const auto& item : items)
+      {
+        concat += item.Name;
+        concat += '\0'; // separator makes the hash sensitive to order
+      }
+      size_t local[2] = { items.size(), std::hash<std::string>{}(concat) };
+      size_t mins[2] = { local[0], local[1] };
+      size_t maxs[2] = { local[0], local[1] };
+      FIDES_SAFE_MPI(this->Comm,
+                     MPI_Allreduce(local, mins, 2, FIDES_MPI_SIZE_T, MPI_MIN, this->Comm));
+      FIDES_SAFE_MPI(this->Comm,
+                     MPI_Allreduce(local, maxs, 2, FIDES_MPI_SIZE_T, MPI_MAX, this->Comm));
+      if (mins[0] != maxs[0])
+      {
+        throw std::runtime_error(
+          "WriteCollection: item count differs across ranks (min=" + std::to_string(mins[0]) +
+          ", max=" + std::to_string(maxs[0]) +
+          "). vtkPartitionedDataSetCollection structure must be identical on all ranks.");
+      }
+      if (mins[1] != maxs[1])
+      {
+        throw std::runtime_error(
+          "WriteCollection: item names or order differ across ranks. "
+          "vtkPartitionedDataSetCollection items must be identically named and "
+          "ordered on all ranks.");
+      }
+    }
+
     for (size_t idx = 0; idx < items.size(); ++idx)
     {
       const auto& item = items[idx];
