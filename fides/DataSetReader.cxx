@@ -606,8 +606,14 @@ public:
     {
       return std::make_unique<fides::datamodel::DataSetModel>();
     }
-    throw std::runtime_error("Schema must contain either 'cell_attributes' "
-                             "(cell_grid model) or 'coordinate_system' (dataset model).");
+    throw std::runtime_error(
+      "Schema body must contain either 'cell_attributes' (cell_grid model) or "
+      "'coordinate_system' (dataset model). Predefined data models (uniform, "
+      "rectilinear, unstructured, unstructured_single, xgc, gtc) are activated by "
+      "the Fides_Data_Model ADIOS attribute on a .bp file, not by JSON, and are "
+      "not currently supported inside a datasets[] collection; expand them into "
+      "the full coordinate_system + cell_set + fields body or use a single-dataset "
+      "schema instead.");
   }
 
   /// Recursively translate the JSON assembly tree into an
