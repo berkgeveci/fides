@@ -74,6 +74,15 @@ public:
   /// optional assembly tree) is emitted. \c assembly may be null. The
   /// collection path is single-kind: it cannot be mixed with either of
   /// the Write overloads on the same engine.
+  ///
+  /// File-size note: write-side array deduplication is not implemented.
+  /// Each item's coordinates and cells are serialized to their own
+  /// per-item ADIOS2 variables, so two items that share an identical
+  /// mesh in memory still produce two copies on disk. If the items in
+  /// a collection naturally share a mesh, expressing them as a single
+  /// item carrying multiple fields will avoid the duplication; the
+  /// PDC-of-mesh shape is intended for items whose coordinates and
+  /// cells differ.
   void WriteCollection(const std::vector<CollectionItem>& items,
                        const AssemblyNode* assembly = nullptr);
 

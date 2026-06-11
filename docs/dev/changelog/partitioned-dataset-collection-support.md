@@ -152,6 +152,20 @@ etc.), and a single `datasets[]` schema with the assembly tree is
 emitted once on the first write of the run as the `fides/schema`
 attribute.
 
+### Per-item storage layout, and a file-size note
+
+Each collection item gets its own set of group-prefixed ADIOS2
+variables for its coordinates, cells, and fields. Write-side
+deduplication of shared arrays is not implemented in this revision:
+if two items happen to share an identical mesh in memory, the writer
+serializes both copies to disk under their respective item prefixes.
+
+Where you control the producer, the natural way to avoid this is to
+express the shared-mesh case as a single item carrying multiple
+fields rather than several items each with their own copy of the
+mesh. The PDC-of-mesh shape is intended for items whose coordinates
+and cells genuinely differ.
+
 ### Compatibility
 
 Single-dataset schemas continue to work unchanged, both for reading
