@@ -674,6 +674,17 @@ public:
 
   void ReadJSON(rapidjson::Document& document)
   {
+    // Fides schemas are wrapped in a single, arbitrary root key (its name
+    // identifies the data model but is otherwise ignored). Picking the
+    // schema body via .begin() would silently consume the textually-first
+    // member if a sibling were ever introduced, so insist on the
+    // single-key invariant up front.
+    if (document.GetObject().MemberCount() != 1)
+    {
+      throw std::runtime_error(
+        "Fides schema must contain exactly one top-level key wrapping the schema body (got " +
+        std::to_string(document.GetObject().MemberCount()) + ").");
+    }
     auto m = document.GetObject().begin();
     const rapidjson::Value& obj = m->value;
 

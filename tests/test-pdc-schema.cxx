@@ -62,6 +62,16 @@ const char* kLegacySingle = R"({
   }
 })";
 
+// Two top-level root keys. Fides schemas wrap the body in a single
+// arbitrary root key; a second sibling at the top level makes "which
+// subtree is the schema?" ambiguous and is rejected.
+const char* kMultipleRoots = R"({
+  "label":   { "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+               "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } },
+  "sibling": { "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+               "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } }
+})";
+
 // Two datasets[] entries with the same name. The item name doubles as
 // the ADIOS variable group prefix, so duplicates would silently
 // overwrite each other.
@@ -150,6 +160,9 @@ int main(int argc, char** argv)
     fides::io::DataSetReader reader(kLegacySingle, Input::JSONString);
     CHECK(reader.GetDataSetNames().empty(), "legacy schema should have no dataset names");
   }
+
+  // A schema with two top-level root keys is ambiguous and must be rejected.
+  CHECK(ConstructThrows(kMultipleRoots), "schema with multiple top-level root keys should throw");
 
   // Two datasets[] entries with the same name must be rejected at parse time.
   CHECK(ConstructThrows(kDuplicateName), "datasets[] with a duplicate item name should throw");
