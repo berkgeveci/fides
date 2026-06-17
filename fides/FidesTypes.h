@@ -284,7 +284,7 @@ inline DataType GetDataType()
 /// in the core data flow.
 struct FIDES_EXPORT RawArray
 {
-  /// Refcounted buffer. null for deferred reads (inline engine).
+  /// Refcounted buffer holding the array data.
   std::shared_ptr<void> Data;
 
   /// Number of elements (not bytes).
