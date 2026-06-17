@@ -22,7 +22,7 @@ if (FIDES_USE_MPI)
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
                             DEVICE_SOURCES simulation/fides-sst-reader.cpp)
-  set(VISKORES_LIBS viskores::cont viskores::rendering viskores::filter)
+  set(VISKORES_LIBS viskores::cont viskores::rendering viskores::filter viskores::worklet)
   target_link_libraries(fides-sst-reader PUBLIC
     adios2::adios2 ${VISKORES_LIBS} ${MPI_LIBS} fides)
 

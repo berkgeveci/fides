@@ -155,7 +155,7 @@ endif()
 
 # Backend specific settings
 if(FIDES_USE_VISKORES)
-  target_link_libraries(fides PRIVATE viskores::cont viskores::filter_clean_grid)
+  target_link_libraries(fides PRIVATE viskores::cont viskores::filter_clean_grid viskores::worklet)
 
   viskores_add_target_information(fides
     DROP_UNUSED_SYMBOLS
