@@ -96,6 +96,13 @@ add_test(NAME test-vtk-cellgrid-write
 )
 fides_test_workdir(test-vtk-cellgrid-write)
 
+add_executable(test-vtk-aliasing test-vtk-array-aliasing.cxx)
+target_link_libraries(test-vtk-aliasing PRIVATE fides adios2::adios2 ${TEST_DEP_LIBS})
+add_test(NAME test-vtk-aliasing
+  COMMAND test-vtk-aliasing
+)
+fides_test_workdir(test-vtk-aliasing)
+
 if(FIDES_USE_MPI)
   add_executable(test-vtk-write-mpi test-vtk-write-mpi.cxx)
   target_link_libraries(test-vtk-write-mpi PRIVATE fides VTK::CommonCore VTK::CommonDataModel
