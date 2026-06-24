@@ -20,7 +20,10 @@
 #include <string>
 #include <vector>
 
+#include <vtkABINamespace.h>
+VTK_ABI_NAMESPACE_BEGIN
 class vtkPartitionedDataSet;
+VTK_ABI_NAMESPACE_END
 
 namespace fides
 {
