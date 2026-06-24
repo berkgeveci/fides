@@ -55,18 +55,28 @@ namespace
 // the VTK array buffer pointer so the data stays alive until VTK
 // releases it.
 std::mutex g_rawArrayRefsMutex;
-std::unordered_map<void*, std::shared_ptr<void>> g_rawArrayRefs;
+// A single source pointer may back multiple VTK arrays: two fields that
+// share one deduplicated read buffer each wrap the same pointer, and SOA
+// composite coordinates can share a base address across components. Using a
+// multimap (rather than a keyed map) means each wrapping registers its own
+// reference, and freeing one array erases only that one reference instead of
+// dropping the buffer out from under the still-living siblings.
+std::unordered_multimap<void*, std::shared_ptr<void>> g_rawArrayRefs;
 
 void KeepRawArrayAlive(void* ptr, std::shared_ptr<void> ref)
 {
   std::lock_guard<std::mutex> lock(g_rawArrayRefsMutex);
-  g_rawArrayRefs[ptr] = std::move(ref);
+  g_rawArrayRefs.emplace(ptr, std::move(ref));
 }
 
 void ReleaseRawArrayRef(void* ptr)
 {
   std::lock_guard<std::mutex> lock(g_rawArrayRefsMutex);
-  g_rawArrayRefs.erase(ptr);
+  auto it = g_rawArrayRefs.find(ptr);
+  if (it != g_rawArrayRefs.end())
+  {
+    g_rawArrayRefs.erase(it);
+  }
 }
 
 // --- Zero-copy AOS array from RawArray ---
