@@ -169,6 +169,18 @@ add_test(NAME test-structured-dimensions
     ${CMAKE_CURRENT_SOURCE_DIR}/test-structured-cell-association.json
 )
 
+add_executable(test-structured-grids test-structured-grids.cxx)
+viskores_add_target_information(test-structured-grids
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-structured-grids.cxx)
+target_compile_definitions(test-structured-grids PRIVATE ${MPI_DEFS})
+target_link_libraries(test-structured-grids PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
+add_test(NAME test-structured-grids
+  COMMAND test-structured-grids
+)
+fides_test_workdir(test-structured-grids)
+
 add_executable(test-rectilinear test-rectilinear.cxx)
 viskores_add_target_information(test-rectilinear
                             DROP_UNUSED_SYMBOLS
