@@ -26,6 +26,19 @@ add_test(NAME test-explicit
     ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 
+add_executable(test-unstructured-grids test-unstructured-grids.cxx)
+viskores_add_target_information(test-unstructured-grids
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-unstructured-grids.cxx)
+target_compile_definitions(test-unstructured-grids PRIVATE ${MPI_DEFS})
+target_link_libraries(test-unstructured-grids
+  PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
+add_test(NAME test-unstructured-grids
+  COMMAND test-unstructured-grids
+)
+fides_test_workdir(test-unstructured-grids)
+
 add_executable(test-streaming-bp5 test-streaming-bp5.cxx)
 viskores_add_target_information(test-streaming-bp5
                             DROP_UNUSED_SYMBOLS
