@@ -1,29 +1,19 @@
 set(VISKORES_LIBS viskores::io)
 
-add_executable(test-basic test-basic.cxx)
-viskores_add_target_information(test-basic
+add_executable(test-legacy-bp4 test-legacy-bp4.cxx)
+viskores_add_target_information(test-legacy-bp4
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
-                            DEVICE_SOURCES test-basic.cxx)
-target_compile_definitions(test-basic PRIVATE ${MPI_DEFS})
-target_link_libraries(test-basic PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
-add_test(NAME test-basic
-  COMMAND test-basic
-    ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-2.json
+                            DEVICE_SOURCES test-legacy-bp4.cxx)
+target_compile_definitions(test-legacy-bp4 PRIVATE ${MPI_DEFS})
+target_link_libraries(test-legacy-bp4
+  PRIVATE fides adios2::adios2 fides_rapidjson ${MPI_LIBS} ${TEST_DEP_LIBS})
+target_include_directories(test-legacy-bp4 PRIVATE ${CMAKE_SOURCE_DIR}/internal)
+add_test(NAME test-legacy-bp4
+  COMMAND test-legacy-bp4
+    ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/data
-)
-
-add_executable(test-explicit test-explicit.cxx)
-viskores_add_target_information(test-explicit
-                            DROP_UNUSED_SYMBOLS
-                            MODIFY_CUDA_FLAGS
-                            DEVICE_SOURCES test-explicit.cxx)
-target_compile_definitions(test-explicit PRIVATE ${MPI_DEFS})
-target_link_libraries(test-explicit PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
-add_test(NAME test-explicit
-  COMMAND test-explicit
-    ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-3.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
+    ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
 )
 
 add_executable(test-unstructured-grids test-unstructured-grids.cxx)
@@ -50,61 +40,6 @@ add_test(NAME test-streaming-bp5
   COMMAND test-streaming-bp5
     ${CMAKE_CURRENT_SOURCE_DIR}/streaming-dataset-bp5.json
     ${CMAKE_CURRENT_SOURCE_DIR}/data
-)
-
-add_executable(test-streaming test-streaming.cxx)
-viskores_add_target_information(test-streaming
-                            DROP_UNUSED_SYMBOLS
-                            MODIFY_CUDA_FLAGS
-                            DEVICE_SOURCES test-streaming.cxx)
-target_compile_definitions(test-streaming PRIVATE ${MPI_DEFS})
-target_link_libraries(test-streaming PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
-add_test(NAME test-streaming
-  COMMAND test-streaming
-    ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-2.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
-)
-
-add_executable(test-streaming-separate-sources
-  test-streaming-separate-sources.cxx
-)
-viskores_add_target_information(test-streaming-separate-sources
-                            DROP_UNUSED_SYMBOLS
-                            MODIFY_CUDA_FLAGS
-                            DEVICE_SOURCES test-streaming-separate-sources.cxx)
-target_compile_definitions(test-streaming-separate-sources PRIVATE ${MPI_DEFS})
-target_link_libraries(test-streaming-separate-sources
-  PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS}
-)
-add_test(NAME test-streaming-separate-sources
-  COMMAND test-streaming-separate-sources
-    ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-sep.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/data/
-)
-
-add_executable(test-time test-time.cxx)
-viskores_add_target_information(test-time
-                            DROP_UNUSED_SYMBOLS
-                            MODIFY_CUDA_FLAGS
-                            DEVICE_SOURCES test-time.cxx)
-target_compile_definitions(test-time PRIVATE ${MPI_DEFS})
-target_link_libraries(test-time PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
-add_test(NAME test-time
-  COMMAND test-time
-    ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-2.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
-)
-
-add_executable(test-cartesian test-cartesian.cxx)
-viskores_add_target_information(test-cartesian
-                            DROP_UNUSED_SYMBOLS
-                            MODIFY_CUDA_FLAGS
-                            DEVICE_SOURCES test-cartesian.cxx)
-target_compile_definitions(test-cartesian PRIVATE ${MPI_DEFS})
-target_link_libraries(test-cartesian PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
-add_test(NAME test-cartesian
-  COMMAND test-cartesian
-    ${CMAKE_CURRENT_SOURCE_DIR}/cartesian.json
 )
 
 add_executable(test-viskores-write test-viskores-write.cxx)
@@ -157,18 +92,6 @@ add_test(NAME test-write-with-config
   ${CMAKE_CURRENT_SOURCE_DIR}/test-write-with-config.xml
 )
 
-add_executable(test-structured test-structured.cxx)
-viskores_add_target_information(test-structured
-                            DROP_UNUSED_SYMBOLS
-                            MODIFY_CUDA_FLAGS
-                            DEVICE_SOURCES test-structured.cxx)
-target_compile_definitions(test-structured PRIVATE ${MPI_DEFS})
-target_link_libraries(test-structured PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
-add_test(NAME test-structured
-  COMMAND test-structured
-    ${CMAKE_CURRENT_SOURCE_DIR}/structured.json
-)
-
 add_executable(test-structured-dimensions test-structured-dimensions.cxx)
 viskores_add_target_information(test-structured-dimensions
                             DROP_UNUSED_SYMBOLS
@@ -193,32 +116,6 @@ add_test(NAME test-structured-grids
   COMMAND test-structured-grids
 )
 fides_test_workdir(test-structured-grids)
-
-add_executable(test-rectilinear test-rectilinear.cxx)
-viskores_add_target_information(test-rectilinear
-                            DROP_UNUSED_SYMBOLS
-                            MODIFY_CUDA_FLAGS
-                            DEVICE_SOURCES test-rectilinear.cxx)
-target_compile_definitions(test-rectilinear PRIVATE ${MPI_DEFS})
-target_link_libraries(test-rectilinear PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
-add_test(NAME test-rectilinear
-  COMMAND test-rectilinear
-    ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
-)
-
-add_executable(test-static-mesh test-static-mesh.cxx)
-viskores_add_target_information(test-static-mesh
-                            DROP_UNUSED_SYMBOLS
-                            MODIFY_CUDA_FLAGS
-                            DEVICE_SOURCES test-static-mesh.cxx)
-target_compile_definitions(test-static-mesh PRIVATE ${MPI_DEFS})
-target_link_libraries(test-static-mesh PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
-add_test(NAME test-static-mesh
-  COMMAND test-static-mesh
-    ${CMAKE_CURRENT_SOURCE_DIR}/vtk-uns-grid-2.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
-)
 
 add_executable(test-inline test-inline.cxx)
 viskores_add_target_information(test-inline
@@ -328,30 +225,6 @@ viskores_add_target_information(test-predefined-model
 target_compile_definitions(test-predefined-model PRIVATE ${MPI_DEFS})
 target_link_libraries(test-predefined-model PRIVATE fides adios2::adios2 fides_rapidjson ${MPI_LIBS} ${TEST_DEP_LIBS})
 target_include_directories(test-predefined-model PRIVATE ${CMAKE_SOURCE_DIR}/internal)
-add_test(NAME test-predefined-model-uniform
-  COMMAND test-predefined-model
-    uniform
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
-    ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
-)
-add_test(NAME test-predefined-model-rectilinear
-  COMMAND test-predefined-model
-    rectilinear
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
-    ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
-)
-add_test(NAME test-predefined-model-unstructured
-  COMMAND test-predefined-model
-    unstructured
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
-    ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
-)
-add_test(NAME test-predefined-model-unstructured-single
-  COMMAND test-predefined-model
-    unstructured_single
-    ${CMAKE_CURRENT_SOURCE_DIR}/data
-    ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
-)
 add_test(NAME test-predefined-model-xgc
   COMMAND test-predefined-model
     xgc

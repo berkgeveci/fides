@@ -6,7 +6,7 @@ the dpot field is multiplied by 1.1**step to make per-step values
 distinguishable so a streaming reader test can catch a wrong-step read.
 
 The shape mirrors the tris-blocks-time.bp BP4 fixture used by
-test-streaming, just much smaller and in BP5 format.
+test-legacy-bp4, just much smaller and in BP5 format.
 """
 
 import shutil

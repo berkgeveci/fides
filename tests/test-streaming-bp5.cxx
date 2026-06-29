@@ -9,7 +9,7 @@
 //============================================================================
 
 // Streaming smoke test for the traditional DataSetModel path against a BP5
-// multi-step fixture. test-streaming covers the same flow against a BP4
+// multi-step fixture. test-legacy-bp4 covers the same flow against a BP4
 // fixture; this companion test is BP5-specific because BP4 is permissive
 // enough to mask the StreamingMode propagation bug fixed in commit f2cb6b2.
 
