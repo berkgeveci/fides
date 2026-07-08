@@ -34,6 +34,7 @@
 #include <vtkIOCellGrid.h>
 #include <vtkPartitionedDataSet.h>
 #include <vtkStringToken.h>
+#include <vtkType.h>
 
 #include "conduit.hpp"
 
@@ -46,6 +47,7 @@
 #include <iostream>
 #include <memory>
 #include <mutex>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -83,7 +85,7 @@ void EnsureCellGridRegistration()
 /// Geometry: one vtkDGHex on the unit cube; eight corner DOFs.
 /// Attributes: shape (HGRAD/C/order 1, DOF-shared on "coordinates")
 /// and a discontinuous scalar0 with eight per-corner values.
-void BuildCellGridNode(conduit::Node& node)
+void BuildCellGridNode(conduit::Node& node, const std::string& connDtype, bool lossy)
 {
   // ---- cellgrid metadata (verbatim ADIOS attribute names) ----
 
@@ -143,27 +145,43 @@ void BuildCellGridNode(conduit::Node& node)
   node["variables/scalar0/dg scalar0/shape"].set(std::vector<std::int64_t>{ 8 });
   node["variables/scalar0/dg scalar0/dtype"] = std::string("double");
 
-  // vtkDGHex/conn: 1 cell, 8 corner indices. ConduitDataSource's
-  // type dispatch assumes integer-typed nodes are stored as int64
-  // internally; the dtype string drives the eventual downcast to the
-  // Fides-side target type, so we keep the in-memory representation
-  // wide and just label the target as int32_t.
+  // vtkDGHex/conn: 1 cell, 8 corner indices. The in-memory buffer is int64, but
+  // the requested output type is specified by connDtype. The caller runs this
+  // for both "int32" and "int64", and both must come back as canonical VTK
+  // types (verified by the connectivity type check below).
   std::vector<std::int64_t> conn(8);
   for (int i = 0; i < 8; i++)
   {
     conn[i] = i;
   }
+  // For the lossy case, force one index above the int32 range so that a
+  // narrowing int32 read truncates it. This exercises the truncation warning.
+  // The value is intentionally out of range, so the resulting mesh is not
+  // otherwise valid, but the point is to ensure Fides produces the expected
+  // warning at read-time.
+  if (lossy)
+  {
+    conn[0] = 3000000000LL; // > INT32_MAX
+  }
   node["variables/vtkDGHex/conn/data"].set(conn);
   node["variables/vtkDGHex/conn/shape"].set(std::vector<std::int64_t>{ 1, 8 });
-  node["variables/vtkDGHex/conn/dtype"] = std::string("int32_t");
+  // An empty connDtype means omit the dtype node completely, and should result
+  // in the reader using the buffer's inherent type
+  if (!connDtype.empty())
+  {
+    node["variables/vtkDGHex/conn/dtype"] = connDtype;
+  }
 }
 
-bool TestConduitCellGridRoundTrip(const std::string& schemaPath)
+bool TestConduitCellGridRoundTrip(const std::string& schemaPath,
+                                  const std::string& connDtype,
+                                  int expectedConnType,
+                                  bool lossy)
 {
   EnsureCellGridRegistration();
 
   conduit::Node node;
-  BuildCellGridNode(node);
+  BuildCellGridNode(node, connDtype, lossy);
 
   // Register the in-memory node with the external data registry.
   auto wrapped = fides::WrapExternal(&node);
@@ -173,7 +191,14 @@ bool TestConduitCellGridRoundTrip(const std::string& schemaPath)
   const std::unordered_map<std::string, std::string> paths{ { "source", token } };
 
   fides::metadata::MetaData selections;
+
+  // Capture stderr across the read so we can assert that safe/intentional
+  // narrowing does NOT emit the integer-truncation warning (no false positives).
+  std::stringstream capturedErr;
+  std::streambuf* prevErr = std::cerr.rdbuf(capturedErr.rdbuf());
   auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  std::cerr.rdbuf(prevErr);
+
   auto output = fides::GetAsVTKPDS(*container);
 
   bool ok = Check(output->GetNumberOfPartitions() == 1,
@@ -231,11 +256,55 @@ bool TestConduitCellGridRoundTrip(const std::string& schemaPath)
     }
   }
 
+  // Here we expecte the VTKBuilder to return VTK-specific fixed-width array types,
+  // not the platform C++ types. A 64-bit integer connectivity must be VTK_TYPE_INT64
+  // (VTK_LONG_LONG); on LP64 the non-canonical VTK_LONG (plain `long`) has no GL
+  // texture format and crashes cell-grid rendering, so it must never appear here.
+  if (shapeAttr)
+  {
+    auto shapeInfo = shapeAttr->GetCellTypeInfo(vtkStringToken("vtkDGHex"));
+
+    auto* conn = shapeInfo.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("connectivity"));
+    ok = ok && Check(conn != nullptr, "shape connectivity array missing");
+    if (conn)
+    {
+      ok = ok &&
+        Check(conn->GetDataType() == expectedConnType,
+              "connectivity (dtype=" + connDtype + ") is not the expected canonical VTK type " +
+                std::to_string(expectedConnType) + " (got " +
+                std::string(conn->GetDataTypeAsString()) + ")");
+    }
+
+    auto* coords = shapeInfo.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("values"));
+    ok = ok && Check(coords != nullptr, "shape coordinate array missing");
+    if (coords)
+    {
+      ok = ok &&
+        Check(coords->GetDataType() == VTK_TYPE_FLOAT64,
+              "coordinates are not canonical VTK_TYPE_FLOAT64 (got " +
+                std::string(coords->GetDataTypeAsString()) + ")");
+    }
+  }
+
+  // The truncation warning must fire exactly when a narrowing actually loses
+  // data. The lossy case forces an index above int32 range; every other case
+  // narrows only values that fit (or does not narrow at all), so it stays quiet.
+  const bool warned = capturedErr.str().find("truncat") != std::string::npos;
+  if (lossy)
+  {
+    ok = ok && Check(warned, "expected an integer-truncation warning, but none was emitted");
+  }
+  else
+  {
+    ok = ok && Check(!warned, "unexpected integer-truncation warning: " + capturedErr.str());
+  }
+
   fides::io::ExternalDataRegistry::Instance().Unregister(token);
 
   if (ok)
   {
-    std::cout << "TestConduitCellGridRoundTrip passed" << std::endl;
+    std::cout << "TestConduitCellGridRoundTrip passed (connectivity dtype=" << connDtype
+              << (lossy ? ", lossy" : "") << ")" << std::endl;
   }
   return ok;
 }
@@ -254,7 +323,15 @@ int main(int argc, char** argv)
     return 1;
   }
 
-  bool ok = TestConduitCellGridRoundTrip(argv[1]);
+  // Run the round-trip for both the common 32-bit connectivity and the 64-bit
+  // case, asserting each comes back as VTK's canonical fixed-width type.
+  bool ok = TestConduitCellGridRoundTrip(argv[1], "int32", VTK_TYPE_INT32, false);
+  ok = ok && TestConduitCellGridRoundTrip(argv[1], "int64", VTK_TYPE_INT64, false);
+  // No dtype node at all: the reader falls back to the buffer's own type (int64).
+  ok = ok && TestConduitCellGridRoundTrip(argv[1], "", VTK_TYPE_INT64, false);
+  // A 64-bit value that exceeds int32 range, read as int32: the array type is
+  // still canonical VTK_TYPE_INT32, but the read must warn that it truncated.
+  ok = ok && TestConduitCellGridRoundTrip(argv[1], "int32", VTK_TYPE_INT32, true);
 
 #if FIDES_USE_MPI
   MPI_Finalize();
