@@ -57,6 +57,13 @@ void RemoveBP(const std::string& filename)
   std::filesystem::remove_all(filename, ec);
 }
 
+// Format a 6-value VTK extent as "x0..x1, y0..y1, z0..z1" for failure messages.
+std::string ExtentToString(const int e[6])
+{
+  return std::to_string(e[0]) + ".." + std::to_string(e[1]) + ", " + std::to_string(e[2]) + ".." +
+    std::to_string(e[3]) + ", " + std::to_string(e[4]) + ".." + std::to_string(e[5]);
+}
+
 
 // --------------------------------------------------------------------------
 // Test uniform (vtkImageData) round-trip
@@ -183,6 +190,146 @@ bool TestUniform()
   if (result)
   {
     std::cout << "TestUniform passed" << std::endl;
+  }
+
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Test uniform (vtkImageData) round-trip with some negative starting extents
+// --------------------------------------------------------------------------
+bool TestUniformNonZeroExtent()
+{
+  std::string filename = "test-vtk-write-uniform-nonzero-extent.bp";
+  RemoveBP(filename);
+
+  // Extent starts at a negative index on a couple axes
+  vtkNew<vtkImageData> img;
+  img->SetExtent(-2, 1, -3, 0, 1, 3);
+  img->SetOrigin(1.0, 2.0, 3.0);
+  img->SetSpacing(0.5, 0.75, 1.0);
+
+  // Add a point field so we can check values still line up after the round-trip
+  vtkIdType nPts = img->GetNumberOfPoints();
+  vtkNew<vtkDoubleArray> pointField;
+  pointField->SetName("temperature");
+  pointField->SetNumberOfTuples(nPts);
+  for (vtkIdType i = 0; i < nPts; i++)
+  {
+    pointField->SetValue(i, static_cast<double>(i) * 1.5);
+  }
+  img->GetPointData()->AddArray(pointField);
+
+  // Capture the expected extent/bounds before writing.
+  int expectedExtent[6];
+  img->GetExtent(expectedExtent);
+  double expectedBounds[6];
+  img->GetBounds(expectedBounds);
+
+  // Write
+  {
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(1);
+    pds->SetPartition(0, img);
+
+    fides::io::FidesDataSetWriter writer(filename);
+    writer.BeginStep();
+    writer.Write(pds);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  // Read back
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+
+  auto metaData = reader.ReadMetaData(paths);
+  fides::metadata::MetaData selections;
+  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto output = fides::GetAsVTKPDS(*container);
+
+  bool result = Check(output->GetNumberOfPartitions() == 1,
+                      "nonzero-extent: expected 1 partition, got " +
+                        std::to_string(output->GetNumberOfPartitions()));
+
+  auto* ds = vtkImageData::SafeDownCast(output->GetPartition(0));
+  result = result && Check(ds != nullptr, "nonzero-extent: expected vtkImageData");
+  if (!ds)
+  {
+    return result;
+  }
+
+  // Make sure the extent lower corner survives the round-trip
+  int extent[6];
+  ds->GetExtent(extent);
+  bool extentOk = true;
+  for (int i = 0; i < 6; i++)
+  {
+    extentOk = extentOk && (extent[i] == expectedExtent[i]);
+  }
+  result = result &&
+    Check(extentOk,
+          "nonzero-extent: extent not preserved; expected [" + ExtentToString(expectedExtent) +
+            "] got [" + ExtentToString(extent) + "]");
+
+  // Make sure bounds survive the round-trip
+  double bounds[6];
+  ds->GetBounds(bounds);
+  bool boundsOk = true;
+  for (int i = 0; i < 6; i++)
+  {
+    boundsOk = boundsOk && (std::abs(bounds[i] - expectedBounds[i]) < 1e-6);
+  }
+  result = result && Check(boundsOk, "nonzero-extent: world bounds not preserved");
+
+  // Make sure dims, origin, spacing, points and field data survived intact
+  int dims[3];
+  ds->GetDimensions(dims);
+  result = result &&
+    Check(dims[0] == 4 && dims[1] == 4 && dims[2] == 3,
+          "nonzero-extent: wrong dimensions " + std::to_string(dims[0]) + "x" +
+            std::to_string(dims[1]) + "x" + std::to_string(dims[2]));
+
+  double origin[3];
+  ds->GetOrigin(origin);
+  result = result &&
+    Check(std::abs(origin[0] - 1.0) < 1e-6 && std::abs(origin[1] - 2.0) < 1e-6 &&
+            std::abs(origin[2] - 3.0) < 1e-6,
+          "nonzero-extent: wrong origin");
+
+  double spacing[3];
+  ds->GetSpacing(spacing);
+  result = result &&
+    Check(std::abs(spacing[0] - 0.5) < 1e-6 && std::abs(spacing[1] - 0.75) < 1e-6 &&
+            std::abs(spacing[2] - 1.0) < 1e-6,
+          "nonzero-extent: wrong spacing");
+
+  result = result &&
+    Check(ds->GetNumberOfPoints() == nPts,
+          "nonzero-extent: wrong number of points " + std::to_string(ds->GetNumberOfPoints()));
+
+  auto* tempArr = ds->GetPointData()->GetArray("temperature");
+  result = result && Check(tempArr != nullptr, "nonzero-extent: missing temperature field");
+  if (tempArr)
+  {
+    result = result &&
+      Check(tempArr->GetNumberOfTuples() == nPts,
+            "nonzero-extent: wrong number of tuples (temperature)");
+
+    for (vtkIdType i = 0; i < nPts; i++)
+    {
+      result = result &&
+        Check(std::abs(tempArr->GetComponent(i, 0) - (static_cast<double>(i) * 1.5)) < 1e-6,
+              "nonzero-extent: wrong temperature[" + std::to_string(i) + "]");
+    }
+  }
+
+  RemoveBP(filename);
+
+  if (result)
+  {
+    std::cout << "TestUniformNonZeroExtent passed" << std::endl;
   }
 
   return result;
@@ -1797,6 +1944,7 @@ int main(int argc, char** argv)
   (void)argv;
 
   bool result = TestUniform();
+  result = result && TestUniformNonZeroExtent();
   result = result && TestRectilinear();
   result = result && TestStructuredGrid();
   result = result && TestUnstructuredSingleType();
