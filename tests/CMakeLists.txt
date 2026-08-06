@@ -227,6 +227,18 @@ if(FIDES_USE_CONDUIT)
     add_test(NAME test-conduit-cellgrid
       COMMAND test-conduit-cellgrid
         ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid.json)
+
+    # Test per-entry cell_types filter. Creates one source with two cell types,
+    # read into a PDC with a single-cell-specific grid in each datasets[] item.
+    add_executable(test-conduit-cellgrid-pdc test-conduit-cellgrid-pdc.cxx)
+    target_link_libraries(test-conduit-cellgrid-pdc PRIVATE fides
+      VTK::CommonCore VTK::CommonDataModel
+      VTK::FiltersCellGrid VTK::IOCellGrid
+      conduit::conduit
+      ${TEST_DEP_LIBS})
+    add_test(NAME test-conduit-cellgrid-pdc
+      COMMAND test-conduit-cellgrid-pdc
+        ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid-pdc.json)
   endif()
 endif()
 
