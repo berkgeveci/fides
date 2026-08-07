@@ -786,20 +786,41 @@ int ReadAndValidate(const GridCase& grid, const ReadConfig& config)
   return result ? 0 : 1;
 }
 
+int ReadAndValidateJSONFileAndSchemaAttribute(const GridCase& grid,
+                                              const std::string& base,
+                                              const std::string& jsonFile,
+                                              const std::string& schemaFile,
+                                              ReadConfig config)
+{
+  int retVal = 0;
+
+  // Validate the schema from a JSON file first.
+  config.Label = base + "-json-file";
+  config.DataModel = jsonFile;
+  config.InputType = fides::io::DataSetReader::DataModelInput::JSONFile;
+  retVal |= ReadAndValidate(grid, config);
+
+  // Then validate the same JSON schema stored as the BP fides/schema attribute.
+  config.Label = base + "-schema-attribute";
+  config.DataModel = schemaFile;
+  config.InputType = fides::io::DataSetReader::DataModelInput::BPFile;
+  retVal |= ReadAndValidate(grid, config);
+
+  return retVal;
+}
+
 int RunInputJSONFileCase(const GridCase& grid)
 {
   const auto base = Sanitize(grid.Name + "-json-file-input");
   const auto bpFile = base + ".bp";
   const auto jsonFile = base + ".json";
-  WriteDataFile(bpFile, grid, 1);
-  WriteTextFile(jsonFile, MakeJSON(grid, { { "source", "input", "" } }, "source", "source"));
+  const auto schema = MakeJSON(grid, { { "source", "input", "" } }, "source", "source");
+  WriteDataFile(bpFile, grid, 1, schema);
+  WriteTextFile(jsonFile, schema);
 
   ReadConfig config;
-  config.Label = base;
-  config.DataModel = jsonFile;
-  config.InputType = fides::io::DataSetReader::DataModelInput::JSONFile;
   config.Paths["source"] = bpFile;
-  return ReadAndValidate(grid, config);
+  return ReadAndValidateJSONFileAndSchemaAttribute(grid, base, jsonFile, bpFile, config);
 }
 
 int RunJSONStringCase(const GridCase& grid)
@@ -821,29 +842,12 @@ int RunRelativeJSONFileCase(const GridCase& grid)
   const auto base = Sanitize(grid.Name + "-json-file-relative");
   const auto bpFile = base + ".bp";
   const auto jsonFile = base + ".json";
-  WriteDataFile(bpFile, grid, 1);
-  WriteTextFile(jsonFile, MakeJSON(grid, { { "source", "relative", bpFile } }, "source", "source"));
-
-  ReadConfig config;
-  config.Label = base;
-  config.DataModel = jsonFile;
-  config.InputType = fides::io::DataSetReader::DataModelInput::JSONFile;
-  return ReadAndValidate(grid, config);
-}
-
-int RunEmbeddedSchemaCase(const GridCase& grid)
-{
-  const auto base = Sanitize(grid.Name + "-bp-schema");
-  const auto bpFile = base + ".bp";
-  const auto schema = MakeJSON(grid, { { "source", "input", "" } }, "source", "source");
+  const auto schema = MakeJSON(grid, { { "source", "relative", bpFile } }, "source", "source");
   WriteDataFile(bpFile, grid, 1, schema);
+  WriteTextFile(jsonFile, schema);
 
   ReadConfig config;
-  config.Label = base;
-  config.DataModel = bpFile;
-  config.InputType = fides::io::DataSetReader::DataModelInput::BPFile;
-  config.Paths["source"] = bpFile;
-  return ReadAndValidate(grid, config);
+  return ReadAndValidateJSONFileAndSchemaAttribute(grid, base, jsonFile, bpFile, config);
 }
 
 int RunPredefinedCase(const GridCase& grid)
@@ -866,19 +870,16 @@ int RunMultiSourceCase(const GridCase& grid)
   const auto meshFile = base + "-mesh.bp";
   const auto fieldsFile = base + "-fields.bp";
   const auto jsonFile = base + ".json";
-  WriteDataFile(meshFile, grid, 1);
+  const auto schema =
+    MakeJSON(grid, { { "mesh", "input", "" }, { "fields", "input", "" } }, "mesh", "fields");
+  WriteDataFile(meshFile, grid, 1, schema);
   WriteDataFile(fieldsFile, grid, 1);
-  WriteTextFile(
-    jsonFile,
-    MakeJSON(grid, { { "mesh", "input", "" }, { "fields", "input", "" } }, "mesh", "fields"));
+  WriteTextFile(jsonFile, schema);
 
   ReadConfig config;
-  config.Label = base;
-  config.DataModel = jsonFile;
-  config.InputType = fides::io::DataSetReader::DataModelInput::JSONFile;
   config.Paths["mesh"] = meshFile;
   config.Paths["fields"] = fieldsFile;
-  return ReadAndValidate(grid, config);
+  return ReadAndValidateJSONFileAndSchemaAttribute(grid, base, jsonFile, meshFile, config);
 }
 
 int RunBlockSelectionCase(const GridCase& grid)
@@ -886,18 +887,16 @@ int RunBlockSelectionCase(const GridCase& grid)
   const auto base = Sanitize(grid.Name + "-block-selection");
   const auto bpFile = base + ".bp";
   const auto jsonFile = base + ".json";
-  WriteDataFile(bpFile, grid, 2);
-  WriteTextFile(jsonFile, MakeJSON(grid, { { "source", "input", "" } }, "source", "source"));
+  const auto schema = MakeJSON(grid, { { "source", "input", "" } }, "source", "source");
+  WriteDataFile(bpFile, grid, 2, schema);
+  WriteTextFile(jsonFile, schema);
 
   ReadConfig config;
-  config.Label = base;
-  config.DataModel = jsonFile;
-  config.InputType = fides::io::DataSetReader::DataModelInput::JSONFile;
   config.Paths["source"] = bpFile;
   config.NumberOfBlocks = 2;
   config.SelectBlock = true;
   config.SelectedBlock = 1;
-  return ReadAndValidate(grid, config);
+  return ReadAndValidateJSONFileAndSchemaAttribute(grid, base, jsonFile, bpFile, config);
 }
 
 }
@@ -919,7 +918,6 @@ int main(int argc, char** argv)
     retVal |= RunInputJSONFileCase(grid);
     retVal |= RunJSONStringCase(grid);
     retVal |= RunRelativeJSONFileCase(grid);
-    retVal |= RunEmbeddedSchemaCase(grid);
     retVal |= RunPredefinedCase(grid);
     retVal |= RunMultiSourceCase(grid);
     retVal |= RunBlockSelectionCase(grid);
