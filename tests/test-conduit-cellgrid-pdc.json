@@ -1,0 +1,29 @@
+{
+  "cellgrid_pdc": {
+    "data_sources": [
+      { "name": "source", "type": "conduit" }
+    ],
+    "datasets": [
+      {
+        "name": "hex",
+        "cell_grid": {
+          "cell_types": ["vtkDGHex"],
+          "cell_attributes": [
+            { "name": "shape",   "data_source": "source" },
+            { "name": "scalar0", "data_source": "source" }
+          ]
+        }
+      },
+      {
+        "name": "tet",
+        "cell_grid": {
+          "cell_types": ["vtkDGTet"],
+          "cell_attributes": [
+            { "name": "shape",   "data_source": "source" },
+            { "name": "scalar0", "data_source": "source" }
+          ]
+        }
+      }
+    ]
+  }
+}
