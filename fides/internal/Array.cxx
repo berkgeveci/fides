@@ -389,6 +389,15 @@ std::vector<size_t> ArrayBase::EmitTokens(const std::unordered_map<std::string, 
   return this->Read(paths, sources, selections, builder);
 }
 
+bool ArrayBase::GetBlockMinMax(const std::unordered_map<std::string, std::string>&,
+                               DataSourcesType&,
+                               const fides::metadata::MetaData&,
+                               std::vector<std::pair<double, double>>& ranges)
+{
+  ranges.clear();
+  return false;
+}
+
 std::vector<size_t> Array::Read(const std::unordered_map<std::string, std::string>& paths,
                                 DataSourcesType& sources,
                                 const fides::metadata::MetaData& selections,
@@ -431,6 +440,14 @@ std::set<std::string> Array::GetGroupNames(
   DataSourcesType& sources)
 {
   return this->ArrayImpl->GetGroupNames(paths, sources);
+}
+
+bool Array::GetBlockMinMax(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           std::vector<std::pair<double, double>>& ranges)
+{
+  return this->ArrayImpl->GetBlockMinMax(paths, sources, selections, ranges);
 }
 
 void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
@@ -618,6 +635,16 @@ std::set<std::string> ArrayBasic::GetGroupNames(
   const auto& ds = sources[this->DataSourceName];
   ds->OpenSource(paths, this->DataSourceName);
   return ds->GetGroupNames(this->VariableName);
+}
+
+bool ArrayBasic::GetBlockMinMax(const std::unordered_map<std::string, std::string>& paths,
+                                DataSourcesType& sources,
+                                const fides::metadata::MetaData& selections,
+                                std::vector<std::pair<double, double>>& ranges)
+{
+  const auto& ds = sources[this->DataSourceName];
+  ds->OpenSource(paths, this->DataSourceName);
+  return ds->GetVariableBlockMinMax(this->VariableName, selections, ranges);
 }
 
 void ArrayUniformPointCoordinates::ProcessJSON(const rapidjson::Value& json,
