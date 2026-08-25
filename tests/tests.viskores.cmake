@@ -131,6 +131,22 @@ add_test(NAME test-structured-grids
 )
 fides_test_workdir(test-structured-grids)
 
+add_executable(test-coordinate-range-selection test-coordinate-range-selection.cxx)
+viskores_add_target_information(test-coordinate-range-selection
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-coordinate-range-selection.cxx)
+target_compile_definitions(test-coordinate-range-selection PRIVATE ${MPI_DEFS})
+target_link_libraries(test-coordinate-range-selection PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
+add_test(NAME test-coordinate-range-selection
+  COMMAND test-coordinate-range-selection
+    ${CMAKE_CURRENT_SOURCE_DIR}/uniform-8-blocks.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/uniform-8-blocks-array-dimensions.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-8-blocks.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-8-blocks-no-minmax.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/explicit-8-blocks.json
+)
+
 add_executable(test-inline test-inline.cxx)
 viskores_add_target_information(test-inline
                             DROP_UNUSED_SYMBOLS

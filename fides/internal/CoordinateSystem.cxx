@@ -49,6 +49,16 @@ std::set<std::string> CoordinateSystem::GetGroupNames(
   return this->Array->GetGroupNames(paths, sources);
 }
 
+bool CoordinateSystem::GetBlockSelectionForSpatialBounds(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections,
+  const fides::metadata::SpatialBounds& bounds,
+  std::vector<size_t>& blocks)
+{
+  return this->Array->GetBlockSelectionForSpatialBounds(paths, sources, selections, bounds, blocks);
+}
+
 std::vector<size_t> CoordinateSystem::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,

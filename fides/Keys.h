@@ -34,6 +34,10 @@ FIDES_EXPORT KeyType NUMBER_OF_STEPS();
 /// fides::metadata::Vector<size_t>
 FIDES_EXPORT KeyType BLOCK_SELECTION();
 
+/// Key used for selecting blocks whose spatial extents intersect an
+/// axis-aligned bounding box. Uses fides::metadata::SpatialBounds.
+FIDES_EXPORT KeyType SPATIAL_SELECTION();
+
 /// Key used for available array meta-data and array
 /// selection. Uses fides::metadata::Vector<fides::metadata::FieldInformation>
 FIDES_EXPORT KeyType FIELDS();

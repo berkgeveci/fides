@@ -753,8 +753,7 @@ std::vector<fides::RawArray> GetDimensionsInternal(adios2::IO& adiosIO,
   }
 
   std::vector<size_t> blocksToReallyRead;
-  if (!selections.Has(fides::keys::BLOCK_SELECTION()) ||
-      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data.empty())
+  if (!selections.Has(fides::keys::BLOCK_SELECTION()))
   {
     size_t nBlocks = blocksInfo.size();
     blocksToReallyRead.resize(nBlocks);
@@ -764,6 +763,10 @@ std::vector<fides::RawArray> GetDimensionsInternal(adios2::IO& adiosIO,
   {
     const std::vector<size_t>& blocksToRead =
       selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data;
+    if (blocksToRead.empty())
+    {
+      return std::vector<fides::RawArray>();
+    }
     blocksToReallyRead = blocksToRead;
   }
 

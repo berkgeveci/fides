@@ -1,0 +1,55 @@
+{
+  "Uniform_8_Blocks_Array_Dimensions": {
+    "data_sources": [
+      {
+        "name": "source",
+        "filename_mode": "relative",
+        "filename": "data/uniform-8-blocks.bp"
+      }
+    ],
+    "coordinate_system": {
+      "array": {
+        "array_type": "uniform_point_coordinates",
+        "dimensions": {
+          "source": "array_variable",
+          "data_source": "source",
+          "variable": "dims"
+        },
+        "origin": {
+          "source": "array_variable",
+          "data_source": "source",
+          "variable": "origin"
+        },
+        "spacing": {
+          "source": "array_variable",
+          "data_source": "source",
+          "variable": "spacing"
+        },
+        "start": {
+          "source": "array_variable",
+          "data_source": "source",
+          "variable": "start"
+        }
+      }
+    },
+    "cell_set": {
+      "cell_set_type": "structured",
+      "dimensions": {
+        "source": "variable_dimensions",
+        "data_source": "source",
+        "variable": "density"
+      }
+    },
+    "fields": [
+      {
+        "name": "density",
+        "association": "points",
+        "array": {
+          "array_type": "basic",
+          "data_source": "source",
+          "variable": "density"
+        }
+      }
+    ]
+  }
+}

@@ -163,6 +163,52 @@ std::vector<fides::metadata::FieldInformation> DataSetModel::CollectFieldInforma
   return result;
 }
 
+fides::metadata::MetaData DataSetModel::ApplySpatialSelection(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections)
+{
+  if (!selections.Has(fides::keys::SPATIAL_SELECTION()))
+  {
+    return selections;
+  }
+
+  const auto& bounds =
+    selections.Get<fides::metadata::SpatialBounds>(fides::keys::SPATIAL_SELECTION());
+  bounds.Validate();
+
+  std::vector<size_t> spatialBlocks;
+  const bool supported = this->Coordinates->GetBlockSelectionForSpatialBounds(
+    paths, sources, selections, bounds, spatialBlocks);
+  if (!supported)
+  {
+    return selections;
+  }
+
+  fides::metadata::Vector<size_t> blockSelection;
+  if (selections.Has(fides::keys::BLOCK_SELECTION()))
+  {
+    const auto& explicitBlocks =
+      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data;
+    std::set<size_t> spatialSet(spatialBlocks.begin(), spatialBlocks.end());
+    for (size_t blockId : explicitBlocks)
+    {
+      if (spatialSet.count(blockId) > 0)
+      {
+        blockSelection.Data.push_back(blockId);
+      }
+    }
+  }
+  else
+  {
+    blockSelection.Data = std::move(spatialBlocks);
+  }
+
+  fides::metadata::MetaData filtered = selections;
+  filtered.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
+  return filtered;
+}
+
 void DataSetModel::Read(const std::unordered_map<std::string, std::string>& paths,
                         DataSourcesType& sources,
                         const fides::metadata::MetaData& selections,
@@ -177,13 +223,16 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
     throw std::runtime_error("Cannot read missing cell set.");
   }
 
+  fides::metadata::MetaData readSelections =
+    this->ApplySpatialSelection(paths, sources, selections);
+
   // Resolve which fields participate in this Read up front; same set is
   // walked in plan and emit phases.
   std::vector<std::shared_ptr<fides::datamodel::Field>> activeFields;
-  if (selections.Has(fides::keys::FIELDS()))
+  if (readSelections.Has(fides::keys::FIELDS()))
   {
     using FieldInfoType = fides::metadata::Vector<fides::metadata::FieldInformation>;
-    const auto& fields = selections.Get<FieldInfoType>(fides::keys::FIELDS());
+    const auto& fields = readSelections.Get<FieldInfoType>(fides::keys::FIELDS());
     activeFields.reserve(fields.Data.size());
     for (const auto& field : fields.Data)
     {
@@ -208,26 +257,26 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
   // two-pass flow contribute nothing here; their default EmitTokens will
   // fall back to the legacy single-pass Read, ignoring the result map.
   std::vector<ReadRequest> requests;
-  this->Coordinates->CollectReadRequests(paths, sources, selections, requests);
+  this->Coordinates->CollectReadRequests(paths, sources, readSelections, requests);
   // Coordinates that plan no reads either are cached or build their points
   // some other way (e.g. in PostRead), and may emit no tokens.
   const bool coordinatesPlanned = !requests.empty();
-  this->Cells->CollectReadRequests(paths, sources, selections, requests);
+  this->Cells->CollectReadRequests(paths, sources, readSelections, requests);
   for (auto& field : activeFields)
   {
-    field->CollectReadRequests(paths, sources, selections, requests);
+    field->CollectReadRequests(paths, sources, readSelections, requests);
   }
 
   // Phase 2 — Execute: one DataSource read per unique request.
-  ReadResultMap results = ReadPlan::Execute(requests, paths, sources, selections);
+  ReadResultMap results = ReadPlan::Execute(requests, paths, sources, readSelections);
 
   // Phase 3 — Emit tokens. Components that converted look themselves up
   // in `results`; legacy components see the default EmitTokens, which
   // re-issues their inline reads.
   std::vector<size_t> coordTokens =
-    this->Coordinates->EmitTokens(paths, sources, selections, results, builder);
+    this->Coordinates->EmitTokens(paths, sources, readSelections, results, builder);
   std::vector<size_t> cellSetTokens =
-    this->Cells->EmitTokens(paths, sources, selections, results, builder);
+    this->Cells->EmitTokens(paths, sources, readSelections, results, builder);
 
   size_t nPartitions = std::max(coordTokens.size(), cellSetTokens.size());
   // A data set whose coordinates were requested but are not in this step has
@@ -257,7 +306,7 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
 
   for (auto& field : activeFields)
   {
-    auto fieldTokens = field->EmitTokens(paths, sources, selections, results, builder);
+    auto fieldTokens = field->EmitTokens(paths, sources, readSelections, results, builder);
     for (size_t i = 0; i < nPartitions; i++)
     {
       if (i < fieldTokens.size())

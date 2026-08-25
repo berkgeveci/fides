@@ -25,6 +25,8 @@ Keys and MetaData
 
 .. doxygenfunction:: fides::keys::BLOCK_SELECTION
 
+.. doxygenfunction:: fides::keys::SPATIAL_SELECTION
+
 .. doxygenfunction:: fides::keys::FIELDS
 
 .. doxygenfunction:: fides::keys::STEP_SELECTION
@@ -38,6 +40,10 @@ Keys and MetaData
 
 
 .. doxygenstruct:: fides::metadata::Index
+   :members:
+   :undoc-members:
+
+.. doxygenstruct:: fides::metadata::SpatialBounds
    :members:
    :undoc-members:
 

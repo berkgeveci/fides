@@ -74,6 +74,14 @@ struct CoordinateSystem : public DataModelBase
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>& paths,
                                       DataSourcesType& sources);
 
+  /// Derives a block selection from spatial bounds when the underlying
+  /// coordinate array can compute per-block extents from metadata.
+  bool GetBlockSelectionForSpatialBounds(const std::unordered_map<std::string, std::string>& paths,
+                                         DataSourcesType& sources,
+                                         const fides::metadata::MetaData& selections,
+                                         const fides::metadata::SpatialBounds& bounds,
+                                         std::vector<size_t>& blocks);
+
 private:
   std::shared_ptr<fides::datamodel::Array> Array;
   size_t NumberOfBlocks = 0;
