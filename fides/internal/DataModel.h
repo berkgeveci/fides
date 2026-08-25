@@ -22,6 +22,7 @@
 #include FIDES_RAPIDJSON(rapidjson/document.h)
 // clang-format on
 
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -56,6 +57,26 @@ struct DataModelBase
 
   virtual ~DataModelBase() = default;
 
+  class ReadCacheKey
+  {
+  public:
+    ReadCacheKey(const fides::metadata::MetaData& selections,
+                 bool isStatic,
+                 fides::io::IsVector isItVector);
+
+    bool operator==(const ReadCacheKey& other) const;
+
+  private:
+    ReadCacheKey() = delete;
+
+    std::optional<std::vector<size_t>> BlockSelection;
+    std::optional<size_t> StepSelection;
+    std::optional<std::string> GroupSelection;
+
+    bool ReadAsMultiBlock = false;
+    fides::io::IsVector IsVector = fides::io::IsVector::Auto;
+  };
+
   /// Perform basic parsing of the JSON object, filling in
   /// common data members such as the data source and variable
   /// name.
@@ -79,6 +100,7 @@ protected:
                                         fides::io::IsVector isItVector = fides::io::IsVector::Auto);
 
   std::vector<fides::RawArray> Cache;
+  std::optional<ReadCacheKey> CacheKey;
 };
 
 template <typename T>
