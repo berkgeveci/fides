@@ -1,0 +1,84 @@
+{
+  "xgc_multiblock_test": {
+    "data_sources": [
+      {
+        "name": "mesh",
+        "filename_mode": "relative",
+        "filename": "data/xgc.mesh.bp"
+      },
+      {
+        "name": "3d",
+        "filename_mode": "relative",
+        "filename": "data/xgc.3d.bp"
+      },
+      {
+        "name": "ff_hdp_fwd",
+        "filename_mode": "relative",
+        "filename": "data/xgc.ff_hdp_fwd.bp"
+      },
+      {
+        "name": "ff_hdp_rev",
+        "filename_mode": "relative",
+        "filename": "data/xgc.ff_hdp_rev.bp"
+      }
+    ],
+    "coordinate_system": {
+      "array": {
+        "array_type": "xgc_coordinates",
+        "data_source": "mesh",
+        "variable": "rz",
+        "static": true,
+        "is_cylindrical": false
+      }
+    },
+    "cell_set": {
+      "cell_set_type": "xgc",
+      "periodic": true,
+      "cells": {
+        "array_type": "basic",
+        "data_source": "mesh",
+        "variable": "nd_connect_list",
+        "static": true,
+        "is_vector": "false"
+      },
+      "plane_connectivity": {
+        "array_type": "basic",
+        "data_source": "mesh",
+        "variable": "must_not_be_read",
+        "static": true,
+        "is_vector": "false"
+      }
+    },
+    "fields": [
+      {
+        "name": "psi",
+        "association": "points",
+        "array": {
+          "array_type": "xgc_field",
+          "data_source": "mesh",
+          "variable": "psi",
+          "static": true
+        }
+      },
+      {
+        "name": "dpot",
+        "association": "points",
+        "array": {
+          "array_type": "xgc_field",
+          "data_source": "3d",
+          "variable": "dpot",
+          "field_following": {
+            "forward_data_source": "ff_hdp_fwd",
+            "reverse_data_source": "ff_hdp_rev"
+          }
+        }
+      }
+    ],
+    "number_of_planes": {
+      "source": "scalar",
+      "data_source": "3d",
+      "variable": "nphi",
+      "planes_per_block": 2
+    }
+  }
+}

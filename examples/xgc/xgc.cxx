@@ -76,6 +76,8 @@ int main(int argc, char** argv)
   paths["mesh"] = data_dir;
   paths["3d"] = data_dir;
   paths["diag"] = data_dir;
+  paths["ff_hdp_fwd"] = data_dir;
+  paths["ff_hdp_rev"] = data_dir;
 
   auto metaData = reader.ReadMetaData(paths);
   const auto& nBlocks = metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS());

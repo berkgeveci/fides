@@ -139,6 +139,7 @@ target_link_libraries(test-xgc PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${M
 add_test(NAME test-xgc
   COMMAND test-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc-multiblock.json
 )
 
 add_executable(test-gem test-gem.cxx)

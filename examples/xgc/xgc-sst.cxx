@@ -73,6 +73,8 @@ int main(int argc, char** argv)
   std::unordered_map<std::string, std::string> paths;
   paths["mesh"] = std::string(data_dir);
   paths["diag"] = std::string(data_dir);
+  paths["ff_hdp_fwd"] = std::string(data_dir);
+  paths["ff_hdp_rev"] = std::string(data_dir);
 
   // Data to read using SST
   paths["3d"] = std::string(data_dir);

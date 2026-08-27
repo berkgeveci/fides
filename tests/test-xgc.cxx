@@ -11,7 +11,7 @@
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 
-#include <viskores/cont/ArrayHandleXGCCoordinates.h>
+#include <viskores/cont/ArrayHandleStride.h>
 #include <viskores/cont/CellSetExtrude.h>
 #include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/io/VTKDataSetWriter.h>
@@ -20,33 +20,83 @@
 #include <mpi.h>
 #endif
 
+#include <array>
 #include <cmath>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
-static void CheckDataSet(const viskores::cont::DataSet& ds, int addPlanes = 0)
+using XGCCoordinates = viskores::cont::ArrayHandle<viskores::Vec3f_64>;
+
+static void CheckClose(viskores::Float64 actual,
+                       viskores::Float64 expected,
+                       const std::string& message)
+{
+  if (std::abs(actual - expected) > 1.e-12)
+    throw std::runtime_error(message);
+}
+
+static void CheckWedgeConnectivity(const viskores::cont::CellSetExtrude& cellSet,
+                                   viskores::Id numberOfPlanes,
+                                   viskores::Id numberOfPointsPerPlane,
+                                   bool isPeriodic)
+{
+  constexpr viskores::Id numberOfCellsPerPlane = 41087;
+  const viskores::Id lastCellPlane = isPeriodic ? numberOfPlanes - 1 : numberOfPlanes - 2;
+  const std::array<viskores::Id, 3> planeCellIds = { 0,
+                                                     numberOfCellsPerPlane / 2,
+                                                     numberOfCellsPerPlane - 1 };
+  const std::array<viskores::Id, 3> cellPlanes = { 0, lastCellPlane / 2, lastCellPlane };
+
+  for (const viskores::Id planeCellId : planeCellIds)
+  {
+    viskores::Id basePointIds[6];
+    cellSet.GetCellPointIds(planeCellId, basePointIds);
+    for (const viskores::Id cellPlane : cellPlanes)
+    {
+      viskores::Id pointIds[6];
+      cellSet.GetCellPointIds(cellPlane * numberOfCellsPerPlane + planeCellId, pointIds);
+      const viskores::Id nextPlane = isPeriodic ? (cellPlane + 1) % numberOfPlanes : cellPlane + 1;
+      for (viskores::IdComponent vertex = 0; vertex < 3; ++vertex)
+      {
+        const viskores::Id basePointId = basePointIds[vertex];
+        if (pointIds[vertex] != cellPlane * numberOfPointsPerPlane + basePointId ||
+            pointIds[vertex + 3] != nextPlane * numberOfPointsPerPlane + basePointId)
+        {
+          throw std::runtime_error("Incorrect XGC wedge connectivity at a plane boundary.");
+        }
+      }
+    }
+  }
+}
+
+static void CheckDataSet(const viskores::cont::DataSet& ds,
+                         viskores::Id totalPlanes,
+                         viskores::Id planesOwned,
+                         viskores::Id planeStartId,
+                         bool isPeriodic)
 {
   const auto& cellSet = ds.GetCellSet();
   if (!cellSet.IsType<viskores::cont::CellSetExtrude>())
   {
     throw std::runtime_error("CellSet for XGC should be type CellSetExtrude");
   }
-  auto csXGC = cellSet.AsCellSet<viskores::cont::CellSetExtrude>();
-  if (!csXGC.GetIsPeriodic())
+
+  const auto csXGC = cellSet.AsCellSet<viskores::cont::CellSetExtrude>();
+  if (csXGC.GetIsPeriodic() != isPeriodic || csXGC.GetNumberOfPlanes() != planesOwned)
+    throw std::runtime_error("Incorrect XGC cell-set plane layout.");
+
+  const auto nextNode = csXGC.GetNextNodeArray().ReadPortal();
+  if (nextNode.GetNumberOfValues() != csXGC.GetNumberOfPointsPerPlane())
+    throw std::runtime_error("The XGC identity map has the wrong size.");
+  for (viskores::Id pointId = 0; pointId < nextNode.GetNumberOfValues(); ++pointId)
   {
-    throw std::runtime_error("The json file specifies that this dataset should be periodic.");
+    if (nextNode.Get(pointId) != pointId)
+      throw std::runtime_error("The XGC mesh must use identity inter-plane connectivity.");
   }
 
-  viskores::Id numExpectedPlanes = 4 * (1 + addPlanes);
-
-  auto numPlanes = csXGC.GetNumberOfPlanes();
-  if (numPlanes != numExpectedPlanes)
-  {
-    throw std::runtime_error("Wrong number of planes for XGC data.");
-  }
-
-  auto numPointsPerPlane = csXGC.GetNumberOfPointsPerPlane();
+  const viskores::Id numPlanes = planesOwned;
+  const viskores::Id numPointsPerPlane = cellSet.GetNumberOfPoints() / numPlanes;
   if (numPointsPerPlane != 20694)
   {
     throw std::runtime_error("There should be 20,694 points per plane in this dataset.");
@@ -55,19 +105,23 @@ static void CheckDataSet(const viskores::cont::DataSet& ds, int addPlanes = 0)
   {
     throw std::runtime_error("The total number of points in the cell set is incorrect");
   }
+  const viskores::Id expectedCells = 41087 * (isPeriodic ? numPlanes : numPlanes - 1);
+  if (cellSet.GetNumberOfCells() != expectedCells)
+    throw std::runtime_error("The XGC cell count is incorrect.");
+
+  CheckWedgeConnectivity(csXGC, numPlanes, numPointsPerPlane, isPeriodic);
 
   // CoordinateSystem checks
-  const auto& coordSys = ds.GetCoordinateSystem(0);
   if (ds.GetNumberOfCoordinateSystems() < 1)
   {
     throw std::runtime_error("XGC should have a coordinate system");
   }
+  const auto& coordSys = ds.GetCoordinateSystem(0);
   if (numPointsPerPlane * numPlanes != coordSys.GetNumberOfPoints())
   {
     throw std::runtime_error("The total number of points in the coordinate system is incorrect");
   }
-  const auto& coords =
-    coordSys.GetData().AsArrayHandle<viskores::cont::ArrayHandleXGCCoordinates<double>>();
+  const auto& coords = coordSys.GetData().AsArrayHandle<XGCCoordinates>();
   const auto coordsPortal = coords.ReadPortal();
   for (viskores::Id i = 0; i < coordsPortal.GetNumberOfValues(); ++i)
   {
@@ -82,11 +136,19 @@ static void CheckDataSet(const viskores::cont::DataSet& ds, int addPlanes = 0)
     {
       if (!std::isfinite(v[j]))
       {
-        throw std::runtime_error(
-          "XGC coordinates should not be nan or inf. "
-          "Check that make_ArrayHandleXGCCoordinates is being passed correct values.");
+        throw std::runtime_error("XGC coordinates should not be nan or inf.");
       }
     }
+  }
+
+  for (viskores::Id localPlane = 0; localPlane < planesOwned; ++localPlane)
+  {
+    const auto point = coordsPortal.Get(localPlane * numPointsPerPlane);
+    const viskores::Float64 radius = std::sqrt(point[0] * point[0] + point[1] * point[1]);
+    const viskores::Float64 phi =
+      (planeStartId + localPlane + 0.5) * viskores::TwoPi() / totalPlanes;
+    CheckClose(point[0] / radius, std::cos(phi), "Incorrect XGC x coordinate.");
+    CheckClose(point[1] / radius, std::sin(phi), "Incorrect XGC y coordinate.");
   }
 }
 
@@ -105,7 +167,8 @@ static void CheckField(const viskores::cont::DataSet& ds,
   auto vRange = rangeArray.ReadPortal().Get(0);
   if (!minRange.Contains(vRange.Min) || !maxRange.Contains(vRange.Max))
   {
-    throw std::runtime_error("Range for " + vname + " is incorrect");
+    throw std::runtime_error("Range for " + vname + " is incorrect: [" +
+                             std::to_string(vRange.Min) + ", " + std::to_string(vRange.Max) + "]");
   }
 }
 
@@ -116,6 +179,330 @@ static void CheckField(const viskores::cont::DataSet& ds, const std::string& vna
   CheckField<T>(ds, vname, r, r);
 }
 
+static void CheckPointFieldSize(const viskores::cont::DataSet& ds, const std::string& fieldName)
+{
+  if (ds.GetField(fieldName).GetData().GetNumberOfValues() != ds.GetNumberOfPoints())
+    throw std::runtime_error("Incorrect point-field size for " + fieldName);
+}
+
+static void CheckPhiField(const viskores::cont::DataSet& ds,
+                          viskores::Id totalPlanes,
+                          viskores::Id planeStartId)
+{
+  const auto cellSet = ds.GetCellSet().AsCellSet<viskores::cont::CellSetExtrude>();
+  const viskores::Id numberOfPlanes = cellSet.GetNumberOfPlanes();
+  const viskores::Id numberOfPointsPerPlane = cellSet.GetNumberOfPointsPerPlane();
+  const auto phi = ds.GetField("Phi")
+                     .GetData()
+                     .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                     .ReadPortal();
+  CheckPointFieldSize(ds, "Phi");
+  for (viskores::Id localPlane = 0; localPlane < numberOfPlanes; ++localPlane)
+  {
+    const viskores::Float64 expected =
+      (planeStartId + localPlane + 0.5) * viskores::TwoPi() / totalPlanes;
+    CheckClose(
+      phi.Get(localPlane * numberOfPointsPerPlane), expected, "Incorrect derived XGC Phi value.");
+  }
+}
+
+static void Check2DPointField(const viskores::cont::DataSet& ds, const std::string& fieldName)
+{
+  const auto cellSet = ds.GetCellSet().AsCellSet<viskores::cont::CellSetExtrude>();
+  const auto field = ds.GetField(fieldName)
+                       .GetData()
+                       .AsArrayHandle<viskores::cont::ArrayHandleStride<viskores::Float64>>()
+                       .ReadPortal();
+  CheckPointFieldSize(ds, fieldName);
+  const viskores::Id pointsPerPlane = cellSet.GetNumberOfPointsPerPlane();
+  for (const viskores::Id pointId : std::array<viskores::Id, 3>{ 0, 17, pointsPerPlane - 1 })
+  {
+    const viskores::Float64 expected = field.Get(pointId);
+    for (viskores::Id plane = 1; plane < cellSet.GetNumberOfPlanes(); ++plane)
+      CheckClose(field.Get(plane * pointsPerPlane + pointId),
+                 expected,
+                 "The 2D XGC point field was not replicated.");
+  }
+}
+
+static void CheckMappedDpot(const viskores::cont::DataSet& ds)
+{
+  const auto cellSet = ds.GetCellSet().AsCellSet<viskores::cont::CellSetExtrude>();
+  const auto dpot = ds.GetField("dpot")
+                      .GetData()
+                      .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                      .ReadPortal();
+  const viskores::Id pointsPerPlane = cellSet.GetNumberOfPointsPerPlane();
+  const std::array<viskores::Id, 3> pointIds = { 0, 17, pointsPerPlane - 1 };
+  const std::array<viskores::Float64, 3> firstPlaneValues = { -0.0091763088260148912,
+                                                              0.40443551753818663,
+                                                              -0.00012696936355250667 };
+  const std::array<viskores::Float64, 3> seamPlaneValues = { -0.0092475054395815739,
+                                                             0.40855075190720469,
+                                                             0.0011472374182000446 };
+  for (std::size_t index = 0; index < pointIds.size(); ++index)
+  {
+    CheckClose(dpot.Get(pointIds[index]),
+               firstPlaneValues[index],
+               "The forward/reverse XGC dpot mapping is incorrect.");
+    CheckClose(dpot.Get(3 * pointsPerPlane + pointIds[index]),
+               seamPlaneValues[index],
+               "The XGC dpot mapping did not wrap the periodic source planes.");
+  }
+}
+
+static void CheckPartitionMatchesReference(const viskores::cont::DataSet& partition,
+                                           const viskores::cont::DataSet& reference,
+                                           viskores::Id totalPlanes,
+                                           viskores::Id planeStartId)
+{
+  const auto partitionCoordinates =
+    partition.GetCoordinateSystem().GetData().AsArrayHandle<XGCCoordinates>();
+  const auto referenceCoordinates =
+    reference.GetCoordinateSystem().GetData().AsArrayHandle<XGCCoordinates>();
+  const auto partitionCoordinatesPortal = partitionCoordinates.ReadPortal();
+  const auto referenceCoordinatesPortal = referenceCoordinates.ReadPortal();
+  const auto partitionDpot = partition.GetField("dpot")
+                               .GetData()
+                               .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                               .ReadPortal();
+  const auto referenceDpot = reference.GetField("dpot")
+                               .GetData()
+                               .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                               .ReadPortal();
+  const auto partitionPhi = partition.GetField("Phi")
+                              .GetData()
+                              .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                              .ReadPortal();
+  const auto referencePhi = reference.GetField("Phi")
+                              .GetData()
+                              .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                              .ReadPortal();
+
+  const auto partitionCellSet = partition.GetCellSet().AsCellSet<viskores::cont::CellSetExtrude>();
+  const auto referenceCellSet = reference.GetCellSet().AsCellSet<viskores::cont::CellSetExtrude>();
+  const viskores::Id pointsPerPlane = partitionCellSet.GetNumberOfPointsPerPlane();
+  if (referenceCellSet.GetNumberOfPointsPerPlane() != pointsPerPlane)
+    throw std::runtime_error("Partition and reference XGC meshes have different plane sizes.");
+
+  for (viskores::Id localPlane = 0; localPlane < partitionCellSet.GetNumberOfPlanes(); ++localPlane)
+  {
+    const viskores::Id referencePlane = (planeStartId + localPlane) % totalPlanes;
+    const viskores::Id partitionOffset = localPlane * pointsPerPlane;
+    const viskores::Id referenceOffset = referencePlane * pointsPerPlane;
+    for (viskores::Id pointId = 0; pointId < pointsPerPlane; ++pointId)
+    {
+      const auto partitionPoint = partitionCoordinatesPortal.Get(partitionOffset + pointId);
+      const auto referencePoint = referenceCoordinatesPortal.Get(referenceOffset + pointId);
+      for (viskores::IdComponent component = 0; component < 3; ++component)
+      {
+        CheckClose(partitionPoint[component],
+                   referencePoint[component],
+                   "Partitioned XGC coordinates do not match the full read.");
+      }
+      CheckClose(partitionDpot.Get(partitionOffset + pointId),
+                 referenceDpot.Get(referenceOffset + pointId),
+                 "Partitioned XGC field data do not match the full read.");
+    }
+
+    CheckClose(std::cos(partitionPhi.Get(partitionOffset)),
+               std::cos(referencePhi.Get(referenceOffset)),
+               "Partitioned XGC Phi does not match the full read.");
+    CheckClose(std::sin(partitionPhi.Get(partitionOffset)),
+               std::sin(referencePhi.Get(referenceOffset)),
+               "Partitioned XGC Phi does not match the full read.");
+  }
+}
+
+static void CheckPlaneInsertion(const std::string& dataModelFile)
+{
+  {
+    fides::io::DataSetReader reader(dataModelFile);
+    reader.ReadMetaData();
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+    selections.Set(fides::keys::fusion::PLANE_INSERTION(), fides::metadata::Size(0));
+    auto container = reader.ReadDataSet(selections);
+    auto output = fides::GetAsViskoresPDS(*container);
+    if (output.GetNumberOfPartitions() != 1)
+      throw std::runtime_error("Zero XGC plane insertion changed the partition count.");
+    CheckDataSet(output.GetPartition(0), 4, 4, 0, true);
+  }
+
+  fides::io::DataSetReader reader(dataModelFile);
+  reader.ReadMetaData();
+  fides::metadata::MetaData selections;
+  selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+  selections.Set(fides::keys::fusion::PLANE_INSERTION(), fides::metadata::Size(1));
+  try
+  {
+    reader.ReadDataSet(selections);
+  }
+  catch (const std::runtime_error& error)
+  {
+    if (std::string(error.what()).find("field-following interpolation") != std::string::npos)
+      return;
+    throw;
+  }
+  throw std::runtime_error(
+    "XGC plane insertion should fail until field-following interpolation exists.");
+}
+
+static void CheckMultiBlock(const std::string& singleBlockDataModelFile,
+                            const std::string& multiBlockDataModelFile)
+{
+  for (const bool globalPeriodic : { true, false })
+  {
+    fides::io::DataSetReader referenceReader(singleBlockDataModelFile);
+    fides::io::DataSetReader reader(multiBlockDataModelFile);
+    referenceReader.ReadMetaData();
+    reader.ReadMetaData();
+
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+    selections.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(),
+                   fides::metadata::Bool(globalPeriodic));
+    selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), fides::metadata::Bool(true));
+
+    auto referenceContainer = referenceReader.ReadDataSet(selections);
+    auto referenceOutput = fides::GetAsViskoresPDS(*referenceContainer);
+    if (referenceOutput.GetNumberOfPartitions() != 1)
+      throw std::runtime_error("The single-block XGC reader retained another reader's layout.");
+    const auto& reference = referenceOutput.GetPartition(0);
+
+    auto container = reader.ReadDataSet(selections);
+    auto output = fides::GetAsViskoresPDS(*container);
+    if (output.GetNumberOfPartitions() != 2)
+      throw std::runtime_error("Expected two XGC partitions.");
+
+    const viskores::Id expectedPlanes[2] = { 3, globalPeriodic ? 3 : 2 };
+    const viskores::Id expectedStarts[2] = { 0, 2 };
+    viskores::Id totalCells = 0;
+    for (viskores::Id partition = 0; partition < 2; ++partition)
+    {
+      const auto& dataSet = output.GetPartition(partition);
+      CheckDataSet(dataSet, 4, expectedPlanes[partition], expectedStarts[partition], false);
+      CheckPointFieldSize(dataSet, "dpot");
+      Check2DPointField(dataSet, "psi");
+      CheckPhiField(dataSet, 4, expectedStarts[partition]);
+      CheckPartitionMatchesReference(dataSet, reference, 4, expectedStarts[partition]);
+      totalCells += dataSet.GetNumberOfCells();
+    }
+    if (totalCells != 41087 * (globalPeriodic ? 4 : 3))
+      throw std::runtime_error("Incorrect global XGC cell count.");
+  }
+
+  fides::io::DataSetReader referenceReader(singleBlockDataModelFile);
+  fides::io::DataSetReader reader(multiBlockDataModelFile);
+  referenceReader.ReadMetaData();
+  reader.ReadMetaData();
+  fides::metadata::MetaData selections;
+  selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+  selections.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>({ 1 }));
+  selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), fides::metadata::Bool(true));
+  auto container = reader.ReadDataSet(selections);
+  auto output = fides::GetAsViskoresPDS(*container);
+  if (output.GetNumberOfPartitions() != 1)
+    throw std::runtime_error("Expected one selected XGC partition.");
+  CheckDataSet(output.GetPartition(0), 4, 3, 2, false);
+  CheckPointFieldSize(output.GetPartition(0), "dpot");
+  Check2DPointField(output.GetPartition(0), "psi");
+
+  fides::metadata::MetaData referenceSelections;
+  referenceSelections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+  referenceSelections.Set(fides::keys::fusion::ADD_PHI_FIELD(), fides::metadata::Bool(true));
+  auto referenceContainer = referenceReader.ReadDataSet(referenceSelections);
+  auto referenceOutput = fides::GetAsViskoresPDS(*referenceContainer);
+  if (referenceOutput.GetNumberOfPartitions() != 1)
+    throw std::runtime_error("Expected one reference XGC partition.");
+  CheckPartitionMatchesReference(output.GetPartition(0), referenceOutput.GetPartition(0), 4, 2);
+}
+
+static void CheckReaderIsolation(const std::string& singleBlockDataModelFile,
+                                 const std::string& multiBlockDataModelFile)
+{
+  {
+    fides::io::DataSetReader singleBlockReader(singleBlockDataModelFile);
+    fides::io::DataSetReader multiBlockReader(multiBlockDataModelFile);
+    const auto singleBlockMetadata = singleBlockReader.ReadMetaData();
+    const auto multiBlockMetadata = multiBlockReader.ReadMetaData();
+    if (singleBlockMetadata.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS())
+            .NumberOfItems != 1 ||
+        multiBlockMetadata.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS())
+            .NumberOfItems != 2)
+    {
+      throw std::runtime_error("XGC reader configuration leaked between data models.");
+    }
+  }
+
+  {
+    fides::io::DataSetReader multiBlockReader(multiBlockDataModelFile);
+    fides::io::DataSetReader singleBlockReader(singleBlockDataModelFile);
+    const auto multiBlockMetadata = multiBlockReader.ReadMetaData();
+    const auto singleBlockMetadata = singleBlockReader.ReadMetaData();
+    if (multiBlockMetadata.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS())
+            .NumberOfItems != 2 ||
+        singleBlockMetadata.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS())
+            .NumberOfItems != 1)
+    {
+      throw std::runtime_error("XGC reader construction order changed the block layout.");
+    }
+  }
+}
+
+static void CheckReaderReuse(const std::string& singleBlockDataModelFile,
+                             const std::string& multiBlockDataModelFile)
+{
+  {
+    fides::io::DataSetReader reader(singleBlockDataModelFile);
+    reader.ReadMetaData();
+    for (const bool isPeriodic : { true, false, true })
+    {
+      fides::metadata::MetaData selections;
+      selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+      selections.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(),
+                     fides::metadata::Bool(isPeriodic));
+      auto container = reader.ReadDataSet(selections);
+      auto output = fides::GetAsViskoresPDS(*container);
+      if (output.GetNumberOfPartitions() != 1)
+        throw std::runtime_error("Reused XGC reader returned the wrong partition count.");
+      CheckDataSet(output.GetPartition(0), 4, 4, 0, isPeriodic);
+    }
+  }
+
+  {
+    fides::io::DataSetReader reader(multiBlockDataModelFile);
+    reader.ReadMetaData();
+    const std::array<size_t, 4> blockIds = { 0, 1, 1, 0 };
+    const std::array<bool, 4> periodicity = { true, true, false, false };
+    const std::array<viskores::Id, 4> expectedPlanes = { 3, 3, 2, 3 };
+    const std::array<viskores::Id, 4> expectedStarts = { 0, 2, 2, 0 };
+    for (std::size_t index = 0; index < blockIds.size(); ++index)
+    {
+      fides::metadata::MetaData selections;
+      selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+      selections.Set(fides::keys::BLOCK_SELECTION(),
+                     fides::metadata::Vector<size_t>({ blockIds[index] }));
+      selections.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(),
+                     fides::metadata::Bool(periodicity[index]));
+      auto container = reader.ReadDataSet(selections);
+      auto output = fides::GetAsViskoresPDS(*container);
+      if (output.GetNumberOfPartitions() != 1)
+        throw std::runtime_error("Reused XGC reader retained an earlier block selection.");
+      CheckDataSet(output.GetPartition(0), 4, expectedPlanes[index], expectedStarts[index], false);
+    }
+
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+    selections.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), fides::metadata::Bool(false));
+    auto container = reader.ReadDataSet(selections);
+    auto output = fides::GetAsViskoresPDS(*container);
+    if (output.GetNumberOfPartitions() != 2)
+      throw std::runtime_error("Reused XGC reader retained an earlier block selection.");
+    CheckDataSet(output.GetPartition(0), 4, 3, 0, false);
+    CheckDataSet(output.GetPartition(1), 4, 2, 2, false);
+  }
+}
 
 int main(int argc, char** argv)
 {
@@ -123,80 +510,78 @@ int main(int argc, char** argv)
   MPI_Init(&argc, &argv);
 #endif
 
-  if (argc < 2)
+  if (argc < 3)
   {
-    std::cerr << argv[0] << " <name of the json file> <optional write data>\n";
+    std::cerr << argv[0]
+              << " <name of the json file> <name of the multiblock json file>"
+                 " <optional write data>\n";
     return 1;
   }
 
   bool writeVTK = false;
-  if (argc >= 3)
-    writeVTK = std::atoi(argv[2]) == 1;
+  if (argc >= 4)
+    writeVTK = std::atoi(argv[3]) == 1;
 
-  std::vector<bool> boolVals = { true, false };
-  for (const auto& isPeriodic : boolVals)
+  CheckReaderIsolation(argv[1], argv[2]);
+
+  for (const bool isPeriodic : { true, false })
   {
-    for (int addPlanes = 0; addPlanes < 3; addPlanes++)
+    std::string dataModelFile = std::string(argv[1]);
+    fides::io::DataSetReader reader(dataModelFile);
+
+    reader.ReadMetaData();
+
+    fides::metadata::MetaData selections;
+    fides::metadata::Bool periodic(isPeriodic);
+    selections.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), periodic);
+
+    fides::metadata::Index idx(2);
+    selections.Set(fides::keys::STEP_SELECTION(), idx);
+
+    fides::metadata::Bool addR(true), addPhi(true), addPsi(true);
+    selections.Set(fides::keys::fusion::ADD_R_FIELD(), addR);
+    selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), addPhi);
+    selections.Set(fides::keys::fusion::ADD_PSI_FIELD(), addPsi);
+
+    std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(selections);
+    viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
+    if (output.GetNumberOfPartitions() != 1)
+      throw std::runtime_error("Expected one XGC partition.");
+
+    const auto& ds = output.GetPartition(0);
+
+    CheckDataSet(ds, 4, 4, 0, isPeriodic);
+    CheckPointFieldSize(ds, "dpot");
+    CheckMappedDpot(ds);
+    CheckPhiField(ds, 4, 0);
+
+    CheckField<viskores::Float64>(
+      ds, "pot0", viskores::Range(1.67863, 1.67865), viskores::Range(90.7623, 90.7625));
+    CheckField<viskores::Float64>(
+      ds, "dpot", viskores::Range(-13.8599, -13.8596), viskores::Range(14.4420, 14.4423));
+
+    CheckField<viskores::Float64>(
+      ds, "R", viskores::Range(1.060, 1.061), viskores::Range(2.339, 2.34));
+    CheckField<viskores::Float64>(
+      ds, "Psi", viskores::Range(-.001, 0.001), viskores::Range(0.02463, 0.02464));
+
+    viskores::Float64 phiMin = viskores::TwoPi() * 0.125;
+    viskores::Float64 phiMax = viskores::TwoPi() * 0.875;
+    CheckField<viskores::Float64>(ds,
+                                  "Phi",
+                                  viskores::Range(phiMin - 0.01, phiMin + 0.01),
+                                  viskores::Range(phiMax - 0.01, phiMax + 0.01));
+
+    if (writeVTK)
     {
-      std::string dataModelFile = std::string(argv[1]);
-      fides::io::DataSetReader reader(dataModelFile);
-
-      auto metaData = reader.ReadMetaData();
-
-      fides::metadata::MetaData selections;
-      fides::metadata::Bool periodic(isPeriodic);
-      selections.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), periodic);
-      if (addPlanes > 0)
-      {
-        fides::metadata::Size numAddPlanes(addPlanes);
-        selections.Set(fides::keys::fusion::PLANE_INSERTION(), numAddPlanes);
-      }
-
-      fides::metadata::Index idx(2);
-      selections.Set(fides::keys::STEP_SELECTION(), idx);
-
-      fides::metadata::Bool addR(true), addPhi(true), addPsi(true);
-      selections.Set(fides::keys::fusion::ADD_R_FIELD(), addR);
-      selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), addPhi);
-      selections.Set(fides::keys::fusion::ADD_PSI_FIELD(), addPsi);
-
-      std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(selections);
-      viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
-      if (output.GetNumberOfPartitions() == 0)
-      {
-        throw std::runtime_error("No output from XGC reader");
-      }
-
-      const auto& ds = output.GetPartition(0);
-
-      CheckDataSet(ds, addPlanes);
-
-      CheckField<viskores::Float64>(
-        ds, "pot0", viskores::Range(1.67863, 1.67865), viskores::Range(90.7623, 90.7625));
-      CheckField<viskores::Float64>(
-        ds, "dpot", viskores::Range(-15.1787, -15.1785), viskores::Range(15.5977, 15.5979));
-
-      CheckField<viskores::Float64>(
-        ds, "R", viskores::Range(1.060, 1.061), viskores::Range(2.339, 2.34));
-      CheckField<viskores::Float64>(
-        ds, "Psi", viskores::Range(-.001, 0.001), viskores::Range(0.02463, 0.02464));
-
-      viskores::Float64 N = static_cast<viskores::Float64>((4 * (1 + addPlanes)));
-      viskores::Float64 phiMax = viskores::TwoPi() * (N - 1) / N;
-      CheckField<viskores::Float64>(
-        ds, "Phi", viskores::Range(-.001, 0.001), viskores::Range(phiMax - 0.01, phiMax + 0.01));
-
-      if (writeVTK)
-      {
-        std::string fname = "xgc-output.vtk";
-        if (addPlanes > 0)
-          fname = "xgc-output-" + std::to_string(addPlanes) + ".vtk";
-        std::cout << "writing output in vtk format to " << fname << std::endl;
-        viskores::io::VTKDataSetWriter writer(fname);
-        writer.WriteDataSet(ds);
-      }
+      std::string fname = "xgc-output.vtk";
+      std::cout << "writing output in vtk format to " << fname << std::endl;
+      viskores::io::VTKDataSetWriter writer(fname);
+      writer.WriteDataSet(ds);
     }
   }
+
+  CheckPlaneInsertion(argv[1]);
 
   //Do a time varying test.
   std::string dataModelFile = std::string(argv[1]);
@@ -228,7 +613,9 @@ int main(int argc, char** argv)
                 << std::endl;
     }
     const auto& ds = output.GetPartition(0);
-    CheckDataSet(ds);
+    CheckDataSet(ds, 4, 4, 0, true);
+    CheckPointFieldSize(ds, "dpot");
+    CheckPhiField(ds, 4, 0);
 
     CheckField<viskores::Float64>(ds, "pot0");
     CheckField<viskores::Float64>(ds, "dpot");
@@ -238,13 +625,18 @@ int main(int argc, char** argv)
     CheckField<viskores::Float64>(
       ds, "Psi", viskores::Range(-.001, 0.001), viskores::Range(0.02463, 0.02464));
 
-    viskores::Float64 phiMax = viskores::TwoPi() * 0.75;
-    CheckField<viskores::Float64>(
-      ds, "Phi", viskores::Range(-.001, 0.001), viskores::Range(phiMax - 0.01, phiMax + 0.01));
+    viskores::Float64 phiMin = viskores::TwoPi() * 0.125;
+    viskores::Float64 phiMax = viskores::TwoPi() * 0.875;
+    CheckField<viskores::Float64>(ds,
+                                  "Phi",
+                                  viskores::Range(phiMin - 0.01, phiMin + 0.01),
+                                  viskores::Range(phiMax - 0.01, phiMax + 0.01));
 
     stepCount++;
   }
 
+  CheckMultiBlock(argv[1], argv[2]);
+  CheckReaderReuse(argv[1], argv[2]);
 
 #if FIDES_USE_MPI
   MPI_Finalize();
