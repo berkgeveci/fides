@@ -108,7 +108,7 @@
           "type": "string"
         },
         "array": {
-          "$ref": "#/definitions/array_basic"
+          "$ref": "#/definitions/array_field"
         }
       },
       "additionalProperties": false,
@@ -238,8 +238,7 @@
       "additionalProperties": false,
       "required": [
         "cell_set_type",
-        "cells",
-        "plane_connectivity"
+        "cells"
       ]
     },
     "array_alltype": {
@@ -255,6 +254,16 @@
         },
         {
           "$ref": "#/definitions/array_xgc_coordinates"
+        },
+        {
+          "$ref": "#/definitions/array_xgc_field"
+        }
+      ]
+    },
+    "array_field": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/array_basic"
         },
         {
           "$ref": "#/definitions/array_xgc_field"
@@ -374,7 +383,7 @@
         "array_type": {
           "type": "string",
           "enum": [
-            "xgc_field_plane"
+            "xgc_field"
           ]
         },
         "data_source": {
@@ -385,6 +394,28 @@
         },
         "static": {
           "type": "boolean"
+        },
+        "field_following": {
+          "type": "object",
+          "properties": {
+            "forward_data_source": {
+              "type": "string"
+            },
+            "reverse_data_source": {
+              "type": "string"
+            },
+            "index_variable": {
+              "type": "string"
+            },
+            "weight_variable": {
+              "type": "string"
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "forward_data_source",
+            "reverse_data_source"
+          ]
         }
       },
       "required": [
@@ -450,6 +481,10 @@
         },
         "variable": {
           "type": "string"
+        },
+        "planes_per_block": {
+          "type": "integer",
+          "minimum": 1
         }
       },
       "additionalProperties": false,

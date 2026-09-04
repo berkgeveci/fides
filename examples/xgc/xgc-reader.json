@@ -15,6 +15,16 @@
         "name": "diag",
         "filename_mode": "relative",
         "filename": "xgc.oneddiag.bp"
+      },
+      {
+        "name": "ff_hdp_fwd",
+        "filename_mode": "relative",
+        "filename": "xgc.ff_hdp_fwd.bp"
+      },
+      {
+        "name": "ff_hdp_rev",
+        "filename_mode": "relative",
+        "filename": "xgc.ff_hdp_rev.bp"
       }
     ],
     "coordinate_system": {
@@ -33,13 +43,6 @@
         "array_type": "basic",
         "data_source": "mesh",
         "variable": "nd_connect_list",
-        "static": true,
-        "is_vector": "false"
-      },
-      "plane_connectivity": {
-        "array_type": "basic",
-        "data_source": "mesh",
-        "variable": "nextnode",
         "static": true,
         "is_vector": "false"
       }
@@ -123,7 +126,11 @@
         "array": {
           "array_type": "xgc_field",
           "data_source": "3d",
-          "variable": "dpot"
+          "variable": "dpot",
+          "field_following": {
+            "forward_data_source": "ff_hdp_fwd",
+            "reverse_data_source": "ff_hdp_rev"
+          }
         }
       },
       {

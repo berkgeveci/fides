@@ -344,12 +344,18 @@ XGC Data Model
    * - ``Fides_Triangle_Connectivity_Variable``
      - string: name of variable containing triangle connectivity
      - ``nd_connect_list``
-   * - ``Fides_Plane_Connectivity_Variable``
-     - string: name of variable containing connectivity between planes
-     - ``nextnode``
    * - ``Fides_Number_Of_Planes_Variable``
      - string: name of variable for number of planes
      - ``nphi``
+
+Fides constructs the physical XGC volume mesh by connecting equal vertex indices on
+adjacent planes. The XGC ``nextnode`` array is a nearest-node field-line map and is
+not used as cell connectivity. For ``dpot``, the predefined model reads the standard
+``xgc.ff_hdp_fwd.bp`` and ``xgc.ff_hdp_rev.bp`` projection files, maps the two bounding
+real-plane values to the field-following half plane, and averages them. If the mesh provides
+``delta_phi``, it defines the toroidal coordinate spacing; a stored simulation wedge remains
+open rather than being stretched around a full turn. Plane insertion remains unsupported
+because this mapping does not synthesize additional toroidal planes.
 
 **Example JSON**
 
@@ -374,6 +380,16 @@ The following JSON shows an example of what Fides generates for this data model.
                     "name": "diag",
                     "filename_mode": "relative",
                     "filename": "xgc.oneddiag.bp"
+                },
+                {
+                    "name": "ff_hdp_fwd",
+                    "filename_mode": "relative",
+                    "filename": "xgc.ff_hdp_fwd.bp"
+                },
+                {
+                    "name": "ff_hdp_rev",
+                    "filename_mode": "relative",
+                    "filename": "xgc.ff_hdp_rev.bp"
                 }
             ],
             "coordinate_system": {
@@ -392,13 +408,6 @@ The following JSON shows an example of what Fides generates for this data model.
                     "array_type": "basic",
                     "data_source": "mesh",
                     "variable": "nd_connect_list",
-                    "static": true,
-                    "is_vector": "false"
-                },
-                "plane_connectivity": {
-                    "array_type": "basic",
-                    "data_source": "mesh",
-                    "variable": "nextnode",
                     "static": true,
                     "is_vector": "false"
                 }

@@ -386,6 +386,7 @@ struct ArrayXGC : public ArrayBase
 protected:
   std::unique_ptr<XGCCommon> CommonImpl;
   viskores::Id NumberOfPlanes = -1;
+  viskores::Id NumberOfCoordinatePlanes = -1;
   bool EngineChecked = false;
 
   /// Ensures that the inline engine isn't being used since it's not
@@ -424,12 +425,14 @@ private:
   /// Wrap of the deferred-read coordinates RawArray. Read in ProcessViskores.
   viskores::cont::UnknownArrayHandle StoredCoordsArrayHandle;
   std::vector<XGCBlockInfo> StoredBlocksInfo;
-  size_t StoredNumInsertPlanes = 0;
 };
 
 /// \brief Class to read \c ArrayXGCField objects.
 struct ArrayXGCField : public ArrayXGC
 {
+  /// Overridden to process optional XGC field-following interpolation data.
+  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
+
   /// Reads and returns array tokens.
   std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
                            DataSourcesType& sources,
@@ -440,10 +443,26 @@ struct ArrayXGCField : public ArrayXGC
                        const fides::metadata::MetaData& metaData) override;
 
 private:
+  struct SetPlaneFieldFunctor;
+  struct MapFieldFollowingFunctor;
+  struct ApplyFieldFollowingFunctor;
   /// If Is2DField, then that means the variable is duplicated for each plane
   /// If false, then each plane has its own set of values.
   bool Is2DField = true;
   bool FieldDimsChecked = false;
+  bool UseFieldFollowingMapping = false;
+  bool MappingDataRequested = false;
+  bool MappingDataValidated = false;
+  std::string ForwardMappingDataSource;
+  std::string ReverseMappingDataSource;
+  std::string MappingIndexVariable = "eindex";
+  std::string MappingWeightVariable = "value";
+  viskores::cont::UnknownArrayHandle ForwardMappingIndices;
+  viskores::cont::UnknownArrayHandle ForwardMappingWeights;
+  viskores::cont::UnknownArrayHandle ReverseMappingIndices;
+  viskores::cont::UnknownArrayHandle ReverseMappingWeights;
+  std::vector<viskores::cont::UnknownArrayHandle> StoredFieldArrays;
+  std::vector<XGCBlockInfo> StoredBlocksInfo;
 };
 
 /// \brief Class to read \c ArrayGTCCoordinates objects.
