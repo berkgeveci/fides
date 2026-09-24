@@ -243,6 +243,19 @@ if(FIDES_USE_CONDUIT)
     add_test(NAME test-conduit-cellgrid-pdc
       COMMAND test-conduit-cellgrid-pdc
         ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid-pdc.json)
+
+    # Test Conduit variables with more than one block (one partition each),
+    # through the data source API, a cell_grid and an unstructured_grid model.
+    add_executable(test-conduit-multiblock test-conduit-multiblock.cxx)
+    target_link_libraries(test-conduit-multiblock PRIVATE fides
+      fides_rapidjson
+      VTK::CommonCore VTK::CommonDataModel
+      VTK::FiltersCellGrid VTK::IOCellGrid
+      conduit::conduit
+      ${TEST_DEP_LIBS})
+    add_test(NAME test-conduit-multiblock
+      COMMAND test-conduit-multiblock
+        ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid.json)
   endif()
 endif()
 
