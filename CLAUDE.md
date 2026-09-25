@@ -43,7 +43,7 @@ cmake -DFIDES_USE_EXTERNAL_RAPIDJSON=ON  # use system RapidJSON
 
 ### Core Data Flow
 
-`DataSetReader` is the main entry point for reading. It takes a JSON data model (file, string, or BP file with attributes), opens ADIOS2 or Conduit data sources, and produces backend-specific data objects. `DataSetWriter`/`DataSetAppendWriter` do the reverse. Currently supported backend-specific data objects include `viskores::cont::PartitionedDataSet` and `vtkSmartPointer<vtkPartitionedDataSet>` objects, but any backend-specific objects in the API are type-erased using the `DataContainer` and `ConcreteDataWrapper` classes, so that applications see a single unified API.
+`DataSetReader` is the main entry point for reading. It takes a JSON data model (file, string, or BP file with attributes), opens ADIOS2 or Conduit data sources, and produces backend-specific data objects. `FidesDataSetWriter` does the reverse. Currently supported backend-specific data objects include `viskores::cont::PartitionedDataSet` and `vtkSmartPointer<vtkPartitionedDataSet>` objects, but any backend-specific objects in the API are type-erased using the `DataContainer` and `ConcreteDataWrapper` classes, so that applications see a single unified API.
 
 To consume in-memory Conduit nodes, users will typically wrap their Conduit node and register it with Fides as follows:
 

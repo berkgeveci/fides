@@ -8,11 +8,9 @@
 //
 //============================================================================
 
-#include <fides/Deprecated.h>
-
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/DataSetWriter.h>
+#include <fides/FidesDataSetWriter.h>
 #if FIDES_USE_MPI
 #include <mpi.h>
 #endif
@@ -21,6 +19,7 @@
 
 #include <viskores/cont/ArrayRangeCompute.h>
 #include <viskores/cont/DataSet.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/source/Wavelet.h>
 
 namespace
@@ -102,22 +101,30 @@ int main(int argc, char** argv)
   // Write the wavelet dataset to disk, the config file specifies the RTData compression
   std::string fname = "wavelet.bp";
 
-  FIDES_DEPRECATED_SUPPRESS_BEGIN
   {
-    fides::io::DataSetWriter writer(fname);
+    fides::io::FidesDataSetWriter writer(fname);
     writer.SetAdiosConfigFile(argv[1]);
-    writer.Write(originalDataSet);
-    CheckWrittenData(fname, originalMin, originalMax);
-
-    fname = "wavelet2.bp";
-    fides::io::DataSetAppendWriter appendWriter(fname);
-    appendWriter.SetAdiosConfigFile(argv[1]);
-    appendWriter.Write(originalDataSet);
-    appendWriter.Close();
+    writer.BeginStep();
+    writer.Write(viskores::cont::PartitionedDataSet(originalDataSet));
+    writer.EndStep();
+    writer.Close();
   }
-  FIDES_DEPRECATED_SUPPRESS_END
+  retVal |= CheckWrittenData(fname, originalMin, originalMax);
 
-  CheckWrittenData(fname, originalMin, originalMax);
+  // Two steps in one file, the append use case.
+  fname = "wavelet2.bp";
+  {
+    fides::io::FidesDataSetWriter writer(fname);
+    writer.SetAdiosConfigFile(argv[1]);
+    for (int step = 0; step < 2; ++step)
+    {
+      writer.BeginStep();
+      writer.Write(viskores::cont::PartitionedDataSet(originalDataSet));
+      writer.EndStep();
+    }
+    writer.Close();
+  }
+  retVal |= CheckWrittenData(fname, originalMin, originalMax);
 
 #if FIDES_USE_MPI
   MPI_Finalize();

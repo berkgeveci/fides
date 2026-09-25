@@ -8,11 +8,9 @@
 //
 //============================================================================
 
-#include <fides/Deprecated.h>
-
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/DataSetWriter.h>
+#include <fides/FidesDataSetWriter.h>
 
 #include <viskores/VectorAnalysis.h>
 #include <viskores/cont/ArrayHandleCartesianProduct.h>
@@ -930,14 +928,15 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
     {
       for (const auto& pds1 : vecPDS1)
       {
-        FIDES_DEPRECATED_SUPPRESS_BEGIN
         {
-          fides::io::DataSetWriter writer(fname);
+          fides::io::FidesDataSetWriter writer(fname);
           if (!(wf.size() == 1 && wf[0] == "ALL"))
             writer.SetWriteFields(wf);
-          writer.Write(pds1, "BPFile");
+          writer.BeginStep();
+          writer.Write(pds1);
+          writer.EndStep();
+          writer.Close();
         }
-        FIDES_DEPRECATED_SUPPRESS_END
         auto pds2 = ReadData(numBlocks, rank, fname);
         retVal = ValidateDataSets(pds1, pds2, wf);
 
@@ -1016,20 +1015,20 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
         }
 
         //Write each step.
-        FIDES_DEPRECATED_SUPPRESS_BEGIN
         {
-          fides::io::DataSetAppendWriter writer(fname);
+          fides::io::FidesDataSetWriter writer(fname);
           if (!(wf.size() == 1 && wf[0] == "ALL"))
             writer.SetWriteFields(wf);
 
           for (std::size_t t = 0; t < nTime; t++)
           {
             auto pds = allPDS1[t][i];
-            writer.Write(pds, "BPFile");
+            writer.BeginStep();
+            writer.Write(pds);
+            writer.EndStep();
           }
           writer.Close();
         }
-        FIDES_DEPRECATED_SUPPRESS_END
 
         //Now, read them back in.
         auto blockSelection = CreateBlockSelection(rank, numBlocks);

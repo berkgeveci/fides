@@ -57,8 +57,7 @@ if(FIDES_USE_VISKORES)
   list(APPEND fides_srcs
     viskores/FidesDataSetWriterViskores.cxx
     viskores/ViskoresBuilder.cxx
-    xgc/XGCCommon.cxx
-    DataSetWriter.cxx)
+    xgc/XGCCommon.cxx)
   list(APPEND private_headers
     viskores/FidesDataSetWriterViskores.h
     viskores/ViskoresBuilder.h
@@ -75,7 +74,6 @@ set(headers
   Configure.h
   DataContainer.h
   DataSetReader.h
-  DataSetWriter.h
   DataSource.h
   DataSourceFactory.h
   Deprecated.h
