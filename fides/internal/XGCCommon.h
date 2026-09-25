@@ -14,8 +14,7 @@
 #include <fides/internal/DataModel.h>
 #include <fides/internal/Value.h>
 
-#include <viskores/Types.h>
-
+#include <cstdint>
 #include <memory>
 
 namespace fides
@@ -29,8 +28,8 @@ namespace datamodel
 struct XGCBlockInfo
 {
   size_t BlockId;
-  viskores::Id NumberOfPlanesOwned;
-  viskores::Id PlaneStartId;
+  int64_t NumberOfPlanesOwned;
+  int64_t PlaneStartId;
 };
 
 /// \brief Has common functionality for XGC that can be used
@@ -46,12 +45,12 @@ struct XGCCommon
   static void ProcessNumberOfPlanes(const rapidjson::Value& nPlanes, DataSourcesType& sources);
 
   /// Reads number of planes from data and returns it immediately
-  viskores::Id GetNumberOfPlanes(const std::unordered_map<std::string, std::string>& paths,
-                                 DataSourcesType& sources);
+  int64_t GetNumberOfPlanes(const std::unordered_map<std::string, std::string>& paths,
+                            DataSourcesType& sources);
 
   /// Returns the number of equal toroidal spacings in a full turn. This can
   /// exceed the number of stored planes when XGC writes a simulation wedge.
-  viskores::Id GetNumberOfCoordinatePlanes() const;
+  int64_t GetNumberOfCoordinatePlanes() const;
 
   /// Gets the number of Fides blocks. Will throw an error if the
   /// planes have not been mapped to blocks yet.
@@ -82,10 +81,10 @@ struct XGCCommon
 
   /// Sets the offset, in toroidal plane spacings, used by XGC coordinates and
   /// derived toroidal coordinate fields.
-  void SetPlaneOffset(viskores::Float64 planeOffset);
+  void SetPlaneOffset(double planeOffset);
 
   /// Returns the offset, in toroidal plane spacings, for this XGC data model.
-  viskores::Float64 GetPlaneOffset() const;
+  double GetPlaneOffset() const;
 
 private:
   class XGCConfig;

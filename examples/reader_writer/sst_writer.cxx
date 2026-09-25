@@ -11,7 +11,7 @@
 // Fides headers MUST be included before <mpi.h> to prevent legacy MPI C++
 // binding linker errors (e.g., undefined reference to MPI::Comm).
 #include <fides/DataSetReader.h>
-#include <fides/FidesDataSetWriter.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/VectorAnalysis.h>
 #include <viskores/cont/ArrayHandleCartesianProduct.h>
@@ -203,9 +203,9 @@ int main(int argc, char** argv)
 
   std::string fname = "sst-test.bp";
 #if FIDES_USE_MPI
-  fides::io::FidesDataSetWriter writer(fname, writerComm, "SST");
+  fides::io::ViskoresDataSetWriter writer(fname, writerComm, "SST");
 #else
-  fides::io::FidesDataSetWriter writer(fname, "SST");
+  fides::io::ViskoresDataSetWriter writer(fname, "SST");
 #endif
 
   for (int step = 0; step < 4; step++)

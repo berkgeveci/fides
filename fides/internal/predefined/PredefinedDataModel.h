@@ -11,16 +11,10 @@
 #ifndef fides_datamodel_PredefinedDataModel_H
 #define fides_datamodel_PredefinedDataModel_H
 
-#include <fides/internal/DataWrapHelper.h>
-
 #include <fides_rapidjson.h>
 // clang-format off
 #include FIDES_RAPIDJSON(rapidjson/document.h)
 // clang-format on
-
-#if FIDES_USE_VISKORES
-#include <viskores/cont/DataSet.h>
-#endif
 
 #include <memory>
 #include <set>
@@ -43,9 +37,6 @@ class PredefinedDataModel
 {
 public:
   PredefinedDataModel(std::shared_ptr<InternalMetadataSource> source);
-#if FIDES_USE_VISKORES
-  PredefinedDataModel(const viskores::cont::DataSet& dataSet);
-#endif
   virtual ~PredefinedDataModel() = default;
 
   /// Generate and return the DOM. The optional print argument
@@ -92,23 +83,15 @@ protected:
   /// DOM with the name of the data model
   virtual void AddRootToDocument(rapidjson::Value& root) = 0;
 
-#if FIDES_USE_VISKORES
-  virtual void AddFieldAttributes(
-    std::unordered_map<std::string, std::vector<std::string>>& attrMap);
-#endif
-
   rapidjson::Document Doc;
   std::string DataSourceName = "source";
   std::shared_ptr<InternalMetadataSource> MetadataSource;
 
   /// Whether \c varName is written in only one step of several, so the
-  /// model must mark it static. False when the model describes a Viskores
-  /// data set rather than a file.
+  /// model must mark it static. False when the model has no metadata
+  /// source to ask.
   bool IsWrittenOnce(const std::string& varName) const;
 
-#if FIDES_USE_VISKORES
-  viskores::cont::DataSet DataSetSource;
-#endif
   bool FieldsToWriteSet;
   std::set<std::string> FieldsToWrite;
 };
@@ -121,17 +104,8 @@ protected:
 /// Fides_Spacing.
 class UniformDataModel : public PredefinedDataModel
 {
-#if FIDES_USE_VISKORES
-  using StructuredCell3DType = viskores::cont::CellSetStructured<3>;
-  using StructuredCell2DType = viskores::cont::CellSetStructured<2>;
-  using StructuredCell1DType = viskores::cont::CellSetStructured<1>;
-#endif
-
 public:
   UniformDataModel(std::shared_ptr<InternalMetadataSource> source);
-#if FIDES_USE_VISKORES
-  UniformDataModel(const viskores::cont::DataSet& dataSet);
-#endif
 
   std::unordered_map<std::string, std::vector<std::string>> GetAttributes() override;
 
@@ -148,21 +122,8 @@ protected:
 /// Fides_Data_Model should be set to 'rectilinear'.
 class RectilinearDataModel : public PredefinedDataModel
 {
-#if FIDES_USE_VISKORES
-  using RectilinearCoordType = viskores::cont::ArrayHandleCartesianProduct<
-    viskores::cont::ArrayHandle<viskores::FloatDefault>,
-    viskores::cont::ArrayHandle<viskores::FloatDefault>,
-    viskores::cont::ArrayHandle<viskores::FloatDefault>>;
-  using StructuredCell3DType = viskores::cont::CellSetStructured<3>;
-  using StructuredCell2DType = viskores::cont::CellSetStructured<2>;
-  using StructuredCell1DType = viskores::cont::CellSetStructured<1>;
-#endif
-
 public:
   RectilinearDataModel(std::shared_ptr<InternalMetadataSource> source);
-#if FIDES_USE_VISKORES
-  RectilinearDataModel(const viskores::cont::DataSet& dataSet);
-#endif
 
   std::unordered_map<std::string, std::vector<std::string>> GetAttributes() override;
 
@@ -178,17 +139,8 @@ protected:
 /// Fides_Data_Model should be set to 'unstructured'.
 class UnstructuredDataModel : public PredefinedDataModel
 {
-#if FIDES_USE_VISKORES
-  using UnstructuredCoordType = viskores::cont::ArrayHandle<viskores::Vec3f>;
-  using UnstructuredSingleType = viskores::cont::CellSetSingleType<>;
-  using UnstructuredType = viskores::cont::CellSetExplicit<>;
-#endif
-
 public:
   UnstructuredDataModel(std::shared_ptr<InternalMetadataSource> source);
-#if FIDES_USE_VISKORES
-  UnstructuredDataModel(const viskores::cont::DataSet& dataSet);
-#endif
 
   std::unordered_map<std::string, std::vector<std::string>> GetAttributes() override;
 
@@ -206,17 +158,8 @@ protected:
 /// attribute with the name Fides_Cell_Type to specify the  cell type.
 class UnstructuredSingleTypeDataModel : public UnstructuredDataModel
 {
-#if FIDES_USE_VISKORES
-  using UnstructuredCoordType = viskores::cont::ArrayHandle<viskores::Vec3f>;
-  using UnstructuredSingleType = viskores::cont::CellSetSingleType<>;
-  using UnstructuredType = viskores::cont::CellSetExplicit<>;
-#endif
-
 public:
   UnstructuredSingleTypeDataModel(std::shared_ptr<InternalMetadataSource> source);
-#if FIDES_USE_VISKORES
-  UnstructuredSingleTypeDataModel(const viskores::cont::DataSet& dataSet);
-#endif
 
   std::unordered_map<std::string, std::vector<std::string>> GetAttributes() override;
 
@@ -225,13 +168,13 @@ protected:
   void AddRootToDocument(rapidjson::Value& root) override;
 };
 
-#if FIDES_USE_VISKORES
-/// Creates an XGC data model with data sources 'mesh' and '3d'.
-/// Fides_Data_Model should be set to 'xgc'.
+/// \brief Data model for XGC data: mesh, 3d and diag files plus the
+/// field-following mapping sources, described by ADIOS attributes.
 class XGCDataModel : public PredefinedDataModel
 {
 public:
   XGCDataModel(std::shared_ptr<InternalMetadataSource> source);
+
   rapidjson::Document& GetDOM(bool print = false) override;
 
   std::unordered_map<std::string, std::vector<std::string>> GetAttributes() override;
@@ -244,8 +187,6 @@ protected:
   void CreateFields(rapidjson::Value& parent) override;
   void AddRootToDocument(rapidjson::Value& root) override;
 };
-#endif
-
 }
 }
 

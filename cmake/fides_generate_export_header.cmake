@@ -1,9 +1,21 @@
 include(GenerateExportHeader)
 
 #-----------------------------------------------------------------------------
+# fides_generate_export_header(<target> [BASE_NAME <name>])
+#
+# Generates <name>_export.h (default <name> = <target>) defining
+# <NAME>_EXPORT / <NAME>_NO_EXPORT / <NAME>_EXPORT_DEPRECATED for the given
+# target, adds it to the target's sources and include directories and installs
+# it. fides_core passes BASE_NAME fides so that the historical fides_export.h /
+# FIDES_EXPORT names stay in use for the core headers.
 function(fides_generate_export_header lib_name)
-  string(TOUPPER ${lib_name} BASE_NAME_UPPER)
-  set(export_file "${CMAKE_CURRENT_BINARY_DIR}/${lib_name}_export.h")
+  cmake_parse_arguments(_feh "" "BASE_NAME" "" ${ARGN})
+  set(base_name ${lib_name})
+  if(_feh_BASE_NAME)
+    set(base_name ${_feh_BASE_NAME})
+  endif()
+  string(TOUPPER ${base_name} BASE_NAME_UPPER)
+  set(export_file "${CMAKE_CURRENT_BINARY_DIR}/${base_name}_export.h")
 
   # generate an export header
   generate_export_header(${lib_name}

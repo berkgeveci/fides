@@ -10,11 +10,10 @@
 
 #include <fides/internal/DataModel.h>
 #include <fides/internal/Value.h>
-#include <fides/xgc/XGCCommon.h>
-
-#include <viskores/Math.h>
+#include <fides/internal/XGCCommon.h>
 
 #include <cmath>
+#include <cstdint>
 #include <numeric>
 
 namespace fides
@@ -22,13 +21,18 @@ namespace fides
 namespace datamodel
 {
 
+namespace
+{
+constexpr double kTwoPi = 6.283185307179586476925286766559;
+}
+
 class XGCCommon::XGCConfig
 {
 public:
   std::shared_ptr<Value> NumberOfPlanes;
-  viskores::Id PlanesPerUserBlock = 8;
-  viskores::Id NumberOfCoordinatePlanes = -1;
-  viskores::Float64 PlaneOffset = 0;
+  int64_t PlanesPerUserBlock = 8;
+  int64_t NumberOfCoordinatePlanes = -1;
+  double PlaneOffset = 0;
   std::string PlaneSpacingDataSource = "mesh";
   bool PlaneSpacingChecked = false;
   bool CoversFullToroidalDomain = true;
@@ -37,10 +41,10 @@ public:
 
 class XGCCommon::XGCCommonImpl
 {
-  viskores::Id ReadScalar(std::string varName,
-                          const std::unordered_map<std::string, std::string>& paths,
-                          DataSourcesType& sources,
-                          std::shared_ptr<Value> numPlanesValue)
+  int64_t ReadScalar(std::string varName,
+                     const std::unordered_map<std::string, std::string>& paths,
+                     DataSourcesType& sources,
+                     std::shared_ptr<Value> numPlanesValue)
   {
     // Since we're reading a scalar value from ADIOS, it should be immediately available,
     // regardless of using sync or deferred Gets.
@@ -61,46 +65,46 @@ class XGCCommon::XGCCommonImpl
     switch (raw.Type)
     {
       case fides::DataType::Float32:
-        return static_cast<viskores::Id>(raw.GetValue<float>(0));
+        return static_cast<int64_t>(raw.GetValue<float>(0));
       case fides::DataType::Float64:
-        return static_cast<viskores::Id>(raw.GetValue<double>(0));
+        return static_cast<int64_t>(raw.GetValue<double>(0));
       case fides::DataType::Int8:
-        return static_cast<viskores::Id>(raw.GetValue<int8_t>(0));
+        return static_cast<int64_t>(raw.GetValue<int8_t>(0));
       case fides::DataType::Int16:
-        return static_cast<viskores::Id>(raw.GetValue<int16_t>(0));
+        return static_cast<int64_t>(raw.GetValue<int16_t>(0));
       case fides::DataType::Int32:
-        return static_cast<viskores::Id>(raw.GetValue<int32_t>(0));
+        return static_cast<int64_t>(raw.GetValue<int32_t>(0));
       case fides::DataType::Int64:
-        return static_cast<viskores::Id>(raw.GetValue<int64_t>(0));
+        return static_cast<int64_t>(raw.GetValue<int64_t>(0));
       case fides::DataType::UInt8:
-        return static_cast<viskores::Id>(raw.GetValue<uint8_t>(0));
+        return static_cast<int64_t>(raw.GetValue<uint8_t>(0));
       case fides::DataType::UInt16:
-        return static_cast<viskores::Id>(raw.GetValue<uint16_t>(0));
+        return static_cast<int64_t>(raw.GetValue<uint16_t>(0));
       case fides::DataType::UInt32:
-        return static_cast<viskores::Id>(raw.GetValue<uint32_t>(0));
+        return static_cast<int64_t>(raw.GetValue<uint32_t>(0));
       case fides::DataType::UInt64:
-        return static_cast<viskores::Id>(raw.GetValue<uint64_t>(0));
+        return static_cast<int64_t>(raw.GetValue<uint64_t>(0));
       default:
         throw std::runtime_error("Unsupported data type for " + varName);
     }
   }
 
-  void AddBlock(size_t blockId, viskores::Id startPlaneId, viskores::Id planeCount)
+  void AddBlock(size_t blockId, int64_t startPlaneId, int64_t planeCount)
   {
     auto planeInfo = std::make_pair(startPlaneId, planeCount);
     this->PlaneMapping.insert(std::make_pair(blockId, std::move(planeInfo)));
   }
 
   // block id -> pair(plane id start, num planes in block)
-  std::unordered_map<size_t, std::pair<viskores::Id, viskores::Id>> PlaneMapping;
+  std::unordered_map<size_t, std::pair<int64_t, int64_t>> PlaneMapping;
   size_t NumberOfBlocks = 0;
   bool PlanesMapped = false;
-  viskores::Id NumberOfPlanes = -1;
+  int64_t NumberOfPlanes = -1;
 
 public:
-  viskores::Id GetNumberOfPlanes(const std::unordered_map<std::string, std::string>& paths,
-                                 DataSourcesType& sources,
-                                 std::shared_ptr<Value> numPlanesValue)
+  int64_t GetNumberOfPlanes(const std::unordered_map<std::string, std::string>& paths,
+                            DataSourcesType& sources,
+                            std::shared_ptr<Value> numPlanesValue)
   {
     this->NumberOfPlanes = this->ReadScalar("number_of_planes", paths, sources, numPlanesValue);
     return this->NumberOfPlanes;
@@ -109,7 +113,7 @@ public:
   // in addition to their normal plane assignment, every plane needs to also have the first plane
   // from the next block (or block 0 for the last block), in order to have the cells that are between
   // blocks
-  void MapPlanesToBlocks(viskores::Id planesPerUserBlock)
+  void MapPlanesToBlocks(int64_t planesPerUserBlock)
   {
     if (this->NumberOfPlanes <= 0)
     {
@@ -128,11 +132,11 @@ public:
     // in this case, we need to make sure each block also gets the first plane from the next block
     size_t nPlanesRem = static_cast<size_t>(this->NumberOfPlanes) % this->NumberOfBlocks;
     // need to update planesPerUserBlock since it may have changed
-    planesPerUserBlock = this->NumberOfPlanes / static_cast<viskores::Id>(this->NumberOfBlocks);
-    viskores::Id startPlaneId = 0;
+    planesPerUserBlock = this->NumberOfPlanes / static_cast<int64_t>(this->NumberOfBlocks);
+    int64_t startPlaneId = 0;
     for (size_t block = 0; block < this->NumberOfBlocks; ++block)
     {
-      viskores::Id planeCount = planesPerUserBlock;
+      int64_t planeCount = planesPerUserBlock;
       if (block < nPlanesRem)
       {
         // add a plane to the first nPlanesRem Blocks
@@ -169,11 +173,11 @@ public:
         }
         if (getPlaneSelection)
         {
-          for (viskores::Id i = blockInfo.PlaneStartId;
+          for (int64_t i = blockInfo.PlaneStartId;
                i < blockInfo.PlaneStartId + blockInfo.NumberOfPlanesOwned;
                ++i)
           {
-            viskores::Id planeId = i;
+            int64_t planeId = i;
             if (planeId == this->NumberOfPlanes)
             {
               // to handle last plane on n-1 block
@@ -227,14 +231,14 @@ void XGCCommon::ProcessNumberOfPlanes(const rapidjson::Value& nPlanes, DataSourc
   CurrentConfig = std::move(config);
 }
 
-viskores::Id XGCCommon::GetNumberOfPlanes(const std::unordered_map<std::string, std::string>& paths,
-                                          DataSourcesType& sources)
+int64_t XGCCommon::GetNumberOfPlanes(const std::unordered_map<std::string, std::string>& paths,
+                                     DataSourcesType& sources)
 {
   if (!this->Config->NumberOfPlanes)
   {
     throw std::runtime_error("XGC number_of_planes has not been configured.");
   }
-  viskores::Id numberOfPlanes =
+  int64_t numberOfPlanes =
     this->Impl->GetNumberOfPlanes(paths, sources, this->Config->NumberOfPlanes);
   if (!this->Config->PlaneSpacingChecked)
   {
@@ -260,12 +264,12 @@ viskores::Id XGCCommon::GetNumberOfPlanes(const std::unordered_map<std::string, 
         auto values = meshSource->second->GetScalarVariable(planeSpacingVariable, selections);
         if (values.size() != 1 || values[0].NumValues != 1)
           throw std::runtime_error("XGC delta_phi should be a scalar value.");
-        const auto planeSpacing = GetRawArrayValueAs<viskores::Float64>(values[0], 0);
+        const auto planeSpacing = GetRawArrayValueAs<double>(values[0], 0);
         if (!(planeSpacing > 0))
           throw std::runtime_error("XGC delta_phi must be positive.");
-        const auto coordinatePlanes = static_cast<viskores::Id>(
-          std::llround(static_cast<double>(viskores::TwoPi() / planeSpacing)));
-        const auto spacingError = std::abs(coordinatePlanes * planeSpacing - viskores::TwoPi());
+        const auto coordinatePlanes =
+          static_cast<int64_t>(std::llround(static_cast<double>(kTwoPi / planeSpacing)));
+        const auto spacingError = std::abs(coordinatePlanes * planeSpacing - kTwoPi);
         if (coordinatePlanes < numberOfPlanes || spacingError > 1.e-6)
         {
           throw std::runtime_error(
@@ -281,7 +285,7 @@ viskores::Id XGCCommon::GetNumberOfPlanes(const std::unordered_map<std::string, 
   return numberOfPlanes;
 }
 
-viskores::Id XGCCommon::GetNumberOfCoordinatePlanes() const
+int64_t XGCCommon::GetNumberOfCoordinatePlanes() const
 {
   if (this->Config->NumberOfCoordinatePlanes <= 0)
     throw std::runtime_error("XGC number of coordinate planes has not been read.");
@@ -341,12 +345,12 @@ bool XGCCommon::GetIsPeriodic(const fides::metadata::MetaData& selections) const
   return this->Config->IsPeriodic && this->Config->CoversFullToroidalDomain;
 }
 
-void XGCCommon::SetPlaneOffset(viskores::Float64 planeOffset)
+void XGCCommon::SetPlaneOffset(double planeOffset)
 {
   this->Config->PlaneOffset = planeOffset;
 }
 
-viskores::Float64 XGCCommon::GetPlaneOffset() const
+double XGCCommon::GetPlaneOffset() const
 {
   return this->Config->PlaneOffset;
 }

@@ -13,16 +13,73 @@
 #include <fides/DataSource.h>
 #include <fides/Keys.h>
 
-#if FIDES_USE_VISKORES
-#include <viskores/cont/ArrayHandle.h>
-#include <viskores/cont/CastAndCall.h>
-#include <viskores/cont/Storage.h>
-#endif
-
 namespace fides
 {
 namespace datamodel
 {
+
+void MoveNodeInto(const conduit::Node& src, conduit::Node& dst)
+{
+  const conduit::DataType& dt = src.dtype();
+  if (dt.is_empty())
+  {
+    return;
+  }
+  if (dt.is_object())
+  {
+    for (conduit::index_t i = 0; i < src.number_of_children(); ++i)
+    {
+      const conduit::Node& child = src.child(i);
+      MoveNodeInto(child, dst[child.name()]);
+    }
+  }
+  else if (dt.is_list())
+  {
+    for (conduit::index_t i = 0; i < src.number_of_children(); ++i)
+    {
+      MoveNodeInto(src.child(i), dst.append());
+    }
+  }
+  else if (src.is_data_external())
+  {
+    dst.set_external(dt, const_cast<void*>(src.data_ptr()));
+  }
+  else
+  {
+    dst.set(src);
+  }
+}
+
+void SetInt64Triple(conduit::Node& node, const int64_t v[3])
+{
+  const conduit::int64 tmp[3] = { static_cast<conduit::int64>(v[0]),
+                                  static_cast<conduit::int64>(v[1]),
+                                  static_cast<conduit::int64>(v[2]) };
+  node.set(tmp, 3);
+}
+
+void SetDoubleTriple(conduit::Node& node, const double v[3])
+{
+  node.set(v, 3);
+}
+
+void EmitCustom(fides::OutputBuilder& builder,
+                conduit::Node& node,
+                const std::string& type,
+                const conduit::Node& scalars,
+                const std::map<std::string, fides::Buffer>& arrays)
+{
+  for (conduit::index_t i = 0; i < scalars.number_of_children(); ++i)
+  {
+    const conduit::Node& child = scalars.child(i);
+    node[child.name()] = child;
+  }
+  node["type"] = type;
+  for (const auto& kv : arrays)
+  {
+    builder.BindBuffer(node, kv.first, kv.second);
+  }
+}
 
 DataModelBase::ReadCacheKey::ReadCacheKey(const fides::metadata::MetaData& selections,
                                           bool isStatic,
@@ -138,87 +195,5 @@ void DataModelBase::ProcessJSON(const rapidjson::Value& json, DataSourcesType& s
     }
   }
 }
-
-#if FIDES_USE_VISKORES
-struct ArrayHandleWithoutDataOwnership
-{
-public:
-  viskores::cont::UnknownArrayHandle Handle;
-
-  template <typename T, typename S>
-  void operator()(viskores::cont::ArrayHandle<T, S> handle)
-  {
-    this->operator()(handle);
-  }
-
-  template <typename T>
-  void operator()(viskores::cont::ArrayHandle<T, viskores::cont::StorageTagBasic> handle)
-  {
-    if (handle.GetBuffers().empty())
-    {
-      return;
-    }
-    handle.SyncControlArray();
-
-    auto bufInfo = handle.GetBuffers()[0].GetHostBufferInfo();
-    auto data = bufInfo.GetPointer();
-    auto size = viskores::internal::NumberOfValuesToNumberOfBytes<T>(handle.GetNumberOfValues());
-
-    // clang-format off
-    viskores::cont::ArrayHandle<T, viskores::cont::StorageTagBasic> cacheHandle(std::vector<viskores::cont::internal::Buffer>{
-      viskores::cont::internal::MakeBuffer(
-        /*device=*/      viskores::cont::DeviceAdapterTagUndefined{},
-        /*memory=*/      data,
-        /*container=*/   data,
-        /*size=*/        size,
-        /*deleter=*/     [](void*) {}, // delete method is no-op
-        /*reallocater=*/ viskores::cont::internal::InvalidRealloc)
-    });
-    // clang-format on
-
-    this->Handle = cacheHandle;
-  }
-
-  template <typename T>
-  void operator()(viskores::cont::ArrayHandle<T, viskores::cont::StorageTagSOA> handle)
-  {
-    if (handle.GetBuffers().empty())
-    {
-      return;
-    }
-    handle.SyncControlArray();
-    auto srcBuffers = handle.GetBuffers();
-    std::vector<viskores::cont::internal::Buffer> buffers;
-    for (size_t i = 0; i < srcBuffers.size(); ++i)
-    {
-      auto bufInfo = srcBuffers[i].GetHostBufferInfo();
-      auto data = bufInfo.GetPointer();
-      auto size = bufInfo.GetSize();
-      // clang-format off
-      buffers.emplace_back(viskores::cont::internal::MakeBuffer(
-        /*device=*/      viskores::cont::DeviceAdapterTagUndefined{},
-        /*memory=*/      data,
-        /*container=*/   data,
-        /*size=*/        size,
-        /*deleter=*/     [](void*) {}, // delete method is no-op
-        /*reallocater=*/ viskores::cont::internal::InvalidRealloc)
-      );
-      // clang-format on
-    }
-
-    viskores::cont::ArrayHandle<T, viskores::cont::StorageTagSOA> cacheHandle(std::move(buffers));
-    this->Handle = cacheHandle;
-  }
-};
-
-viskores::cont::UnknownArrayHandle make_ArrayHandleWithoutDataOwnership(
-  const viskores::cont::UnknownArrayHandle& uah)
-{
-  ArrayHandleWithoutDataOwnership ownerlessAHBuilder;
-  viskores::cont::CastAndCall(uah, ownerlessAHBuilder);
-  return ownerlessAHBuilder.Handle;
-}
-#endif // FIDES_USE_VISKORES
-
 }
 }

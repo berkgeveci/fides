@@ -36,7 +36,7 @@ struct Field;
 /// \brief Top-level data model for traditional dataset-shaped data.
 ///
 /// Holds the coordinate system, cell set, and fields parsed from a Fides
-/// JSON schema and drives reading them through an \c OutputBuilder. Peer of
+/// JSON schema and drives reading them into the IR. Peer of
 /// VTK's \c vtkDataSet within the \c DataObjectModel hierarchy.
 struct DataSetModel : public DataObjectModel
 {
@@ -66,10 +66,9 @@ struct DataSetModel : public DataObjectModel
   void Read(const std::unordered_map<std::string, std::string>& paths,
             DataSourcesType& sources,
             const fides::metadata::MetaData& selections,
-            fides::OutputBuilder& builder) override;
+            fides::OutputBuilder& builder,
+            conduit::Node& item) override;
 
-  void PostRead(fides::DataContainer& container,
-                const fides::metadata::MetaData& selections) override;
 
 private:
   /// Expands any wildcard fields using \c metadataSource. Updates \c Fields

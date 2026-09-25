@@ -8,7 +8,7 @@
 //
 //============================================================================
 
-#include <fides/FidesWriter.h>
+#include <fides/internal/FidesWriter.h>
 
 #if FIDES_USE_MPI
 #include <fides/fides_mpi.h>

@@ -13,30 +13,22 @@
 // block becomes one partition of the output, the same way ADIOS2 blocks do.
 // Covers the ConduitDataSource API directly, a cell_grid model, an
 // unstructured_grid model and a uniform grid with per-block starts, with and
-// without a block selection, and variables with no blocks on this rank.
+// without a block selection, and variables with no blocks on this rank,
+// checking the IR the reader produces.
+
+#include <fides/FidesOptions.h>
 
 #include <fides/ConduitDataSource.h>
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/ExternalDataRegistry.h>
 #include <fides/FidesTypes.h>
 #include <fides/Keys.h>
+#include <fides/OutputBuilder.h>
 
 #include <fides_rapidjson.h>
 // clang-format off
 #include FIDES_RAPIDJSON(rapidjson/document.h)
 // clang-format on
-
-#include <vtkCellAttribute.h>
-#include <vtkCellGrid.h>
-#include <vtkDataArray.h>
-#include <vtkFiltersCellGrid.h>
-#include <vtkIOCellGrid.h>
-#include <vtkImageData.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkPointData.h>
-#include <vtkStringToken.h>
-#include <vtkUnstructuredGrid.h>
 
 #include "conduit.hpp"
 
@@ -48,7 +40,6 @@
 #include <cstdint>
 #include <iostream>
 #include <memory>
-#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -65,13 +56,58 @@ bool Check(bool ok, const std::string& msg)
   return ok;
 }
 
-void EnsureCellGridRegistration()
+/// The partitions of the single item of \c ir, or nullptr when it has none.
+const conduit::Node* Partitions(const fides::OutputBuilder& ir)
 {
-  static std::once_flag once;
-  std::call_once(once, []() {
-    vtkFiltersCellGrid::RegisterCellsAndResponders();
-    vtkIOCellGrid::RegisterCellsAndResponders();
-  });
+  const conduit::Node& root = ir.GetOutputNode();
+  if (!root.has_child("items") || root["items"].number_of_children() != 1 ||
+      !root["items"][0].has_child("partitions"))
+  {
+    return nullptr;
+  }
+  return &root["items"][0]["partitions"];
+}
+
+size_t NumberOfPartitions(const fides::OutputBuilder& ir)
+{
+  const conduit::Node* parts = Partitions(ir);
+  return parts ? static_cast<size_t>(parts->number_of_children()) : 0;
+}
+
+/// Value \c i of a float64 buffer bound at \c parent[key], or NaN.
+double ValueAt(const fides::OutputBuilder& ir,
+               const conduit::Node& parent,
+               const std::string& key,
+               size_t i)
+{
+  fides::Buffer buffer = fides::BufferFromNode(ir, parent, key);
+  if (!buffer.IsValid() || buffer.Type != fides::DataType::Float64 ||
+      i >= buffer.NumValues * static_cast<size_t>(buffer.NumComponents))
+  {
+    return std::nan("");
+  }
+  return buffer.GetPointer<double>()[i];
+}
+
+/// Number of tuples of the buffer bound at \c parent[key], or 0.
+size_t TuplesAt(const fides::OutputBuilder& ir, const conduit::Node& parent, const std::string& key)
+{
+  fides::Buffer buffer = fides::BufferFromNode(ir, parent, key);
+  return buffer.IsValid() ? buffer.NumValues : 0;
+}
+
+const conduit::Node* FindChildNamed(const conduit::Node& list,
+                                    const std::string& key,
+                                    const std::string& name)
+{
+  for (conduit::index_t i = 0; i < list.number_of_children(); ++i)
+  {
+    if (list[i][key].as_string() == name)
+    {
+      return &list[i];
+    }
+  }
+  return nullptr;
 }
 
 fides::metadata::MetaData SelectBlocks(const std::vector<size_t>& blocks)
@@ -131,8 +167,7 @@ bool TestDataSource()
   node["variables/s/data"].set(std::vector<double>{ 10, 11 });
   node["variables/s/shape"].set(std::vector<std::int64_t>{ 2 });
 
-  auto wrapped = fides::WrapExternal(&node);
-  const std::string token = fides::io::ExternalDataRegistry::Instance().Register(wrapped);
+  const std::string token = fides::io::ExternalDataRegistry::Instance().Register(&node);
 
   // The path helper expects a schema document whose root is an object.
   auto doc = std::make_shared<rapidjson::Document>();
@@ -327,52 +362,60 @@ void BuildMultiBlockCellGridNode(conduit::Node& node)
   }
 }
 
-/// Checks that \c cg is the cell grid of block \c block.
-bool CheckCellGridBlock(vtkCellGrid* cg, size_t block)
+/// Checks that partition \c part of \c ir is the cell grid of block \c block.
+bool CheckCellGridBlock(const fides::OutputBuilder& ir, const conduit::Node& part, size_t block)
 {
   const std::string which = "partition from block " + std::to_string(block);
-  bool ok = Check(cg != nullptr, which + " should be a vtkCellGrid");
-  if (!cg)
+  if (!Check(part.has_child("cell_grid"), which + " should be a cell grid"))
   {
     return false;
   }
-  ok = ok && Check(cg->GetNumberOfCells() == 1, which + " should have 1 cell");
-
-  double bounds[6];
-  cg->GetBounds(bounds);
-  ok = ok &&
-    Check(std::abs(bounds[0] - static_cast<double>(block)) < 1e-12 &&
-            std::abs(bounds[1] - static_cast<double>(block + 1)) < 1e-12,
-          which + " has wrong x bounds");
-
-  auto* scalar0 = cg->GetCellAttributeByName("scalar0");
-  ok = ok && Check(scalar0 != nullptr, which + " is missing scalar0");
-  if (scalar0)
+  const conduit::Node& cg = part["cell_grid"];
+  const conduit::Node* shape = FindChildNamed(cg["attributes"], "name", "shape");
+  const conduit::Node* scalar0 = FindChildNamed(cg["attributes"], "name", "scalar0");
+  bool ok = Check(shape && scalar0, which + " is missing the shape or scalar0 attribute");
+  if (!ok)
   {
-    auto info = scalar0->GetCellTypeInfo(vtkStringToken("vtkDGHex"));
-    auto* values = info.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("values"));
-    ok = ok && Check(values && values->GetNumberOfTuples() == 8, which + " scalar0 tuples");
-    if (values)
+    return false;
+  }
+
+  const conduit::Node* shapeHex =
+    FindChildNamed((*shape)["per_cell_type"], "cell_type_name", "vtkDGHex");
+  ok = ok && Check(shapeHex != nullptr, which + " shape has no vtkDGHex entry");
+  if (shapeHex)
+  {
+    const conduit::Node& roles = (*shapeHex)["roles"];
+    ok =
+      ok && Check(TuplesAt(ir, roles["connectivity"], "data") == 1, which + " should have 1 cell");
+    // Corner 0 sits at x = block, corner 1 at x = block + 1.
+    ok = ok &&
+      Check(ValueAt(ir, roles["values"], "data", 0) == static_cast<double>(block) &&
+              ValueAt(ir, roles["values"], "data", 3) == static_cast<double>(block + 1),
+            which + " has wrong x coordinates");
+  }
+
+  const conduit::Node* scalarHex =
+    FindChildNamed((*scalar0)["per_cell_type"], "cell_type_name", "vtkDGHex");
+  ok = ok && Check(scalarHex != nullptr, which + " scalar0 has no vtkDGHex entry");
+  if (scalarHex)
+  {
+    const conduit::Node& values = (*scalarHex)["roles/values"];
+    ok = ok && Check(TuplesAt(ir, values, "data") == 8, which + " scalar0 tuples");
+    bool match = true;
+    for (size_t i = 0; i < 8; i++)
     {
-      bool match = true;
-      for (vtkIdType i = 0; i < values->GetNumberOfTuples(); i++)
-      {
-        match = match && values->GetComponent(i, 0) == 100.0 * static_cast<double>(block) + i;
-      }
-      ok = ok && Check(match, which + " scalar0 values");
+      match = match && ValueAt(ir, values, "data", i) == 100.0 * static_cast<double>(block) + i;
     }
+    ok = ok && Check(match, which + " scalar0 values");
   }
   return ok;
 }
 
 bool TestCellGrid(const std::string& schemaPath)
 {
-  EnsureCellGridRegistration();
-
   conduit::Node node;
   BuildMultiBlockCellGridNode(node);
-  auto wrapped = fides::WrapExternal(&node);
-  const std::string token = fides::io::ExternalDataRegistry::Instance().Register(wrapped);
+  const std::string token = fides::io::ExternalDataRegistry::Instance().Register(&node);
   const std::unordered_map<std::string, std::string> paths{ { "source", token } };
 
   fides::io::DataSetReader reader(schemaPath);
@@ -384,35 +427,29 @@ bool TestCellGrid(const std::string& schemaPath)
 
   // All blocks.
   {
-    auto container =
-      reader.ReadDataSet(paths, fides::metadata::MetaData(), fides::DataSetType::VTK);
-    auto output = fides::GetAsVTKPDS(*container);
+    auto ir = reader.ReadDataSet(paths, fides::metadata::MetaData());
     ok = ok &&
-      Check(output->GetNumberOfPartitions() == NumCellGridBlocks,
+      Check(NumberOfPartitions(*ir) == NumCellGridBlocks,
             "expected " + std::to_string(NumCellGridBlocks) + " cell grid partitions, got " +
-              std::to_string(output->GetNumberOfPartitions()));
-    for (unsigned int p = 0; p < output->GetNumberOfPartitions(); ++p)
+              std::to_string(NumberOfPartitions(*ir)));
+    for (size_t p = 0; ok && p < NumberOfPartitions(*ir); ++p)
     {
-      ok =
-        ok && CheckCellGridBlock(vtkCellGrid::SafeDownCast(output->GetPartitionAsDataObject(p)), p);
+      ok = ok && CheckCellGridBlock(*ir, (*Partitions(*ir))[static_cast<conduit::index_t>(p)], p);
     }
   }
 
   // A selection of blocks 2 and 0, from the same reader. The static "shape"
   // role cached by the read above must not be reused for this selection.
   {
-    auto container = reader.ReadDataSet(paths, SelectBlocks({ 2, 0 }), fides::DataSetType::VTK);
-    auto output = fides::GetAsVTKPDS(*container);
+    auto ir = reader.ReadDataSet(paths, SelectBlocks({ 2, 0 }));
     ok = ok &&
-      Check(output->GetNumberOfPartitions() == 2,
+      Check(NumberOfPartitions(*ir) == 2,
             "expected 2 selected cell grid partitions, got " +
-              std::to_string(output->GetNumberOfPartitions()));
-    if (output->GetNumberOfPartitions() == 2)
+              std::to_string(NumberOfPartitions(*ir)));
+    if (NumberOfPartitions(*ir) == 2)
     {
-      ok =
-        ok && CheckCellGridBlock(vtkCellGrid::SafeDownCast(output->GetPartitionAsDataObject(0)), 2);
-      ok =
-        ok && CheckCellGridBlock(vtkCellGrid::SafeDownCast(output->GetPartitionAsDataObject(1)), 0);
+      ok = ok && CheckCellGridBlock(*ir, (*Partitions(*ir))[0], 2);
+      ok = ok && CheckCellGridBlock(*ir, (*Partitions(*ir))[1], 0);
     }
   }
 
@@ -470,39 +507,43 @@ bool TestUnstructured()
     AddBlock<double>(node, "temperature", temperature, { 8 });
   }
 
-  auto wrapped = fides::WrapExternal(&node);
-  const std::string token = fides::io::ExternalDataRegistry::Instance().Register(wrapped);
+  const std::string token = fides::io::ExternalDataRegistry::Instance().Register(&node);
   const std::unordered_map<std::string, std::string> paths{ { "source", token } };
 
   fides::io::DataSetReader reader(UnstructuredSchema,
                                   fides::io::DataSetReader::DataModelInput::JSONString);
-  auto container = reader.ReadDataSet(paths, fides::metadata::MetaData(), fides::DataSetType::VTK);
-  auto output = fides::GetAsVTKPDS(*container);
+  auto ir = reader.ReadDataSet(paths, fides::metadata::MetaData());
 
-  bool ok = Check(output->GetNumberOfPartitions() == 2,
-                  "expected 2 unstructured partitions, got " +
-                    std::to_string(output->GetNumberOfPartitions()));
-  for (unsigned int p = 0; ok && p < output->GetNumberOfPartitions(); ++p)
+  bool ok =
+    Check(NumberOfPartitions(*ir) == 2,
+          "expected 2 unstructured partitions, got " + std::to_string(NumberOfPartitions(*ir)));
+  for (size_t p = 0; ok && p < NumberOfPartitions(*ir); ++p)
   {
     const std::string which = "unstructured partition " + std::to_string(p);
-    auto* ug = vtkUnstructuredGrid::SafeDownCast(output->GetPartition(p));
-    ok = ok && Check(ug != nullptr, which + " should be a vtkUnstructuredGrid");
-    if (!ug)
+    const conduit::Node& part = (*Partitions(*ir))[static_cast<conduit::index_t>(p)];
+    ok = ok &&
+      Check(part["coordinate_system/type"].as_string() == "array" &&
+              part["cell_set/type"].as_string() == "single_type",
+            which + " should have array coordinates and single_type cells");
+    if (!ok)
     {
       break;
     }
     ok = ok &&
-      Check(ug->GetNumberOfCells() == 1 && ug->GetNumberOfPoints() == 8,
-            which + " should have 1 cell and 8 points");
-    ok = ok && Check(std::abs(ug->GetBounds()[0] - 2.0 * p) < 1e-12, which + " has wrong x bounds");
-    auto* temperature = ug->GetPointData()->GetArray("temperature");
+      Check(TuplesAt(*ir, part["coordinate_system"], "values") == 8 &&
+              TuplesAt(*ir, part["cell_set"], "connectivity") == 8,
+            which + " should have 8 points and one hexahedron's connectivity");
+    ok = ok &&
+      Check(ValueAt(*ir, part["coordinate_system"], "values", 0) == 2.0 * static_cast<double>(p),
+            which + " has wrong x coordinates");
+    const conduit::Node* temperature = FindChildNamed(part["fields"], "name", "temperature");
     ok = ok && Check(temperature != nullptr, which + " is missing temperature");
     if (temperature)
     {
-      bool match = true;
-      for (vtkIdType i = 0; i < temperature->GetNumberOfTuples(); i++)
+      bool match = TuplesAt(*ir, *temperature, "values") == 8;
+      for (size_t i = 0; match && i < 8; i++)
       {
-        match = match && temperature->GetComponent(i, 0) == 10.0 * p + i;
+        match = ValueAt(*ir, *temperature, "values", i) == 10.0 * static_cast<double>(p) + i;
       }
       ok = ok && Check(match, which + " temperature values");
     }
@@ -561,45 +602,50 @@ bool TestUniform()
       std::vector<std::int64_t>{ 2 * static_cast<std::int64_t>(b), 0, 0 });
   }
 
-  auto wrapped = fides::WrapExternal(&node);
-  const std::string token = fides::io::ExternalDataRegistry::Instance().Register(wrapped);
+  const std::string token = fides::io::ExternalDataRegistry::Instance().Register(&node);
   const std::unordered_map<std::string, std::string> paths{ { "source", token } };
 
   fides::io::DataSetReader reader(UniformSchema,
                                   fides::io::DataSetReader::DataModelInput::JSONString);
-  auto container = reader.ReadDataSet(paths, fides::metadata::MetaData(), fides::DataSetType::VTK);
-  auto output = fides::GetAsVTKPDS(*container);
+  auto ir = reader.ReadDataSet(paths, fides::metadata::MetaData());
 
-  bool ok =
-    Check(output->GetNumberOfPartitions() == 2,
-          "expected 2 uniform partitions, got " + std::to_string(output->GetNumberOfPartitions()));
-  for (unsigned int p = 0; ok && p < output->GetNumberOfPartitions(); ++p)
+  bool ok = Check(NumberOfPartitions(*ir) == 2,
+                  "expected 2 uniform partitions, got " + std::to_string(NumberOfPartitions(*ir)));
+  for (size_t p = 0; ok && p < NumberOfPartitions(*ir); ++p)
   {
     const std::string which = "uniform partition " + std::to_string(p);
-    auto* image = vtkImageData::SafeDownCast(output->GetPartition(p));
-    ok = ok && Check(image != nullptr, which + " should be a vtkImageData");
-    if (!image)
+    const conduit::Node& part = (*Partitions(*ir))[static_cast<conduit::index_t>(p)];
+    ok = ok &&
+      Check(part["coordinate_system/type"].as_string() == "uniform" &&
+              part["cell_set/type"].as_string() == "structured",
+            which + " should be a uniform structured grid");
+    if (!ok)
     {
       break;
     }
-    int extent[6];
-    image->GetExtent(extent);
-    const int x0 = 2 * static_cast<int>(p);
+    // The local extent is [start, start + dims - 1] along each axis.
+    const auto dims = part["cell_set/dims"].as_int64_array();
+    ok = ok && Check(part["cell_set"].has_child("start"), which + " should carry its block start");
+    if (!ok)
+    {
+      break;
+    }
+    const auto start = part["cell_set/start"].as_int64_array();
+    const std::int64_t x0 = 2 * static_cast<std::int64_t>(p);
     ok = ok &&
-      Check(extent[0] == x0 && extent[1] == x0 + 2 && extent[2] == 0 && extent[3] == 1 &&
-              extent[4] == 0 && extent[5] == 1,
+      Check(start[0] == x0 && start[1] == 0 && start[2] == 0 && dims[0] == 3 && dims[1] == 2 &&
+              dims[2] == 2,
             which + " has the wrong extent");
-    ok = ok && Check(std::abs(image->GetBounds()[0] - x0) < 1e-12, which + " has wrong x bounds");
-    auto* density = image->GetPointData()->GetArray("density");
+    const conduit::Node* density = FindChildNamed(part["fields"], "name", "density");
     ok = ok &&
-      Check(density != nullptr && density->GetNumberOfTuples() == 12,
+      Check(density != nullptr && TuplesAt(*ir, *density, "values") == 12,
             which + " should have 12 density values");
     if (density)
     {
       bool match = true;
-      for (vtkIdType i = 0; i < density->GetNumberOfTuples(); i++)
+      for (size_t i = 0; match && i < 12; i++)
       {
-        match = match && density->GetComponent(i, 0) == 10.0 * p + i;
+        match = ValueAt(*ir, *density, "values", i) == 10.0 * static_cast<double>(p) + i;
       }
       ok = ok && Check(match, which + " density values");
     }
@@ -629,8 +675,7 @@ bool TestNoBlocks(const std::string& label,
     node["variables/" + name + "/blocks"].set_dtype(conduit::DataType::list());
   }
 
-  auto wrapped = fides::WrapExternal(&node);
-  const std::string token = fides::io::ExternalDataRegistry::Instance().Register(wrapped);
+  const std::string token = fides::io::ExternalDataRegistry::Instance().Register(&node);
   const std::unordered_map<std::string, std::string> paths{ { "source", token } };
 
   fides::io::DataSetReader reader(schema, fides::io::DataSetReader::DataModelInput::JSONString);
@@ -640,12 +685,11 @@ bool TestNoBlocks(const std::string& label,
                   label + " with no blocks should report 0 blocks, got " +
                     std::to_string(nBlocks.NumberOfItems));
 
-  auto container = reader.ReadDataSet(paths, fides::metadata::MetaData(), fides::DataSetType::VTK);
-  auto output = fides::GetAsVTKPDS(*container);
+  auto ir = reader.ReadDataSet(paths, fides::metadata::MetaData());
   ok = ok &&
-    Check(output->GetNumberOfPartitions() == 0,
+    Check(NumberOfPartitions(*ir) == 0,
           label + " with no blocks should have 0 partitions, got " +
-            std::to_string(output->GetNumberOfPartitions()));
+            std::to_string(NumberOfPartitions(*ir)));
 
   fides::io::ExternalDataRegistry::Instance().Unregister(token);
   if (ok)

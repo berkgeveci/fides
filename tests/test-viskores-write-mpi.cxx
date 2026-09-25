@@ -8,9 +8,8 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/FidesDataSetWriter.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/cont/ArrayHandle.h>
 #include <viskores/cont/ArrayHandleBasic.h>
@@ -86,7 +85,7 @@ bool TestEmptyRankUniform()
 
   // Write
   {
-    fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD);
+    fides::io::ViskoresDataSetWriter writer(filename, MPI_COMM_WORLD);
 
     if (rank == 0)
     {
@@ -144,8 +143,8 @@ bool TestEmptyRankUniform()
 
     auto metaData = reader.ReadMetaData(paths);
     fides::metadata::MetaData selections;
-    auto container = reader.ReadDataSet(paths, selections);
-    auto output = fides::GetAsViskoresPDS(*container);
+    auto ir = reader.ReadDataSet(paths, selections);
+    auto output = fides::ToViskores(*ir, selections);
 
     result = Check(output.GetNumberOfPartitions() == 1,
                    "empty-rank-uniform: expected 1 partition, got " +
@@ -204,7 +203,7 @@ bool TestEmptyRankUnstructured()
 
   // Write
   {
-    fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD);
+    fides::io::ViskoresDataSetWriter writer(filename, MPI_COMM_WORLD);
 
     if (rank == 0)
     {
@@ -257,8 +256,8 @@ bool TestEmptyRankUnstructured()
 
     auto metaData = reader.ReadMetaData(paths);
     fides::metadata::MetaData selections;
-    auto container = reader.ReadDataSet(paths, selections);
-    auto output = fides::GetAsViskoresPDS(*container);
+    auto ir = reader.ReadDataSet(paths, selections);
+    auto output = fides::ToViskores(*ir, selections);
 
     result =
       Check(output.GetNumberOfPartitions() >= 1, "empty-rank-uns: expected at least 1 partition");
@@ -320,7 +319,7 @@ bool TestAllRanksWithData()
     viskores::cont::PartitionedDataSet pds;
     pds.AppendPartition(ds);
 
-    fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD);
+    fides::io::ViskoresDataSetWriter writer(filename, MPI_COMM_WORLD);
     writer.BeginStep();
     writer.Write(pds);
     writer.EndStep();
@@ -339,8 +338,8 @@ bool TestAllRanksWithData()
 
     auto metaData = reader.ReadMetaData(paths);
     fides::metadata::MetaData selections;
-    auto container = reader.ReadDataSet(paths, selections);
-    auto output = fides::GetAsViskoresPDS(*container);
+    auto ir = reader.ReadDataSet(paths, selections);
+    auto output = fides::ToViskores(*ir, selections);
 
     result = Check(output.GetNumberOfPartitions() == static_cast<viskores::Id>(size),
                    "all-ranks: expected " + std::to_string(size) + " partitions, got " +

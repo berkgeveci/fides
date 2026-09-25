@@ -10,10 +10,11 @@
 
 #include <fides/FidesOptions.h>
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/ExternalDataRegistry.h>
 #include <fides/FidesTypes.h>
+#include <fides/OutputBuilder.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/cont/Algorithm.h>
 #include <viskores/cont/ArrayRangeCompute.h>
@@ -22,6 +23,7 @@
 #include <viskores/worklet/ScatterPermutation.h>
 #include <viskores/worklet/WorkletMapTopology.h>
 
+#include <cmath>
 #include <memory>
 #include <string>
 
@@ -60,8 +62,7 @@ int main(int argc, char** argv)
 
   node.parse(yamlContents);
 
-  auto wrappedNode = fides::WrapExternal(&node);
-  std::string token = fides::io::ExternalDataRegistry::Instance().Register(wrappedNode);
+  std::string token = fides::io::ExternalDataRegistry::Instance().Register(&node);
 
   std::cout << "Got a token: " << token << std::endl;
 
@@ -69,8 +70,8 @@ int main(int argc, char** argv)
 
   auto metaData = reader.ReadMetaData(tokens);
 
-  auto container = reader.ReadDataSet(tokens, metaData);
-  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(tokens, metaData);
+  viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, metaData);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()
@@ -107,6 +108,41 @@ int main(int argc, char** argv)
     retVal = 1;
   }
 
+  // Serve the next "step" from a different node through the same reader:
+  // the source must rebind to the newly registered node instead of going
+  // on reading the first one.
+  {
+    conduit::Node second(node);
+    conduit::float64_array density = second["variables/density/data"].value();
+    const double firstValue = density[0];
+    for (conduit::index_t i = 0; i < density.number_of_elements(); ++i)
+    {
+      density[i] = 2.0 * density[i];
+    }
+    std::string token2 = fides::io::ExternalDataRegistry::Instance().Register(&second);
+    const std::unordered_map<std::string, std::string> tokens2{ { "source", token2 } };
+    auto ir2 = reader.ReadDataSet(tokens2, metaData);
+    const conduit::Node& field = ir2->GetOutputNode()["items"][0]["partitions"][0]["fields"][0];
+    fides::Buffer values = fides::BufferFromNode(*ir2, field, "values");
+    double got = 0.0;
+    if (values.IsValid() && values.Type == fides::DataType::Float32)
+    {
+      got = values.GetValue<float>(0);
+    }
+    else if (values.IsValid() && values.Type == fides::DataType::Float64)
+    {
+      got = values.GetValue<double>(0);
+    }
+    if (std::abs(got - 2.0 * firstValue) > 1e-6 * std::abs(firstValue))
+    {
+      std::cerr << "Reading through a second registered node returned the first node's data."
+                << std::endl;
+      retVal = 1;
+    }
+    // ir2 points into `second`: drop it before the node goes away.
+    ir2.reset();
+    fides::io::ExternalDataRegistry::Instance().Unregister(token2);
+  }
 
   std::cout << "Unregistering the token I got: " << token << std::endl;
 

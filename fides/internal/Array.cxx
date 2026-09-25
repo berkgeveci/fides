@@ -10,30 +10,9 @@
 
 #include <fides/ADIOSDataSource.h>
 #include <fides/internal/Array.h>
-#include <fides/internal/DataWrapHelper.h>
 
 #include <algorithm>
 #include <numeric>
-
-#if FIDES_USE_VISKORES
-#include <viskores/Math.h>
-#include <viskores/cont/ArrayHandleCounting.h>
-#include <viskores/cont/ArrayHandleIndex.h>
-#include <viskores/cont/ArrayHandleSOA.h>
-#include <viskores/cont/ArrayHandleStride.h>
-#include <viskores/cont/ArrayHandleUniformPointCoordinates.h>
-#include <viskores/cont/ArrayHandleView.h>
-#include <viskores/cont/ArrayHandleXGCCoordinates.h>
-
-#include <viskores/Version.h>
-#include <viskores/cont/Invoker.h>
-#include <viskores/worklet/WorkletMapField.h>
-#endif // FIDES_USE_VISKORES
-
-#if FIDES_USE_VTK
-#include <vtkPartitionedDataSet.h>
-#include <vtkSmartPointer.h>
-#endif
 
 namespace fides
 {
@@ -69,11 +48,11 @@ std::vector<size_t> GetCandidateBlocks(const fides::metadata::MetaData& selectio
   return candidateBlocks;
 }
 
-bool RawArrayRange(const fides::RawArray& raw,
-                   size_t stride,
-                   size_t component,
-                   double& rangeMin,
-                   double& rangeMax)
+bool BufferRange(const fides::Buffer& raw,
+                 size_t stride,
+                 size_t component,
+                 double& rangeMin,
+                 double& rangeMax)
 {
   const size_t numberOfValues = raw.NumValues * static_cast<size_t>(raw.NumComponents);
   if (!raw.IsValid() || stride == 0 || component >= stride || component >= numberOfValues)
@@ -92,16 +71,16 @@ bool RawArrayRange(const fides::RawArray& raw,
   return true;
 }
 
-bool ScalarCoordinateRange(const fides::RawArray& raw, double& rangeMin, double& rangeMax)
+bool ScalarCoordinateRange(const fides::Buffer& raw, double& rangeMin, double& rangeMax)
 {
   if (raw.NumComponents != 1)
   {
     return false;
   }
-  return RawArrayRange(raw, 1, 0, rangeMin, rangeMax);
+  return BufferRange(raw, 1, 0, rangeMin, rangeMax);
 }
 
-size_t ExplicitCoordinateStride(const fides::RawArray& raw)
+size_t ExplicitCoordinateStride(const fides::Buffer& raw)
 {
   if ((raw.NumComponents > 1) && (raw.NumComponents <= 3))
   {
@@ -117,7 +96,7 @@ size_t ExplicitCoordinateStride(const fides::RawArray& raw)
   return 0;
 }
 
-std::optional<fides::metadata::SpatialBounds> ExplicitCoordinateBounds(const fides::RawArray& raw)
+std::optional<fides::metadata::SpatialBounds> ExplicitCoordinateBounds(const fides::Buffer& raw)
 {
   if (!raw.IsValid())
   {
@@ -136,7 +115,7 @@ std::optional<fides::metadata::SpatialBounds> ExplicitCoordinateBounds(const fid
   {
     if (axis < stride)
     {
-      if (!RawArrayRange(raw, stride, axis, blockMin[axis], blockMax[axis]))
+      if (!BufferRange(raw, stride, axis, blockMin[axis], blockMax[axis]))
       {
         return {};
       }
@@ -170,307 +149,24 @@ bool BoundsIntersect(const fides::metadata::SpatialBounds& blockBounds,
   return true;
 }
 
-// Used to collect and retrieve read arrays rather than actually build data structures.
-class ArrayCollector : public OutputBuilder
+// The values of each block in \c blocks, the per-block nodes that an array's
+// Emit recorded on \c builder. Used to look at coordinate values themselves
+// instead of building data structures from them. A block without values is an
+// absent Buffer. The buffers share ownership with \c builder, so they stay
+// alive when it goes away.
+std::vector<fides::Buffer> BlockValues(const OutputBuilder& builder, const conduit::Node& blocks)
 {
-public:
-  void Finalize() override {}
-
-  fides::RawArray& GetArray(size_t token)
+  std::vector<fides::Buffer> arrays;
+  const conduit::index_t numberOfBlocks = blocks.number_of_children();
+  arrays.reserve(static_cast<size_t>(numberOfBlocks));
+  for (conduit::index_t i = 0; i < numberOfBlocks; ++i)
   {
-    if (this->StoredArrays.find(token) == this->StoredArrays.end())
-    {
-      throw std::runtime_error("Internal token mismatch.");
-    }
-    return this->StoredArrays[token];
+    arrays.push_back(fides::BufferFromNode(builder, blocks.child(i), "values"));
   }
-
-  std::vector<fides::RawArray> GetArrays(const std::vector<size_t> tokens)
-  {
-    std::vector<fides::RawArray> arrays;
-    arrays.reserve(tokens.size());
-    for (auto&& tokenIter : tokens)
-    {
-      arrays.push_back(this->GetArray(tokenIter));
-    }
-    return arrays;
-  }
-};
-
-} // anonymous namespace
-
-#if FIDES_USE_VISKORES
-
-VISKORES_EXEC static void Index1d_3d(const viskores::Id& idx,
-                                     const viskores::Id& fidesNotUsed(nx),
-                                     const viskores::Id& ny,
-                                     const viskores::Id& nz,
-                                     viskores::Id& i,
-                                     viskores::Id& j,
-                                     viskores::Id& k)
-{
-  i = idx / (ny * nz);
-  j = (idx / nz) % ny;
-  k = idx % nz;
+  return arrays;
 }
 
-namespace fusionutil
-{
-
-class CalcCosSin : public viskores::worklet::WorkletMapField
-{
-public:
-  CalcCosSin(const viskores::Id numZeta,
-             const viskores::Id numTheta,
-             const viskores::Id& numAmplitudes)
-    : NumTheta(numTheta)
-    , NumZeta(numZeta)
-    , NumAmplitudes(numAmplitudes)
-  {
-  }
-
-  using ControlSignature = void(WholeArrayIn taxField,
-                                WholeArrayIn zaxField,
-                                WholeArrayIn xmField,
-                                WholeArrayIn xnField,
-                                FieldOut cosVal,
-                                FieldOut sinVal,
-                                FieldOut xVal);
-  using ExecutionSignature = void(InputIndex,
-                                  _1 zaxField,
-                                  _2 taxField,
-                                  _3 xmField,
-                                  _4 xnField,
-                                  _5 cosVal,
-                                  _6 sinVal,
-                                  _7 xVal);
-  using InputDomain = _5;
-
-  template <typename ZTArrayType, typename XMNArrayType, typename OutputArrayType>
-  VISKORES_EXEC void operator()(const viskores::Id& idx,
-                                const ZTArrayType& zaxField,
-                                const ZTArrayType& taxField,
-                                const XMNArrayType& xmField,
-                                const XMNArrayType& xnField,
-                                OutputArrayType& cosVal,
-                                OutputArrayType& sinVal,
-                                OutputArrayType& xVal) const
-  {
-    viskores::Id index = idx * this->NumAmplitudes;
-    viskores::Id zi, ti, xmi;
-    Index1d_3d(index, this->NumZeta, this->NumTheta, this->NumAmplitudes, zi, ti, xmi);
-
-    const auto& zeta = zaxField.Get(zi);
-    const auto& theta = taxField.Get(ti);
-    for (viskores::IdComponent i = 0; i < this->NumAmplitudes; i++)
-    {
-      auto xm = xmField.Get(i);
-      auto xn = xnField.Get(i);
-      auto xx = xm * theta - xn * zeta;
-      xVal[i] = xx;
-      cosVal[i] = viskores::Cos(xx);
-      sinVal[i] = viskores::Sin(xx);
-    }
-  }
-
-private:
-  viskores::Id NumTheta = 0;
-  viskores::Id NumZeta = 0;
-  viskores::Id NumAmplitudes = 0;
-};
-
-class CalcRZL : public viskores::worklet::WorkletMapField
-{
-public:
-  CalcRZL(const viskores::Id& numAmplitudes, const viskores::Id& srfIndex)
-    : NumAmplitudes(numAmplitudes)
-    , SurfaceIndex(srfIndex)
-  {
-  }
-
-  using ControlSignature = void(FieldOut RZL,
-                                WholeArrayIn rmnc,
-                                WholeArrayIn zmns,
-                                WholeArrayIn lmns,
-                                FieldIn cosValues,
-                                FieldIn sinValues);
-  using ExecutionSignature = void(_1 RZL, _2 rmnc, _3 zmns, _4 lmns, _5 cosValues, _6 sinValues);
-  using InputDomain = _1;
-
-  template <typename OutputArrayType, typename InputArrayType, typename InputArrayType2>
-  VISKORES_EXEC void operator()(OutputArrayType& RZL,
-                                const InputArrayType& rmnc,
-                                const InputArrayType& zmns,
-                                const InputArrayType& lmns,
-                                const InputArrayType2& cosValues,
-                                const InputArrayType2& sinValues) const
-  {
-    RZL[0] = 0;
-    RZL[1] = 0;
-    RZL[2] = 0;
-    for (viskores::Id i = 0; i < this->NumAmplitudes; i++)
-    {
-      RZL[0] += rmnc.Get(this->SurfaceIndex)[i] * cosValues[i][this->SurfaceIndex];
-      RZL[1] += zmns.Get(this->SurfaceIndex)[i] * sinValues[i][this->SurfaceIndex];
-      RZL[2] += lmns.Get(this->SurfaceIndex)[i] * sinValues[i][this->SurfaceIndex];
-    }
-  }
-
-private:
-  viskores::Id NumAmplitudes = 0;
-  viskores::Id SurfaceIndex = 0;
-};
-
-class CalcNFP : public viskores::worklet::WorkletMapField
-{
-public:
-  CalcNFP(const viskores::Id& numNFP, const viskores::Id& numZeta, const viskores::Id& numTheta)
-    : NumNFP(numNFP)
-    , NumZeta(numZeta)
-    , NumTheta(numTheta)
-  {
-  }
-
-  using ControlSignature =
-    void(WholeArrayIn RZL, WholeArrayIn Zn, WholeArrayIn Zeta, FieldOut Phi_n, FieldOut RZL_n);
-  using ExecutionSignature = void(InputIndex, _1 RZL, _2 Zn, _3 Zeta, _4 Phi_n, _5 RZL_n);
-  using InputDomain = _5;
-
-  template <typename RZLArrayType,
-            typename ZetaArrayType,
-            typename PhiOutputType,
-            typename RZLOutputType>
-  VISKORES_EXEC void operator()(const viskores::Id& index,
-                                const RZLArrayType& RZL,
-                                const ZetaArrayType& Zn,
-                                const ZetaArrayType& Zeta,
-                                PhiOutputType& Phi_n,
-                                RZLOutputType& RZL_n) const
-  {
-    viskores::Id nfp_i, zi, ti;
-    Index1d_3d(index, this->NumNFP, this->NumZeta, this->NumTheta, nfp_i, zi, ti);
-    viskores::Id idx0 = zi * this->NumTheta + ti;
-
-    auto z = Zn.Get(nfp_i);
-    Phi_n = Zeta.Get(zi) + z;
-    RZL_n = RZL.Get(idx0);
-  }
-
-private:
-  viskores::Id NumNFP = 0;
-  viskores::Id NumZeta = 0;
-  viskores::Id NumTheta = 0;
-};
-
-class ConvertRZPhiToXYZ : public viskores::worklet::WorkletMapField
-{
-public:
-  ConvertRZPhiToXYZ(const viskores::Id& numNFP,
-                    const viskores::Id& numZeta,
-                    const viskores::Id& numTheta)
-    : NumNFP(numNFP)
-    , NumZeta(numZeta)
-    , NumTheta(numTheta)
-  {
-  }
-  using ControlSignature = void(FieldOut XYZ, FieldOut Lambda, WholeArrayIn Phi_n, FieldIn RZL);
-  using ExecutionSignature = void(InputIndex, _1, _2, _3, _4);
-  using InputDomain = _1;
-
-  template <typename XYZType, typename LambdaType, typename PhiType, typename RZLType>
-  VISKORES_EXEC void operator()(const viskores::Id& index,
-                                XYZType& xyz,
-                                LambdaType& lambda,
-                                const PhiType& Phi_n,
-                                const RZLType& rzl) const
-  {
-    //Phi_n is a of size: (nfp*numZeta, nTheta)
-    viskores::Id xmi, zi, ti;
-    Index1d_3d(index, this->NumNFP, this->NumZeta, this->NumTheta, xmi, zi, ti);
-
-    // X = R*cos(phi), Y= R*sin(phi)
-    xyz[0] = rzl[0] * viskores::Cos(Phi_n.Get(index));
-    xyz[1] = rzl[0] * viskores::Sin(Phi_n.Get(index));
-    xyz[2] = rzl[1];
-
-    lambda = rzl[2];
-  }
-
-private:
-  viskores::Id NumNFP = 0;
-  viskores::Id NumZeta = 0;
-  viskores::Id NumTheta = 0;
-};
-
-class PlaneInserterField : public viskores::worklet::WorkletMapField
-{
-public:
-  PlaneInserterField(viskores::Id nPlanes, viskores::Id nPtsPerPlane, viskores::Id numInsert)
-    : NumPlanes(nPlanes)
-    , PtsPerPlane(nPtsPerPlane)
-    , NumInsert(numInsert)
-  {
-  }
-
-  using ControlSignature = void(WholeArrayIn inField, WholeArrayOut outField);
-  using ExecutionSignature = void(InputIndex, _1, _2);
-  using InputDomain = _1;
-
-  template <typename InFieldType, typename OutFieldType>
-  VISKORES_EXEC void operator()(const viskores::Id& inIdx,
-                                const InFieldType& inField,
-                                OutFieldType& outField) const
-  {
-    viskores::Id plane0PtIdx = inIdx;
-    viskores::Id inPlaneIdx = plane0PtIdx / this->PtsPerPlane;
-    viskores::Id pt0Offset = plane0PtIdx % this->PtsPerPlane;
-
-    // This is correct:
-    viskores::Id plane1PtIdx = plane0PtIdx + this->PtsPerPlane;
-    // Unless we're in the last plane:
-    if (inPlaneIdx == this->NumPlanes - 1)
-    {
-      plane1PtIdx = plane0PtIdx % this->PtsPerPlane;
-    }
-
-    viskores::Id firstOutputPlaneIndex = inPlaneIdx * (1 + NumInsert);
-
-    const auto& y0 = inField.Get(plane0PtIdx);
-    const auto& y1 = inField.Get(plane1PtIdx);
-    outField.Set(firstOutputPlaneIndex * PtsPerPlane + pt0Offset, y0);
-
-    viskores::Id numOutCoords = outField.GetNumberOfValues();
-
-    for (viskores::Id i = 0; i < this->NumInsert; i++)
-    {
-      viskores::Id outIdx = (firstOutputPlaneIndex + i + 1) * this->PtsPerPlane + pt0Offset;
-      if (outIdx > numOutCoords)
-      {
-#if defined(VISKORES_ENABLE_CUDA) || defined(VISKORES_ENABLE_KOKKOS)
-        // cuda doesn't like std::string::data
-        this->RaiseError("Output index is outside the bounds of output array");
-#else
-        std::string err = "Output index is computed to be " + std::to_string(outIdx) +
-          ", but the output array has size " + std::to_string(numOutCoords);
-        this->RaiseError(err.data());
-#endif
-      }
-      // To see this is correct, consider insertion of 1 plane.
-      // Then y = (y0 + y1)/2.
-      auto y = y0 + (i + 1) * (y1 - y0) / (this->NumInsert + 1);
-      outField.Set(outIdx, y);
-    }
-  }
-
-private:
-  viskores::Id NumPlanes;
-  viskores::Id PtsPerPlane;
-  viskores::Id NumInsert;
-};
-
-} // namespace fusionutil
-
-#endif // FIDES_USE_VISKORES
+} // anonymous namespace
 
 void ArrayPlaceholder::ProcessJSON(const rapidjson::Value& json, DataSourcesType&)
 {
@@ -487,10 +183,11 @@ void ArrayPlaceholder::ProcessJSON(const rapidjson::Value& json, DataSourcesType
   this->DataSourceName = json["data_source"].GetString();
 }
 
-std::vector<size_t> ArrayPlaceholder::Read(const std::unordered_map<std::string, std::string>&,
-                                           DataSourcesType&,
-                                           const fides::metadata::MetaData&,
-                                           OutputBuilder&)
+void ArrayPlaceholder::Read(const std::unordered_map<std::string, std::string>&,
+                            DataSourcesType&,
+                            const fides::metadata::MetaData&,
+                            OutputBuilder&,
+                            conduit::Node&)
 {
   throw std::runtime_error("ArrayPlaceholder::Read should not be called");
 }
@@ -509,48 +206,24 @@ std::set<std::string> ArrayPlaceholder::GetGroupNames(
   throw std::runtime_error("ArrayPlaceholder::GetGroupNames should not be called");
 }
 
-void ArrayBase::PostRead(fides::DataContainer& container,
-                         const fides::metadata::MetaData& selections)
-{
-#if FIDES_USE_VISKORES
-  // Try unwrapping Viskores
-  if (auto* vec = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(container))
-  {
-    this->ProcessViskores(*vec, selections);
-    return;
-  }
-#endif
-
-#if FIDES_USE_VTK
-  // Try unwrapping VTK
-  if (auto* vtkPtr = fides::GetDataAs<fides::VTKCollection>(container))
-  {
-    this->ProcessVTK(*vtkPtr, selections);
-    return;
-  }
-#endif
-
-  // If we get here, the container held something we don't understand
-  throw std::runtime_error("ArrayBase::PostRead - Unknown backend in DataContainer.");
-}
-
 void ArrayBase::CollectReadRequests(const std::unordered_map<std::string, std::string>&,
                                     DataSourcesType&,
                                     const fides::metadata::MetaData&,
                                     std::vector<ReadRequest>&)
 {
   // Default: subclasses that haven't been converted to the two-pass
-  // flow contribute no requests. The default EmitTokens then falls back
+  // flow contribute no requests. The default Emit then falls back
   // to the legacy Read.
 }
 
-std::vector<size_t> ArrayBase::EmitTokens(const std::unordered_map<std::string, std::string>& paths,
-                                          DataSourcesType& sources,
-                                          const fides::metadata::MetaData& selections,
-                                          const ReadResultMap& /*results*/,
-                                          OutputBuilder& builder)
+void ArrayBase::Emit(const std::unordered_map<std::string, std::string>& paths,
+                     DataSourcesType& sources,
+                     const fides::metadata::MetaData& selections,
+                     const ReadResultMap& /*results*/,
+                     OutputBuilder& builder,
+                     conduit::Node& blocks)
 {
-  return this->Read(paths, sources, selections, builder);
+  this->Read(paths, sources, selections, builder, blocks);
 }
 
 bool ArrayBase::GetBlockSelectionForSpatialBounds(
@@ -572,12 +245,26 @@ bool ArrayBase::GetBlockMinMax(const std::unordered_map<std::string, std::string
   return false;
 }
 
-std::vector<size_t> Array::Read(const std::unordered_map<std::string, std::string>& paths,
-                                DataSourcesType& sources,
-                                const fides::metadata::MetaData& selections,
-                                OutputBuilder& builder)
+ArrayBase& Array::Impl() const
 {
-  return this->ArrayImpl->Read(paths, sources, selections, builder);
+  if (!this->ArrayImpl)
+  {
+    throw std::runtime_error(
+      this->Placeholder
+        ? "The array of a wildcard field was used before the field was expanded from the "
+          "file's attributes."
+        : "The array '" + this->ObjectName + "' was used before its JSON was processed.");
+  }
+  return *this->ArrayImpl;
+}
+
+void Array::Read(const std::unordered_map<std::string, std::string>& paths,
+                 DataSourcesType& sources,
+                 const fides::metadata::MetaData& selections,
+                 OutputBuilder& builder,
+                 conduit::Node& blocks)
+{
+  this->Impl().Read(paths, sources, selections, builder, blocks);
 }
 
 void Array::CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
@@ -585,35 +272,31 @@ void Array::CollectReadRequests(const std::unordered_map<std::string, std::strin
                                 const fides::metadata::MetaData& selections,
                                 std::vector<ReadRequest>& out)
 {
-  this->ArrayImpl->CollectReadRequests(paths, sources, selections, out);
+  this->Impl().CollectReadRequests(paths, sources, selections, out);
 }
 
-std::vector<size_t> Array::EmitTokens(const std::unordered_map<std::string, std::string>& paths,
-                                      DataSourcesType& sources,
-                                      const fides::metadata::MetaData& selections,
-                                      const ReadResultMap& results,
-                                      OutputBuilder& builder)
+void Array::Emit(const std::unordered_map<std::string, std::string>& paths,
+                 DataSourcesType& sources,
+                 const fides::metadata::MetaData& selections,
+                 const ReadResultMap& results,
+                 OutputBuilder& builder,
+                 conduit::Node& blocks)
 {
-  return this->ArrayImpl->EmitTokens(paths, sources, selections, results, builder);
-}
-
-void Array::PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections)
-{
-  this->ArrayImpl->PostRead(container, selections);
+  this->Impl().Emit(paths, sources, selections, results, builder, blocks);
 }
 
 size_t Array::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
                                 DataSourcesType& sources,
                                 const std::string& groupName /*=""*/)
 {
-  return this->ArrayImpl->GetNumberOfBlocks(paths, sources, groupName);
+  return this->Impl().GetNumberOfBlocks(paths, sources, groupName);
 }
 
 std::set<std::string> Array::GetGroupNames(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources)
 {
-  return this->ArrayImpl->GetGroupNames(paths, sources);
+  return this->Impl().GetGroupNames(paths, sources);
 }
 
 bool Array::GetBlockSelectionForSpatialBounds(
@@ -632,7 +315,7 @@ bool Array::GetBlockMinMax(const std::unordered_map<std::string, std::string>& p
                            const fides::metadata::MetaData& selections,
                            std::vector<std::pair<double, double>>& ranges)
 {
-  return this->ArrayImpl->GetBlockMinMax(paths, sources, selections, ranges);
+  return this->Impl().GetBlockMinMax(paths, sources, selections, ranges);
 }
 
 void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
@@ -658,7 +341,6 @@ void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     this->ArrayImpl.reset(new ArrayComposite());
   }
-#if FIDES_USE_VISKORES
   else if (arrayType == "gtc_coordinates")
   {
     this->ArrayImpl.reset(new ArrayGTCCoordinates());
@@ -679,7 +361,6 @@ void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     this->ArrayImpl.reset(new ArrayGXCoordinates());
   }
-#endif // FIDES_USE_VISKORES
   else
   {
     throw std::runtime_error(arrayType + " is not a valid array type.");
@@ -723,20 +404,28 @@ void ArrayBasic::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
   }
 }
 
-std::vector<size_t> ArrayBasic::Read(const std::unordered_map<std::string, std::string>& paths,
-                                     DataSourcesType& sources,
-                                     const fides::metadata::MetaData& selections,
-                                     OutputBuilder& builder)
+namespace
 {
-  std::vector<fides::RawArray> rawArrays =
-    this->ReadSelf(paths, sources, selections, this->IsVector);
-  std::vector<size_t> tokens;
-  tokens.reserve(rawArrays.size());
+/// One IR node per block carrying the block's buffer under \c values.
+/// An invalid buffer leaves the block node empty; the consumer skips it.
+void EmitValues(const std::vector<fides::RawArray>& rawArrays,
+                OutputBuilder& builder,
+                conduit::Node& blocks)
+{
   for (const auto& raw : rawArrays)
   {
-    tokens.push_back(builder.CreateArray(raw));
+    builder.BindBuffer(blocks.append(), "values", raw);
   }
-  return tokens;
+}
+} // anonymous namespace
+
+void ArrayBasic::Read(const std::unordered_map<std::string, std::string>& paths,
+                      DataSourcesType& sources,
+                      const fides::metadata::MetaData& selections,
+                      OutputBuilder& builder,
+                      conduit::Node& blocks)
+{
+  EmitValues(this->ReadSelf(paths, sources, selections, this->IsVector), builder, blocks);
 }
 
 ReadRequest ArrayBasic::MakeReadRequest(const fides::metadata::MetaData& selections) const
@@ -760,7 +449,7 @@ void ArrayBasic::CollectReadRequests(const std::unordered_map<std::string, std::
                                      std::vector<ReadRequest>& out)
 {
   const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, this->IsVector);
-  // Static-cache hit: nothing to read this pass; EmitTokens will use
+  // Static-cache hit: nothing to read this pass; Emit will use
   // this->Cache directly.
   if (this->IsStatic && !this->Cache.empty() && (this->CacheKey == cacheKey))
   {
@@ -769,12 +458,12 @@ void ArrayBasic::CollectReadRequests(const std::unordered_map<std::string, std::
   out.push_back(this->MakeReadRequest(selections));
 }
 
-std::vector<size_t> ArrayBasic::EmitTokens(
-  const std::unordered_map<std::string, std::string>& /*paths*/,
-  DataSourcesType& /*sources*/,
-  const fides::metadata::MetaData& selections,
-  const ReadResultMap& results,
-  OutputBuilder& builder)
+void ArrayBasic::Emit(const std::unordered_map<std::string, std::string>& /*paths*/,
+                      DataSourcesType& /*sources*/,
+                      const fides::metadata::MetaData& selections,
+                      const ReadResultMap& results,
+                      OutputBuilder& builder,
+                      conduit::Node& blocks)
 {
   std::vector<fides::RawArray> rawArrays;
   const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, this->IsVector);
@@ -788,7 +477,7 @@ std::vector<size_t> ArrayBasic::EmitTokens(
     auto it = results.find(req);
     if (it == results.end())
     {
-      throw std::runtime_error("ArrayBasic::EmitTokens: missing read result for variable '" +
+      throw std::runtime_error("ArrayBasic::Emit: missing read result for variable '" +
                                this->VariableName + "'.");
     }
     rawArrays = it->second;
@@ -798,13 +487,7 @@ std::vector<size_t> ArrayBasic::EmitTokens(
       this->CacheKey = cacheKey;
     }
   }
-  std::vector<size_t> tokens;
-  tokens.reserve(rawArrays.size());
-  for (const auto& raw : rawArrays)
-  {
-    tokens.push_back(builder.CreateArray(raw));
-  }
-  return tokens;
+  EmitValues(rawArrays, builder, blocks);
 }
 
 size_t ArrayBasic::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
@@ -857,9 +540,12 @@ bool ArrayBasic::GetBlockSelectionForSpatialBounds(
     std::vector<ReadRequest> requests;
     this->CollectReadRequests(paths, sources, selections, requests);
     ReadResultMap results = ReadPlan::Execute(requests, paths, sources, selections);
-    ArrayCollector collector;
-    std::vector<size_t> tokens = this->EmitTokens(paths, sources, selections, results, collector);
-    std::vector<fides::RawArray> coordinateArrays = collector.GetArrays(tokens);
+    // The coordinates are read into a scratch IR, which keeps the buffers of
+    // the deferred reads alive until the reads are performed below.
+    fides::OutputBuilder scratch;
+    conduit::Node coordinateBlocks;
+    this->Emit(paths, sources, selections, results, scratch, coordinateBlocks);
+    std::vector<fides::Buffer> coordinateArrays = BlockValues(scratch, coordinateBlocks);
     for (auto&& source : sources)
     {
       source.second->DoAllReads();
@@ -977,13 +663,36 @@ void ArrayUniformPointCoordinates::ProcessJSON(const rapidjson::Value& json,
   }
 }
 
-std::vector<size_t> ArrayUniformPointCoordinates::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections,
-  OutputBuilder& builder)
+namespace
 {
-  std::vector<size_t> ret;
+/// A "uniform" coordinate_system node. The origin stays global; the
+/// per-block start (when known) rides along under \c start and is moved
+/// onto \c cell_set/start by DataSetModel, so the coordinate node
+/// itself never carries it in the final IR.
+void EmitUniform(conduit::Node& blocks,
+                 const int64_t dims[3],
+                 const double origin[3],
+                 const double spacing[3],
+                 const int64_t* start)
+{
+  conduit::Node& cs = blocks.append();
+  cs["type"] = "uniform";
+  SetInt64Triple(cs["dims"], dims);
+  SetDoubleTriple(cs["origin"], origin);
+  SetDoubleTriple(cs["spacing"], spacing);
+  if (start != nullptr)
+  {
+    SetInt64Triple(cs["start"], start);
+  }
+}
+} // anonymous namespace
+
+void ArrayUniformPointCoordinates::Read(const std::unordered_map<std::string, std::string>& paths,
+                                        DataSourcesType& sources,
+                                        const fides::metadata::MetaData& selections,
+                                        OutputBuilder& /*builder*/,
+                                        conduit::Node& blocks)
+{
 
   if (this->DefinedFromVariableShape)
   {
@@ -1001,9 +710,6 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
     {
       spacings = this->Spacing->Read(paths, sources, selections, fides::io::ReadMode::Sync);
     }
-
-    size_t nDims = dims.size();
-    ret.reserve(nDims);
 
     for (const auto& dimRaw : dims)
     {
@@ -1025,14 +731,10 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
         spacingA[1] = GetRawArrayValueAs<double>(spacings[0], 1);
         spacingA[2] = GetRawArrayValueAs<double>(spacings[0], 2);
       }
-      // Pass the per-block start index through to the builder. The default
-      // OutputBuilder folds it into the stored origin (so Viskores, which
-      // works with dimensions rather than extents, sees a local origin per
-      // block). VTKBuilder stores Start separately and uses it to set
-      // per-partition extents while keeping the global origin shared, so
-      // sibling partitions in a vtkPartitionedDataSet have consistent
-      // extent semantics. Start values are only present in the raw array
-      // when the dimensions come from variable_dimensions.
+      // The per-block start index (present in the raw array only when the
+      // dimensions come from variable_dimensions) ends up as
+      // cell_set/start; consumers fold it into a local origin (Viskores) or
+      // use it for extents (VTK).
       int64_t startA[3] = { 0, 0, 0 };
       if (numDimValues >= 6)
       {
@@ -1041,7 +743,7 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
           startA[i] = static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(dimRaw, i + 3));
         }
       }
-      ret.push_back(builder.CreateUniformCoordinates(dimValues, originA, spacingA, startA));
+      EmitUniform(blocks, dimValues, originA, spacingA, startA);
     }
   }
   else
@@ -1064,7 +766,6 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
     }
 
     size_t nBlocks = this->DimensionArrays.size();
-    ret.reserve(nBlocks);
     for (size_t i = 0; i < nBlocks; i++)
     {
       const auto& dimRaw = this->DimensionArrays[i];
@@ -1087,57 +788,20 @@ std::vector<size_t> ArrayUniformPointCoordinates::Read(
         int64_t startA[3] = { GetRawArrayValueAs<int64_t>(startRaw, 0),
                               GetRawArrayValueAs<int64_t>(startRaw, 1),
                               GetRawArrayValueAs<int64_t>(startRaw, 2) };
-        ret.push_back(builder.CreateUniformCoordinates(dimValues, originA, spacingA, startA));
+        EmitUniform(blocks, dimValues, originA, spacingA, startA);
       }
       else
       {
-        ret.push_back(builder.CreateUniformCoordinates(dimValues, originA, spacingA));
+        EmitUniform(blocks, dimValues, originA, spacingA, nullptr);
       }
     }
 
-    // Clear stored arrays so PostRead knows not to re-process
     this->DimensionArrays.clear();
     this->OriginArrays.clear();
     this->SpacingArrays.clear();
   }
-
-  return ret;
 }
 
-#if FIDES_USE_VISKORES
-void ArrayUniformPointCoordinates::ProcessViskores(
-  std::vector<viskores::cont::DataSet>& partitions,
-  const fides::metadata::MetaData& fidesNotUsed(selections))
-{
-  if (!this->DefinedFromVariableShape && !this->DimensionArrays.empty())
-  {
-    size_t nDims = this->DimensionArrays.size();
-    for (std::size_t i = 0; i < nDims; i++)
-    {
-      const auto& dimRaw = this->DimensionArrays[i];
-      const auto& originRaw = this->OriginArrays[i];
-      const auto& spacingRaw = this->SpacingArrays[i];
-
-      viskores::Id3 dValues(static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(dimRaw, 0)),
-                            static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(dimRaw, 1)),
-                            static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(dimRaw, 2)));
-      viskores::Vec3f oValues(
-        static_cast<viskores::FloatDefault>(GetRawArrayValueAs<double>(originRaw, 0)),
-        static_cast<viskores::FloatDefault>(GetRawArrayValueAs<double>(originRaw, 1)),
-        static_cast<viskores::FloatDefault>(GetRawArrayValueAs<double>(originRaw, 2)));
-      viskores::Vec3f sValues(
-        static_cast<viskores::FloatDefault>(GetRawArrayValueAs<double>(spacingRaw, 0)),
-        static_cast<viskores::FloatDefault>(GetRawArrayValueAs<double>(spacingRaw, 1)),
-        static_cast<viskores::FloatDefault>(GetRawArrayValueAs<double>(spacingRaw, 2)));
-      viskores::cont::ArrayHandleUniformPointCoordinates ah(dValues, oValues, sValues);
-      viskores::cont::CoordinateSystem coords("coordinates", ah);
-
-      auto& ds = partitions[i];
-      ds.AddCoordinateSystem(coords);
-    }
-  }
-}
-#endif // FIDES_USE_VISKORES
 
 size_t ArrayUniformPointCoordinates::GetNumberOfBlocks(
   const std::unordered_map<std::string, std::string>& paths,
@@ -1166,7 +830,7 @@ bool ArrayUniformPointCoordinates::GetBlockSelectionForSpatialBounds(
   fides::metadata::MetaData metadataSelections = selections;
   metadataSelections.Remove(fides::keys::SPATIAL_SELECTION());
 
-  std::vector<fides::RawArray> dims =
+  std::vector<fides::Buffer> dims =
     this->Dimensions->Read(paths, sources, metadataSelections, fides::io::ReadMode::Sync);
 
   std::vector<size_t> candidateBlocks = GetCandidateBlocks(metadataSelections, dims.size());
@@ -1175,17 +839,17 @@ bool ArrayUniformPointCoordinates::GetBlockSelectionForSpatialBounds(
     return true;
   }
 
-  std::vector<fides::RawArray> origins;
+  std::vector<fides::Buffer> origins;
   if (this->Origin)
   {
     origins = this->Origin->Read(paths, sources, metadataSelections, fides::io::ReadMode::Sync);
   }
-  std::vector<fides::RawArray> spacings;
+  std::vector<fides::Buffer> spacings;
   if (this->Spacing)
   {
     spacings = this->Spacing->Read(paths, sources, metadataSelections, fides::io::ReadMode::Sync);
   }
-  std::vector<fides::RawArray> starts;
+  std::vector<fides::Buffer> starts;
   if (!this->DefinedFromVariableShape && this->Start)
   {
     starts = this->Start->Read(paths, sources, metadataSelections, fides::io::ReadMode::Sync);
@@ -1205,7 +869,7 @@ bool ArrayUniformPointCoordinates::GetBlockSelectionForSpatialBounds(
 
   for (size_t i = 0; i < dims.size(); ++i)
   {
-    const fides::RawArray& dimRaw = dims[i];
+    const fides::Buffer& dimRaw = dims[i];
     const size_t numDimValues = dimRaw.NumValues * static_cast<size_t>(dimRaw.NumComponents);
     if (numDimValues < 3)
     {
@@ -1225,7 +889,7 @@ bool ArrayUniformPointCoordinates::GetBlockSelectionForSpatialBounds(
     }
     else if (!this->DefinedFromVariableShape && i < starts.size())
     {
-      const fides::RawArray& startRaw = starts[i];
+      const fides::Buffer& startRaw = starts[i];
       const size_t numStartValues =
         startRaw.NumValues * static_cast<size_t>(startRaw.NumComponents);
       if (numStartValues < 3)
@@ -1242,7 +906,7 @@ bool ArrayUniformPointCoordinates::GetBlockSelectionForSpatialBounds(
     if (!origins.empty())
     {
       const size_t originIndex = this->DefinedFromVariableShape ? 0 : i;
-      const fides::RawArray& originRaw = origins[std::min(originIndex, origins.size() - 1)];
+      const fides::Buffer& originRaw = origins[std::min(originIndex, origins.size() - 1)];
       originValues[0] = GetRawArrayValueAs<double>(originRaw, 0);
       originValues[1] = GetRawArrayValueAs<double>(originRaw, 1);
       originValues[2] = GetRawArrayValueAs<double>(originRaw, 2);
@@ -1252,7 +916,7 @@ bool ArrayUniformPointCoordinates::GetBlockSelectionForSpatialBounds(
     if (this->Spacing && !spacings.empty())
     {
       const size_t spacingIndex = this->DefinedFromVariableShape ? 0 : i;
-      const fides::RawArray& spacingRaw = spacings[std::min(spacingIndex, spacings.size() - 1)];
+      const fides::Buffer& spacingRaw = spacings[std::min(spacingIndex, spacings.size() - 1)];
       spacingValues[0] = GetRawArrayValueAs<double>(spacingRaw, 0);
       spacingValues[1] = GetRawArrayValueAs<double>(spacingRaw, 1);
       spacingValues[2] = GetRawArrayValueAs<double>(spacingRaw, 2);
@@ -1318,17 +982,49 @@ void ArrayCartesianProduct::ProcessJSON(const rapidjson::Value& json, DataSource
   this->ZArray->ProcessJSON(zarray, sources);
 }
 
-std::vector<size_t> ArrayCartesianProduct::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections,
-  OutputBuilder& builder)
+void ArrayCartesianProduct::Read(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 OutputBuilder& builder,
+                                 conduit::Node& blocks)
 {
   std::vector<ReadRequest> reqs;
   this->CollectReadRequests(paths, sources, selections, reqs);
   ReadResultMap results = ReadPlan::Execute(reqs, paths, sources, selections);
-  return this->EmitTokens(paths, sources, selections, results, builder);
+  this->Emit(paths, sources, selections, results, builder, blocks);
 }
+
+namespace
+{
+/// Emit one x/y/z-axis coordinate_system node per block of the given
+/// \c type ("rectilinear" or "composite") from the three children's
+/// per-block \c values nodes.
+void EmitAxes(const char* type,
+              Array& xArray,
+              Array& yArray,
+              Array& zArray,
+              const std::unordered_map<std::string, std::string>& paths,
+              DataSourcesType& sources,
+              const fides::metadata::MetaData& selections,
+              const ReadResultMap& results,
+              OutputBuilder& builder,
+              conduit::Node& blocks)
+{
+  conduit::Node xBlocks, yBlocks, zBlocks;
+  xArray.Emit(paths, sources, selections, results, builder, xBlocks);
+  yArray.Emit(paths, sources, selections, results, builder, yBlocks);
+  zArray.Emit(paths, sources, selections, results, builder, zBlocks);
+  const conduit::index_t nArrays = xBlocks.number_of_children();
+  for (conduit::index_t i = 0; i < nArrays; i++)
+  {
+    conduit::Node& cs = blocks.append();
+    cs["type"] = type;
+    builder.BindBuffer(cs, "x_values", BufferFromNode(builder, xBlocks[i], "values"));
+    builder.BindBuffer(cs, "y_values", BufferFromNode(builder, yBlocks[i], "values"));
+    builder.BindBuffer(cs, "z_values", BufferFromNode(builder, zBlocks[i], "values"));
+  }
+}
+} // anonymous namespace
 
 void ArrayCartesianProduct::CollectReadRequests(
   const std::unordered_map<std::string, std::string>& paths,
@@ -1345,27 +1041,23 @@ void ArrayCartesianProduct::CollectReadRequests(
   this->ZArray->CollectReadRequests(paths, sources, selections, out);
 }
 
-std::vector<size_t> ArrayCartesianProduct::EmitTokens(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections,
-  const ReadResultMap& results,
-  OutputBuilder& builder)
+void ArrayCartesianProduct::Emit(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 const ReadResultMap& results,
+                                 OutputBuilder& builder,
+                                 conduit::Node& blocks)
 {
-  std::vector<size_t> retVal;
-  std::vector<size_t> xTokens =
-    this->XArray->EmitTokens(paths, sources, selections, results, builder);
-  std::vector<size_t> yTokens =
-    this->YArray->EmitTokens(paths, sources, selections, results, builder);
-  std::vector<size_t> zTokens =
-    this->ZArray->EmitTokens(paths, sources, selections, results, builder);
-  size_t nArrays = xTokens.size();
-  retVal.reserve(nArrays);
-  for (size_t i = 0; i < nArrays; i++)
-  {
-    retVal.push_back(builder.CreateRectilinearCoordinates(xTokens[i], yTokens[i], zTokens[i]));
-  }
-  return retVal;
+  EmitAxes("rectilinear",
+           *this->XArray,
+           *this->YArray,
+           *this->ZArray,
+           paths,
+           sources,
+           selections,
+           results,
+           builder,
+           blocks);
 }
 
 size_t ArrayCartesianProduct::GetNumberOfBlocks(
@@ -1434,14 +1126,16 @@ bool ArrayCartesianProduct::GetBlockSelectionForSpatialBounds(
   this->YArray->CollectReadRequests(paths, sources, selections, requests);
   this->ZArray->CollectReadRequests(paths, sources, selections, requests);
   ReadResultMap results = ReadPlan::Execute(requests, paths, sources, selections);
-  ArrayCollector collector;
-  std::vector<size_t> tokens;
-  tokens = this->XArray->EmitTokens(paths, sources, selections, results, collector);
-  std::vector<fides::RawArray> xArrays = collector.GetArrays(tokens);
-  tokens = this->YArray->EmitTokens(paths, sources, selections, results, collector);
-  std::vector<fides::RawArray> yArrays = collector.GetArrays(tokens);
-  tokens = this->ZArray->EmitTokens(paths, sources, selections, results, collector);
-  std::vector<fides::RawArray> zArrays = collector.GetArrays(tokens);
+  // The axes are read into a scratch IR, which keeps the buffers of the
+  // deferred reads alive until the reads are performed below.
+  fides::OutputBuilder scratch;
+  conduit::Node xBlocks, yBlocks, zBlocks;
+  this->XArray->Emit(paths, sources, selections, results, scratch, xBlocks);
+  this->YArray->Emit(paths, sources, selections, results, scratch, yBlocks);
+  this->ZArray->Emit(paths, sources, selections, results, scratch, zBlocks);
+  std::vector<fides::Buffer> xArrays = BlockValues(scratch, xBlocks);
+  std::vector<fides::Buffer> yArrays = BlockValues(scratch, yBlocks);
+  std::vector<fides::Buffer> zArrays = BlockValues(scratch, zBlocks);
   for (auto&& source : sources)
   {
     source.second->DoAllReads();
@@ -1484,94 +1178,47 @@ bool ArrayCartesianProduct::GetBlockSelectionForSpatialBounds(
   return true;
 }
 
-std::vector<size_t> ArrayComposite::Read(const std::unordered_map<std::string, std::string>& paths,
-                                         DataSourcesType& sources,
-                                         const fides::metadata::MetaData& selections,
-                                         OutputBuilder& builder)
+void ArrayComposite::Read(const std::unordered_map<std::string, std::string>& paths,
+                          DataSourcesType& sources,
+                          const fides::metadata::MetaData& selections,
+                          OutputBuilder& builder,
+                          conduit::Node& blocks)
 {
   std::vector<ReadRequest> reqs;
   this->CollectReadRequests(paths, sources, selections, reqs);
   ReadResultMap results = ReadPlan::Execute(reqs, paths, sources, selections);
-  return this->EmitTokens(paths, sources, selections, results, builder);
+  this->Emit(paths, sources, selections, results, builder, blocks);
 }
 
-std::vector<size_t> ArrayComposite::EmitTokens(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections,
-  const ReadResultMap& results,
-  OutputBuilder& builder)
+void ArrayComposite::Emit(const std::unordered_map<std::string, std::string>& paths,
+                          DataSourcesType& sources,
+                          const fides::metadata::MetaData& selections,
+                          const ReadResultMap& results,
+                          OutputBuilder& builder,
+                          conduit::Node& blocks)
 {
-  std::vector<size_t> retVal;
-  std::vector<size_t> xTokens =
-    this->XArray->EmitTokens(paths, sources, selections, results, builder);
-  std::vector<size_t> yTokens =
-    this->YArray->EmitTokens(paths, sources, selections, results, builder);
-  std::vector<size_t> zTokens =
-    this->ZArray->EmitTokens(paths, sources, selections, results, builder);
-  size_t nArrays = xTokens.size();
-  retVal.reserve(nArrays);
-  for (size_t i = 0; i < nArrays; i++)
-  {
-    retVal.push_back(builder.CreateCompositeCoordinates(xTokens[i], yTokens[i], zTokens[i]));
-  }
-  return retVal;
+  EmitAxes("composite",
+           *this->XArray,
+           *this->YArray,
+           *this->ZArray,
+           paths,
+           sources,
+           selections,
+           results,
+           builder,
+           blocks);
 }
-
-#if FIDES_USE_VISKORES
 
 namespace
 {
 
-class ShiftXGCCoordinates : public viskores::worklet::WorkletMapField
-{
-public:
-  ShiftXGCCoordinates(viskores::Float64 angle, bool cylindrical)
-    : CosAngle(viskores::Cos(angle))
-    , SinAngle(viskores::Sin(angle))
-    , Angle(angle)
-    , Cylindrical(cylindrical)
-  {
-  }
-
-  using ControlSignature = void(FieldIn inputCoordinate, FieldOut outputCoordinate);
-  using ExecutionSignature = void(_1 inputCoordinate, _2 outputCoordinate);
-  using InputDomain = _1;
-
-  template <typename T>
-  VISKORES_EXEC void operator()(const viskores::Vec<T, 3>& input, viskores::Vec<T, 3>& output) const
-  {
-    if (this->Cylindrical)
-    {
-      output = input;
-      output[1] += static_cast<T>(this->Angle);
-    }
-    else
-    {
-      const T cosAngle = static_cast<T>(this->CosAngle);
-      const T sinAngle = static_cast<T>(this->SinAngle);
-      output[0] = cosAngle * input[0] - sinAngle * input[1];
-      output[1] = sinAngle * input[0] + cosAngle * input[1];
-      output[2] = input[2];
-    }
-  }
-
-private:
-  viskores::Float64 CosAngle;
-  viskores::Float64 SinAngle;
-  viskores::Float64 Angle;
-  bool Cylindrical;
-};
-
-/// Helper to read a single variable from a data source and return as UnknownArrayHandle.
-/// Used by GTC/GX code that still operates on Viskores types directly in PostRead.
-viskores::cont::UnknownArrayHandle ReadVariableAsUnknownArrayHandle(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const std::string& dataSourceName,
-  const std::string& variableName,
-  const fides::metadata::MetaData& selections,
-  fides::io::IsVector isVector = fides::io::IsVector::Auto)
+/// Read one variable as a RawArray (first block only).
+fides::RawArray ReadVariableAsRawArray(const std::unordered_map<std::string, std::string>& paths,
+                                       DataSourcesType& sources,
+                                       const std::string& dataSourceName,
+                                       const std::string& variableName,
+                                       const fides::metadata::MetaData& selections,
+                                       fides::io::IsVector isVector = fides::io::IsVector::Auto)
 {
   const auto& ds = sources[dataSourceName];
   ds->OpenSource(paths, dataSourceName);
@@ -1580,7 +1227,7 @@ viskores::cont::UnknownArrayHandle ReadVariableAsUnknownArrayHandle(
   {
     throw std::runtime_error("Failed to read variable: " + variableName);
   }
-  return fides::internal::RawArrayToUnknownArrayHandle(rawArrays[0]);
+  return rawArrays[0];
 }
 
 } // anonymous namespace
@@ -1633,47 +1280,6 @@ std::vector<size_t> ArrayXGC::GetShape(const std::unordered_map<std::string, std
 /// appropriate cast to an ArrayHandle.
 /// The specialization is because it tries to use other StorageTags when compiling,
 /// but we only want to support StorageTagBasic.
-struct ArrayXGCCoordinates::AddToVectorFunctor
-{
-  template <typename T, typename S>
-  VISKORES_CONT void operator()(const viskores::cont::ArrayHandle<T, S>&,
-                                std::vector<viskores::cont::UnknownArrayHandle>&,
-                                viskores::Id,
-                                viskores::Id,
-                                viskores::Id,
-                                bool,
-                                viskores::Float64) const
-  {
-  }
-
-  /// This version is for creating the coordinates AHs.
-  template <typename T>
-  VISKORES_CONT void operator()(
-    const viskores::cont::ArrayHandle<T, viskores::cont::StorageTagBasic>& array,
-    std::vector<viskores::cont::UnknownArrayHandle>& retVal,
-    viskores::Id numberOfPlanes,
-    viskores::Id numberOfPlanesOwned,
-    viskores::Id planeStartId,
-    bool isCylindrical,
-    viskores::Float64 planeOffset) const
-  {
-    auto coordinates = viskores::cont::make_ArrayHandleXGCCoordinates(
-      array, numberOfPlanesOwned, isCylindrical, numberOfPlanes, planeStartId);
-    if (planeOffset == 0)
-    {
-      retVal.push_back(coordinates);
-      return;
-    }
-
-    const viskores::Float64 angle =
-      planeOffset * viskores::TwoPi() / static_cast<viskores::Float64>(numberOfPlanes);
-    viskores::cont::ArrayHandle<viskores::Vec<T, 3>> shiftedCoordinates;
-    viskores::cont::Invoker invoke;
-    invoke(ShiftXGCCoordinates(angle, isCylindrical), coordinates, shiftedCoordinates);
-    retVal.push_back(shiftedCoordinates);
-  }
-};
-
 void ArrayXGCCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
   this->ArrayXGC::ProcessJSON(json, sources);
@@ -1685,11 +1291,11 @@ void ArrayXGCCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesT
   this->CommonImpl->SetPlaneSpacingDataSource(this->DataSourceName);
 }
 
-std::vector<size_t> ArrayXGCCoordinates::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections,
-  OutputBuilder&)
+void ArrayXGCCoordinates::Read(const std::unordered_map<std::string, std::string>& paths,
+                               DataSourcesType& sources,
+                               const fides::metadata::MetaData& selections,
+                               OutputBuilder& builder,
+                               conduit::Node& blocks)
 {
   if (!this->EngineChecked)
   {
@@ -1714,64 +1320,39 @@ std::vector<size_t> ArrayXGCCoordinates::Read(
   }
 
   fides::metadata::MetaData newSelections = selections;
-  // Removing because for XGC Fides blocks are not the same as ADIOS blocks
   newSelections.Remove(fides::keys::BLOCK_SELECTION());
 
+  // The RZ plane (flat, interleaved) is shared by every block; the Viskores
+  // backend extrudes it per block (see ViskoresBuilder).
   auto coordArrays = this->ReadSelf(paths, sources, newSelections, fides::io::IsVector::No);
   if (coordArrays.size() != 1)
   {
     throw std::runtime_error("ArrayXGCCoordinates supports only one coordinates array");
   }
-
-  // Wrap the deferred-read RawArray into an UnknownArrayHandle that shares
-  // ownership of the buffer. ADIOS2 fills the buffer in DoAllReads; the wrap
-  // is read after the flush in ProcessViskores.
-  this->StoredCoordsArrayHandle = fides::internal::RawArrayToUnknownArrayHandle(coordArrays[0]);
+  const fides::RawArray& rz = coordArrays[0];
 
   const bool isPeriodic = this->CommonImpl->GetIsPeriodic(selections);
-  // Get block info (stored for PostRead)
+  std::vector<XGCBlockInfo> blocksInfo;
   if (selections.Has(fides::keys::BLOCK_SELECTION()))
   {
-    this->StoredBlocksInfo = this->CommonImpl->GetXGCBlockInfo(
+    blocksInfo = this->CommonImpl->GetXGCBlockInfo(
       selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data,
       isPeriodic);
   }
   else
   {
-    this->StoredBlocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>(), isPeriodic);
+    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>(), isPeriodic);
   }
 
-  // Return placeholder tokens (one per block). The actual coordinates
-  // are created and applied during PostRead.
-  return std::vector<size_t>(this->StoredBlocksInfo.size(), 0);
-}
-
-void ArrayXGCCoordinates::ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
-                                          const fides::metadata::MetaData&)
-{
-  // Data is now filled (DoAllReads has been called).
-  // Create compact XGC coordinates for each block. Field-following output is
-  // shifted to half planes and materialized as basic coordinates so it works
-  // with Viskores versions that do not store a fractional XGC plane offset.
-  this->StoredCoordArrays.clear();
-  for (size_t i = 0; i < this->StoredBlocksInfo.size(); ++i)
+  for (const auto& block : blocksInfo)
   {
-    const auto& block = this->StoredBlocksInfo[i];
-    this->StoredCoordsArrayHandle
-      .CastAndCallForTypes<viskores::TypeListFieldScalar, viskores::cont::StorageListBasic>(
-        AddToVectorFunctor{},
-        this->StoredCoordArrays,
-        this->NumberOfCoordinatePlanes,
-        block.NumberOfPlanesOwned,
-        block.PlaneStartId,
-        this->IsCylindrical,
-        this->CommonImpl->GetPlaneOffset());
-  }
-
-  for (size_t i = 0; i < dataSets.size() && i < this->StoredCoordArrays.size(); i++)
-  {
-    dataSets[i].AddCoordinateSystem(
-      viskores::cont::CoordinateSystem("coords", this->StoredCoordArrays[i]));
+    conduit::Node scalars;
+    scalars["num_planes_owned"] = static_cast<conduit::int64>(block.NumberOfPlanesOwned);
+    scalars["num_total_planes"] = static_cast<conduit::int64>(this->NumberOfCoordinatePlanes);
+    scalars["plane_start_id"] = static_cast<conduit::int64>(block.PlaneStartId);
+    scalars["is_cylindrical"] = static_cast<conduit::uint8>(this->IsCylindrical ? 1 : 0);
+    scalars["plane_offset"] = static_cast<conduit::float64>(this->CommonImpl->GetPlaneOffset());
+    EmitCustom(builder, blocks.append(), "fides/xgc", scalars, { { "rz_values", rz } });
   }
 }
 
@@ -1818,10 +1399,11 @@ void ArrayXGCField::ProcessJSON(const rapidjson::Value& json, DataSourcesType& s
   this->CommonImpl->SetPlaneOffset(0.5);
 }
 
-std::vector<size_t> ArrayXGCField::Read(const std::unordered_map<std::string, std::string>& paths,
-                                        DataSourcesType& sources,
-                                        const fides::metadata::MetaData& selections,
-                                        OutputBuilder& builder)
+void ArrayXGCField::Read(const std::unordered_map<std::string, std::string>& paths,
+                         DataSourcesType& sources,
+                         const fides::metadata::MetaData& selections,
+                         OutputBuilder& builder,
+                         conduit::Node& blocks)
 {
   if (!this->EngineChecked)
   {
@@ -1885,33 +1467,34 @@ std::vector<size_t> ArrayXGCField::Read(const std::unordered_map<std::string, st
 
   if (this->UseFieldFollowingMapping && !this->MappingDataRequested)
   {
+    // The mapping tables are static: read once, re-bound into every step.
     fides::metadata::MetaData mappingSelections = newSelections;
     mappingSelections.Remove(fides::keys::STEP_SELECTION());
     mappingSelections.Remove(fides::keys::GROUP_SELECTION());
-    this->ForwardMappingIndices = ReadVariableAsUnknownArrayHandle(paths,
-                                                                   sources,
-                                                                   this->ForwardMappingDataSource,
-                                                                   this->MappingIndexVariable,
-                                                                   mappingSelections,
-                                                                   fides::io::IsVector::No);
-    this->ForwardMappingWeights = ReadVariableAsUnknownArrayHandle(paths,
-                                                                   sources,
-                                                                   this->ForwardMappingDataSource,
-                                                                   this->MappingWeightVariable,
-                                                                   mappingSelections,
-                                                                   fides::io::IsVector::No);
-    this->ReverseMappingIndices = ReadVariableAsUnknownArrayHandle(paths,
-                                                                   sources,
-                                                                   this->ReverseMappingDataSource,
-                                                                   this->MappingIndexVariable,
-                                                                   mappingSelections,
-                                                                   fides::io::IsVector::No);
-    this->ReverseMappingWeights = ReadVariableAsUnknownArrayHandle(paths,
-                                                                   sources,
-                                                                   this->ReverseMappingDataSource,
-                                                                   this->MappingWeightVariable,
-                                                                   mappingSelections,
-                                                                   fides::io::IsVector::No);
+    this->ForwardMappingIndices = ReadVariableAsRawArray(paths,
+                                                         sources,
+                                                         this->ForwardMappingDataSource,
+                                                         this->MappingIndexVariable,
+                                                         mappingSelections,
+                                                         fides::io::IsVector::No);
+    this->ForwardMappingWeights = ReadVariableAsRawArray(paths,
+                                                         sources,
+                                                         this->ForwardMappingDataSource,
+                                                         this->MappingWeightVariable,
+                                                         mappingSelections,
+                                                         fides::io::IsVector::No);
+    this->ReverseMappingIndices = ReadVariableAsRawArray(paths,
+                                                         sources,
+                                                         this->ReverseMappingDataSource,
+                                                         this->MappingIndexVariable,
+                                                         mappingSelections,
+                                                         fides::io::IsVector::No);
+    this->ReverseMappingWeights = ReadVariableAsRawArray(paths,
+                                                         sources,
+                                                         this->ReverseMappingDataSource,
+                                                         this->MappingWeightVariable,
+                                                         mappingSelections,
+                                                         fides::io::IsVector::No);
     this->MappingDataRequested = true;
   }
 
@@ -1928,20 +1511,22 @@ std::vector<size_t> ArrayXGCField::Read(const std::unordered_map<std::string, st
   {
     blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>(), isPeriodic);
   }
-  this->StoredBlocksInfo = blocksInfo;
 
-  std::vector<size_t> tokens;
-  tokens.reserve(blocksInfo.size());
-  this->StoredFieldArrays.clear();
   if (this->Is2DField)
   {
+    // One plane's worth of values, shared by every block; the Viskores
+    // backend repeats it per plane (xgc_2d).
     auto rawArrays = this->ReadSelf(paths, sources, newSelections);
     if (rawArrays.empty())
     {
-      return {};
+      return;
     }
-    const size_t token = builder.CreateArray(rawArrays[0]);
-    tokens.assign(blocksInfo.size(), token);
+    for (size_t b = 0; b < blocksInfo.size(); ++b)
+    {
+      conduit::Node& field = blocks.append();
+      builder.BindBuffer(field, "values", rawArrays[0]);
+      field["xgc_2d"] = static_cast<conduit::uint8>(1);
+    }
   }
   else
   {
@@ -1952,10 +1537,9 @@ std::vector<size_t> ArrayXGCField::Read(const std::unordered_map<std::string, st
     for (const auto& block : blocksInfo)
     {
       fides::metadata::Vector<size_t> planesToRead;
-      const viskores::Id numberOfSourcePlanes =
+      const int64_t numberOfSourcePlanes =
         block.NumberOfPlanesOwned + (this->UseFieldFollowingMapping ? 1 : 0);
-      for (viskores::Id plane = block.PlaneStartId;
-           plane < block.PlaneStartId + numberOfSourcePlanes;
+      for (int64_t plane = block.PlaneStartId; plane < block.PlaneStartId + numberOfSourcePlanes;
            ++plane)
       {
         planesToRead.Data.push_back(static_cast<size_t>(plane % this->NumberOfPlanes));
@@ -1964,223 +1548,23 @@ std::vector<size_t> ArrayXGCField::Read(const std::unordered_map<std::string, st
       auto rawArrays = ds->ReadMultiBlockVariable(this->VariableName, newSelections);
       if (rawArrays.empty())
       {
-        return {};
+        // No field at all when any block comes back empty.
+        blocks.reset();
+        return;
       }
+      conduit::Node& field = blocks.append();
+      builder.BindBuffer(field, "values", rawArrays[0]);
       if (this->UseFieldFollowingMapping)
       {
-        this->StoredFieldArrays.push_back(
-          fides::internal::RawArrayToUnknownArrayHandle(rawArrays[0]));
-        tokens.push_back(0);
+        // values hold the block's planes plus one bounding plane; the
+        // Viskores backend interpolates along the field lines.
+        field["xgc_field_following"] = static_cast<conduit::uint8>(1);
+        builder.BindBuffer(field, "xgc_mapping/forward_indices", this->ForwardMappingIndices);
+        builder.BindBuffer(field, "xgc_mapping/forward_weights", this->ForwardMappingWeights);
+        builder.BindBuffer(field, "xgc_mapping/reverse_indices", this->ReverseMappingIndices);
+        builder.BindBuffer(field, "xgc_mapping/reverse_weights", this->ReverseMappingWeights);
       }
-      else
-      {
-        tokens.push_back(builder.CreateArray(rawArrays[0]));
-      }
     }
-  }
-
-  return tokens;
-}
-
-struct ArrayXGCField::SetPlaneFieldFunctor
-{
-  template <typename T>
-  VISKORES_CONT void operator()(
-    const viskores::cont::ArrayHandle<T, viskores::cont::StorageTagBasic>& array,
-    viskores::cont::DataSet& dataSet,
-    const std::string& fieldName,
-    viskores::Id numberOfPlanes) const
-  {
-    dataSet.AddPointField(
-      fieldName,
-      viskores::cont::ArrayHandleStride<T>(
-        array, array.GetNumberOfValues() * numberOfPlanes, 1, 0, array.GetNumberOfValues()));
-  }
-};
-
-struct ArrayXGCField::MapFieldFollowingFunctor : public viskores::worklet::WorkletMapField
-{
-  MapFieldFollowingFunctor(viskores::Id numberOfPointsPerPlane, viskores::Id mappingWidth)
-    : NumberOfPointsPerPlane(numberOfPointsPerPlane)
-    , MappingWidth(mappingWidth)
-  {
-  }
-
-  using ControlSignature = void(FieldIn outputIndex,
-                                WholeArrayIn inputField,
-                                WholeArrayIn reverseIndices,
-                                WholeArrayIn reverseWeights,
-                                WholeArrayIn forwardIndices,
-                                WholeArrayIn forwardWeights,
-                                FieldOut outputField);
-  using ExecutionSignature = void(_1 outputIndex,
-                                  _2 inputField,
-                                  _3 reverseIndices,
-                                  _4 reverseWeights,
-                                  _5 forwardIndices,
-                                  _6 forwardWeights,
-                                  _7 outputField);
-  using InputDomain = _1;
-
-  template <typename InputPortal, typename IndexPortal, typename WeightPortal, typename OutputValue>
-  VISKORES_EXEC void operator()(viskores::Id outputIndex,
-                                const InputPortal& inputField,
-                                const IndexPortal& reverseIndices,
-                                const WeightPortal& reverseWeights,
-                                const IndexPortal& forwardIndices,
-                                const WeightPortal& forwardWeights,
-                                OutputValue& outputField) const
-  {
-    const viskores::Id localPlane = outputIndex / this->NumberOfPointsPerPlane;
-    const viskores::Id pointId = outputIndex % this->NumberOfPointsPerPlane;
-    const viskores::Id mappingOffset = pointId * this->MappingWidth;
-    const viskores::Id leftPlaneOffset = localPlane * this->NumberOfPointsPerPlane;
-    const viskores::Id rightPlaneOffset = leftPlaneOffset + this->NumberOfPointsPerPlane;
-    viskores::Float64 leftValue = 0;
-    viskores::Float64 rightValue = 0;
-    for (viskores::Id entry = 0; entry < this->MappingWidth; ++entry)
-    {
-      const viskores::Id mapIndex = mappingOffset + entry;
-      const viskores::Id leftPointId = reverseIndices.Get(mapIndex) - 1;
-      const viskores::Id rightPointId = forwardIndices.Get(mapIndex) - 1;
-      leftValue += reverseWeights.Get(mapIndex) * inputField.Get(leftPlaneOffset + leftPointId);
-      rightValue += forwardWeights.Get(mapIndex) * inputField.Get(rightPlaneOffset + rightPointId);
-    }
-    outputField = static_cast<OutputValue>(0.5 * (leftValue + rightValue));
-  }
-
-private:
-  viskores::Id NumberOfPointsPerPlane;
-  viskores::Id MappingWidth;
-};
-
-struct ArrayXGCField::ApplyFieldFollowingFunctor
-{
-  template <typename T>
-  VISKORES_CONT void operator()(
-    const viskores::cont::ArrayHandle<T, viskores::cont::StorageTagBasic>& input,
-    viskores::cont::DataSet& dataSet,
-    const std::string& fieldName,
-    const viskores::cont::ArrayHandle<viskores::Int32>& reverseIndices,
-    const viskores::cont::ArrayHandle<viskores::Float64>& reverseWeights,
-    const viskores::cont::ArrayHandle<viskores::Int32>& forwardIndices,
-    const viskores::cont::ArrayHandle<viskores::Float64>& forwardWeights,
-    viskores::Id numberOfPointsPerPlane,
-    viskores::Id mappingWidth) const
-  {
-    viskores::cont::ArrayHandle<T> output;
-    viskores::cont::Invoker invoke;
-    invoke(MapFieldFollowingFunctor(numberOfPointsPerPlane, mappingWidth),
-           viskores::cont::ArrayHandleIndex(dataSet.GetNumberOfPoints()),
-           input,
-           reverseIndices,
-           reverseWeights,
-           forwardIndices,
-           forwardWeights,
-           output);
-    dataSet.AddPointField(fieldName, output);
-  }
-};
-
-void ArrayXGCField::ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
-                                    const fides::metadata::MetaData&)
-{
-  if (!this->Is2DField && !this->UseFieldFollowingMapping)
-    return;
-
-  using IndexArray = viskores::cont::ArrayHandle<viskores::Int32>;
-  using WeightArray = viskores::cont::ArrayHandle<viskores::Float64>;
-  IndexArray forwardIndices;
-  IndexArray reverseIndices;
-  WeightArray forwardWeights;
-  WeightArray reverseWeights;
-  if (this->UseFieldFollowingMapping)
-  {
-    if (!this->ForwardMappingIndices.IsType<IndexArray>() ||
-        !this->ReverseMappingIndices.IsType<IndexArray>() ||
-        !this->ForwardMappingWeights.IsType<WeightArray>() ||
-        !this->ReverseMappingWeights.IsType<WeightArray>())
-    {
-      throw std::runtime_error(
-        "XGC field-following eindex must be int32 and value must be float64.");
-    }
-    forwardIndices = this->ForwardMappingIndices.AsArrayHandle<IndexArray>();
-    reverseIndices = this->ReverseMappingIndices.AsArrayHandle<IndexArray>();
-    forwardWeights = this->ForwardMappingWeights.AsArrayHandle<WeightArray>();
-    reverseWeights = this->ReverseMappingWeights.AsArrayHandle<WeightArray>();
-  }
-
-  for (size_t dataSetIndex = 0; dataSetIndex < dataSets.size(); ++dataSetIndex)
-  {
-    auto& dataSet = dataSets[dataSetIndex];
-    viskores::cont::UnknownArrayHandle fieldArray;
-    if (this->UseFieldFollowingMapping)
-    {
-      if (dataSetIndex >= this->StoredFieldArrays.size())
-        throw std::runtime_error("Missing XGC input field for field-following mapping.");
-      fieldArray = this->StoredFieldArrays[dataSetIndex];
-      if (dataSetIndex >= this->StoredBlocksInfo.size())
-        throw std::runtime_error("Missing XGC block information for field-following mapping.");
-      const viskores::Id numberOfPlanes = this->StoredBlocksInfo[dataSetIndex].NumberOfPlanesOwned;
-      if (numberOfPlanes <= 0 || dataSet.GetNumberOfPoints() % numberOfPlanes != 0)
-        throw std::runtime_error("XGC field-following output dimensions do not match the mesh.");
-      const viskores::Id numberOfPointsPerPlane = dataSet.GetNumberOfPoints() / numberOfPlanes;
-      const viskores::Id expectedInputSize = (numberOfPlanes + 1) * numberOfPointsPerPlane;
-      if (fieldArray.GetNumberOfValues() != expectedInputSize)
-        throw std::runtime_error(
-          "XGC field-following input does not contain both bounding planes.");
-      if (forwardIndices.GetNumberOfValues() != forwardWeights.GetNumberOfValues() ||
-          reverseIndices.GetNumberOfValues() != reverseWeights.GetNumberOfValues() ||
-          forwardIndices.GetNumberOfValues() != reverseIndices.GetNumberOfValues() ||
-          forwardIndices.GetNumberOfValues() % numberOfPointsPerPlane != 0)
-      {
-        throw std::runtime_error(
-          "XGC field-following mapping arrays have inconsistent dimensions.");
-      }
-      const viskores::Id mappingWidth = forwardIndices.GetNumberOfValues() / numberOfPointsPerPlane;
-      if (mappingWidth <= 0)
-        throw std::runtime_error("XGC field-following mapping width must be positive.");
-
-      if (!this->MappingDataValidated)
-      {
-        const auto forwardPortal = forwardIndices.ReadPortal();
-        const auto reversePortal = reverseIndices.ReadPortal();
-        for (viskores::Id index = 0; index < forwardIndices.GetNumberOfValues(); ++index)
-        {
-          if (forwardPortal.Get(index) < 1 || forwardPortal.Get(index) > numberOfPointsPerPlane ||
-              reversePortal.Get(index) < 1 || reversePortal.Get(index) > numberOfPointsPerPlane)
-          {
-            throw std::runtime_error("XGC field-following eindex is outside the mesh.");
-          }
-        }
-        this->MappingDataValidated = true;
-      }
-
-      fieldArray.CastAndCallForTypes<viskores::TypeListScalarAll, viskores::cont::StorageListBasic>(
-        ApplyFieldFollowingFunctor{},
-        dataSet,
-        this->VariableName,
-        reverseIndices,
-        reverseWeights,
-        forwardIndices,
-        forwardWeights,
-        numberOfPointsPerPlane,
-        mappingWidth);
-      continue;
-    }
-
-    if (!dataSet.HasPointField(this->VariableName))
-      continue;
-    fieldArray = dataSet.GetField(this->VariableName).GetData();
-
-    const viskores::Id numberOfValuesPerPlane = fieldArray.GetNumberOfValues();
-    if (numberOfValuesPerPlane <= 0 || dataSet.GetNumberOfPoints() % numberOfValuesPerPlane != 0)
-    {
-      throw std::runtime_error("XGC 2D field size does not match the number of mesh points.");
-    }
-    const viskores::Id numberOfPlanes = dataSet.GetNumberOfPoints() / numberOfValuesPerPlane;
-    fieldArray.CastAndCallForTypes<viskores::TypeListScalarAll, viskores::cont::StorageListBasic>(
-      SetPlaneFieldFunctor{}, dataSet, this->VariableName, numberOfPlanes);
   }
 }
 
@@ -2211,80 +1595,35 @@ void ArrayGTCCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesT
   this->ZArray->ProcessJSON(zarray, sources);
 }
 
-std::vector<size_t> ArrayGTCCoordinates::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections,
-  OutputBuilder& builder)
+void ArrayGTCCoordinates::Read(const std::unordered_map<std::string, std::string>& paths,
+                               DataSourcesType& sources,
+                               const fides::metadata::MetaData& selections,
+                               OutputBuilder& builder,
+                               conduit::Node& blocks)
 {
-  std::vector<size_t> retVal;
+  // GTC coordinates are the SOA x/y/z arrays of one plane-stacked mesh;
+  // the Viskores backend inserts planes and builds the wedge cell set
+  // from them (see ViskoresBuilder). They are read as a single block.
+  auto newSelections = selections;
+  newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), fides::metadata::Bool(true));
+  newSelections.Remove(fides::keys::BLOCK_SELECTION());
 
-  //First time, so read and set cache.
-  if (!this->IsCached)
+  conduit::Node xBlocks, yBlocks, zBlocks;
+  this->XArray->Read(paths, sources, newSelections, builder, xBlocks);
+  this->YArray->Read(paths, sources, newSelections, builder, yBlocks);
+  this->ZArray->Read(paths, sources, newSelections, builder, zBlocks);
+  if (!(xBlocks.number_of_children() == 1 && yBlocks.number_of_children() == 1 &&
+        zBlocks.number_of_children() == 1))
   {
-    auto newSelections = selections;
-    fides::metadata::Bool flag(true);
-    newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), flag);
-    // Removing because for XGC Fides blocks are not the same as ADIOS blocks
-    newSelections.Remove(fides::keys::BLOCK_SELECTION());
-
-    //Add some checks.
-    auto xTokens = this->XArray->Read(paths, sources, newSelections, builder);
-    auto yTokens = this->YArray->Read(paths, sources, newSelections, builder);
-    auto zTokens = this->ZArray->Read(paths, sources, newSelections, builder);
-    if (!(xTokens.size() == 1 && yTokens.size() == 1 && zTokens.size() == 1))
-    {
-      throw std::runtime_error("Wrong number arrays for GTC coords.");
-    }
-
-    // Also read the raw data and build CachedCoords for PostRead (plane insertion).
-    // GTC PostRead needs the Viskores UnknownArrayHandle to do plane insertion.
-    auto xRaw = ReadVariableAsUnknownArrayHandle(paths,
-                                                 sources,
-                                                 this->XArray->DataSourceName,
-                                                 this->XArray->VariableName,
-                                                 newSelections,
-                                                 fides::io::IsVector::No);
-    auto yRaw = ReadVariableAsUnknownArrayHandle(paths,
-                                                 sources,
-                                                 this->YArray->DataSourceName,
-                                                 this->YArray->VariableName,
-                                                 newSelections,
-                                                 fides::io::IsVector::No);
-    auto zRaw = ReadVariableAsUnknownArrayHandle(paths,
-                                                 sources,
-                                                 this->ZArray->DataSourceName,
-                                                 this->ZArray->VariableName,
-                                                 newSelections,
-                                                 fides::io::IsVector::No);
-
-    using floatType = viskores::cont::ArrayHandle<float>;
-    using doubleType = viskores::cont::ArrayHandle<double>;
-    if (xRaw.IsType<floatType>() && yRaw.IsType<floatType>() && zRaw.IsType<floatType>())
-    {
-      auto xarrayF = xRaw.AsArrayHandle<floatType>();
-      auto yarrayF = yRaw.AsArrayHandle<floatType>();
-      auto zarrayF = zRaw.AsArrayHandle<floatType>();
-      this->CachedCoords =
-        viskores::cont::make_ArrayHandleSOA<viskores::Vec3f_32>({ xarrayF, yarrayF, zarrayF });
-    }
-    else if (xRaw.IsType<doubleType>() && yRaw.IsType<doubleType>() && zRaw.IsType<doubleType>())
-    {
-      auto xarrayD = xRaw.AsArrayHandle<doubleType>();
-      auto yarrayD = yRaw.AsArrayHandle<doubleType>();
-      auto zarrayD = zRaw.AsArrayHandle<doubleType>();
-      this->CachedCoords =
-        viskores::cont::make_ArrayHandleSOA<viskores::Vec3f_64>({ xarrayD, yarrayD, zarrayD });
-    }
-    else
-    {
-      throw std::runtime_error("Only float and double arrays are supported in ArrayGTC products.");
-    }
-
-    retVal.push_back(builder.CreateCompositeCoordinates(xTokens[0], yTokens[0], zTokens[0]));
+    throw std::runtime_error("Wrong number arrays for GTC coords.");
   }
 
-  return retVal;
+  std::map<std::string, fides::Buffer> arrays = {
+    { "x_values", BufferFromNode(builder, xBlocks[0], "values") },
+    { "y_values", BufferFromNode(builder, yBlocks[0], "values") },
+    { "z_values", BufferFromNode(builder, zBlocks[0], "values") }
+  };
+  EmitCustom(builder, blocks.append(), "fides/gtc", conduit::Node(), arrays);
 }
 
 size_t ArrayGTCCoordinates::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>&,
@@ -2301,182 +1640,12 @@ std::set<std::string> ArrayGTCCoordinates::GetGroupNames(
   return this->XArray->GetGroupNames(paths, sources);
 }
 
-class ArrayGTCCoordinates::PlaneInserter : public viskores::worklet::WorkletMapField
-{
-public:
-  PlaneInserter(viskores::Id nPlanes, viskores::Id nPtsPerPlane, viskores::Id numInsert)
-    : NumPlanes(nPlanes)
-    , PtsPerPlane(nPtsPerPlane)
-    , NumInsert(numInsert)
-  {
-    this->dT = 1 / static_cast<viskores::Float64>(this->NumInsert + 1);
-    this->dPhi = 1 / static_cast<viskores::Float64>(this->NumPlanes * (1 + this->NumInsert));
-  }
-
-  using ControlSignature = void(WholeArrayIn inCoords, WholeArrayOut outCoords);
-  using ExecutionSignature = void(InputIndex, _1, _2);
-  using InputDomain = _1;
-
-  //Need to template this later.
-  using PointType = viskores::Vec<viskores::Float32, 3>;
-
-  template <typename InCoordsType, typename OutCoordsType>
-  VISKORES_EXEC void operator()(const viskores::Id& inIdx,
-                                const InCoordsType& inCoords,
-                                OutCoordsType& outCoords) const
-  {
-    viskores::Id plane0PtIdx = inIdx;
-    viskores::Id inPlaneIdx = plane0PtIdx / this->PtsPerPlane;
-    viskores::Id pt0Offset = plane0PtIdx % this->PtsPerPlane;
-    // This is correct:
-    viskores::Id plane1PtIdx = plane0PtIdx + this->PtsPerPlane;
-    // Unless we're in the last plane:
-    if (inPlaneIdx == this->NumPlanes - 1)
-    {
-      plane1PtIdx = plane0PtIdx % this->PtsPerPlane;
-    }
-
-    viskores::Id firstOutputPlaneIndex = inPlaneIdx * (1 + this->NumInsert);
-
-    const auto& plane0Pt = inCoords.Get(plane0PtIdx);
-    const auto& plane1Pt = inCoords.Get(plane1PtIdx);
-    outCoords.Set(firstOutputPlaneIndex * this->PtsPerPlane + pt0Offset, plane0Pt);
-
-    //Now add NumInsert interpolated points.
-    const auto rad = viskores::Sqrt((plane0Pt[0] * plane0Pt[0] + plane0Pt[1] * plane0Pt[1]));
-    const auto Z = plane0Pt[2];
-
-    //optimize this later...
-    auto phi0 = viskores::ATan2(plane0Pt[1], plane0Pt[0]);
-    auto phi1 = viskores::ATan2(plane1Pt[1], plane1Pt[0]);
-
-    if (phi0 < phi1)
-    {
-      phi0 += viskores::TwoPi();
-    }
-
-    viskores::Float64 t = dT;
-    viskores::Id numOutCoords = outCoords.GetNumberOfValues();
-
-    for (viskores::Id i = 0; i < this->NumInsert; i++)
-    {
-      //calculate the index for the inbetween plane points.
-      viskores::Id outIdx = (firstOutputPlaneIndex + i + 1) * this->PtsPerPlane + pt0Offset;
-      if (outIdx > numOutCoords)
-      {
-#if defined(VISKORES_ENABLE_CUDA) || defined(VISKORES_ENABLE_KOKKOS)
-        // cuda doesn't like std::string::data
-        this->RaiseError("Output index is outside the bounds of output array");
-#else
-        std::string err = "Output index is computed to be " + std::to_string(outIdx) +
-          ", but the output array has size " + std::to_string(numOutCoords);
-        this->RaiseError(err.data());
-#endif
-      }
-      //interpolate phi, convert to cartesian.
-      auto phi = phi0 + t * (phi1 - phi0);
-      PointType outPt(rad * viskores::Cos(phi), rad * viskores::Sin(phi), Z);
-      outCoords.Set(outIdx, outPt);
-      t += dT;
-    }
-  }
-
-private:
-  viskores::Id NumPlanes;
-  viskores::Id PtsPerPlane;
-  viskores::Id NumInsert;
-  viskores::Float64 dT;
-  viskores::Float64 dPhi;
-};
-
-void ArrayGTCCoordinates::ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
-                                          const fides::metadata::MetaData& metaData)
-{
-  if (dataSets.size() != 1)
-  {
-    throw std::runtime_error("Wrong number of partitions for GTC DataSets.");
-  }
-
-  auto& dataSet = dataSets[0];
-  auto& cs = dataSet.GetField(dataSet.GetCoordinateSystemName());
-
-  size_t numInsertPlanes = 0;
-  if (metaData.Has(fides::keys::fusion::PLANE_INSERTION()))
-  {
-    numInsertPlanes =
-      metaData.Get<fides::metadata::Size>(fides::keys::fusion::PLANE_INSERTION()).NumberOfItems;
-  }
-
-  if (numInsertPlanes == 0)
-  {
-    this->CachedCoords = cs.GetData();
-    this->IsCached = true;
-  }
-  else if (!this->IsCached)
-  {
-    //Make sure fields are there.
-    if (!dataSet.HasField("num_planes") || !dataSet.HasField("num_pts_per_plane"))
-    {
-      throw std::runtime_error("num_planes and/or num_pts_per_plane not found.");
-    }
-
-    using intType = viskores::cont::ArrayHandle<int>;
-    auto numPlanes = dataSet.GetField("num_planes").GetData().AsArrayHandle<intType>();
-    auto numPtsPerPlane = dataSet.GetField("num_pts_per_plane").GetData().AsArrayHandle<intType>();
-
-    viskores::Id numberOfPlanes = static_cast<viskores::Id>(numPlanes.ReadPortal().Get(0));
-    viskores::Id numberOfPointsPerPlane =
-      static_cast<viskores::Id>(numPtsPerPlane.ReadPortal().Get(0));
-
-    ArrayGTCCoordinates::PlaneInserter plnIns(
-      numberOfPlanes, numberOfPointsPerPlane, numInsertPlanes);
-    if (cs.GetData().IsType<GTCCoordsType32>())
-    {
-      auto inCoords = cs.GetData().AsArrayHandle<GTCCoordsType32>();
-      GTCCoordsType32 newCoords;
-      viskores::Id numTotalPlanes = numberOfPlanes * (1 + numInsertPlanes);
-      viskores::cont::Invoker invoke;
-      newCoords.Allocate(numTotalPlanes * numberOfPointsPerPlane);
-      invoke(plnIns, inCoords, newCoords);
-
-      this->CachedCoords = newCoords;
-    }
-    else if (cs.GetData().IsType<GTCCoordsType64>())
-    {
-      auto inCoords = cs.GetData().AsArrayHandle<GTCCoordsType64>();
-      GTCCoordsType64 newCoords;
-      viskores::Id numTotalPlanes = numberOfPlanes * (1 + numInsertPlanes);
-      viskores::cont::Invoker invoke;
-      newCoords.Allocate(numTotalPlanes * numberOfPointsPerPlane);
-      invoke(plnIns, inCoords, newCoords);
-
-      this->CachedCoords = newCoords;
-    }
-    else
-    {
-      throw std::runtime_error("unsupported coordinates type for GTC.");
-    }
-
-    this->IsCached = true;
-  }
-
-  if (this->IsCached)
-  {
-    //Set coords to cached coordinates.
-    cs = viskores::cont::CoordinateSystem("coords",
-                                          make_ArrayHandleWithoutDataOwnership(this->CachedCoords));
-  }
-  else
-  {
-    throw std::runtime_error("No coordinates were cached!");
-  }
-}
-
 /// Reads and returns array handles.
-std::vector<size_t> ArrayGTCField::Read(const std::unordered_map<std::string, std::string>& paths,
-                                        DataSourcesType& sources,
-                                        const fides::metadata::MetaData& selections,
-                                        OutputBuilder& builder)
+void ArrayGTCField::Read(const std::unordered_map<std::string, std::string>& paths,
+                         DataSourcesType& sources,
+                         const fides::metadata::MetaData& selections,
+                         OutputBuilder& builder,
+                         conduit::Node& blocks)
 {
   auto newSelections = selections;
   fides::metadata::Bool flag(true);
@@ -2484,14 +1653,7 @@ std::vector<size_t> ArrayGTCField::Read(const std::unordered_map<std::string, st
   // Removing because for XGC Fides blocks are not the same as ADIOS blocks
   newSelections.Remove(fides::keys::BLOCK_SELECTION());
 
-  std::vector<fides::RawArray> rawArrays = this->ReadSelf(paths, sources, newSelections);
-  std::vector<size_t> tokens;
-  tokens.reserve(rawArrays.size());
-  for (const auto& raw : rawArrays)
-  {
-    tokens.push_back(builder.CreateArray(raw));
-  }
-  return tokens;
+  EmitValues(this->ReadSelf(paths, sources, newSelections), builder, blocks);
 }
 
 std::set<std::string> ArrayGTCField::GetGroupNames(
@@ -2503,140 +1665,6 @@ std::set<std::string> ArrayGTCField::GetGroupNames(
   return ds->GetGroupNames(this->VariableName);
 }
 
-
-void ArrayGTCField::ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
-                                    const fides::metadata::MetaData& metaData)
-{
-  if (dataSets.size() != 1)
-  {
-    throw std::runtime_error("Wrong number of partitions for GTC DataSets.");
-  }
-
-  size_t numInsertPlanes = 0;
-  if (metaData.Has(fides::keys::fusion::PLANE_INSERTION()))
-  {
-    numInsertPlanes =
-      metaData.Get<fides::metadata::Size>(fides::keys::fusion::PLANE_INSERTION()).NumberOfItems;
-  }
-  //No extra planes, we're done.
-  if (numInsertPlanes == 0)
-  {
-    return;
-  }
-
-  //Add additional planes.
-  auto& dataSet = dataSets[0];
-
-  //Grab metadata on the first read.
-  if (!this->IsCached)
-  {
-    if (!dataSet.HasField("num_planes") || !dataSet.HasField("num_pts_per_plane"))
-    {
-      throw std::runtime_error("num_planes and/or num_pts_per_plane not found.");
-    }
-    using intType = viskores::cont::ArrayHandle<int>;
-    auto numPlanes = dataSet.GetField("num_planes").GetData().AsArrayHandle<intType>();
-    auto numPtsPerPlane = dataSet.GetField("num_pts_per_plane").GetData().AsArrayHandle<intType>();
-
-    this->NumberOfPointsPerPlane = static_cast<viskores::Id>(numPtsPerPlane.ReadPortal().Get(0));
-    this->NumberOfPlanes = static_cast<viskores::Id>(numPlanes.ReadPortal().Get(0));
-
-    this->IsCached = true;
-  }
-
-  if (dataSet.HasPointField(this->VariableName))
-  {
-    const auto& field = dataSet.GetField(this->VariableName);
-    const auto& arr = field.GetData();
-
-    viskores::Id numTotalPlanes = this->NumberOfPlanes * (1 + numInsertPlanes);
-    fusionutil::PlaneInserterField planeInserter(
-      this->NumberOfPlanes, this->NumberOfPointsPerPlane, numInsertPlanes);
-    viskores::cont::Invoker invoke;
-
-    if (arr.IsType<viskores::cont::ArrayHandle<viskores::Float32>>())
-    {
-      auto inArr = arr.AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float32>>();
-      viskores::cont::ArrayHandle<viskores::Float32> outArr;
-      outArr.Allocate(numTotalPlanes * this->NumberOfPointsPerPlane);
-      invoke(planeInserter, inArr, outArr);
-
-      dataSet.AddPointField(this->VariableName, outArr);
-    }
-    else if (arr.IsType<viskores::cont::ArrayHandle<viskores::Float64>>())
-    {
-      auto inArr = arr.AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>();
-      viskores::cont::ArrayHandle<viskores::Float64> outArr;
-      outArr.Allocate(numTotalPlanes * this->NumberOfPointsPerPlane);
-      invoke(planeInserter, inArr, outArr);
-
-      dataSet.AddPointField(this->VariableName, outArr);
-    }
-    else
-    {
-      throw std::runtime_error("Unsupported type for GTC field.");
-    }
-  }
-}
-
-static void PrintJSONValue(const rapidjson::Value& value, int indent = 0)
-{
-  // Add indentation for nested structures
-  std::string indentStr(indent, ' ');
-
-  if (value.IsObject())
-  {
-    std::cout << indentStr << "{\n";
-    for (rapidjson::Value::ConstMemberIterator itr = value.MemberBegin(); itr != value.MemberEnd();
-         ++itr)
-    {
-      std::cout << indentStr << "  \"" << itr->name.GetString() << "\": ";
-      PrintJSONValue(itr->value, indent + 4);
-    }
-    std::cout << indentStr << "}\n";
-  }
-  else if (value.IsArray())
-  {
-    std::cout << indentStr << "[\n";
-    for (rapidjson::SizeType i = 0; i < value.Size(); i++)
-    {
-      PrintJSONValue(value[i], indent + 4);
-    }
-    std::cout << indentStr << "]\n";
-  }
-  else if (value.IsString())
-  {
-    std::cout << "\"" << value.GetString() << "\"\n";
-  }
-  else if (value.IsBool())
-  {
-    std::cout << (value.GetBool() ? "true" : "false") << "\n";
-  }
-  else if (value.IsInt())
-  {
-    std::cout << value.GetInt() << "\n";
-  }
-  else if (value.IsUint())
-  {
-    std::cout << value.GetUint() << "\n";
-  }
-  else if (value.IsInt64())
-  {
-    std::cout << value.GetInt64() << "\n";
-  }
-  else if (value.IsUint64())
-  {
-    std::cout << value.GetUint64() << "\n";
-  }
-  else if (value.IsDouble())
-  {
-    std::cout << value.GetDouble() << "\n";
-  }
-  else if (value.IsNull())
-  {
-    std::cout << "null\n";
-  }
-}
 
 void ArrayGXCoordinates::ProcessJSONHelper(const rapidjson::Value& json,
                                            DataSourcesType& sources,
@@ -2674,12 +1702,10 @@ void ArrayGXCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesTy
   }
   if (json.HasMember("surface_min_index") && json["surface_min_index"].IsInt())
   {
-    this->SurfaceMinIdxSet = true;
     this->SurfaceMinIdx = json["surface_min_index"].GetInt();
   }
   if (json.HasMember("surface_max_index") && json["surface_max_index"].IsInt())
   {
-    this->SurfaceMaxIdxSet = true;
     this->SurfaceMaxIdx = json["surface_max_index"].GetInt();
   }
   if (json.HasMember("full_torus") && json["full_torus"].IsBool())
@@ -2689,253 +1715,36 @@ void ArrayGXCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesTy
 }
 
 /// Helper to read a variable from a data source and return the RawArray.
-static fides::RawArray ReadVariableAsRawArray(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const std::string& dataSourceName,
-  const std::string& variableName,
-  const fides::metadata::MetaData& selections,
-  fides::io::IsVector isVector = fides::io::IsVector::Auto)
+void ArrayGXCoordinates::Read(const std::unordered_map<std::string, std::string>& paths,
+                              DataSourcesType& sources,
+                              const fides::metadata::MetaData& selections,
+                              OutputBuilder& builder,
+                              conduit::Node& blocks)
 {
-  const auto& ds = sources[dataSourceName];
-  ds->OpenSource(paths, dataSourceName);
-  auto rawArrays = ds->ReadVariable(variableName, selections, isVector);
-  if (rawArrays.empty())
-  {
-    throw std::runtime_error("Failed to read variable: " + variableName);
-  }
-  return rawArrays[0];
+  // GX carries Fourier amplitudes plus mode numbers; the Viskores backend
+  // synthesizes the coordinates and quad cells (see ViskoresBuilder).
+  auto read = [&](const std::unique_ptr<ArrayBasic>& var, fides::io::IsVector isVector) {
+    return ReadVariableAsRawArray(
+      paths, sources, var->DataSourceName, var->VariableName, selections, isVector);
+  };
+  std::map<std::string, fides::Buffer> arrays = {
+    { "xm_values", read(this->XM, fides::io::IsVector::No) },
+    { "xn_values", read(this->XN, fides::io::IsVector::No) },
+    { "rmnc_values", read(this->RMNC, fides::io::IsVector::Auto) },
+    { "zmns_values", read(this->ZMNS, fides::io::IsVector::Auto) },
+    { "lmns_values", read(this->LMNS, fides::io::IsVector::Auto) },
+    { "nfp_values", read(this->nfp, fides::io::IsVector::No) },
+    { "phi_values", read(this->phi, fides::io::IsVector::No) },
+  };
+  conduit::Node scalars;
+  scalars["num_theta"] = static_cast<conduit::int64>(this->NumTheta);
+  scalars["num_zeta"] = static_cast<conduit::int64>(this->NumZeta);
+  scalars["full_torus"] = static_cast<conduit::uint8>(this->FullTorus ? 1 : 0);
+  scalars["theta_zero_mid"] = static_cast<conduit::uint8>(this->ThetaZeroMid ? 1 : 0);
+  scalars["zeta_zero_mid"] = static_cast<conduit::uint8>(this->ZetaZeroMid ? 1 : 0);
+  scalars["surface_min_idx"] = static_cast<conduit::int64>(this->SurfaceMinIdx);
+  scalars["surface_max_idx"] = static_cast<conduit::int64>(this->SurfaceMaxIdx);
+  EmitCustom(builder, blocks.append(), "fides/gx", scalars, arrays);
 }
-
-std::vector<size_t> ArrayGXCoordinates::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections,
-  OutputBuilder&)
-{
-  // Wrap each sub-array's RawArray into a Viskores ArrayHandle that shares
-  // ownership of the deferred-read buffer. ADIOS2 will fill the buffer
-  // during DoAllReads; the wrap reads it after the flush in ProcessViskores.
-  this->XMArrayHandle =
-    fides::internal::RawArrayToUnknownArrayHandle(ReadVariableAsRawArray(paths,
-                                                                         sources,
-                                                                         this->XM->DataSourceName,
-                                                                         this->XM->VariableName,
-                                                                         selections,
-                                                                         fides::io::IsVector::No));
-  this->XNArrayHandle =
-    fides::internal::RawArrayToUnknownArrayHandle(ReadVariableAsRawArray(paths,
-                                                                         sources,
-                                                                         this->XN->DataSourceName,
-                                                                         this->XN->VariableName,
-                                                                         selections,
-                                                                         fides::io::IsVector::No));
-  this->RMNCArrayHandle = fides::internal::RawArrayToUnknownArrayHandle(ReadVariableAsRawArray(
-    paths, sources, this->RMNC->DataSourceName, this->RMNC->VariableName, selections));
-  this->ZMNSArrayHandle = fides::internal::RawArrayToUnknownArrayHandle(ReadVariableAsRawArray(
-    paths, sources, this->ZMNS->DataSourceName, this->ZMNS->VariableName, selections));
-  this->LMNSArrayHandle = fides::internal::RawArrayToUnknownArrayHandle(ReadVariableAsRawArray(
-    paths, sources, this->LMNS->DataSourceName, this->LMNS->VariableName, selections));
-  this->NFPArrayHandle =
-    fides::internal::RawArrayToUnknownArrayHandle(ReadVariableAsRawArray(paths,
-                                                                         sources,
-                                                                         this->nfp->DataSourceName,
-                                                                         this->nfp->VariableName,
-                                                                         selections,
-                                                                         fides::io::IsVector::No));
-  this->PhiArrayHandle =
-    fides::internal::RawArrayToUnknownArrayHandle(ReadVariableAsRawArray(paths,
-                                                                         sources,
-                                                                         this->phi->DataSourceName,
-                                                                         this->phi->VariableName,
-                                                                         selections,
-                                                                         fides::io::IsVector::No));
-
-  // GX coordinates are fully handled in PostRead.
-  std::vector<size_t> retVal;
-  return retVal;
-}
-
-void ArrayGXCoordinates::ProcessViskores(std::vector<viskores::cont::DataSet>& dataSets,
-                                         const fides::metadata::MetaData& fidesNotUsed(metaData))
-{
-  if (!this->FullTorus)
-  {
-    throw std::runtime_error("Error: Only full torus case supported.");
-  }
-
-  if (dataSets.size() != 1)
-  {
-    throw std::runtime_error("Error: ArrayGXCoordinates must have 1 dataset.");
-  }
-
-  auto& dataSet = dataSets[0];
-
-  auto xm = this->XMArrayHandle.AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-  auto xn = this->XNArrayHandle.AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-  if (xm.GetNumberOfValues() != xn.GetNumberOfValues())
-    throw std::runtime_error("Error: Xm and Xn must be the same size.");
-
-  auto rmnc = this->RMNCArrayHandle.AsArrayHandle<viskores::cont::ArrayHandleRuntimeVec<double>>();
-  auto zmns = this->ZMNSArrayHandle.AsArrayHandle<viskores::cont::ArrayHandleRuntimeVec<double>>();
-  auto lmns = this->LMNSArrayHandle.AsArrayHandle<viskores::cont::ArrayHandleRuntimeVec<double>>();
-  if (rmnc.GetNumberOfValues() != zmns.GetNumberOfValues() ||
-      rmnc.GetNumberOfValues() != lmns.GetNumberOfValues() ||
-      rmnc.GetNumberOfComponents() != zmns.GetNumberOfComponents() ||
-      rmnc.GetNumberOfComponents() != lmns.GetNumberOfComponents())
-  {
-    throw std::runtime_error("Error: rmnc, zmns and lmns must be the same size.");
-  }
-
-  //auto phi = this->PhiArrayHandle.AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-  viskores::Id numSurfaces = this->RMNCArrayHandle.GetNumberOfValues();
-
-  viskores::Id srfIdxMin = 0;
-  viskores::Id srfIdxMax = srfIdxMin + numSurfaces;
-  if (this->SurfaceMinIdxSet)
-  {
-    srfIdxMin = this->SurfaceMinIdx;
-  }
-  if (this->SurfaceMaxIdxSet)
-  {
-    srfIdxMax = this->SurfaceMaxIdx;
-  }
-
-  if (srfIdxMax - srfIdxMin > numSurfaces)
-  {
-    throw std::runtime_error("Error: Number of surfaces exceeds the number in the file: " +
-                             std::to_string(numSurfaces));
-  }
-
-  numSurfaces = srfIdxMax - srfIdxMin;
-
-  this->NFP = static_cast<viskores::Id>(
-    this->NFPArrayHandle.AsArrayHandle<viskores::cont::ArrayHandle<int>>().ReadPortal().Get(0));
-  auto z0 = viskores::Pi() / this->NFP;
-
-  //Add num_theta, num_zeta and NFP to the dataset.
-  dataSet.AddField(viskores::cont::make_Field("num_theta",
-                                              viskores::cont::Field::Association::WholeDataSet,
-                                              &this->NumTheta,
-                                              1,
-                                              viskores::CopyFlag::On));
-  dataSet.AddField(viskores::cont::make_Field("num_zeta",
-                                              viskores::cont::Field::Association::WholeDataSet,
-                                              &this->NumZeta,
-                                              1,
-                                              viskores::CopyFlag::On));
-  dataSet.AddField(viskores::cont::make_Field("nfp",
-                                              viskores::cont::Field::Association::WholeDataSet,
-                                              &this->NFP,
-                                              1,
-                                              viskores::CopyFlag::On));
-  dataSet.AddField(viskores::cont::make_Field("num_surfaces",
-                                              viskores::cont::Field::Association::WholeDataSet,
-                                              &numSurfaces,
-                                              1,
-                                              viskores::CopyFlag::On));
-  dataSet.AddField(viskores::cont::make_Field("surface_min_index",
-                                              viskores::cont::Field::Association::WholeDataSet,
-                                              &srfIdxMin,
-                                              1,
-                                              viskores::CopyFlag::On));
-
-  viskores::cont::ArrayHandleCounting<viskores::Float64> tax, zax;
-  if (this->ThetaZeroMid)
-  {
-    tax = viskores::cont::make_ArrayHandleCounting(
-      -viskores::Pi(), viskores::Pi() / static_cast<double>(this->NumTheta - 1), this->NumTheta);
-  }
-  else
-  {
-    tax = viskores::cont::make_ArrayHandleCounting(
-      0.0, viskores::TwoPi() / static_cast<double>(this->NumTheta - 1), this->NumTheta);
-  }
-
-  if (this->ZetaZeroMid)
-  {
-    zax = viskores::cont::make_ArrayHandleCounting(
-      -z0, z0 / static_cast<double>(this->NumZeta - 1), this->NumZeta);
-  }
-  else
-  {
-    zax = viskores::cont::make_ArrayHandleCounting(
-      0.0, 2 * z0 / static_cast<double>(this->NumZeta - 1), this->NumZeta);
-  }
-
-  viskores::Id numZeta = zax.GetNumberOfValues();
-  viskores::Id numTheta = tax.GetNumberOfValues();
-  viskores::Id numZetaTheta = this->NumZeta * this->NumTheta;
-  viskores::Id numAmplitudes = xm.GetNumberOfValues();
-
-  //Calculate Cos/Sin values.
-  viskores::cont::ArrayHandle<viskores::Float64> cosValuesBase, sinValuesBase, xValuesBase;
-  cosValuesBase.Allocate(numZeta * numTheta * numAmplitudes);
-  sinValuesBase.Allocate(numZeta * numTheta * numAmplitudes);
-  xValuesBase.Allocate(numZeta * numTheta * numAmplitudes);
-  auto cosValues = viskores::cont::make_ArrayHandleRuntimeVec(numAmplitudes, cosValuesBase);
-  auto sinValues = viskores::cont::make_ArrayHandleRuntimeVec(numAmplitudes, sinValuesBase);
-  auto xValues = viskores::cont::make_ArrayHandleRuntimeVec(numAmplitudes, xValuesBase);
-  fides::datamodel::fusionutil::CalcCosSin calcCosSinWorklet(numZeta, numTheta, numAmplitudes);
-  viskores::cont::Invoker invoke;
-  invoke(calcCosSinWorklet, zax, tax, xm, xn, cosValues, sinValues, xValues);
-
-  viskores::cont::ArrayHandle<viskores::Vec3f_64> RZLArrayBase;
-  viskores::cont::ArrayHandle<viskores::Float64> LambdaBase;
-  RZLArrayBase.Allocate(numZetaTheta * numSurfaces);
-  LambdaBase.Allocate(numZetaTheta * numSurfaces);
-
-  viskores::cont::ArrayHandle<viskores::Vec3f_64> RZLArray, XYZArrayGlobal;
-  viskores::cont::ArrayHandle<viskores::Float64> LambdaArrayGlobal;
-  RZLArray.Allocate(numZetaTheta);
-  XYZArrayGlobal.Allocate(numSurfaces * numZetaTheta * this->NFP);
-  LambdaArrayGlobal.Allocate(numSurfaces * numZetaTheta * this->NFP);
-
-  viskores::cont::Invoker invoker;
-
-  viskores::Id numPtsPerSrf = this->NumZeta * this->NumTheta * this->NFP;
-  viskores::Id offset = 0;
-  auto zn = viskores::cont::make_ArrayHandleCounting(
-    0.0, viskores::TwoPi() / static_cast<double>(this->NFP), this->NFP);
-
-  for (viskores::Id si = srfIdxMin; si < srfIdxMax; si++, offset += numPtsPerSrf)
-  {
-    //calc RZL for this surface.
-    fides::datamodel::fusionutil::CalcRZL calcRZLWorklet(numAmplitudes, si);
-    invoker(calcRZLWorklet, RZLArray, rmnc, zmns, lmns, cosValues, sinValues);
-
-    auto XYZArray = viskores::cont::make_ArrayHandleView(XYZArrayGlobal, offset, numPtsPerSrf);
-    auto LambdaArray =
-      viskores::cont::make_ArrayHandleView(LambdaArrayGlobal, offset, numPtsPerSrf);
-
-    if (this->FullTorus)
-    {
-      auto Phi_n = viskores::cont::ArrayHandle<viskores::Float64>();
-      auto RZL_n = viskores::cont::ArrayHandle<viskores::Vec3f_64>();
-      Phi_n.Allocate(this->NFP * this->NumZeta * this->NumTheta);
-      RZL_n.Allocate(this->NFP * this->NumZeta * this->NumTheta);
-
-      fides::datamodel::fusionutil::CalcNFP calcNFPWorklet(
-        this->NFP, this->NumZeta, this->NumTheta);
-      invoker(calcNFPWorklet, RZLArray, zn, zax, Phi_n, RZL_n);
-      //Convert RZPhi to XYZ
-      fides::datamodel::fusionutil::ConvertRZPhiToXYZ convertToXYZWorklet(
-        this->NFP, this->NumZeta, this->NumTheta);
-      invoker(convertToXYZWorklet, XYZArray, LambdaArray, Phi_n, RZL_n);
-    }
-    else
-    {
-      throw std::runtime_error("Error: Only full torus case supported.");
-    }
-  }
-
-  dataSet.AddCoordinateSystem(viskores::cont::CoordinateSystem("coordinates", XYZArrayGlobal));
-
-  //Add lambda field.
-  dataSet.AddPointField("Lambda", LambdaArrayGlobal);
-}
-
-#endif // FIDES_USE_VISKORES
-
 }
 }

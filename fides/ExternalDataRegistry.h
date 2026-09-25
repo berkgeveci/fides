@@ -11,10 +11,15 @@
 #ifndef fides_io_ExternalDataRegistry_H_
 #define fides_io_ExternalDataRegistry_H_
 
-#include <fides/DataContainer.h>
+#include <fides/fides_export.h>
 
 #include <memory>
 #include <string>
+
+namespace conduit
+{
+class Node;
+}
 
 namespace fides
 {
@@ -27,17 +32,22 @@ public:
   static ExternalDataRegistry& Instance();
   ~ExternalDataRegistry();
 
-  /// Register a data container and receive a retrieval token.
-  /// Ownership semantics (shared vs external) are handled by the
-  /// DataContainer wrapper prior to registration.
-  /// \param data Shared pointer to the opaque DataContainer
-  /// \return Token that can be used to retrieve the data from the registry
-  std::string Register(std::shared_ptr<fides::DataContainer> data);
+  /// Register an in-memory Conduit node and receive a retrieval token.
+  /// The token is what a data model's `data_sources[]` path resolves to
+  /// when the source is a Conduit node (see fides::io::ConduitDataSource).
+  /// The registry shares ownership through the given pointer; pass an
+  /// aliasing or no-op-deleter shared_ptr to keep ownership external.
+  /// \param node the Conduit node holding the data
+  /// \return token that retrieves the node from the registry
+  std::string Register(std::shared_ptr<conduit::Node> node);
 
-  /// Retrieve the previously registered data container
-  /// @param token Token received at data registration time
-  /// @return Associated DataContainer
-  std::shared_ptr<fides::DataContainer> Get(const std::string& token) const;
+  /// Register a Conduit node the caller keeps ownership of. The node must
+  /// outlive every read through the returned token.
+  std::string Register(conduit::Node* node);
+
+  /// Retrieve a previously registered node, or nullptr for an unknown token.
+  /// \param token token received at registration time
+  std::shared_ptr<conduit::Node> Get(const std::string& token) const;
 
   /// Unregister previously registered data container
   /// @param token Token received at data registration time

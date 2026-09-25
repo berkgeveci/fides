@@ -8,8 +8,8 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/viskores/Adapter.h>
 #if FIDES_USE_MPI
 #include <mpi.h>
 #endif
@@ -82,8 +82,8 @@ int main(int argc, char** argv)
           break;
         }
 
-        auto container = reader.ReadDataSet(metaData);
-        auto output = fides::GetAsViskoresPDS(*container);
+        auto ir = reader.ReadDataSet(metaData);
+        viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, metaData);
         if (output.GetNumberOfPartitions() != 1)
         {
           std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()

@@ -10,7 +10,7 @@
 
 #include <fides/DataSetReader.h>
 #include <fides/DataSourceFactory.h>
-#include <fides/internal/OutputBuilder.h>
+#include <fides/OutputBuilder.h>
 #include <fides/internal/predefined/DataModelFactory.h>
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
@@ -28,25 +28,12 @@
 #include FIDES_RAPIDJSON(rapidjson/filereadstream.h)
 // clang-format on
 
-#if FIDES_USE_VISKORES
-#include <fides/viskores/ViskoresBuilder.h>
-#include <viskores/cont/DataSet.h>
-#include <viskores/cont/PartitionedDataSet.h>
-#endif
-
-#if FIDES_USE_VTK
-#include <fides/vtk/VTKBuilder.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkSmartPointer.h>
-#endif
-
 #include <fides/DataSource.h>
 #include <fides/Keys.h>
 #include <fides/internal/AssemblyNodeName.h>
 #include <fides/internal/CellGridAttribute.h>
 #include <fides/internal/CellGridModel.h>
 #include <fides/internal/DataSetModel.h>
-#include <fides/internal/DataWrapHelper.h>
 
 namespace fides
 {
@@ -644,11 +631,44 @@ public:
       "schema instead.");
   }
 
-  /// Recursively translate the JSON assembly tree into an
-  /// OutputBuilder::AssemblyNode, validating every leaf `datasets`
-  /// reference against the declared dataset names.
+  /// One node of the schema's assembly tree. \c Datasets holds leaf
+  /// references to collection items by name; several children of the root
+  /// are independent hierarchies over the same item set.
+  struct AssemblyNode
+  {
+    std::string Name;
+    std::vector<AssemblyNode> Children;
+    std::vector<std::string> Datasets;
+  };
+
+  /// Convert an AssemblyNode tree into the IR's /assembly/ layout
+  /// ({name, children[], datasets[]}).
+  static void AssemblyToConduit(const AssemblyNode& in, conduit::Node& out)
+  {
+    out["name"] = in.Name;
+    if (!in.Datasets.empty())
+    {
+      conduit::Node& datasets = out["datasets"];
+      for (const auto& name : in.Datasets)
+      {
+        datasets.append() = name;
+      }
+    }
+    if (!in.Children.empty())
+    {
+      conduit::Node& children = out["children"];
+      for (const auto& child : in.Children)
+      {
+        AssemblyToConduit(child, children.append());
+      }
+    }
+  }
+
+  /// Recursively translate the JSON assembly tree into an AssemblyNode,
+  /// validating every leaf `datasets` reference against the declared
+  /// dataset names.
   void ParseAssemblyTree(const rapidjson::Value& json,
-                         fides::OutputBuilder::AssemblyNode& out,
+                         AssemblyNode& out,
                          const std::set<std::string>& declaredNames)
   {
     if (!json.IsObject())
@@ -823,7 +843,8 @@ public:
     // Optional top-level assembly (multi-dataset only). Name-referenced;
     // validated against declared dataset names so typos fail at parse.
     this->HasAssembly = false;
-    this->Assembly = fides::OutputBuilder::AssemblyNode{};
+    this->Assembly = AssemblyNode{};
+    this->SchemaAssembly.reset();
     if (obj.HasMember("assembly"))
     {
       if (!this->IsMultiDataset())
@@ -833,6 +854,7 @@ public:
       std::set<std::string> declaredNames(this->DataSetNames.begin(), this->DataSetNames.end());
       this->ParseAssemblyTree(obj["assembly"], this->Assembly, declaredNames);
       this->HasAssembly = true;
+      AssemblyToConduit(this->Assembly, this->SchemaAssembly);
     }
   }
 
@@ -985,133 +1007,6 @@ public:
     return std::vector<std::string>(groups.begin(), groups.end());
   }
 
-  void PostRead(DataContainer& container, const fides::metadata::MetaData& selections) const
-  {
-    // A single data set. (A single-dataset schema read against the groups
-    // of a file gives a collection, of one item per group: see below.)
-    if (!this->IsMultiDataset() && this->ItemModels.empty())
-    {
-      this->PrimaryModel().PostRead(container, selections);
-      return;
-    }
-
-    // A collection: PostRead is per item, each against its own
-    // single-dataset container view, dispatched to the item's model.
-    // (For VTK the component ProcessVTK hooks are no-ops — the builder
-    // fully materializes — but we still route through PostRead for
-    // symmetry and future-proofing.)
-#if FIDES_USE_VISKORES
-    if (auto* coll = fides::GetDataAs<std::vector<viskores::cont::PartitionedDataSet>>(container))
-    {
-      for (size_t i = 0; i < coll->size() && i < this->ItemModels.size(); ++i)
-      {
-        std::vector<viskores::cont::DataSet> parts;
-        for (viskores::Id p = 0; p < (*coll)[i].GetNumberOfPartitions(); ++p)
-        {
-          parts.push_back((*coll)[i].GetPartition(p));
-        }
-        auto tmp = fides::internal::Wrap(std::move(parts));
-        this->ItemModels[i]->PostRead(*tmp, selections);
-        if (auto* mutated = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(*tmp))
-        {
-          (*coll)[i] = viskores::cont::PartitionedDataSet(*mutated);
-        }
-      }
-      return;
-    }
-#endif
-#if FIDES_USE_VTK
-    if (auto* pdc = fides::GetDataAs<fides::VTKPDC>(container))
-    {
-      const unsigned int n = (*pdc)->GetNumberOfPartitionedDataSets();
-      for (unsigned int i = 0; i < n && i < this->ItemModels.size(); ++i)
-      {
-        vtkSmartPointer<vtkPartitionedDataSet> pds = (*pdc)->GetPartitionedDataSet(i);
-        auto tmp = fides::internal::Wrap(pds);
-        this->ItemModels[i]->PostRead(*tmp, selections);
-      }
-      return;
-    }
-#endif
-  }
-
-  /// Any dataset requiring VTK forces the whole collection to VTK output.
-  bool RequiresVTK() const
-  {
-    for (const auto& ds : this->Datasets)
-    {
-      if (ds.Model && ds.Model->RequiresVTK())
-      {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  std::unique_ptr<OutputBuilder> CreateBuilder(fides::DataSetType dsType) const
-  {
-    if (this->RequiresVTK() && dsType != fides::DataSetType::VTK)
-    {
-      throw std::runtime_error(
-        "The active Fides data model only supports VTK output (e.g. a cell_grid "
-        "schema produces a vtkCellGrid). Pass fides::DataSetType::VTK to ReadDataSet.");
-    }
-    if (dsType == fides::DataSetType::Viskores)
-    {
-#if FIDES_USE_VISKORES
-      return std::make_unique<ViskoresBuilder>();
-#else
-      throw std::runtime_error(
-        "Cannot create ViskoresBuilder, Viskores was not enabled at configure time");
-#endif
-    }
-    else if (dsType == fides::DataSetType::VTK)
-    {
-#if FIDES_USE_VTK
-      return std::make_unique<VTKBuilder>();
-#else
-      throw std::runtime_error("Cannot create VTKBuilder, VTK was not enabled at configure time");
-#endif
-    }
-    else
-    {
-      std::cerr << "Unknown data set type: " << static_cast<int>(dsType) << std::endl;
-      throw std::runtime_error("Unrecognized data set type");
-    }
-  }
-
-  std::unique_ptr<fides::DataContainer> WrapBuilderOutput(OutputBuilder& builder)
-  {
-    const bool multiItem = builder.IsMultiItem();
-
-    // Try to cast to ViskoresBuilder
-#if FIDES_USE_VISKORES
-    if (auto* ptr = dynamic_cast<fides::ViskoresBuilder*>(&builder))
-    {
-      if (multiItem)
-      {
-        return fides::internal::Wrap(ptr->GetResultCollection());
-      }
-      return fides::internal::Wrap(std::move(ptr->GetDataSets()));
-    }
-#endif
-
-    // Try to cast to VTKBuilder
-#if FIDES_USE_VTK
-    if (auto* ptr = dynamic_cast<fides::VTKBuilder*>(&builder))
-    {
-      if (multiItem)
-      {
-        return fides::internal::Wrap(ptr->GetResultCollection());
-      }
-      // No std::move: GetResult() returns by value, so the prvalue is elided
-      // directly into Wrap's parameter. std::move would disable that elision.
-      return fides::internal::Wrap(ptr->GetResult());
-    }
-#endif
-
-    throw std::runtime_error("Unable to wrap OutputBuilder results.");
-  }
 
   void DoAllReads()
   {
@@ -1221,7 +1116,7 @@ public:
     }
   }
 
-  // Core orchestration: reads data model objects into the OutputBuilder
+  // Core orchestration: reads data model objects into the IR.
   /// Drop FIELDS entries the model does not own, so a caller selection
   /// spanning PDC peers doesn't trip a sub-model's "unknown field" guard.
   void FilterFieldsForModel(fides::metadata::MetaData& sel,
@@ -1301,6 +1196,15 @@ public:
     }
   }
 
+  /// Wildcard fields (field lists taken from attributes of the file) are
+  /// placeholders until they are expanded, which collecting the field
+  /// information does. ReadMetaData does it on the way; a caller that goes
+  /// straight to ReadDataSet must get the same model.
+  void ExpandWildcardFields(fides::datamodel::DataObjectModel& model)
+  {
+    model.CollectFieldInformation(this->MetadataSource, this->DataSources);
+  }
+
   void ReadDataSetInternal(const std::unordered_map<std::string, std::string>& paths,
                            const fides::metadata::MetaData& selections,
                            fides::OutputBuilder& builder)
@@ -1320,8 +1224,6 @@ public:
     auto isWanted = [&](const std::string& name) {
       return wanted.empty() || wanted.count(name) > 0;
     };
-    this->ItemModels.clear();
-
     if (this->IsMultiDataset())
     {
       // One collection item per selected datasets[] entry; the entry name
@@ -1339,18 +1241,19 @@ public:
         {
           continue;
         }
-        builder.CreateItem(ds.Name);
-        this->ItemModels.push_back(ds.Model.get());
+        conduit::Node& item = builder.AddItem();
+        item["name"] = ds.Name;
         fides::metadata::MetaData perDataset = selections;
         perDataset.Remove(fides::keys::DATASET_SELECTION());
         perDataset.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(ds.Name));
         SelectItemBlocks(perDataset, ds.Name);
+        this->ExpandWildcardFields(*ds.Model);
         this->FilterFieldsForModel(perDataset, *ds.Model);
-        ds.Model->Read(paths, this->DataSources, perDataset, builder);
+        ds.Model->Read(paths, this->DataSources, perDataset, builder, item);
       }
       if (this->HasAssembly)
       {
-        builder.SetAssembly(this->Assembly);
+        builder.SetAssembly(this->SchemaAssembly);
       }
       return;
     }
@@ -1359,6 +1262,7 @@ public:
     // multiple ADIOS variable groups and no explicit GROUP_SELECTION
     // produces one collection item per (selected) group.
     auto& model = this->PrimaryModel();
+    this->ExpandWildcardFields(model);
     if (!selections.Has(fides::keys::GROUP_SELECTION()))
     {
       auto groups = model.GetGroupNames(paths, this->DataSources);
@@ -1371,22 +1275,23 @@ public:
           {
             continue;
           }
-          builder.CreateItem(g);
-          this->ItemModels.push_back(&model);
+          conduit::Node& item = builder.AddItem();
+          item["name"] = g;
           fides::metadata::MetaData perGroup = selections;
           perGroup.Remove(fides::keys::DATASET_SELECTION());
           perGroup.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(g));
           SelectItemBlocks(perGroup, g);
-          model.Read(paths, this->DataSources, perGroup, builder);
+          model.Read(paths, this->DataSources, perGroup, builder, item);
         }
         return;
       }
     }
 
     // Legacy single read (one group or fewer, or an explicit
-    // GROUP_SELECTION). Byte-identical to the pre-PDC path, except that a
-    // DATASET_BLOCK_SELECTION entry for the group read applies: the
-    // selected group, or the only group of the source.
+    // GROUP_SELECTION): one unnamed item. A DATASET_BLOCK_SELECTION entry
+    // for the group read applies: the selected group, or the only group of
+    // the source.
+    conduit::Node& item = builder.AddItem();
     if (selections.Has(fides::keys::DATASET_BLOCK_SELECTION()))
     {
       const auto groups = model.GetGroupNames(paths, this->DataSources);
@@ -1402,10 +1307,10 @@ public:
       }
       fides::metadata::MetaData single = selections;
       SelectItemBlocks(single, group);
-      model.Read(paths, this->DataSources, single, builder);
+      model.Read(paths, this->DataSources, single, builder, item);
       return;
     }
-    model.Read(paths, this->DataSources, selections, builder);
+    model.Read(paths, this->DataSources, selections, builder, item);
   }
 
 #if FIDES_USE_MPI
@@ -1423,10 +1328,9 @@ public:
   std::vector<std::string> DataSetNames;
   /// Optional assembly tree (multi-dataset schemas only).
   bool HasAssembly = false;
-  fides::OutputBuilder::AssemblyNode Assembly;
-  /// Model backing each collection item, in CreateItem order. Populated
-  /// by ReadDataSetInternal so PostRead can run per item.
-  std::vector<fides::datamodel::DataObjectModel*> ItemModels;
+  AssemblyNode Assembly;
+  /// The same tree in the IR's /assembly/ layout, for GetSchemaAssembly.
+  conduit::Node SchemaAssembly;
   std::string StepSource;
   std::string TimeVariable;
   bool StreamingMode = false;
@@ -1512,23 +1416,27 @@ fides::metadata::MetaData DataSetReader::ReadMetaData(
   return this->Impl->ReadMetaData(paths, groupName);
 }
 
-std::unique_ptr<fides::DataContainer> DataSetReader::ReadDataSet(
+std::shared_ptr<fides::OutputBuilder> DataSetReader::ReadDataSet(
   const std::unordered_map<std::string, std::string>& paths,
-  const fides::metadata::MetaData& selections,
-  fides::DataSetType dsType)
+  const fides::metadata::MetaData& selections)
 {
-  std::unique_ptr<OutputBuilder> builder = this->Impl->CreateBuilder(dsType);
+  // The data model layer emits the IR directly: buffers are bound
+  // zero-copy as they are requested and filled by the deferred reads
+  // completed below (EndStep / DoAllReads). The IR is created outside the
+  // try block so that it, and every buffer bound on it so far, is still
+  // alive when a failed read flushes its pending Gets.
+  auto ir = std::make_shared<fides::OutputBuilder>();
 
   try
   {
-    this->Impl->ReadDataSetInternal(paths, selections, *builder);
+    this->Impl->ReadDataSetInternal(paths, selections, *ir);
   }
   catch (...)
   {
     // Variables read before the error may have queued deferred Gets. Flush
-    // them now (their buffers are still held by the data sources) so they
-    // are not served by the next read's flush, leaving the reader usable for
-    // a subsequent read.
+    // them now (their buffers are still held by the data sources, and by
+    // the IR above) so they are not served by the next read's flush,
+    // leaving the reader usable for a subsequent read.
     try
     {
       this->Impl->DoAllReads();
@@ -1558,23 +1466,18 @@ std::unique_ptr<fides::DataContainer> DataSetReader::ReadDataSet(
   {
     this->Impl->DoAllReads();
   }
-  builder->Finalize();
-
-  // Wrap it for passage through public api
-  auto container = this->Impl->WrapBuilderOutput(*builder);
-
-  // Pass to PostRead (which mutates it in place)
-  this->Impl->PostRead(*container, selections);
-
-  // Return the wrapper to the user
-  return container;
+  return ir;
 }
 
-std::unique_ptr<fides::DataContainer> DataSetReader::ReadDataSet(
-  const fides::metadata::MetaData& selections,
-  fides::DataSetType dsType)
+std::shared_ptr<fides::OutputBuilder> DataSetReader::ReadDataSet(
+  const fides::metadata::MetaData& selections)
 {
-  return this->ReadDataSet(std::unordered_map<std::string, std::string>{}, selections, dsType);
+  return this->ReadDataSet(std::unordered_map<std::string, std::string>{}, selections);
+}
+
+const conduit::Node& DataSetReader::GetSchemaAssembly() const
+{
+  return this->Impl->SchemaAssembly;
 }
 
 void DataSetReader::SetDataSourceParameters(const std::string& source,

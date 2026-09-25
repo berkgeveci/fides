@@ -136,12 +136,13 @@ void Field::ProcessExpandedField(const std::string& name,
   this->Array->ProcessJSON(json["array"], sources);
 }
 
-std::vector<size_t> Field::Read(const std::unordered_map<std::string, std::string>& paths,
-                                DataSourcesType& sources,
-                                const fides::metadata::MetaData& selections,
-                                OutputBuilder& builder)
+void Field::Read(const std::unordered_map<std::string, std::string>& paths,
+                 DataSourcesType& sources,
+                 const fides::metadata::MetaData& selections,
+                 OutputBuilder& builder,
+                 conduit::Node& blocks)
 {
-  return this->Array->Read(paths, sources, selections, builder);
+  this->Array->Read(paths, sources, selections, builder, blocks);
 }
 
 void Field::CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
@@ -152,18 +153,14 @@ void Field::CollectReadRequests(const std::unordered_map<std::string, std::strin
   this->Array->CollectReadRequests(paths, sources, selections, out);
 }
 
-std::vector<size_t> Field::EmitTokens(const std::unordered_map<std::string, std::string>& paths,
-                                      DataSourcesType& sources,
-                                      const fides::metadata::MetaData& selections,
-                                      const ReadResultMap& results,
-                                      OutputBuilder& builder)
+void Field::Emit(const std::unordered_map<std::string, std::string>& paths,
+                 DataSourcesType& sources,
+                 const fides::metadata::MetaData& selections,
+                 const ReadResultMap& results,
+                 OutputBuilder& builder,
+                 conduit::Node& blocks)
 {
-  return this->Array->EmitTokens(paths, sources, selections, results, builder);
-}
-
-void Field::PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections)
-{
-  this->Array->PostRead(container, selections);
+  this->Array->Emit(paths, sources, selections, results, builder, blocks);
 }
 
 Field::WildcardFieldInfo Field::GetWildcardFieldLists(
@@ -172,6 +169,15 @@ Field::WildcardFieldInfo Field::GetWildcardFieldLists(
   if (!this->WildcardField)
   {
     throw std::runtime_error("GetWildcardFieldLists() should not be called on a normal field");
+  }
+
+  if (!source)
+  {
+    throw std::runtime_error(
+      "The wildcard field '" + this->VariableAttributeName +
+      "' takes its field list from the attributes of a BP file, and this reader has no such "
+      "metadata source. Open the reader on the BP file (DataModelInput::BPFile) or list the "
+      "fields in the data model.");
   }
 
   WildcardFieldInfo fieldInfo;

@@ -17,7 +17,7 @@
 #include <fides/fides_mpi.h>
 #endif
 
-#include <fides/PartitionInfo.h>
+#include <fides/internal/PartitionInfo.h>
 
 #include <map>
 #include <memory>

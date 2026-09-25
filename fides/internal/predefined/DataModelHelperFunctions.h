@@ -194,13 +194,20 @@ inline void CreateArrayUnstructuredPointCoordinates(rapidjson::Document::Allocat
 
 inline void CreateStructuredCellset(rapidjson::Document::AllocatorType& allocator,
                                     rapidjson::Value& parent,
-                                    const std::string& dimFieldName)
+                                    const std::string& dimFieldName,
+                                    const std::string& startFieldName = std::string())
 {
   rapidjson::Value csObj(rapidjson::kObjectType);
 
   csObj.AddMember("cell_set_type", "structured", allocator);
 
   CreateValueScalar(allocator, csObj, "dimensions", "array_variable", "source", dimFieldName);
+  // Per-block extent start, for grids whose coordinate system does not
+  // carry it (everything but uniform). Readers that predate it ignore it.
+  if (!startFieldName.empty())
+  {
+    CreateValueScalar(allocator, csObj, "start", "array_variable", "source", startFieldName);
+  }
   parent.AddMember("cell_set", csObj, allocator);
 }
 

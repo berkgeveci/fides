@@ -8,10 +8,10 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/FidesTypes.h>
 #include <fides/Keys.h>
+#include <fides/viskores/Adapter.h>
 
 #include <adios2.h>
 
@@ -768,8 +768,8 @@ int ReadAndValidate(const GridCase& grid, const ReadConfig& config)
     selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
   }
 
-  auto container = reader.ReadDataSet(config.Paths, selections);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(config.Paths, selections);
+  viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
   const std::size_t expectedPartitions = config.SelectBlock ? 1 : config.NumberOfBlocks;
   result = Check(output.GetNumberOfPartitions() == static_cast<viskores::Id>(expectedPartitions),
                  config.Label + ": wrong partition count") &&

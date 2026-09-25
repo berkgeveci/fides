@@ -269,21 +269,20 @@ void ConduitDataSource::OpenSource(const std::unordered_map<std::string, std::st
 
 void ConduitDataSource::OpenSource(const std::string& token, bool fidesNotUsed(useMPI))
 {
-  // This gets called by everyone, but the results should never change, so just do it once
-  if (this->Internals->Node == nullptr)
+  // This gets called by everyone, so the registry lookup is done once per
+  // token. A different token means the caller registered another node for
+  // this source (a new step served from a new node): rebind to it rather
+  // than keep reading the previous one.
+  if (this->Internals->Node == nullptr || this->Internals->token != token)
   {
-    this->Internals->token = token;
-
     // Retrieve the conduit node from the registry and store for other methods
-    std::shared_ptr<DataContainer> container =
-      fides::io::ExternalDataRegistry::Instance().Get(token);
-
-    if (container == nullptr)
+    auto node = fides::io::ExternalDataRegistry::Instance().Get(token);
+    if (node == nullptr)
     {
-      throw std::runtime_error("No data object associated with token " + token);
+      throw std::runtime_error("No Conduit node associated with token " + token);
     }
-
-    this->Internals->Node = fides::GetAsConduit(*container);
+    this->Internals->Node = std::move(node);
+    this->Internals->token = token;
   }
 }
 

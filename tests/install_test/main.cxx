@@ -8,14 +8,18 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/DataSetWriter.h>
 #include <fides/ExternalDataRegistry.h>
-#include <fides/FidesDataSetWriter.h>
 #include <fides/FidesTypes.h>
 #include <fides/Keys.h>
 #include <fides/MetaData.h>
-#include <fides/PartitionInfo.h>
+#include <fides/OutputBuilder.h>
+#if FIDES_USE_VISKORES
+#include <fides/viskores/Adapter.h>
+#endif
+
+#include <conduit.hpp>
 
 #include <iostream>
 
@@ -23,44 +27,20 @@ int main(int argc, char** argv)
 {
   std::cout << "Testing Fides downstream linkage..." << std::endl;
 
-  // Ensure the shared library's runtime state matches the compiled header state
-
-  bool headerHasVtk = false;
-#if FIDES_USE_VTK
-  headerHasVtk = true;
-#endif
-
-  if (fides::HasVTKSupport() != headerHasVtk)
-  {
-    std::cerr << "FATAL: VTK runtime state (" << fides::HasVTKSupport()
-              << ") does not match header macro (" << headerHasVtk << ")!" << std::endl;
-    return 1;
-  }
-
-  bool headerHasViskores = false;
-#if FIDES_USE_VISKORES
-  headerHasViskores = true;
-#endif
-
-  if (fides::HasViskoresSupport() != headerHasViskores)
-  {
-    std::cerr << "FATAL: Viskores runtime state (" << fides::HasViskoresSupport()
-              << ") does not match header macro (" << headerHasViskores << ")!" << std::endl;
-    return 1;
-  }
-
-  // Conduit is a required dependency: the macro and the runtime query must both say so.
+  // Conduit is a required dependency and the options header must say so.
 #if !FIDES_USE_CONDUIT
 #error FIDES_USE_CONDUIT must be defined to 1 in FidesOptions.h
 #endif
-  if (!fides::HasConduitSupport())
+
+  // Make sure the headers are found and the public IR types are usable.
+  fides::OutputBuilder builder;
+  conduit::Node& item = builder.AddItem();
+  builder.AddPartition(item);
+  if (builder.GetOutputNode()["items"].number_of_children() != 1)
   {
-    std::cerr << "FATAL: HasConduitSupport() returned false; Conduit is required." << std::endl;
+    std::cerr << "FATAL: OutputBuilder did not record the item." << std::endl;
     return 1;
   }
-
-  // Make sure the headers are found and we can use the Fides namespace
-  fides::DataContainer container;
 
   if (argc >= 2)
   {

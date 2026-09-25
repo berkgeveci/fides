@@ -10,8 +10,8 @@
 // Tests for FidesWriter features: SetEngineParameters, SetAdiosConfigFile,
 // SetCurrentTime, and mixed partition type validation.
 
-#include <fides/FidesWriter.h>
-#include <fides/PartitionInfo.h>
+#include <fides/internal/FidesWriter.h>
+#include <fides/internal/PartitionInfo.h>
 
 #include <adios2.h>
 

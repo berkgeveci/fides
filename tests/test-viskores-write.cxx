@@ -9,12 +9,16 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
-#include <fides/FidesDataSetWriter.h>
-#include <fides/viskores/FidesDataSetWriterViskores.h>
+#include <fides/OutputBuilder.h>
+#include <fides/viskores/Adapter.h>
 
+#include <conduit.hpp>
+
+#include <viskores/cont/ArrayCopy.h>
 #include <viskores/cont/ArrayHandle.h>
 #include <viskores/cont/ArrayHandleBasic.h>
 #include <viskores/cont/ArrayHandleCartesianProduct.h>
+#include <viskores/cont/ArrayHandleConstant.h>
 #include <viskores/cont/ArrayHandleSOA.h>
 #include <viskores/cont/ArrayHandleUniformPointCoordinates.h>
 #include <viskores/cont/CellSetExplicit.h>
@@ -54,6 +58,31 @@ void RemoveBP(const std::string& filename)
 {
   std::error_code ec;
   std::filesystem::remove_all(filename, ec);
+}
+
+// Helper: the first partition node of an IR produced by FromViskores.
+const conduit::Node& FirstPartition(const fides::OutputBuilder& builder)
+{
+  return builder.GetOutputNode()["items"][0]["partitions"][0];
+}
+
+// Helper: the IR node of the field named \c name in \c partition, or
+// nullptr when absent.
+const conduit::Node* FindFieldNode(const conduit::Node& partition, const std::string& name)
+{
+  if (!partition.has_child("fields"))
+  {
+    return nullptr;
+  }
+  const conduit::Node& fields = partition["fields"];
+  for (conduit::index_t i = 0; i < fields.number_of_children(); ++i)
+  {
+    if (fields[i]["name"].as_string() == name)
+    {
+      return &fields[i];
+    }
+  }
+  return nullptr;
 }
 
 // Helper: read a scalar viskores::FloatDefault array from a field as a flat
@@ -106,7 +135,7 @@ bool TestUniform()
     viskores::cont::PartitionedDataSet pds;
     pds.AppendPartition(ds);
 
-    fides::io::FidesDataSetWriter writer(filename);
+    fides::io::ViskoresDataSetWriter writer(filename);
     writer.BeginStep();
     writer.Write(pds);
     writer.EndStep();
@@ -119,8 +148,8 @@ bool TestUniform()
   paths["source"] = filename;
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, selections);
+  auto output = fides::ToViskores(*ir, selections);
 
   bool result =
     Check(output.GetNumberOfPartitions() == 1,
@@ -233,7 +262,7 @@ bool TestRectilinear()
     viskores::cont::PartitionedDataSet pds;
     pds.AppendPartition(ds);
 
-    fides::io::FidesDataSetWriter writer(filename);
+    fides::io::ViskoresDataSetWriter writer(filename);
     writer.BeginStep();
     writer.Write(pds);
     writer.EndStep();
@@ -246,8 +275,8 @@ bool TestRectilinear()
   paths["source"] = filename;
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, selections);
+  auto output = fides::ToViskores(*ir, selections);
 
   bool result = Check(output.GetNumberOfPartitions() == 1, "rectilinear: expected 1 partition");
   if (output.GetNumberOfPartitions() != 1)
@@ -355,20 +384,25 @@ bool TestStructuredGrid()
   {
     viskores::cont::PartitionedDataSet pds;
     pds.AppendPartition(ds);
-    auto parts = fides::ExtractViskoresPartitions(pds, /*fieldsToWrite=*/{});
-    result = result && Check(parts.size() == 1, "structured: expected 1 extracted partition");
-    if (parts.size() == 1)
+    fides::OutputBuilder builder;
+    fides::FromViskores(pds, builder);
+    const conduit::Node& parts = builder.GetOutputNode()["items"][0]["partitions"];
+    result = result &&
+      Check(parts.number_of_children() == 1, "structured: expected 1 extracted partition");
+    if (parts.number_of_children() == 1)
     {
+      const conduit::Node& part = parts[0];
       result = result &&
-        Check(parts[0].Cells == fides::PartitionInfo::CellType::Structured,
-              "structured: expected CellType::Structured");
+        Check(part["cell_set/type"].as_string() == "structured",
+              "structured: expected cell_set/type structured");
       result = result &&
-        Check(parts[0].Coordinates == fides::PartitionInfo::CoordType::Explicit,
-              "structured: expected CoordType::Explicit");
+        Check(part["coordinate_system/type"].as_string() == "array",
+              "structured: expected coordinate_system/type array");
+      const conduit::int64* dimsPtr = part["cell_set/dims"].as_int64_ptr();
       result = result &&
-        Check(parts[0].Dims[0] == static_cast<size_t>(nx) &&
-                parts[0].Dims[1] == static_cast<size_t>(ny) &&
-                parts[0].Dims[2] == static_cast<size_t>(nz),
+        Check(dimsPtr[0] == static_cast<conduit::int64>(nx) &&
+                dimsPtr[1] == static_cast<conduit::int64>(ny) &&
+                dimsPtr[2] == static_cast<conduit::int64>(nz),
               "structured: wrong extracted dims");
     }
   }
@@ -378,7 +412,7 @@ bool TestStructuredGrid()
     viskores::cont::PartitionedDataSet pds;
     pds.AppendPartition(ds);
 
-    fides::io::FidesDataSetWriter writer(filename);
+    fides::io::ViskoresDataSetWriter writer(filename);
     writer.BeginStep();
     writer.Write(pds);
     writer.EndStep();
@@ -391,8 +425,8 @@ bool TestStructuredGrid()
   paths["source"] = filename;
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, selections);
+  auto output = fides::ToViskores(*ir, selections);
 
   result = result && Check(output.GetNumberOfPartitions() == 1, "structured: expected 1 partition");
   if (output.GetNumberOfPartitions() != 1)
@@ -489,7 +523,7 @@ bool TestUnstructuredSingleType()
     viskores::cont::PartitionedDataSet pds;
     pds.AppendPartition(ds);
 
-    fides::io::FidesDataSetWriter writer(filename);
+    fides::io::ViskoresDataSetWriter writer(filename);
     writer.BeginStep();
     writer.Write(pds);
     writer.EndStep();
@@ -502,8 +536,8 @@ bool TestUnstructuredSingleType()
   paths["source"] = filename;
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, selections);
+  auto output = fides::ToViskores(*ir, selections);
 
   bool result = Check(output.GetNumberOfPartitions() == 1, "single-type: expected 1 partition");
   if (output.GetNumberOfPartitions() != 1)
@@ -590,7 +624,7 @@ bool TestUnstructuredExplicit()
     viskores::cont::PartitionedDataSet pds;
     pds.AppendPartition(ds);
 
-    fides::io::FidesDataSetWriter writer(filename);
+    fides::io::ViskoresDataSetWriter writer(filename);
     writer.BeginStep();
     writer.Write(pds);
     writer.EndStep();
@@ -603,8 +637,8 @@ bool TestUnstructuredExplicit()
   paths["source"] = filename;
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, selections);
+  auto output = fides::ToViskores(*ir, selections);
 
   bool result = Check(output.GetNumberOfPartitions() == 1, "explicit: expected 1 partition");
   if (output.GetNumberOfPartitions() != 1)
@@ -649,7 +683,7 @@ bool TestMultiStepWrite()
 
   // Write 3 steps of a 3x3x1 uniform dataset
   {
-    fides::io::FidesDataSetWriter writer(filename);
+    fides::io::ViskoresDataSetWriter writer(filename);
 
     for (int step = 0; step < 3; step++)
     {
@@ -693,8 +727,8 @@ bool TestMultiStepWrite()
     fides::metadata::Index stepIdx(step);
     selections.Set(fides::keys::STEP_SELECTION(), stepIdx);
 
-    auto container = reader.ReadDataSet(paths, selections);
-    auto output = fides::GetAsViskoresPDS(*container);
+    auto ir = reader.ReadDataSet(paths, selections);
+    auto output = fides::ToViskores(*ir, selections);
     result = result &&
       Check(output.GetNumberOfPartitions() == 1,
             "multistep step " + std::to_string(step) + ": expected 1 partition");
@@ -776,7 +810,7 @@ bool TestPartitionedDataSet()
     pds.AppendPartition(ds0);
     pds.AppendPartition(ds1);
 
-    fides::io::FidesDataSetWriter writer(filename);
+    fides::io::ViskoresDataSetWriter writer(filename);
     writer.BeginStep();
     writer.Write(pds);
     writer.EndStep();
@@ -789,8 +823,8 @@ bool TestPartitionedDataSet()
   paths["source"] = filename;
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, selections);
+  auto output = fides::ToViskores(*ir, selections);
 
   bool result = Check(output.GetNumberOfPartitions() == 2,
                       "multiblock: expected 2 partitions, got " +
@@ -923,7 +957,7 @@ bool TestEmptyPartition()
     pds.AppendPartition(dsEmpty);
     pds.AppendPartition(ds2);
 
-    fides::io::FidesDataSetWriter writer(filename);
+    fides::io::ViskoresDataSetWriter writer(filename);
     writer.BeginStep();
     writer.Write(pds);
     writer.EndStep();
@@ -936,8 +970,8 @@ bool TestEmptyPartition()
   paths["source"] = filename;
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, selections);
+  auto output = fides::ToViskores(*ir, selections);
 
   // The empty partition may be skipped or preserved depending on the writer.
   // Check that the non-empty partitions survived correctly.
@@ -1019,10 +1053,10 @@ bool TestEmptyPartition()
 }
 
 // --------------------------------------------------------------------------
-// Verify that ExtractViskoresPartitions zero-copies field data:
-// after the source vectors are dropped, the values still read back
-// correctly through the RawArray, because the shared_ptr deleter holds
-// a copy of the underlying ArrayHandleBasic<T> alive.
+// Verify that FromViskores zero-copies field data: after the source
+// vectors are dropped, the values still read back correctly through the
+// Buffer recovered from the IR, because the shared_ptr deleter holds a
+// copy of the underlying ArrayHandleBasic<T> alive.
 // --------------------------------------------------------------------------
 bool TestZeroCopyExtraction()
 {
@@ -1045,38 +1079,35 @@ bool TestZeroCopyExtraction()
   viskores::cont::PartitionedDataSet pds;
   pds.AppendPartition(ds);
 
-  std::vector<fides::PartitionInfo> parts =
-    fides::ExtractViskoresPartitions(pds, /*fieldsToWrite=*/{});
+  fides::OutputBuilder builder;
+  fides::FromViskores(pds, builder);
+  const conduit::Node& parts = builder.GetOutputNode()["items"][0]["partitions"];
 
-  bool result = Check(parts.size() == 1,
-                      "zero-copy: expected 1 partition, got " + std::to_string(parts.size()));
-  if (parts.size() != 1)
+  bool result =
+    Check(parts.number_of_children() == 1,
+          "zero-copy: expected 1 partition, got " + std::to_string(parts.number_of_children()));
+  if (parts.number_of_children() != 1)
   {
     return result;
   }
 
-  const fides::FieldInfo* extracted = nullptr;
-  for (const auto& fi : parts[0].Fields)
-  {
-    if (fi.Name == "temperature")
-    {
-      extracted = &fi;
-      break;
-    }
-  }
-  result = result && Check(extracted != nullptr, "zero-copy: extracted temperature field missing");
-  if (!extracted)
+  const conduit::Node* fieldNode = FindFieldNode(parts[0], "temperature");
+  result = result && Check(fieldNode != nullptr, "zero-copy: extracted temperature field missing");
+  if (!fieldNode)
   {
     return result;
   }
+  fides::Buffer extracted = fides::BufferFromNode(builder, *fieldNode, "values");
 
-  // The RawArray buffer should point at the same memory the source
-  // ArrayHandle owns (zero-copy through the shared_ptr deleter).
+  // The Buffer should point at the same memory the source ArrayHandle owns
+  // (zero-copy through the shared_ptr deleter).
   result = result &&
-    Check(extracted->Data.Data.get() == origPtr,
+    Check(extracted.Data.get() == origPtr,
           "zero-copy: temperature buffer pointer does not match Viskores source");
 
-  // Drop our local references; the RawArray must keep the buffer alive.
+  // Drop our local references, including the IR; the Buffer must keep
+  // the memory alive on its own.
+  builder.Reset();
   pds = viskores::cont::PartitionedDataSet();
   ds = viskores::cont::DataSet();
   srcHandle = viskores::cont::ArrayHandle<viskores::FloatDefault>();
@@ -1084,7 +1115,7 @@ bool TestZeroCopyExtraction()
   srcVals.clear();
   srcVals.shrink_to_fit();
 
-  const viskores::FloatDefault* tempPtr = extracted->Data.GetPointer<viskores::FloatDefault>();
+  const viskores::FloatDefault* tempPtr = extracted.GetPointer<viskores::FloatDefault>();
   result = result && Check(tempPtr != nullptr, "zero-copy: temperature pointer is null after drop");
   if (tempPtr)
   {
@@ -1103,10 +1134,10 @@ bool TestZeroCopyExtraction()
 }
 
 // --------------------------------------------------------------------------
-// Verify RawArray lifetime after the source ArrayHandles / vectors are
-// dropped: the values must still read back correctly through the RawArray,
+// Verify Buffer lifetime after the source ArrayHandles / vectors are
+// dropped: the values must still read back correctly through the Buffer,
 // proving the shared_ptr deleter in WrapBasicArray keeps the underlying
-// buffer alive. Asserts pointer-stability for the connectivity path (a
+// memory alive. Asserts pointer-stability for the connectivity path (a
 // direct WrapBasicArray call, always zero-copy) and exercises the scalar
 // ArrayHandleBasic fast path in WrapFlatArray for the field. Note: this
 // test does NOT exercise the WrapFlatArray fallback path (ArrayCopy for
@@ -1136,38 +1167,40 @@ bool TestExtractionLifetime()
   viskores::cont::PartitionedDataSet pds;
   pds.AppendPartition(ds);
 
-  std::vector<fides::PartitionInfo> parts =
-    fides::ExtractViskoresPartitions(pds, /*fieldsToWrite=*/{});
+  fides::OutputBuilder builder;
+  fides::FromViskores(pds, builder);
+  const conduit::Node& parts = builder.GetOutputNode()["items"][0]["partitions"];
 
   bool result =
-    Check(parts.size() == 1, "lifetime: expected 1 partition, got " + std::to_string(parts.size()));
-  if (parts.size() != 1)
+    Check(parts.number_of_children() == 1,
+          "lifetime: expected 1 partition, got " + std::to_string(parts.number_of_children()));
+  if (parts.number_of_children() != 1)
   {
     return result;
   }
+
+  result = result &&
+    Check(parts[0]["cell_set/type"].as_string() == "single_type",
+          "lifetime: expected a single_type cell set");
+  fides::Buffer connectivity = fides::BufferFromNode(builder, parts[0]["cell_set"], "connectivity");
 
   // Connectivity is a direct WrapBasicArray call, so it must be zero-copy.
   result = result &&
-    Check(parts[0].SingleTypeConnectivity.Data.get() == origConnPtr,
+    Check(connectivity.Data.get() == origConnPtr,
           "lifetime: connectivity buffer pointer does not match Viskores source");
 
-  const fides::FieldInfo* extracted = nullptr;
-  for (const auto& fi : parts[0].Fields)
-  {
-    if (fi.Name == "temperature")
-    {
-      extracted = &fi;
-      break;
-    }
-  }
-  result = result && Check(extracted != nullptr, "lifetime: extracted temperature field missing");
-  if (!extracted)
+  const conduit::Node* fieldNode = FindFieldNode(parts[0], "temperature");
+  result = result && Check(fieldNode != nullptr, "lifetime: extracted temperature field missing");
+  if (!fieldNode)
   {
     return result;
   }
+  fides::Buffer extracted = fides::BufferFromNode(builder, *fieldNode, "values");
 
-  // Drop our local references. The RawArrays must keep their underlying
-  // buffers alive via the shared_ptr deleters in WrapBasicArray.
+  // Drop our local references, including the IR. The Buffers must keep
+  // their underlying memory alive via the shared_ptr deleters in
+  // WrapBasicArray.
+  builder.Reset();
   pds = viskores::cont::PartitionedDataSet();
   ds = viskores::cont::DataSet();
   coordsArr = viskores::cont::ArrayHandle<viskores::Vec3f>();
@@ -1181,7 +1214,7 @@ bool TestExtractionLifetime()
   srcVals.shrink_to_fit();
 
   // Field values should still be readable.
-  const viskores::FloatDefault* tempPtr = extracted->Data.GetPointer<viskores::FloatDefault>();
+  const viskores::FloatDefault* tempPtr = extracted.GetPointer<viskores::FloatDefault>();
   result = result && Check(tempPtr != nullptr, "lifetime: temperature pointer is null after drop");
   if (tempPtr)
   {
@@ -1191,7 +1224,7 @@ bool TestExtractionLifetime()
   }
 
   // Connectivity values should still be readable through the zero-copy path.
-  const viskores::Id* connPtr = parts[0].SingleTypeConnectivity.GetPointer<viskores::Id>();
+  const viskores::Id* connPtr = connectivity.GetPointer<viskores::Id>();
   result = result && Check(connPtr != nullptr, "lifetime: connectivity pointer is null after drop");
   if (connPtr)
   {
@@ -1213,7 +1246,7 @@ bool TestExtractionLifetime()
 // is not layout-compatible with the AOS Vec<T,3> fast path, so extraction
 // must go through ExtractArrayFromComponents + ArrayCopy. The result is
 // not pointer-stable, but values must read back correctly and survive the
-// source ArrayHandle being dropped (the copy is owned by the RawArray).
+// source ArrayHandle being dropped (the copy is owned by the Buffer).
 // --------------------------------------------------------------------------
 bool TestWrapFlatArrayFallback()
 {
@@ -1242,38 +1275,42 @@ bool TestWrapFlatArrayFallback()
   viskores::cont::PartitionedDataSet pds;
   pds.AppendPartition(ds);
 
-  std::vector<fides::PartitionInfo> parts =
-    fides::ExtractViskoresPartitions(pds, /*fieldsToWrite=*/{});
+  fides::OutputBuilder builder;
+  fides::FromViskores(pds, builder);
+  const conduit::Node& parts = builder.GetOutputNode()["items"][0]["partitions"];
 
   bool result =
-    Check(parts.size() == 1, "fallback: expected 1 partition, got " + std::to_string(parts.size()));
-  if (parts.size() != 1)
+    Check(parts.number_of_children() == 1,
+          "fallback: expected 1 partition, got " + std::to_string(parts.number_of_children()));
+  if (parts.number_of_children() != 1)
   {
     return result;
   }
 
-  const fides::FieldInfo* extracted = nullptr;
-  for (const auto& fi : parts[0].Fields)
-  {
-    if (fi.Name == "velocity")
-    {
-      extracted = &fi;
-      break;
-    }
-  }
-  result = result && Check(extracted != nullptr, "fallback: extracted velocity field missing");
-  if (!extracted)
+  const conduit::Node* fieldNode = FindFieldNode(parts[0], "velocity");
+  result = result && Check(fieldNode != nullptr, "fallback: extracted velocity field missing");
+  if (!fieldNode)
   {
     return result;
   }
-
-  // Fallback path must NOT be pointer-stable: the RawArray buffer is the
-  // ArrayCopy output, not the SOA component buffer.
   result = result &&
-    Check(extracted->Data.Data.get() != origXPtr,
+    Check(fieldNode->has_child("values_num_components") &&
+            (*fieldNode)["values_num_components"].to_int32() == 3,
+          "fallback: velocity should be emitted as a 3-component AOS field");
+  fides::Buffer extracted = fides::BufferFromNode(builder, *fieldNode, "values");
+  result = result &&
+    Check(extracted.NumComponents == 3 && extracted.NumValues == 4,
+          "fallback: velocity buffer should hold 4 tuples of 3 components");
+
+  // Fallback path must NOT be pointer-stable: the Buffer is the ArrayCopy
+  // output, not the SOA component buffer.
+  result = result &&
+    Check(extracted.Data.get() != origXPtr,
           "fallback: extracted buffer unexpectedly aliases SOA X component");
 
-  // Drop our local references; the RawArray owns the materialized copy.
+  // Drop our local references, including the IR; the Buffer owns the
+  // materialized copy.
+  builder.Reset();
   pds = viskores::cont::PartitionedDataSet();
   ds = viskores::cont::DataSet();
   soaHandle = viskores::cont::ArrayHandleSOA<viskores::Vec3f>();
@@ -1291,7 +1328,7 @@ bool TestWrapFlatArrayFallback()
   // The fallback must produce the same AOS-interleaved layout as the fast
   // paths so on-disk output is consistent across source storage layouts:
   // [x0,y0,z0, x1,y1,z1, x2,y2,z2, x3,y3,z3].
-  const viskores::FloatDefault* vPtr = extracted->Data.GetPointer<viskores::FloatDefault>();
+  const viskores::FloatDefault* vPtr = extracted.GetPointer<viskores::FloatDefault>();
   result = result && Check(vPtr != nullptr, "fallback: velocity pointer is null after drop");
   if (vPtr)
   {
@@ -1345,7 +1382,7 @@ bool TestSetWriteFields()
     viskores::cont::PartitionedDataSet pds;
     pds.AppendPartition(ds);
 
-    fides::io::FidesDataSetWriter writer(filename);
+    fides::io::ViskoresDataSetWriter writer(filename);
     writer.SetWriteFields({ "temperature" });
     writer.BeginStep();
     writer.Write(pds);
@@ -1358,8 +1395,8 @@ bool TestSetWriteFields()
   paths["source"] = filename;
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, selections);
+  auto output = fides::ToViskores(*ir, selections);
 
   bool result = Check(output.GetNumberOfPartitions() == 1, "filter: expected 1 partition");
   if (output.GetNumberOfPartitions() != 1)
@@ -1407,7 +1444,7 @@ bool TestSetWriteAllFieldsFalse()
     viskores::cont::PartitionedDataSet pds;
     pds.AppendPartition(ds);
 
-    fides::io::FidesDataSetWriter writer(filename);
+    fides::io::ViskoresDataSetWriter writer(filename);
     writer.SetWriteAllFields(false);
     writer.BeginStep();
     writer.Write(pds);
@@ -1420,8 +1457,8 @@ bool TestSetWriteAllFieldsFalse()
   paths["source"] = filename;
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, selections);
+  auto output = fides::ToViskores(*ir, selections);
 
   bool result = Check(output.GetNumberOfPartitions() == 1, "no-fields: expected 1 partition");
   if (output.GetNumberOfPartitions() != 1)
@@ -1468,7 +1505,7 @@ bool TestSetWriteFieldsEmpty()
     viskores::cont::PartitionedDataSet pds;
     pds.AppendPartition(ds);
 
-    fides::io::FidesDataSetWriter writer(filename);
+    fides::io::ViskoresDataSetWriter writer(filename);
     writer.SetWriteFields({});
     writer.BeginStep();
     writer.Write(pds);
@@ -1481,8 +1518,8 @@ bool TestSetWriteFieldsEmpty()
   paths["source"] = filename;
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, selections);
+  auto output = fides::ToViskores(*ir, selections);
 
   bool result = Check(output.GetNumberOfPartitions() == 1, "empty-fields: expected 1 partition");
   if (output.GetNumberOfPartitions() != 1)
@@ -1528,7 +1565,7 @@ bool TestSetWriteAllFieldsTrue()
     viskores::cont::PartitionedDataSet pds;
     pds.AppendPartition(ds);
 
-    fides::io::FidesDataSetWriter writer(filename);
+    fides::io::ViskoresDataSetWriter writer(filename);
     writer.SetWriteFields({ "temperature" });
     writer.SetWriteAllFields(true);
     writer.BeginStep();
@@ -1542,8 +1579,8 @@ bool TestSetWriteAllFieldsTrue()
   paths["source"] = filename;
   auto metaData = reader.ReadMetaData(paths);
   fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, selections);
+  auto output = fides::ToViskores(*ir, selections);
 
   bool result =
     Check(output.GetNumberOfPartitions() == 1, "all-fields-reset: expected 1 partition");
@@ -1567,84 +1604,431 @@ bool TestSetWriteAllFieldsTrue()
 }
 
 // --------------------------------------------------------------------------
-// Test Write(DataContainer&) overload
+// Unstructured cells over a uniform point lattice (the output of a filter
+// such as Threshold on an image). The points are written explicitly; the
+// file used to come out without its connectivity.
 // --------------------------------------------------------------------------
-bool TestWriteDataContainer()
+bool TestUniformPointsUnstructuredCells()
 {
-  std::string filename = "test-viskores-write-datacontainer.bp";
-  RemoveBP(filename);
-
-  // Build a simple 4x3x2 uniform dataset
-  viskores::Id3 dims(4, 3, 2);
-  viskores::Vec3f origin(0.0f, 0.0f, 0.0f);
-  viskores::Vec3f spacing(1.0f, 1.0f, 1.0f);
-  auto ds = viskores::cont::DataSetBuilderUniform::Create(dims, origin, spacing);
-
-  size_t nPts = static_cast<size_t>(ds.GetNumberOfPoints());
-  std::vector<viskores::FloatDefault> pointVals(nPts);
-  for (size_t i = 0; i < nPts; i++)
+  const viskores::Id3 dims(3, 2, 2);
+  const viskores::Vec3f origin(1.0f, 2.0f, 3.0f);
+  const viskores::Vec3f spacing(0.5f, 1.0f, 2.0f);
+  const std::vector<viskores::Id> hexes = { 0, 1, 4, 3, 6, 7, 10, 9, 1, 2, 5, 4, 7, 8, 11, 10 };
+  std::vector<viskores::FloatDefault> pointValues(12);
+  for (size_t i = 0; i < pointValues.size(); i++)
   {
-    pointVals[i] = static_cast<viskores::FloatDefault>(i) * 0.5f;
-  }
-  ds.AddPointField("field", pointVals);
-
-  // Wrap in a DataContainer (same type the reader produces)
-  std::vector<viskores::cont::DataSet> dsVec;
-  dsVec.push_back(ds);
-  fides::ConcreteDataWrapper<std::vector<viskores::cont::DataSet>> wrapper(std::move(dsVec));
-
-  // Write using the DataContainer overload
-  {
-    fides::io::FidesDataSetWriter writer(filename);
-    writer.BeginStep();
-    writer.Write(wrapper);
-    writer.EndStep();
-    writer.Close();
+    pointValues[i] = static_cast<viskores::FloatDefault>(10 * i);
   }
 
-  // Read back and validate
-  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
-  std::unordered_map<std::string, std::string> paths;
-  paths["source"] = filename;
-  auto metaData = reader.ReadMetaData(paths);
-  fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections);
-  auto output = fides::GetAsViskoresPDS(*container);
-
-  bool result = Check(output.GetNumberOfPartitions() == 1,
-                      "datacontainer: expected 1 partition, got " +
-                        std::to_string(output.GetNumberOfPartitions()));
-  if (output.GetNumberOfPartitions() != 1)
-  {
-    return result;
-  }
-
-  const auto& outDs = output.GetPartition(0);
-  result = result &&
-    Check(static_cast<size_t>(outDs.GetNumberOfPoints()) == nPts,
-          "datacontainer: wrong number of points");
-  result = result && Check(outDs.HasPointField("field"), "datacontainer: missing field");
-
-  if (outDs.HasPointField("field"))
-  {
-    auto vals = ReadScalarField(outDs, "field");
-    result = result && Check(vals.size() == nPts, "datacontainer: wrong field size");
-    if (vals.size() == nPts)
+  auto makeDataSet = [&](bool explicitCells) {
+    viskores::cont::DataSet ds;
+    ds.AddCoordinateSystem(viskores::cont::CoordinateSystem(
+      "coords", viskores::cont::ArrayHandleUniformPointCoordinates(dims, origin, spacing)));
+    if (explicitCells)
     {
-      for (size_t i = 0; i < nPts; i++)
+      // Only the second hexahedron survives, as an explicit cell set.
+      std::vector<viskores::UInt8> shapes = { viskores::CELL_SHAPE_HEXAHEDRON };
+      std::vector<viskores::Id> conn(hexes.begin() + 8, hexes.end());
+      std::vector<viskores::Id> offsets = { 0, 8 };
+      viskores::cont::CellSetExplicit<> cells;
+      cells.Fill(12,
+                 viskores::cont::make_ArrayHandle(shapes, viskores::CopyFlag::On),
+                 viskores::cont::make_ArrayHandle(conn, viskores::CopyFlag::On),
+                 viskores::cont::make_ArrayHandle(offsets, viskores::CopyFlag::On));
+      ds.SetCellSet(cells);
+    }
+    else
+    {
+      viskores::cont::CellSetSingleType<> cells;
+      cells.Fill(12,
+                 viskores::CELL_SHAPE_HEXAHEDRON,
+                 8,
+                 viskores::cont::make_ArrayHandle(hexes, viskores::CopyFlag::On));
+      ds.SetCellSet(cells);
+    }
+    ds.AddPointField("temperature", pointValues);
+    return ds;
+  };
+
+  bool result = true;
+  for (bool explicitCells : { false, true })
+  {
+    const std::string label =
+      explicitCells ? "uniform+explicit cells" : "uniform+single-type cells";
+    const std::string filename = explicitCells ? "test-viskores-write-uniform-explicit.bp"
+                                               : "test-viskores-write-uniform-singletype.bp";
+    RemoveBP(filename);
+    {
+      viskores::cont::PartitionedDataSet pds;
+      pds.AppendPartition(makeDataSet(explicitCells));
+      fides::io::ViskoresDataSetWriter writer(filename);
+      writer.BeginStep();
+      writer.Write(pds);
+      writer.EndStep();
+      writer.Close();
+    }
+
+    fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+    std::unordered_map<std::string, std::string> paths;
+    paths["source"] = filename;
+    reader.ReadMetaData(paths);
+    fides::metadata::MetaData selections;
+    auto ir = reader.ReadDataSet(paths, selections);
+    auto output = fides::ToViskores(*ir, selections);
+    result = Check(output.GetNumberOfPartitions() == 1, label + ": expected 1 partition") && result;
+    if (output.GetNumberOfPartitions() != 1)
+    {
+      return false;
+    }
+    const auto& outDs = output.GetPartition(0);
+    result = Check(outDs.GetNumberOfPoints() == 12, label + ": 12 points") && result;
+    result =
+      Check(outDs.GetNumberOfCells() == (explicitCells ? 1 : 2), label + ": cells written") &&
+      result;
+
+    viskores::cont::ArrayHandle<viskores::Vec3f> coords;
+    viskores::cont::ArrayCopy(outDs.GetCoordinateSystem().GetData(), coords);
+    auto portal = coords.ReadPortal();
+    bool coordsOk = coords.GetNumberOfValues() == 12;
+    for (viskores::Id idx = 0; coordsOk && idx < 12; idx++)
+    {
+      const viskores::Id i = idx % 3;
+      const viskores::Id j = (idx / 3) % 2;
+      const viskores::Id k = idx / 6;
+      const viskores::Vec3f expected(
+        origin[0] + spacing[0] * static_cast<viskores::FloatDefault>(i),
+        origin[1] + spacing[1] * static_cast<viskores::FloatDefault>(j),
+        origin[2] + spacing[2] * static_cast<viskores::FloatDefault>(k));
+      coordsOk = portal.Get(idx) == expected;
+    }
+    result = Check(coordsOk, label + ": point coordinates") && result;
+
+    result = Check(outDs.HasPointField("temperature"), label + ": point field present") && result;
+    if (outDs.HasPointField("temperature"))
+    {
+      result =
+        Check(ReadScalarField(outDs, "temperature") == pointValues, label + ": field values") &&
+        result;
+    }
+
+    const viskores::Id lastCell = explicitCells ? 0 : 1;
+    bool connOk = outDs.GetCellSet().GetNumberOfPointsInCell(lastCell) == 8;
+    if (connOk)
+    {
+      viskores::Id pointIds[8];
+      outDs.GetCellSet().GetCellPointIds(lastCell, pointIds);
+      for (size_t v = 0; connOk && v < 8; v++)
       {
-        viskores::FloatDefault expected = static_cast<viskores::FloatDefault>(i) * 0.5f;
-        result = result &&
-          Check(std::abs(vals[i] - expected) < 1e-5,
-                "datacontainer: wrong field value at " + std::to_string(i));
+        connOk = pointIds[v] == hexes[8 + v];
       }
     }
+    result = Check(connOk, label + ": connectivity") && result;
+    RemoveBP(filename);
   }
-
-  RemoveBP(filename);
   if (result)
   {
-    std::cout << "TestWriteDataContainer passed" << std::endl;
+    std::cout << "TestUniformPointsUnstructuredCells passed" << std::endl;
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// A data set carrying a whole-dataset field and implicit-storage point
+// fields is writable in every field mode. The whole-dataset field is
+// written as field data and comes back with its association; geometry-only
+// modes must not touch the fields at all.
+// --------------------------------------------------------------------------
+bool TestWholeDataSetAndImplicitFields()
+{
+  auto makeDataSet = []() {
+    auto ds = viskores::cont::DataSetBuilderUniform::Create(
+      viskores::Id3(3, 3, 2), viskores::Vec3f(0.0f), viskores::Vec3f(1.0f));
+    std::vector<viskores::FloatDefault> vals(static_cast<size_t>(ds.GetNumberOfPoints()), 2.5f);
+    ds.AddPointField("temperature", vals);
+    ds.AddPointField(
+      "constant",
+      viskores::cont::ArrayHandleConstant<viskores::Float64>(7.0, ds.GetNumberOfPoints()));
+    ds.AddField(viskores::cont::Field(
+      "meta",
+      viskores::cont::Field::Association::WholeDataSet,
+      viskores::cont::make_ArrayHandleMove(std::vector<viskores::Float64>{ 42.0 })));
+    return ds;
+  };
+
+  enum class Mode
+  {
+    All,
+    NoneBySet,
+    NoneByFlag,
+    Named
+  };
+  bool result = true;
+  for (Mode mode : { Mode::All, Mode::NoneBySet, Mode::NoneByFlag, Mode::Named })
+  {
+    const std::string label = "whole-dataset field, mode " + std::to_string(static_cast<int>(mode));
+    const std::string filename = "test-viskores-write-wholedataset.bp";
+    RemoveBP(filename);
+    try
+    {
+      viskores::cont::PartitionedDataSet pds;
+      pds.AppendPartition(makeDataSet());
+      fides::io::ViskoresDataSetWriter writer(filename);
+      if (mode == Mode::NoneBySet)
+      {
+        writer.SetWriteFields({});
+      }
+      else if (mode == Mode::NoneByFlag)
+      {
+        writer.SetWriteAllFields(false);
+      }
+      else if (mode == Mode::Named)
+      {
+        writer.SetWriteFields({ "temperature" });
+      }
+      writer.BeginStep();
+      writer.Write(pds);
+      writer.EndStep();
+      writer.Close();
+    }
+    catch (const std::exception& e)
+    {
+      result = Check(false, label + ": write threw: " + e.what());
+      continue;
+    }
+
+    fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+    std::unordered_map<std::string, std::string> paths;
+    paths["source"] = filename;
+    reader.ReadMetaData(paths);
+    fides::metadata::MetaData selections;
+    auto ir = reader.ReadDataSet(paths, selections);
+    auto output = fides::ToViskores(*ir, selections);
+    result = Check(output.GetNumberOfPartitions() == 1, label + ": expected 1 partition") && result;
+    if (output.GetNumberOfPartitions() != 1)
+    {
+      continue;
+    }
+    const auto& outDs = output.GetPartition(0);
+    const bool wantTemperature = mode == Mode::All || mode == Mode::Named;
+    const bool wantConstant = mode == Mode::All;
+    result =
+      Check(outDs.HasPointField("temperature") == wantTemperature, label + ": temperature") &&
+      result;
+    result = Check(outDs.HasPointField("constant") == wantConstant, label + ": constant") && result;
+    const bool wantMeta = mode == Mode::All;
+    result = Check(outDs.HasField("meta") == wantMeta, label + ": whole-dataset field") && result;
+    if (wantMeta && outDs.HasField("meta"))
+    {
+      const auto& meta = outDs.GetField("meta");
+      viskores::cont::ArrayHandle<viskores::Float64> values;
+      viskores::cont::ArrayCopy(meta.GetData(), values);
+      result = Check(meta.GetAssociation() == viskores::cont::Field::Association::WholeDataSet &&
+                       values.GetNumberOfValues() == 1 && values.ReadPortal().Get(0) == 42.0,
+                     label + ": whole-dataset field association and value") &&
+        result;
+    }
+    if (wantConstant && outDs.HasPointField("constant"))
+    {
+      viskores::cont::ArrayHandle<viskores::Float64> constant;
+      viskores::cont::ArrayCopy(outDs.GetField("constant").GetData(), constant);
+      result = Check(constant.GetNumberOfValues() == outDs.GetNumberOfPoints() &&
+                       constant.ReadPortal().Get(3) == 7.0,
+                     label + ": constant field values") &&
+        result;
+    }
+    RemoveBP(filename);
+  }
+  if (result)
+  {
+    std::cout << "TestWholeDataSetAndImplicitFields passed" << std::endl;
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Blocks of one grid keep their place in it through a write: the global
+// point index start (and with it the uniform origin) of uniform,
+// rectilinear and curvilinear blocks comes back as written. Double
+// rectilinear axes stay rectilinear.
+// --------------------------------------------------------------------------
+bool TestGlobalStartRoundTrip()
+{
+  const viskores::Id3 dims(3, 2, 2);
+  const viskores::Id3 starts[2] = { viskores::Id3(0, 0, 0), viskores::Id3(2, 0, 0) };
+
+  enum class Kind
+  {
+    Uniform,
+    Rectilinear,
+    Curvilinear
+  };
+  auto makeBlock = [&](Kind kind, int block) {
+    viskores::cont::DataSet ds;
+    const viskores::Float64 x0 = 2.0 * block;
+    if (kind == Kind::Uniform)
+    {
+      ds = viskores::cont::DataSetBuilderUniform::Create(
+        dims,
+        viskores::Vec3f(static_cast<viskores::FloatDefault>(x0), 0.0f, 0.0f),
+        viskores::Vec3f(1.0f, 1.0f, 1.0f));
+    }
+    else if (kind == Kind::Rectilinear)
+    {
+      // Built by hand: DataSetBuilderRectilinear converts its axes to
+      // FloatDefault, and this checks that float64 axes survive.
+      auto axis = [](std::vector<viskores::Float64> values) {
+        return viskores::cont::make_ArrayHandle(values, viskores::CopyFlag::On);
+      };
+      ds.AddCoordinateSystem(viskores::cont::CoordinateSystem(
+        "coords",
+        viskores::cont::make_ArrayHandleCartesianProduct(
+          axis({ x0, x0 + 1.0, x0 + 2.0 }), axis({ 0.0, 1.0 }), axis({ 0.0, 1.0 }))));
+      viskores::cont::CellSetStructured<3> cells;
+      cells.SetPointDimensions(dims);
+      ds.SetCellSet(cells);
+    }
+    else
+    {
+      std::vector<viskores::Vec3f_64> pts;
+      for (int k = 0; k < 2; ++k)
+        for (int j = 0; j < 2; ++j)
+          for (int i = 0; i < 3; ++i)
+          {
+            pts.push_back(viskores::Vec3f_64(x0 + i, j, k));
+          }
+      ds.AddCoordinateSystem(viskores::cont::CoordinateSystem(
+        "coords", viskores::cont::make_ArrayHandle(pts, viskores::CopyFlag::On)));
+      viskores::cont::CellSetStructured<3> cells;
+      cells.SetPointDimensions(dims);
+      ds.SetCellSet(cells);
+    }
+    auto cells = ds.GetCellSet().AsCellSet<viskores::cont::CellSetStructured<3>>();
+    cells.SetGlobalPointIndexStart(starts[block]);
+    ds.SetCellSet(cells);
+    return ds;
+  };
+
+  bool result = true;
+  for (Kind kind : { Kind::Uniform, Kind::Rectilinear, Kind::Curvilinear })
+  {
+    const std::string label = kind == Kind::Uniform
+      ? "start round trip (uniform)"
+      : (kind == Kind::Rectilinear ? "start round trip (rectilinear)"
+                                   : "start round trip (curvilinear)");
+    const std::string filename = "test-viskores-write-start.bp";
+    RemoveBP(filename);
+    {
+      viskores::cont::PartitionedDataSet pds;
+      pds.AppendPartition(makeBlock(kind, 0));
+      pds.AppendPartition(makeBlock(kind, 1));
+      fides::io::ViskoresDataSetWriter writer(filename);
+      writer.BeginStep();
+      writer.Write(pds);
+      writer.EndStep();
+      writer.Close();
+    }
+    fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+    std::unordered_map<std::string, std::string> paths;
+    paths["source"] = filename;
+    reader.ReadMetaData(paths);
+    fides::metadata::MetaData selections;
+    auto ir = reader.ReadDataSet(paths, selections);
+    auto output = fides::ToViskores(*ir, selections);
+    result = Check(output.GetNumberOfPartitions() == 2, label + ": two partitions") && result;
+    if (output.GetNumberOfPartitions() != 2)
+    {
+      continue;
+    }
+    for (int block = 0; block < 2; ++block)
+    {
+      const auto& outDs = output.GetPartition(block);
+      const std::string blockLabel = label + ", block " + std::to_string(block);
+      result = Check(outDs.GetCellSet().IsType<viskores::cont::CellSetStructured<3>>(),
+                     blockLabel + ": structured cells") &&
+        result;
+      if (!outDs.GetCellSet().IsType<viskores::cont::CellSetStructured<3>>())
+      {
+        continue;
+      }
+      result = Check(outDs.GetCellSet()
+                         .AsCellSet<viskores::cont::CellSetStructured<3>>()
+                         .GetGlobalPointIndexStart() == starts[block],
+                     blockLabel + ": global point index start") &&
+        result;
+      // First point of the block, whatever the coordinate storage.
+      viskores::cont::ArrayHandle<viskores::Vec3f_64> coords;
+      viskores::cont::ArrayCopy(outDs.GetCoordinateSystem().GetData(), coords);
+      result = Check(coords.ReadPortal().Get(0) == viskores::Vec3f_64(2.0 * block, 0.0, 0.0),
+                     blockLabel + ": block origin") &&
+        result;
+      if (kind == Kind::Rectilinear)
+      {
+        using Axis = viskores::cont::ArrayHandle<viskores::Float64>;
+        result = Check(outDs.GetCoordinateSystem()
+                         .GetData()
+                         .IsType<viskores::cont::ArrayHandleCartesianProduct<Axis, Axis, Axis>>(),
+                       blockLabel + ": float64 axes stay rectilinear") &&
+          result;
+      }
+    }
+    RemoveBP(filename);
+  }
+  if (result)
+  {
+    std::cout << "TestGlobalStartRoundTrip passed" << std::endl;
+  }
+  return result;
+}
+
+// --------------------------------------------------------------------------
+// Connectivity that arrives as [cells, verts-per-cell] tuples (a 2-D
+// variable read as a vector) is the same flat index stream.
+// --------------------------------------------------------------------------
+bool TestTupleConnectivity()
+{
+  bool result = true;
+  for (bool explicitCells : { false, true })
+  {
+    fides::OutputBuilder builder;
+    conduit::Node& part = builder.AddPartition(builder.AddItem());
+    part["coordinate_system/type"] = "array";
+    part["coordinate_system/values"].set(std::vector<double>{ 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0 });
+    part["coordinate_system/values_num_components"] = 3;
+    part["cell_set/connectivity"].set(std::vector<int64_t>{ 0, 1, 2, 1, 3, 2 });
+    part["cell_set/connectivity_num_components"] = 3;
+    if (explicitCells)
+    {
+      part["cell_set/type"] = "explicit";
+      part["cell_set/cell_types"].set(std::vector<uint8_t>{ 5, 5 });
+      part["cell_set/number_of_vertices"].set(std::vector<int32_t>{ 3, 3 });
+    }
+    else
+    {
+      part["cell_set/type"] = "single_type";
+      part["cell_set/shape"] = "triangle";
+      part["cell_set/verts_per_cell"] = 3;
+    }
+    const std::string label =
+      explicitCells ? "tuple connectivity (explicit)" : "tuple connectivity (single type)";
+    try
+    {
+      auto ds = fides::ToViskores(builder).GetPartition(0);
+      result = Check(ds.GetNumberOfCells() == 2, label + ": two cells") && result;
+      viskores::Id ids[3] = { -1, -1, -1 };
+      if (ds.GetNumberOfCells() == 2 && ds.GetCellSet().GetNumberOfPointsInCell(1) == 3)
+      {
+        ds.GetCellSet().GetCellPointIds(1, ids);
+      }
+      result = Check(ids[0] == 1 && ids[1] == 3 && ids[2] == 2, label + ": point ids") && result;
+    }
+    catch (const std::exception& e)
+    {
+      result = Check(false, label + ": threw: " + e.what());
+    }
+  }
+  if (result)
+  {
+    std::cout << "TestTupleConnectivity passed" << std::endl;
   }
   return result;
 }
@@ -1677,7 +2061,7 @@ bool TestFieldsAcrossPartitions()
                    const std::string& engine,
                    const std::vector<std::vector<bool>>& steps) {
     RemoveBP(filename);
-    fides::io::FidesDataSetWriter writer(filename, engine);
+    fides::io::ViskoresDataSetWriter writer(filename, engine);
     for (const auto& step : steps)
     {
       viskores::cont::PartitionedDataSet pds;
@@ -1718,8 +2102,8 @@ bool TestFieldsAcrossPartitions()
   {
     fides::metadata::MetaData selections;
     selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
-    auto container = reader.ReadDataSet(paths, selections);
-    auto output = fides::GetAsViskoresPDS(*container);
+    auto ir = reader.ReadDataSet(paths, selections);
+    auto output = fides::ToViskores(*ir, selections);
     const std::string label = "fields step " + std::to_string(step);
     if (!Check(output.GetNumberOfPartitions() == 2, label + ": expected 2 partitions"))
     {
@@ -1781,8 +2165,11 @@ int main(int argc, char** argv)
   result = result && TestSetWriteAllFieldsFalse();
   result = result && TestSetWriteFieldsEmpty();
   result = result && TestSetWriteAllFieldsTrue();
-  result = result && TestWriteDataContainer();
   result = result && TestFieldsAcrossPartitions();
+  result = result && TestUniformPointsUnstructuredCells();
+  result = result && TestWholeDataSetAndImplicitFields();
+  result = result && TestGlobalStartRoundTrip();
+  result = result && TestTupleConnectivity();
 
 #if FIDES_USE_MPI
   MPI_Finalize();

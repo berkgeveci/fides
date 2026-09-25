@@ -10,8 +10,8 @@
 
 // Fides headers MUST be included before <mpi.h> to prevent legacy MPI C++
 // binding linker errors (e.g., undefined reference to MPI::Comm).
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/cont/CellSetExtrude.h>
 #include <viskores/cont/ColorTable.h>
@@ -87,8 +87,8 @@ int main(int argc, char** argv)
   fides::metadata::Index idx(2);
   selections.Set(fides::keys::STEP_SELECTION(), idx);
 
-  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(paths, selections);
-  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, selections);
+  viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
 
   if (output.GetNumberOfPartitions() == 0)
   {

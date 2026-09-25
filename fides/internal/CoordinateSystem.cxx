@@ -59,13 +59,15 @@ bool CoordinateSystem::GetBlockSelectionForSpatialBounds(
   return this->Array->GetBlockSelectionForSpatialBounds(paths, sources, selections, bounds, blocks);
 }
 
-std::vector<size_t> CoordinateSystem::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections,
-  OutputBuilder& builder)
+void CoordinateSystem::Read(const std::unordered_map<std::string, std::string>& paths,
+                            DataSourcesType& sources,
+                            const fides::metadata::MetaData& selections,
+                            OutputBuilder& builder,
+                            conduit::Node& blocks)
 {
-  return this->Array->Read(paths, sources, selections, builder);
+  conduit::Node arrays;
+  this->Array->Read(paths, sources, selections, builder, arrays);
+  this->WrapArrays(arrays, blocks);
 }
 
 void CoordinateSystem::CollectReadRequests(
@@ -77,21 +79,35 @@ void CoordinateSystem::CollectReadRequests(
   this->Array->CollectReadRequests(paths, sources, selections, out);
 }
 
-std::vector<size_t> CoordinateSystem::EmitTokens(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections,
-  const ReadResultMap& results,
-  OutputBuilder& builder)
+void CoordinateSystem::Emit(const std::unordered_map<std::string, std::string>& paths,
+                            DataSourcesType& sources,
+                            const fides::metadata::MetaData& selections,
+                            const ReadResultMap& results,
+                            OutputBuilder& builder,
+                            conduit::Node& blocks)
 {
-  return this->Array->EmitTokens(paths, sources, selections, results, builder);
+  conduit::Node arrays;
+  this->Array->Emit(paths, sources, selections, results, builder, arrays);
+  this->WrapArrays(arrays, blocks);
 }
 
-void CoordinateSystem::PostRead(fides::DataContainer& partitions,
-                                const fides::metadata::MetaData& selections)
+void CoordinateSystem::WrapArrays(const conduit::Node& arrays, conduit::Node& blocks)
 {
-  this->Array->PostRead(partitions, selections);
+  // Coordinate arrays (uniform, rectilinear, composite, fusion) emit a
+  // complete coordinate_system node with a "type". A plain array
+  // ("array_type": "basic") emits only its values: wrap it as the "array"
+  // coordinate system. A block whose buffer was invalid stays empty and
+  // yields no coordinate system.
+  for (conduit::index_t i = 0; i < arrays.number_of_children(); ++i)
+  {
+    const conduit::Node& src = arrays.child(i);
+    conduit::Node& cs = blocks.append();
+    if (src.number_of_children() > 0 && !src.has_child("type"))
+    {
+      cs["type"] = "array";
+    }
+    MoveNodeInto(src, cs);
+  }
 }
-
 }
 }

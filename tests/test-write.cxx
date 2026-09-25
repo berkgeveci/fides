@@ -8,9 +8,8 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/FidesDataSetWriter.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/VectorAnalysis.h>
 #include <viskores/cont/ArrayHandleCartesianProduct.h>
@@ -355,8 +354,8 @@ viskores::cont::PartitionedDataSet ReadData(const std::vector<int>& numBlocks,
   paths["source"] = fname;
   auto metaData = reader.ReadMetaData(paths);
   metaData.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
-  auto container = reader.ReadDataSet(paths, metaData);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, metaData);
+  auto output = fides::ToViskores(*ir, metaData);
 
   return output;
 }
@@ -929,7 +928,7 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
       for (const auto& pds1 : vecPDS1)
       {
         {
-          fides::io::FidesDataSetWriter writer(fname);
+          fides::io::ViskoresDataSetWriter writer(fname);
           if (!(wf.size() == 1 && wf[0] == "ALL"))
             writer.SetWriteFields(wf);
           writer.BeginStep();
@@ -1016,7 +1015,7 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
 
         //Write each step.
         {
-          fides::io::FidesDataSetWriter writer(fname);
+          fides::io::ViskoresDataSetWriter writer(fname);
           if (!(wf.size() == 1 && wf[0] == "ALL"))
             writer.SetWriteFields(wf);
 
@@ -1056,8 +1055,8 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
         {
           auto selections = metaData;
           selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(t));
-          auto container = reader.ReadDataSet(paths, selections);
-          auto pds2 = fides::GetAsViskoresPDS(*container);
+          auto ir = reader.ReadDataSet(paths, selections);
+          auto pds2 = fides::ToViskores(*ir, selections);
           retVal = ValidateDataSets(allPDS1[t][i], pds2, wf);
           if (retVal)
             break;

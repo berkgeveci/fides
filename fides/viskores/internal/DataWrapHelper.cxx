@@ -8,21 +8,17 @@
 //
 //============================================================================
 
-#include <fides/internal/DataWrapHelper.h>
+#include <fides/viskores/internal/DataWrapHelper.h>
 
-#if FIDES_USE_VISKORES
 #include <viskores/cont/ArrayHandleBasic.h>
 #include <viskores/cont/ArrayHandleRuntimeVec.h>
 #include <viskores/cont/Field.h>
 #include <viskores/cont/UnknownArrayHandle.h>
-#endif
 
 namespace fides
 {
 namespace internal
 {
-
-#if FIDES_USE_VISKORES
 
 viskores::cont::Field::Association ConvertToViskoresFieldAssociation(fides::FieldAssociation assoc)
 {
@@ -220,7 +216,6 @@ viskores::cont::UnknownArrayHandle RawArrayToUnknownArrayHandle(const fides::Raw
 #undef FIDES_GENERATE_VISKORES_ARRAY
 }
 
-#endif // FIDES_USE_VISKORES
 
 }
 }

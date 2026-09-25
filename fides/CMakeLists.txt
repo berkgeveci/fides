@@ -1,6 +1,13 @@
+# ============================================================================
+# fides_core: the backend-agnostic library.
+#
+# JSON data model parsing, the ADIOS2 and Conduit data sources, the reader
+# that produces the Conduit intermediate representation (fides::OutputBuilder,
+# docs/dev/ir.md) and the writer that consumes it. Depends on ADIOS2, Conduit
+# and RapidJSON only.
+# ============================================================================
 
-# Base Fides sources
-set(fides_srcs
+set(fides_core_srcs
   internal/Array.cxx
   internal/CellGridAttribute.cxx
   internal/CellGridModel.cxx
@@ -8,29 +15,31 @@ set(fides_srcs
   internal/CoordinateSystem.cxx
   internal/DataModel.cxx
   internal/DataSetModel.cxx
-  internal/DataWrapHelper.cxx
   internal/Field.cxx
-  internal/OutputBuilder.cxx
+  internal/FidesWriter.cxx
   internal/ReadPlan.cxx
   internal/Value.cxx
+  internal/WriterPartition.cxx
+  internal/XGCCommon.cxx
   internal/predefined/DataModelHelperFunctions.cxx
   internal/predefined/DataModelFactory.cxx
   internal/predefined/InternalMetadataSource.cxx
   internal/predefined/PredefinedDataModel.cxx
   internal/predefined/SupportedDataModels.cxx
   ADIOSDataSource.cxx
+  ConduitDataSource.cxx
   DataSetReader.cxx
+  DataSetWriter.cxx
   DataSourceFactory.cxx
   ExternalDataRegistry.cxx
-  FidesDataSetWriter.cxx
   FidesTypes.cxx
-  FidesWriter.cxx
   Keys.cxx
   MetaData.cxx
+  OutputBuilder.cxx
 )
 
-# These headers are private and will not be installed
-set(private_headers
+# These headers are private and are not installed.
+set(fides_core_private_headers
   internal/Array.h
   internal/AssemblyNodeName.h
   internal/CellGridAttribute.h
@@ -40,12 +49,14 @@ set(private_headers
   internal/DataModel.h
   internal/DataObjectModel.h
   internal/DataSetModel.h
-  internal/DataWrapHelper.h
   internal/Field.h
+  internal/FidesWriter.h
   internal/MpiHelper.h
-  internal/OutputBuilder.h
+  internal/PartitionInfo.h
   internal/ReadPlan.h
   internal/Value.h
+  internal/WriterPartition.h
+  internal/XGCCommon.h
   internal/predefined/DataModelHelperFunctions.h
   internal/predefined/DataModelFactory.h
   internal/predefined/InternalMetadataSource.h
@@ -53,37 +64,20 @@ set(private_headers
   internal/predefined/SupportedDataModels.h
 )
 
-if(FIDES_USE_VISKORES)
-  list(APPEND fides_srcs
-    viskores/FidesDataSetWriterViskores.cxx
-    viskores/ViskoresBuilder.cxx
-    xgc/XGCCommon.cxx)
-  list(APPEND private_headers
-    viskores/FidesDataSetWriterViskores.h
-    viskores/ViskoresBuilder.h
-    xgc/XGCCommon.h )
-endif()
-
-if(FIDES_USE_VTK)
-  list(APPEND fides_srcs vtk/VTKBuilder.cxx vtk/FidesDataSetWriterVTK.cxx)
-  list(APPEND private_headers vtk/VTKBuilder.h vtk/FidesDataSetWriterVTK.h)
-endif()
-
-set(headers
+set(fides_core_public_headers
   ADIOSDataSource.h
+  ConduitDataSource.h
   Configure.h
-  DataContainer.h
   DataSetReader.h
+  DataSetWriter.h
   DataSource.h
   DataSourceFactory.h
   Deprecated.h
   ExternalDataRegistry.h
-  FidesDataSetWriter.h
   FidesTypes.h
-  FidesWriter.h
   Keys.h
   MetaData.h
-  PartitionInfo.h
+  OutputBuilder.h
   fides_mpi.h
 )
 
@@ -93,88 +87,118 @@ configure_file(
   @ONLY
 )
 
-list(APPEND headers
-  ConduitDataSource.h
-)
-list(APPEND fides_srcs
-  ConduitDataSource.cxx
-)
-
 # Tell CMake to keep external library paths (eg Conduit) in the RPATH upon install
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 
-# The sole target
-add_library(fides ${fides_srcs} ${private_headers})
+add_library(fides_core ${fides_core_srcs} ${fides_core_private_headers})
 
-# Uses GenerateExportHeader internally, and then makes sure the header can
-# be included by ourselves and consumers
+# fides_export.h / FIDES_EXPORT: the historical names, generated for fides_core.
 include(${FIDES_SOURCE_DIR}/cmake/fides_generate_export_header.cmake)
-fides_generate_export_header(fides)
+fides_generate_export_header(fides_core BASE_NAME fides)
 
 # Conduit is PUBLIC: conduit::Node appears in public Fides headers.
-target_link_libraries(fides PUBLIC adios2::adios2 conduit::conduit PRIVATE fides_rapidjson)
+target_link_libraries(fides_core PUBLIC adios2::adios2 conduit::conduit PRIVATE fides_rapidjson)
 
 if(FIDES_USE_MPI)
   # Fides directly includes <mpi.h>, so we need to explicitly link MPI to make sure
   # include directories are always available
-  target_link_libraries(fides PUBLIC ${MPI_LIBS})
+  target_link_libraries(fides_core PUBLIC ${MPI_LIBS})
 endif()
 
-# Set up include dirs with appropriate visibility
-target_include_directories(fides
+target_include_directories(fides_core
   PUBLIC
     $<BUILD_INTERFACE:${FIDES_SOURCE_DIR}>
     $<BUILD_INTERFACE:${FIDES_BINARY_DIR}>
   PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/internal
     ${CMAKE_CURRENT_SOURCE_DIR}/internal/predefined
-    $<$<BOOL:${FIDES_USE_VISKORES}>:${FIDES_SOURCE_DIR}/viskores>
-    $<$<BOOL:${FIDES_USE_VISKORES}>:${FIDES_SOURCE_DIR}/xgc>
 )
 
 # Warn about undefined preprocessor macros, and optionally allow
 # those warnings to become errors
-target_compile_options(fides PRIVATE -Wundef)
 option(FIDES_ENABLE_STRICT_WARNINGS "Treat warnings as errors" OFF)
 
-if(FIDES_ENABLE_STRICT_WARNINGS)
-  if(MSVC)
-    # C4668 warns if an undefined macro is evaluated in an #if directive
-    target_compile_options(fides PRIVATE /we4668)
-  else()
-    target_compile_options(fides PRIVATE -Werror=undef)
+function(fides_apply_warning_options target)
+  target_compile_options(${target} PRIVATE -Wundef)
+  if(FIDES_ENABLE_STRICT_WARNINGS)
+    if(MSVC)
+      # C4668 warns if an undefined macro is evaluated in an #if directive
+      target_compile_options(${target} PRIVATE /we4668)
+    else()
+      target_compile_options(${target} PRIVATE -Werror=undef)
+    endif()
   endif()
-endif()
+endfunction()
 
-# Backend specific settings
+fides_apply_warning_options(fides_core)
+
+# ============================================================================
+# fides_viskores: optional adapter between the IR and Viskores.
+#
+# fides/viskores/Adapter.h: fides::ToViskores / ToViskoresCollection,
+# fides::FromViskores / FromViskoresCollection and
+# fides::io::ViskoresDataSetWriter. The fusion post-processing (XGC, GTC, GX)
+# lives here as well.
+# ============================================================================
 if(FIDES_USE_VISKORES)
-  target_link_libraries(fides PRIVATE viskores::cont viskores::filter_clean_grid viskores::worklet)
+  set(fides_viskores_srcs
+    viskores/Adapter.cxx
+    viskores/FromViskores.cxx
+    viskores/ViskoresBuilder.cxx
+    viskores/internal/DataWrapHelper.cxx
+  )
+  set(fides_viskores_private_headers
+    viskores/ViskoresBuilder.h
+    viskores/internal/DataWrapHelper.h
+    viskores/internal/FromViskoresInternal.h
+    viskores/internal/FusionWorklets.h
+    viskores/internal/GTCConnectivity.h
+    viskores/internal/GXSynthesis.h
+  )
+  set(fides_viskores_public_headers
+    viskores/Adapter.h
+  )
 
-  viskores_add_target_information(fides
+  add_library(fides_viskores ${fides_viskores_srcs} ${fides_viskores_private_headers})
+  fides_generate_export_header(fides_viskores)
+
+  target_link_libraries(fides_viskores
+    PUBLIC fides_core viskores::cont
+    PRIVATE viskores::filter_clean_grid viskores::worklet)
+  target_include_directories(fides_viskores
+    PRIVATE
+      ${CMAKE_CURRENT_SOURCE_DIR}/viskores
+  )
+  fides_apply_warning_options(fides_viskores)
+
+  viskores_add_target_information(fides_viskores
     DROP_UNUSED_SYMBOLS
     MODIFY_CUDA_FLAGS
-    DEVICE_SOURCES ${fides_srcs}
+    DEVICE_SOURCES ${fides_viskores_srcs}
   )
   if(Viskores_ENABLE_CUDA)
-    set_target_properties(fides PROPERTIES
+    set_target_properties(fides_viskores PROPERTIES
       CUDA_SEPARABLE_COMPILATION ON
       POSITION_INDEPENDENT_CODE ON
     )
   endif()
 endif()
 
-if(FIDES_USE_VTK)
-  target_link_libraries(fides
-    PUBLIC
-      VTK::CommonCore
-    PRIVATE
-      VTK::CommonDataModel
-      VTK::FiltersCellGrid
-      VTK::IOCellGrid
-  )
+# ============================================================================
+# fides: umbrella target. Links fides_core plus fides_viskores when built, so
+# `fides::fides` keeps working for consumers that want everything Fides was
+# configured with. Backend-agnostic consumers (such as VTK) link
+# fides::fides_core directly.
+# ============================================================================
+add_library(fides INTERFACE)
+target_link_libraries(fides INTERFACE fides_core)
+if(FIDES_USE_VISKORES)
+  target_link_libraries(fides INTERFACE fides_viskores)
 endif()
 
-# Packaging and installation logic
+# ============================================================================
+# Packaging and installation
+# ============================================================================
 include(CMakePackageConfigHelpers)
 configure_package_config_file(${FIDES_SOURCE_DIR}/cmake/Config.cmake.in
   "${FIDES_BINARY_DIR}/FidesConfig.cmake"
@@ -184,7 +208,12 @@ configure_package_config_file(${FIDES_SOURCE_DIR}/cmake/Config.cmake.in
 
 install(FILES "${FIDES_BINARY_DIR}/FidesConfig.cmake" DESTINATION lib/cmake/fides)
 
-install(TARGETS fides
+set(fides_install_targets fides_core fides)
+if(FIDES_USE_VISKORES)
+  list(APPEND fides_install_targets fides_viskores)
+endif()
+
+install(TARGETS ${fides_install_targets}
   EXPORT ${FIDES_EXPORT_NAME}
   DESTINATION lib
 )
@@ -200,10 +229,16 @@ export(EXPORT ${FIDES_EXPORT_NAME}
 )
 
 install(FILES
-    ${headers}
+    ${fides_core_public_headers}
     ${CMAKE_CURRENT_BINARY_DIR}/FidesOptions.h
   DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}
 )
+
+if(FIDES_USE_VISKORES)
+  install(FILES ${fides_viskores_public_headers}
+    DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}/viskores
+  )
+endif()
 
 # The following list of headers was made private by !199. Generate and install
 # empty/error headers to prevent developers from wasting time trying to figure

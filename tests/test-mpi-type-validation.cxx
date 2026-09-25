@@ -11,8 +11,8 @@
 // non-empty ranks disagree on CoordType/CellType, even when empty ranks
 // are present. Requires 3 MPI ranks.
 
-#include <fides/FidesWriter.h>
-#include <fides/PartitionInfo.h>
+#include <fides/internal/FidesWriter.h>
+#include <fides/internal/PartitionInfo.h>
 
 #include <mpi.h>
 

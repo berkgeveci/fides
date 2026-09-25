@@ -9,8 +9,8 @@
 
 // Tests for PartitionInfo across all common dataset types.
 
-#include <fides/FidesWriter.h>
-#include <fides/PartitionInfo.h>
+#include <fides/internal/FidesWriter.h>
+#include <fides/internal/PartitionInfo.h>
 
 #include <adios2.h>
 

@@ -8,13 +8,13 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/FidesTypes.h>
 #include <fides/Keys.h>
 #include <fides/internal/predefined/DataModelFactory.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
 #include <fides/internal/predefined/SupportedDataModels.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/cont/Algorithm.h>
 #include <viskores/cont/ArrayHandle.h>
@@ -194,15 +194,15 @@ viskores::cont::PartitionedDataSet ReadViskores(fides::io::DataSetReader& reader
                                                 const Paths& paths,
                                                 const fides::metadata::MetaData& selections)
 {
-  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::Viskores);
-  return fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, selections);
+  return fides::ToViskores(*ir, selections);
 }
 
 viskores::cont::PartitionedDataSet ReadViskores(fides::io::DataSetReader& reader,
                                                 const fides::metadata::MetaData& selections)
 {
-  auto container = reader.ReadDataSet(selections, fides::DataSetType::Viskores);
-  return fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(selections);
+  return fides::ToViskores(*ir, selections);
 }
 
 bool CheckPartitionCount(const viskores::cont::PartitionedDataSet& output,

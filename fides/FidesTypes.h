@@ -11,7 +11,6 @@
 #ifndef fides_FidesTypes_H_
 #define fides_FidesTypes_H_
 
-#include <fides/DataContainer.h>
 #include <fides/FidesOptions.h>
 
 #include <cstddef>
@@ -45,26 +44,6 @@
   MACRO(double)
 
 // Forward declarations for aliases
-#if FIDES_USE_VISKORES
-namespace viskores
-{
-namespace cont
-{
-class PartitionedDataSet;
-}
-}
-#endif
-
-#if FIDES_USE_VTK
-#include <vtkABINamespace.h>
-VTK_ABI_NAMESPACE_BEGIN
-template <typename T>
-class vtkSmartPointer;
-class vtkPartitionedDataSet;
-class vtkPartitionedDataSetCollection;
-VTK_ABI_NAMESPACE_END
-#endif
-
 namespace conduit
 {
 class Node;
@@ -73,80 +52,13 @@ class Node;
 namespace fides
 {
 
-/// Reserved name of the assembly subtree the reader synthesizes on top
-/// of any schema-declared subtrees in a multi-dataset (PDC) result; it
-/// holds one leaf per named collection item. Writers must skip a
-/// subtree with this exact name when re-serializing an assembly, and
-/// user schemas must not declare a node with this name (rejected at
-/// parse time). The leading double underscore + "fides" prefix keeps
-/// it out of the user's natural namespace.
 FIDES_EXPORT extern const char* const kAutoNamesAssemblySubtree;
 
-// Depending on support, use either type aliasing or opaque stubs
-#if FIDES_USE_VISKORES
-using ViskoresCollection = viskores::cont::PartitionedDataSet;
-// A multi-dataset (PDC) result: one PartitionedDataSet per collection
-// item. Viskores has no single container/assembly analogue.
-using ViskoresPartitionedCollection = std::vector<viskores::cont::PartitionedDataSet>;
-#else
-struct ViskoresMissingStub
-{
-};
-using ViskoresCollection = ViskoresMissingStub;
-using ViskoresPartitionedCollection = ViskoresMissingStub;
-#endif
-
-#if FIDES_USE_VTK
-using VTKCollection = vtkSmartPointer<vtkPartitionedDataSet>;
-// A multi-dataset (PDC) result: a vtkPartitionedDataSetCollection whose
-// items carry a vtkDataAssembly (names + schema-declared subtrees).
-using VTKPDC = vtkSmartPointer<vtkPartitionedDataSetCollection>;
-#else
-struct VTKMissingStub
-{
-};
-using VTKCollection = VTKMissingStub;
-using VTKPDC = VTKMissingStub;
-#endif
-
-using ConduitNode = conduit::Node;
-using ConduitCollection = std::shared_ptr<conduit::Node>;
-
-/// Public output extractors
-FIDES_EXPORT ViskoresCollection GetAsViskoresPDS(DataContainer& container);
-FIDES_EXPORT VTKCollection GetAsVTKPDS(DataContainer& container);
-FIDES_EXPORT ConduitCollection GetAsConduit(DataContainer& container);
-
-/// Multi-dataset (PDC) output extractors — use when reading a
-/// `datasets[]` schema or a multi-group source.
-FIDES_EXPORT VTKPDC GetAsVTKPDC(DataContainer& container);
-FIDES_EXPORT ViskoresPartitionedCollection GetAsViskoresCollection(DataContainer& container);
-
-/// Public input wrappers
-FIDES_EXPORT std::shared_ptr<DataContainer> Wrap(const ViskoresCollection& dataset);
-FIDES_EXPORT std::shared_ptr<DataContainer> Wrap(const VTKCollection& dataset);
-FIDES_EXPORT std::shared_ptr<DataContainer> Wrap(const ConduitCollection& node);
-FIDES_EXPORT std::shared_ptr<DataContainer> WrapExternal(ConduitNode* node);
-
-/// Methods returning whether Fides was compiled with support for the
-/// various optional backends
-bool HasVTKSupport();
-bool HasViskoresSupport();
-bool HasConduitSupport();
-
-/// Parameters for an individual data source, e.g., Parameters needed
-/// by ADIOS for configuring an Engine.
 using DataSourceParams = std::unordered_map<std::string, std::string>;
 
 /// Parameters for all data sources mapped to their source name.
 /// The key must match the name given for the data source in the JSON file.
 using Params = std::unordered_map<std::string, DataSourceParams>;
-
-enum class DataSetType
-{
-  VTK,
-  Viskores
-};
 
 /// Possible return values when using Fides in a streaming mode
 enum class StepStatus
@@ -268,10 +180,27 @@ inline DataType GetDataType()
   }
 }
 
-/// A neutral buffer type for exchanging array data between DataSource
-/// and the output builder layer. Replaces viskores::cont::UnknownArrayHandle
-/// in the core data flow.
-struct FIDES_EXPORT RawArray
+/// Memory address space a Buffer's data pointer is valid in. Today every
+/// pointer Fides handles is Host memory; the enum exists so the type is
+/// forward-compatible with device-resident buffers (CUDA / HIP) without
+/// API churn when those land.
+enum class MemorySpace
+{
+  Host,
+  // CudaDevice,
+  // HipDevice,
+};
+
+/// A neutral buffer type for exchanging array data between DataSource,
+/// the intermediate representation (see fides/OutputBuilder.h) and the
+/// backend builders. Replaces viskores::cont::UnknownArrayHandle in the
+/// core data flow.
+///
+/// The shared_ptr<void> is the lifetime mechanism: for zero-copy reads
+/// (ADIOS inline engine, Conduit nodes) the deleter is a no-op that pins
+/// the producer's handle; for synchronous reads it is the default
+/// delete[].
+struct FIDES_EXPORT Buffer
 {
   /// Refcounted buffer holding the array data.
   std::shared_ptr<void> Data;
@@ -285,13 +214,21 @@ struct FIDES_EXPORT RawArray
   /// Element data type.
   DataType Type = DataType::Float32;
 
-  RawArray() = default;
+  /// Memory address space the \c Data pointer is valid in.
+  MemorySpace Space = MemorySpace::Host;
 
-  RawArray(std::shared_ptr<void> data, size_t numValues, int numComponents, DataType type)
+  Buffer() = default;
+
+  Buffer(std::shared_ptr<void> data,
+         size_t numValues,
+         int numComponents,
+         DataType type,
+         MemorySpace space = MemorySpace::Host)
     : Data(std::move(data))
     , NumValues(numValues)
     , NumComponents(numComponents)
     , Type(type)
+    , Space(space)
   {
   }
 
@@ -322,17 +259,30 @@ struct FIDES_EXPORT RawArray
     return NumValues * static_cast<size_t>(NumComponents) * SizeOfDataType(Type);
   }
 
-  /// Whether this RawArray has data.
+  /// Whether this Buffer has data.
   bool IsValid() const { return Data != nullptr && NumValues > 0; }
 };
 
-/// Helper to allocate a RawArray of the given type and size.
+/// Previous name of Buffer. Kept as an alias while the internal data
+/// model layer migrates; new code should use Buffer.
+using RawArray = Buffer;
+
+/// Helper to allocate a host Buffer of the given type and size.
 template <typename T>
-RawArray AllocateRawArray(size_t numValues, int numComponents = 1)
+Buffer AllocateBuffer(size_t numValues, int numComponents = 1)
 {
   size_t totalElements = numValues * static_cast<size_t>(numComponents);
   std::shared_ptr<void> buf(new T[totalElements], [](void* p) { delete[] static_cast<T*>(p); });
-  return RawArray(std::move(buf), numValues, numComponents, fides::GetDataType<T>());
+  return Buffer(
+    std::move(buf), numValues, numComponents, fides::GetDataType<T>(), MemorySpace::Host);
+}
+
+/// Previous name of AllocateBuffer. Kept while the internal data model
+/// layer migrates; new code should use AllocateBuffer.
+template <typename T>
+Buffer AllocateRawArray(size_t numValues, int numComponents = 1)
+{
+  return AllocateBuffer<T>(numValues, numComponents);
 }
 
 /// Converts a fides cell name string to a CellShape enum value.

@@ -14,14 +14,11 @@
 #include <fides/internal/CellSet.h>
 #include <fides/internal/CoordinateSystem.h>
 #include <fides/internal/Field.h>
-#include <fides/internal/OutputBuilder.h>
 #include <fides/internal/ReadPlan.h>
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
 
-#if FIDES_USE_VISKORES
-#include <fides/xgc/XGCCommon.h>
-#endif
+#include <fides/internal/XGCCommon.h>
 
 #include <algorithm>
 #include <stdexcept>
@@ -52,13 +49,11 @@ const rapidjson::Value& FindAndReturnObject(const rapidjson::Value& root, const 
 
 void DataSetModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType& sources)
 {
-#if FIDES_USE_VISKORES
   if (root.HasMember("number_of_planes"))
   {
     const auto& nPlanes = root["number_of_planes"];
     fides::datamodel::XGCCommon::ProcessNumberOfPlanes(nPlanes, sources);
   }
-#endif
 
   if (!root.HasMember("coordinate_system"))
   {
@@ -212,7 +207,8 @@ fides::metadata::MetaData DataSetModel::ApplySpatialSelection(
 void DataSetModel::Read(const std::unordered_map<std::string, std::string>& paths,
                         DataSourcesType& sources,
                         const fides::metadata::MetaData& selections,
-                        fides::OutputBuilder& builder)
+                        fides::OutputBuilder& builder,
+                        conduit::Node& item)
 {
   if (!this->Coordinates)
   {
@@ -254,8 +250,8 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
 
   // Phase 1 — Plan: every component appends the read requests it would
   // have issued inline. Components that haven't been converted to the
-  // two-pass flow contribute nothing here; their default EmitTokens will
-  // fall back to the legacy single-pass Read, ignoring the result map.
+  // two-pass flow contribute nothing here; their default Emit will fall
+  // back to the legacy single-pass Read, ignoring the result map.
   std::vector<ReadRequest> requests;
   this->Coordinates->CollectReadRequests(paths, sources, readSelections, requests);
   // Coordinates that plan no reads either are cached or build their points
@@ -270,77 +266,79 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
   // Phase 2 — Execute: one DataSource read per unique request.
   ReadResultMap results = ReadPlan::Execute(requests, paths, sources, readSelections);
 
-  // Phase 3 — Emit tokens. Components that converted look themselves up
-  // in `results`; legacy components see the default EmitTokens, which
-  // re-issues their inline reads.
-  std::vector<size_t> coordTokens =
-    this->Coordinates->EmitTokens(paths, sources, readSelections, results, builder);
-  std::vector<size_t> cellSetTokens =
-    this->Cells->EmitTokens(paths, sources, readSelections, results, builder);
+  // Phase 3 — Emit the per-block IR nodes. Components that converted look
+  // themselves up in `results`; legacy components see the default Emit,
+  // which re-issues their inline reads.
+  conduit::Node coordBlocks;
+  this->Coordinates->Emit(paths, sources, readSelections, results, builder, coordBlocks);
+  conduit::Node cellBlocks;
+  this->Cells->Emit(paths, sources, readSelections, results, builder, cellBlocks);
 
-  size_t nPartitions = std::max(coordTokens.size(), cellSetTokens.size());
+  const conduit::index_t nCoords = coordBlocks.number_of_children();
+  const conduit::index_t nCells = cellBlocks.number_of_children();
+  conduit::index_t nPartitions = std::max(nCoords, nCells);
   // A data set whose coordinates were requested but are not in this step has
   // no data in it, whatever its other arrays hold: a static cell set cached
   // from another step (a mesh with fixed topology and moving points) must not
   // become a partition with cells but no points. The fields are still
   // emitted below, so that the builder keeps the buffers of their deferred
   // reads until the reads are performed.
-  if (coordinatesPlanned && coordTokens.empty())
+  if (coordinatesPlanned && nCoords == 0)
   {
     nPartitions = 0;
   }
 
-  std::vector<size_t> dsTokens(nPartitions);
-  for (size_t i = 0; i < nPartitions; i++)
+  // One partition per block: coordinate_system, cell_set, then fields.
+  std::vector<conduit::Node*> partitions(static_cast<size_t>(nPartitions), nullptr);
+  for (conduit::index_t i = 0; i < nPartitions; i++)
   {
-    dsTokens[i] = builder.CreateDataSet();
-    if (i < coordTokens.size())
+    conduit::Node& partition = builder.AddPartition(item);
+    partitions[static_cast<size_t>(i)] = &partition;
+    if (i < nCoords && coordBlocks[i].number_of_children() > 0)
     {
-      builder.SetCoordinateSystem(dsTokens[i], coordTokens[i]);
+      MoveNodeInto(coordBlocks[i], partition["coordinate_system"]);
     }
-    if (i < cellSetTokens.size())
+    if (i < nCells && cellBlocks[i].number_of_children() > 0)
     {
-      builder.SetCellSet(dsTokens[i], cellSetTokens[i]);
+      MoveNodeInto(cellBlocks[i], partition["cell_set"]);
     }
-    else
+    // A uniform coordinate system carries its block start on the way in;
+    // the IR keeps it on the cell set (cell_set/start) unless the cell set
+    // brought its own. The coordinate node never carries it.
+    if (partition.has_path("coordinate_system/start"))
+    {
+      if (partition.has_child("cell_set") && !partition["cell_set"].has_child("start"))
+      {
+        partition["cell_set/start"].set(partition["coordinate_system/start"]);
+      }
+      partition["coordinate_system"].remove("start");
+    }
+    if (!partition.has_child("cell_set"))
     {
       // A cell set with no blocks to read (a polydata schema that lists no
       // kinds of cells) may still give the partition a cell set without
       // cells.
-      const size_t none = this->Cells->CreateCellSetWithoutCells(builder);
-      if (none != OutputBuilder::InvalidToken)
-      {
-        builder.SetCellSet(dsTokens[i], none);
-      }
+      this->Cells->CreateCellSetWithoutCells(partition);
     }
   }
 
   for (auto& field : activeFields)
   {
-    auto fieldTokens = field->EmitTokens(paths, sources, readSelections, results, builder);
-    for (size_t i = 0; i < nPartitions; i++)
+    conduit::Node fieldBlocks;
+    field->Emit(paths, sources, readSelections, results, builder, fieldBlocks);
+    const conduit::index_t nFields = std::min(nPartitions, fieldBlocks.number_of_children());
+    for (conduit::index_t i = 0; i < nFields; i++)
     {
-      if (i < fieldTokens.size())
+      // A block whose buffer was invalid carries no values: no field.
+      if (!fieldBlocks[i].has_child("values"))
       {
-        builder.AddField(dsTokens[i], field->Name, field->Association, fieldTokens[i]);
+        continue;
       }
+      conduit::Node& fn = (*partitions[static_cast<size_t>(i)])["fields"].append();
+      fn["name"] = field->Name;
+      fn["association"] = fides::FieldAssociationToString(field->Association);
+      MoveNodeInto(fieldBlocks[i], fn);
     }
-  }
-
-  for (size_t i = 0; i < nPartitions; i++)
-  {
-    builder.AddPartition(dsTokens[i]);
-  }
-}
-
-void DataSetModel::PostRead(fides::DataContainer& container,
-                            const fides::metadata::MetaData& selections)
-{
-  this->Coordinates->PostRead(container, selections);
-  this->Cells->PostRead(container, selections);
-  for (auto& f : this->Fields)
-  {
-    f.second->PostRead(container, selections);
   }
 }
 

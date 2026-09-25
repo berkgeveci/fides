@@ -12,16 +12,17 @@
 #define fides_datamodel_DataModel_H_
 
 #include <fides/DataSource.h>
+#include <fides/OutputBuilder.h>
 
-#if FIDES_USE_VISKORES
-#include <viskores/cont/UnknownArrayHandle.h>
-#endif
+#include <conduit.hpp>
 
 #include <fides_rapidjson.h>
 // clang-format off
 #include FIDES_RAPIDJSON(rapidjson/document.h)
 // clang-format on
 
+#include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -34,6 +35,28 @@ namespace datamodel
 
 using DataSourceType = fides::io::DataSource;
 using DataSourcesType = std::unordered_map<std::string, std::shared_ptr<DataSourceType>>;
+
+/// Transfer the tree under \c src into \c dst without copying bulk data.
+/// Leaves bound through OutputBuilder::BindBuffer stay external views of
+/// the same memory (their lifetime is held by the builder); owned leaves
+/// (type strings, dims triples, flags) are copied. Children of \c src are
+/// merged into \c dst in order, so \c dst may already carry children
+/// (e.g. a field's \c name and \c association) that then precede them.
+void MoveNodeInto(const conduit::Node& src, conduit::Node& dst);
+
+/// Set an int64[3] / float64[3] leaf (dims, origin, spacing, start).
+void SetInt64Triple(conduit::Node& node, const int64_t v[3]);
+void SetDoubleTriple(conduit::Node& node, const double v[3]);
+
+/// Emit a backend-specific ("fides/xgc", "fides/gtc", "fides/gx")
+/// coordinate_system or cell_set node: \c scalars are copied verbatim
+/// first (so a producer cannot shadow \c type or a bound array), then
+/// \c type, then every array bound zero-copy under its key.
+void EmitCustom(fides::OutputBuilder& builder,
+                conduit::Node& node,
+                const std::string& type,
+                const conduit::Node& scalars,
+                const std::map<std::string, fides::Buffer>& arrays);
 
 /// \brief Superclass for all data model classes.
 ///
@@ -132,15 +155,6 @@ T GetRawArrayValueAs(const fides::RawArray& raw, size_t index)
       throw std::runtime_error("GetRawArrayValueAs: unsupported data type");
   }
 }
-
-#if FIDES_USE_VISKORES
-/// Utility function that returns an ArrayHandle with the data from `uah`.
-/// However, the returned ArrayHandle does not own data. The deleter of the Buffer is a no-op.
-/// Kept temporarily for XGC/GTC/GX code that still uses Viskores types directly.
-viskores::cont::UnknownArrayHandle make_ArrayHandleWithoutDataOwnership(
-  const viskores::cont::UnknownArrayHandle& uah);
-#endif
-
 }
 }
 

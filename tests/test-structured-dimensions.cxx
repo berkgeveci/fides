@@ -8,10 +8,10 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/FidesTypes.h>
 #include <fides/Keys.h>
+#include <fides/viskores/Adapter.h>
 
 #include <adios2.h>
 #if FIDES_USE_MPI
@@ -81,8 +81,8 @@ int ValidateInlineDimensions(const std::string& jsonPath)
     retVal = 1;
   }
 
-  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(fides::metadata::MetaData());
-  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(fides::metadata::MetaData());
+  viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, fides::metadata::MetaData());
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Inline dimensions read produced the wrong number of partitions." << std::endl;
@@ -135,9 +135,8 @@ int ValidateCellAssociatedDimensions(const std::string& jsonPath)
     retVal = 1;
   }
 
-  std::unique_ptr<fides::DataContainer> container =
-    reader.ReadDataSet(paths, fides::metadata::MetaData());
-  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, fides::metadata::MetaData());
+  viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, fides::metadata::MetaData());
   if (output.GetNumberOfPartitions() != 2)
   {
     std::cerr << "Cell-associated dimensions read produced the wrong number of partitions."

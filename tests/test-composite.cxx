@@ -8,8 +8,8 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/viskores/Adapter.h>
 
 #include <string>
 #include <unordered_map>
@@ -70,8 +70,8 @@ int main(int argc, char** argv)
     fides::metadata::FieldInformation("cell_data", fides::FieldAssociation::Cells));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
-  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(selections);
-  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(selections);
+  viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output blocks, got " << output.GetNumberOfPartitions()

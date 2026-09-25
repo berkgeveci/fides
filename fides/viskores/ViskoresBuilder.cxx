@@ -8,29 +8,43 @@
 //
 //============================================================================
 
-#include <fides/internal/DataWrapHelper.h>
+#include <fides/Keys.h>
 #include <fides/viskores/ViskoresBuilder.h>
+#include <fides/viskores/internal/DataWrapHelper.h>
+#include <fides/viskores/internal/FusionWorklets.h>
+#include <fides/viskores/internal/GTCConnectivity.h>
+#include <fides/viskores/internal/GXSynthesis.h>
 
 #include <viskores/CellShape.h>
 #include <viskores/cont/Algorithm.h>
 #include <viskores/cont/ArrayCopy.h>
 #include <viskores/cont/ArrayHandleCartesianProduct.h>
 #include <viskores/cont/ArrayHandleCast.h>
+#include <viskores/cont/ArrayHandleCounting.h>
+#include <viskores/cont/ArrayHandleIndex.h>
 #include <viskores/cont/ArrayHandleRuntimeVec.h>
 #include <viskores/cont/ArrayHandleSOA.h>
+#include <viskores/cont/ArrayHandleStride.h>
 #include <viskores/cont/ArrayHandleUniformPointCoordinates.h>
+#include <viskores/cont/ArrayHandleView.h>
+#include <viskores/cont/ArrayHandleXGCCoordinates.h>
 #include <viskores/cont/CellSetExplicit.h>
+#include <viskores/cont/CellSetExtrude.h>
 #include <viskores/cont/CellSetSingleType.h>
 #include <viskores/cont/CellSetStructured.h>
 #include <viskores/cont/CoordinateSystem.h>
+#include <viskores/cont/Invoker.h>
+#include <viskores/filter/clean_grid/CleanGrid.h>
 
+#include <array>
 #include <stdexcept>
+#include <string>
 
 namespace fides
 {
 
 template <typename T>
-viskores::cont::UnknownArrayHandle ViskoresBuilder::MakeViskoresArrayHandle(const RawArray& raw)
+viskores::cont::UnknownArrayHandle ViskoresBuilder::MakeViskoresArrayHandle(const Buffer& raw)
 {
   size_t totalElements = raw.NumValues * static_cast<size_t>(raw.NumComponents);
 
@@ -57,7 +71,7 @@ viskores::cont::UnknownArrayHandle ViskoresBuilder::MakeViskoresArrayHandle(cons
   return flatAH;
 }
 
-viskores::cont::UnknownArrayHandle ViskoresBuilder::MakeHandle(const RawArray& raw)
+viskores::cont::UnknownArrayHandle ViskoresBuilder::MakeHandle(const Buffer& raw)
 {
   switch (raw.Type)
   {
@@ -86,191 +100,1259 @@ viskores::cont::UnknownArrayHandle ViskoresBuilder::MakeHandle(const RawArray& r
   }
 }
 
-void ViskoresBuilder::Reset()
+namespace
 {
-  OutputBuilder::Reset();
-  this->DataSetsVec.clear();
+
+bool IsFusionType(const std::string& type)
+{
+  return type.rfind("fides/", 0) == 0;
 }
 
-// --- Finalize: build all Viskores objects from populated data ---
-
-void ViskoresBuilder::Finalize()
+const conduit::Node& RequireChild(const conduit::Node& node,
+                                  const std::string& key,
+                                  const std::string& context)
 {
-  // Step 1: Create DataSets
-  this->DataSetsVec.clear();
-  this->DataSetTokenMap.clear();
-  for (auto token : this->DataSetTokens)
+  if (!node.has_child(key))
   {
-    size_t index = this->DataSetsVec.size();
-    this->DataSetsVec.emplace_back();
-    this->DataSetTokenMap[token] = index;
+    throw std::runtime_error("ViskoresBuilder: IR is missing required key '" + key +
+                             "' (context: " + context + ").");
   }
+  return node[key];
+}
 
-  // Step 2: Apply coordinate systems
-  for (auto& dc : this->DeferredCoordSystems)
+/// The first three values of a numeric leaf, read with the layout the
+/// leaf declares. Conduit leaves can be strided (a numpy slice) or in a
+/// byte order other than the machine's; indexing the raw pointer as a
+/// native contiguous array would read the wrong values.
+template <typename T>
+void ReadTripleValues(const conduit::Node& node, T out[3])
+{
+  const conduit::DataType& dt = node.dtype();
+  if (dt.stride() == dt.element_bytes() && dt.endianness_matches_machine())
   {
-    auto dsIt = this->DataSetTokenMap.find(dc.DataSetToken);
-    if (dsIt == this->DataSetTokenMap.end())
-    {
-      continue;
-    }
-    auto& ds = this->DataSetsVec[dsIt->second];
+    const T* p = static_cast<const T*>(node.element_ptr(0));
+    out[0] = p[0];
+    out[1] = p[1];
+    out[2] = p[2];
+    return;
+  }
+  conduit::Node compact;
+  node.compact_to(compact);
+  if (!compact.dtype().endianness_matches_machine())
+  {
+    compact.endian_swap_to_machine_default();
+  }
+  const T* p = static_cast<const T*>(compact.element_ptr(0));
+  out[0] = p[0];
+  out[1] = p[1];
+  out[2] = p[2];
+}
 
-    auto coordIt = this->StoredCoords.find(dc.CoordToken);
-    if (coordIt != this->StoredCoords.end())
+void ReadInt64Triple(const conduit::Node& node, const char* context, int64_t out[3])
+{
+  if (!node.dtype().is_int64() || node.dtype().number_of_elements() < 3)
+  {
+    throw std::runtime_error(std::string("ViskoresBuilder: ") + context +
+                             " expected an int64 triple but got Conduit dtype " +
+                             node.dtype().name() + ".");
+  }
+  ReadTripleValues(node, out);
+}
+
+void ReadDoubleTriple(const conduit::Node& node, const char* context, double out[3])
+{
+  if (!node.dtype().is_float64() || node.dtype().number_of_elements() < 3)
+  {
+    throw std::runtime_error(std::string("ViskoresBuilder: ") + context +
+                             " expected a float64 triple but got Conduit dtype " +
+                             node.dtype().name() + ".");
+  }
+  ReadTripleValues(node, out);
+}
+
+void ReadStartOrZero(const conduit::Node& partition, int64_t out[3])
+{
+  out[0] = out[1] = out[2] = 0;
+  if (partition.has_path("cell_set/start"))
+  {
+    ReadInt64Triple(partition["cell_set/start"], "cell_set/start", out);
+  }
+}
+
+void ReadXYZBuffers(const OutputBuilder& ir,
+                    const conduit::Node& coordNode,
+                    const std::string& context,
+                    Buffer& xBuf,
+                    Buffer& yBuf,
+                    Buffer& zBuf)
+{
+  xBuf = BufferFromNode(ir, coordNode, "x_values");
+  yBuf = BufferFromNode(ir, coordNode, "y_values");
+  zBuf = BufferFromNode(ir, coordNode, "z_values");
+  if (!xBuf.IsValid() || !yBuf.IsValid() || !zBuf.IsValid())
+  {
+    throw std::runtime_error("ViskoresBuilder: " + context +
+                             " requires non-empty x_values, y_values, z_values buffers");
+  }
+}
+
+// Three per-axis or per-component buffers as one coordinate array:
+// a cartesian product for rectilinear lattices, an SOA Vec3 otherwise.
+template <typename T>
+viskores::cont::UnknownArrayHandle MakeXYZCoordinates(const Buffer& xBuf,
+                                                      const Buffer& yBuf,
+                                                      const Buffer& zBuf,
+                                                      bool cartesianProduct)
+{
+  using AH = viskores::cont::ArrayHandle<T>;
+  auto x = ViskoresBuilder::MakeHandle(xBuf).template AsArrayHandle<AH>();
+  auto y = ViskoresBuilder::MakeHandle(yBuf).template AsArrayHandle<AH>();
+  auto z = ViskoresBuilder::MakeHandle(zBuf).template AsArrayHandle<AH>();
+  if (cartesianProduct)
+  {
+    return viskores::cont::make_ArrayHandleCartesianProduct(x, y, z);
+  }
+  return viskores::cont::ArrayHandleSOA<viskores::Vec<T, 3>>{ x, y, z };
+}
+
+// Extrude the shared RZ plane into this block's planes; field-following
+// meshes are rotated by half a plane spacing (plane_offset).
+template <typename T>
+viskores::cont::UnknownArrayHandle MakeXGCCoordinates(const Buffer& flatRZ,
+                                                      viskores::Id planesOwned,
+                                                      viskores::Id totalPlanes,
+                                                      viskores::Id planeStartId,
+                                                      bool isCylindrical,
+                                                      double planeOffset)
+{
+  auto rz = ViskoresBuilder::MakeHandle(flatRZ).AsArrayHandle<viskores::cont::ArrayHandle<T>>();
+  auto coordinates = viskores::cont::make_ArrayHandleXGCCoordinates(
+    rz, planesOwned, isCylindrical, totalPlanes, planeStartId);
+  if (planeOffset == 0)
+  {
+    return coordinates;
+  }
+  const viskores::Float64 angle =
+    planeOffset * viskores::TwoPi() / static_cast<viskores::Float64>(totalPlanes);
+  viskores::cont::ArrayHandle<viskores::Vec<T, 3>> shifted;
+  viskores::cont::Invoker invoke;
+  invoke(viskores_internal::ShiftXGCCoordinates(angle, isCylindrical), coordinates, shifted);
+  return shifted;
+}
+
+void MaterializeCoordinateSystem(const OutputBuilder& ir,
+                                 const conduit::Node& partition,
+                                 viskores::cont::DataSet& dataSet)
+{
+  const conduit::Node& coordNode = partition["coordinate_system"];
+  const std::string type = RequireChild(coordNode, "type", "coordinate_system").as_string();
+  if (type == "fides/gtc")
+  {
+    // GTC points are SOA x/y/z of one plane-stacked mesh; the cell set and
+    // any plane insertion follow in BuildGTC.
+    Buffer xBuf, yBuf, zBuf;
+    ReadXYZBuffers(ir, coordNode, "fides/gtc coordinate_system", xBuf, yBuf, zBuf);
+    viskores::cont::UnknownArrayHandle result;
+    if (xBuf.Type == DataType::Float32)
     {
-      auto& coord = coordIt->second;
-      if (coord.EntryType == CoordEntry::Type::Uniform)
+      result = MakeXYZCoordinates<float>(xBuf, yBuf, zBuf, false);
+    }
+    else if (xBuf.Type == DataType::Float64)
+    {
+      result = MakeXYZCoordinates<double>(xBuf, yBuf, zBuf, false);
+    }
+    else
+    {
+      throw std::runtime_error(
+        "ViskoresBuilder: fides/gtc coordinates require Float32 or Float64 buffers");
+    }
+    dataSet.AddCoordinateSystem(viskores::cont::CoordinateSystem("coords", result));
+    return;
+  }
+  if (type == "fides/xgc")
+  {
+    Buffer rz = BufferFromNode(ir, coordNode, "rz_values");
+    if (!rz.IsValid())
+    {
+      throw std::runtime_error("ViskoresBuilder: fides/xgc coordinate_system is missing rz_values");
+    }
+    // The RZ plane is a flat interleaved (r, z) stream whatever component
+    // count the producer declared.
+    Buffer flat = rz;
+    flat.NumValues *= static_cast<size_t>(flat.NumComponents);
+    flat.NumComponents = 1;
+    const auto planesOwned = static_cast<viskores::Id>(
+      RequireChild(coordNode, "num_planes_owned", "fides/xgc").to_int64());
+    const auto totalPlanes = static_cast<viskores::Id>(
+      RequireChild(coordNode, "num_total_planes", "fides/xgc").to_int64());
+    const auto planeStartId =
+      static_cast<viskores::Id>(RequireChild(coordNode, "plane_start_id", "fides/xgc").to_int64());
+    const bool isCylindrical =
+      RequireChild(coordNode, "is_cylindrical", "fides/xgc").to_uint8() != 0;
+    const double planeOffset =
+      coordNode.has_child("plane_offset") ? coordNode["plane_offset"].to_float64() : 0.0;
+    viskores::cont::UnknownArrayHandle result;
+    if (flat.Type == DataType::Float32)
+    {
+      result = MakeXGCCoordinates<float>(
+        flat, planesOwned, totalPlanes, planeStartId, isCylindrical, planeOffset);
+    }
+    else if (flat.Type == DataType::Float64)
+    {
+      result = MakeXGCCoordinates<double>(
+        flat, planesOwned, totalPlanes, planeStartId, isCylindrical, planeOffset);
+    }
+    else
+    {
+      throw std::runtime_error(
+        "ViskoresBuilder: fides/xgc coordinates require Float32 or Float64 rz_values");
+    }
+    dataSet.AddCoordinateSystem(viskores::cont::CoordinateSystem("coords", result));
+    return;
+  }
+  if (IsFusionType(type))
+  {
+    return; // completed later (GX: BuildGX)
+  }
+  if (type == "uniform")
+  {
+    int64_t dims[3];
+    double origin[3];
+    double spacing[3];
+    ReadInt64Triple(RequireChild(coordNode, "dims", "uniform coordinate_system"),
+                    "uniform coordinate_system/dims",
+                    dims);
+    ReadDoubleTriple(RequireChild(coordNode, "origin", "uniform coordinate_system"),
+                     "uniform coordinate_system/origin",
+                     origin);
+    ReadDoubleTriple(RequireChild(coordNode, "spacing", "uniform coordinate_system"),
+                     "uniform coordinate_system/spacing",
+                     spacing);
+    // Viskores works in local coordinates: fold the block start into the
+    // global origin.
+    int64_t start[3];
+    ReadStartOrZero(partition, start);
+    viskores::Vec3f localOrigin;
+    for (int i = 0; i < 3; ++i)
+    {
+      localOrigin[i] =
+        static_cast<viskores::FloatDefault>(origin[i] + spacing[i] * static_cast<double>(start[i]));
+    }
+    auto ah = viskores::cont::ArrayHandleUniformPointCoordinates(
+      viskores::Id3(static_cast<viskores::Id>(dims[0]),
+                    static_cast<viskores::Id>(dims[1]),
+                    static_cast<viskores::Id>(dims[2])),
+      localOrigin,
+      viskores::Vec3f(static_cast<viskores::FloatDefault>(spacing[0]),
+                      static_cast<viskores::FloatDefault>(spacing[1]),
+                      static_cast<viskores::FloatDefault>(spacing[2])));
+    dataSet.AddCoordinateSystem(viskores::cont::CoordinateSystem("coords", ah));
+    return;
+  }
+  if (type == "rectilinear" || type == "composite")
+  {
+    Buffer xBuf, yBuf, zBuf;
+    ReadXYZBuffers(ir, coordNode, type + " coordinate_system", xBuf, yBuf, zBuf);
+    const bool cartesian = (type == "rectilinear");
+    viskores::cont::UnknownArrayHandle result;
+    if (xBuf.Type == DataType::Float32)
+    {
+      result = MakeXYZCoordinates<float>(xBuf, yBuf, zBuf, cartesian);
+    }
+    else if (xBuf.Type == DataType::Float64)
+    {
+      result = MakeXYZCoordinates<double>(xBuf, yBuf, zBuf, cartesian);
+    }
+    else
+    {
+      throw std::runtime_error("ViskoresBuilder: " + type +
+                               " coordinates require Float32 or Float64 buffers");
+    }
+    dataSet.AddCoordinateSystem(viskores::cont::CoordinateSystem("coords", result));
+    return;
+  }
+  if (type == "array")
+  {
+    Buffer buf = BufferFromNode(ir, coordNode, "values");
+    if (!buf.IsValid())
+    {
+      throw std::runtime_error(
+        "ViskoresBuilder: array coordinate_system requires a non-empty values buffer");
+    }
+    dataSet.AddCoordinateSystem(
+      viskores::cont::CoordinateSystem("coords", ViskoresBuilder::MakeHandle(buf)));
+    return;
+  }
+  throw std::runtime_error("ViskoresBuilder: unsupported coordinate_system type: " + type);
+}
+
+// Shallow-share the buffer when it already has the target value type,
+// deep-copy cast otherwise.
+template <typename T>
+viskores::cont::ArrayHandle<T> AsArrayHandleOf(const Buffer& buf)
+{
+  viskores::cont::UnknownArrayHandle unknown = viskores::cont::ArrayHandle<T>{};
+  unknown.CopyShallowIfPossible(ViskoresBuilder::MakeHandle(buf));
+  return unknown.AsArrayHandle<viskores::cont::ArrayHandle<T>>();
+}
+
+/// Connectivity as the flat index stream the Viskores cell sets take. A
+/// 2-D [cells, verts-per-cell] variable arrives as a multi-component
+/// buffer; the values are the same stream.
+Buffer FlatConnectivity(const OutputBuilder& ir, const conduit::Node& cellNode)
+{
+  Buffer conn = BufferFromNode(ir, cellNode, "connectivity");
+  if (conn.NumComponents > 1)
+  {
+    conn.NumValues *= static_cast<size_t>(conn.NumComponents);
+    conn.NumComponents = 1;
+  }
+  return conn;
+}
+
+void MaterializeCellSet(const OutputBuilder& ir,
+                        const conduit::Node& partition,
+                        viskores::cont::DataSet& dataSet)
+{
+  const conduit::Node& cellNode = partition["cell_set"];
+  const std::string type = RequireChild(cellNode, "type", "cell_set").as_string();
+  if (type == "fides/xgc")
+  {
+    Buffer conn = BufferFromNode(ir, cellNode, "connectivity");
+    if (!conn.IsValid())
+    {
+      throw std::runtime_error("ViskoresBuilder: fides/xgc cell_set is missing connectivity");
+    }
+    const auto numPlanes =
+      static_cast<viskores::Id>(RequireChild(cellNode, "num_planes", "fides/xgc").to_int64());
+    const bool periodic =
+      cellNode.has_child("is_periodic") && cellNode["is_periodic"].to_uint8() != 0;
+    const viskores::Id numCoords = dataSet.GetNumberOfPoints();
+    if (numPlanes <= 0 || numCoords % numPlanes != 0)
+    {
+      throw std::runtime_error("XGC coordinates do not contain a whole number of planes.");
+    }
+    const viskores::Id ptsPerPlane = numCoords / numPlanes;
+    viskores::cont::ArrayHandle<viskores::Int32> nextNode;
+    nextNode.Allocate(ptsPerPlane);
+    {
+      auto portal = nextNode.WritePortal();
+      for (viskores::Id pointId = 0; pointId < ptsPerPlane; ++pointId)
       {
-        auto ah = viskores::cont::ArrayHandleUniformPointCoordinates(
-          viskores::Id3(coord.Dims[0], coord.Dims[1], coord.Dims[2]),
-          viskores::Vec3f(static_cast<viskores::FloatDefault>(coord.Origin[0]),
-                          static_cast<viskores::FloatDefault>(coord.Origin[1]),
-                          static_cast<viskores::FloatDefault>(coord.Origin[2])),
-          viskores::Vec3f(static_cast<viskores::FloatDefault>(coord.Spacing[0]),
-                          static_cast<viskores::FloatDefault>(coord.Spacing[1]),
-                          static_cast<viskores::FloatDefault>(coord.Spacing[2])));
-        ds.AddCoordinateSystem(viskores::cont::CoordinateSystem("coords", ah));
+        portal.Set(pointId, static_cast<viskores::Int32>(pointId));
       }
-      else if (coord.EntryType == CoordEntry::Type::Rectilinear)
-      {
-        auto xIt = this->StoredArrays.find(coord.XToken);
-        auto yIt = this->StoredArrays.find(coord.YToken);
-        auto zIt = this->StoredArrays.find(coord.ZToken);
-        if (xIt == this->StoredArrays.end() || yIt == this->StoredArrays.end() ||
-            zIt == this->StoredArrays.end())
-        {
-          throw std::runtime_error("ViskoresBuilder::Finalize: invalid rectilinear coord tokens");
-        }
-        viskores::cont::UnknownArrayHandle result;
-        if (xIt->second.Type == DataType::Float32)
-        {
-          auto xAH = ViskoresBuilder::MakeHandle(xIt->second)
-                       .AsArrayHandle<viskores::cont::ArrayHandle<float>>();
-          auto yAH = ViskoresBuilder::MakeHandle(yIt->second)
-                       .AsArrayHandle<viskores::cont::ArrayHandle<float>>();
-          auto zAH = ViskoresBuilder::MakeHandle(zIt->second)
-                       .AsArrayHandle<viskores::cont::ArrayHandle<float>>();
-          result = viskores::cont::make_ArrayHandleCartesianProduct(xAH, yAH, zAH);
-        }
-        else
-        {
-          auto xAH = ViskoresBuilder::MakeHandle(xIt->second)
-                       .AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-          auto yAH = ViskoresBuilder::MakeHandle(yIt->second)
-                       .AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-          auto zAH = ViskoresBuilder::MakeHandle(zIt->second)
-                       .AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-          result = viskores::cont::make_ArrayHandleCartesianProduct(xAH, yAH, zAH);
-        }
-        ds.AddCoordinateSystem(viskores::cont::CoordinateSystem("coords", result));
-      }
-      else if (coord.EntryType == CoordEntry::Type::Composite)
-      {
-        auto xIt = this->StoredArrays.find(coord.XToken);
-        auto yIt = this->StoredArrays.find(coord.YToken);
-        auto zIt = this->StoredArrays.find(coord.ZToken);
-        if (xIt == this->StoredArrays.end() || yIt == this->StoredArrays.end() ||
-            zIt == this->StoredArrays.end())
-        {
-          throw std::runtime_error("ViskoresBuilder::Finalize: invalid composite coord tokens");
-        }
-        viskores::cont::UnknownArrayHandle result;
-        if (xIt->second.Type == DataType::Float32)
-        {
-          auto xAH = ViskoresBuilder::MakeHandle(xIt->second)
-                       .AsArrayHandle<viskores::cont::ArrayHandle<float>>();
-          auto yAH = ViskoresBuilder::MakeHandle(yIt->second)
-                       .AsArrayHandle<viskores::cont::ArrayHandle<float>>();
-          auto zAH = ViskoresBuilder::MakeHandle(zIt->second)
-                       .AsArrayHandle<viskores::cont::ArrayHandle<float>>();
-          result = viskores::cont::ArrayHandleSOA<viskores::Vec3f_32>{ xAH, yAH, zAH };
-        }
-        else
-        {
-          auto xAH = ViskoresBuilder::MakeHandle(xIt->second)
-                       .AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-          auto yAH = ViskoresBuilder::MakeHandle(yIt->second)
-                       .AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-          auto zAH = ViskoresBuilder::MakeHandle(zIt->second)
-                       .AsArrayHandle<viskores::cont::ArrayHandle<double>>();
-          result = viskores::cont::ArrayHandleSOA<viskores::Vec3f_64>{ xAH, yAH, zAH };
-        }
-        ds.AddCoordinateSystem(viskores::cont::CoordinateSystem("coords", result));
-      }
-      continue;
     }
-
-    // Plain array token as coordinate
-    auto arrIt = this->StoredArrays.find(dc.CoordToken);
-    if (arrIt != this->StoredArrays.end())
-    {
-      ds.AddCoordinateSystem(
-        viskores::cont::CoordinateSystem("coords", ViskoresBuilder::MakeHandle(arrIt->second)));
-    }
+    dataSet.SetCellSet(viskores::cont::CellSetExtrude(AsArrayHandleOf<viskores::Int32>(conn),
+                                                      static_cast<viskores::Int32>(ptsPerPlane),
+                                                      static_cast<viskores::Int32>(numPlanes),
+                                                      nextNode,
+                                                      periodic));
+    return;
   }
-
-  // Step 3: Cell sets are created in PostRead where the data model objects
-  // (CellSetSingleType, CellSetExplicit, CellSetStructured, CellSetXGC, etc.)
-  // have full context (nPoints, connectivity data) to build them correctly.
-
-  // Step 4: Apply fields
-  for (auto& df : this->DeferredFields)
+  if (IsFusionType(type))
   {
-    auto dsIt = this->DataSetTokenMap.find(df.DataSetToken);
-    if (dsIt == this->DataSetTokenMap.end())
-    {
-      continue;
-    }
-
-    auto arrIt = this->StoredArrays.find(df.ArrayToken);
-    if (arrIt == this->StoredArrays.end())
-    {
-      continue;
-    }
-
-    auto viskoresAssoc = fides::internal::ConvertToViskoresFieldAssociation(df.Assoc);
-    auto handle = ViskoresBuilder::MakeHandle(arrIt->second);
-    this->DataSetsVec[dsIt->second].AddField(viskores::cont::Field(df.Name, viskoresAssoc, handle));
+    return; // completed later (GTC: BuildGTC; GX: BuildGX)
   }
-}
-
-std::vector<viskores::cont::DataSet>& ViskoresBuilder::GetDataSets()
-{
-  return this->DataSetsVec;
-}
-
-viskores::cont::PartitionedDataSet ViskoresBuilder::GetResult()
-{
-  std::vector<viskores::cont::DataSet> partitions;
-  for (auto token : this->LegacyPartitionTokens())
+  if (type == "structured")
   {
-    auto it = this->DataSetTokenMap.find(token);
-    if (it != this->DataSetTokenMap.end())
+    int64_t dims[3];
+    ReadInt64Triple(
+      RequireChild(cellNode, "dims", "structured cell_set"), "structured cell_set/dims", dims);
+    int64_t start[3];
+    const bool hasStart = cellNode.has_child("start");
+    ReadStartOrZero(partition, start);
+    if (dims[2] > 1)
     {
-      partitions.push_back(this->DataSetsVec[it->second]);
+      viskores::cont::CellSetStructured<3> cellSet;
+      cellSet.SetPointDimensions(viskores::Id3(dims[0], dims[1], dims[2]));
+      if (hasStart)
+      {
+        cellSet.SetGlobalPointIndexStart(viskores::Id3(start[0], start[1], start[2]));
+      }
+      dataSet.SetCellSet(cellSet);
     }
+    else if (dims[1] > 1)
+    {
+      viskores::cont::CellSetStructured<2> cellSet;
+      cellSet.SetPointDimensions(viskores::Id2(dims[0], dims[1]));
+      if (hasStart)
+      {
+        cellSet.SetGlobalPointIndexStart(viskores::Id2(start[0], start[1]));
+      }
+      dataSet.SetCellSet(cellSet);
+    }
+    else
+    {
+      viskores::cont::CellSetStructured<1> cellSet;
+      cellSet.SetPointDimensions(dims[0]);
+      if (hasStart)
+      {
+        cellSet.SetGlobalPointIndexStart(start[0]);
+      }
+      dataSet.SetCellSet(cellSet);
+    }
+    return;
   }
-  return viskores::cont::PartitionedDataSet(partitions);
+  if (type == "single_type")
+  {
+    Buffer connBuf = FlatConnectivity(ir, cellNode);
+    if (!connBuf.IsValid())
+    {
+      throw std::runtime_error("ViskoresBuilder: single_type cell_set is missing connectivity");
+    }
+    CellShape shape =
+      ConvertStringToCellShape(RequireChild(cellNode, "shape", "single_type cell_set").as_string());
+    const int vpc = RequireChild(cellNode, "verts_per_cell", "single_type cell_set").to_int32();
+    viskores::cont::CellSetSingleType<> cellSet;
+    cellSet.Fill(dataSet.GetNumberOfPoints(),
+                 fides::internal::ConvertCellShapeToViskores(shape),
+                 vpc,
+                 AsArrayHandleOf<viskores::Id>(connBuf));
+    dataSet.SetCellSet(cellSet);
+    return;
+  }
+  if (type == "explicit")
+  {
+    Buffer nVertsBuf = BufferFromNode(ir, cellNode, "number_of_vertices");
+    Buffer connBuf = FlatConnectivity(ir, cellNode);
+    if (!nVertsBuf.IsValid() || !connBuf.IsValid())
+    {
+      throw std::runtime_error(
+        "ViskoresBuilder: explicit cell_set is missing number_of_vertices or connectivity");
+    }
+    auto nVerts = AsArrayHandleOf<viskores::IdComponent>(nVertsBuf);
+    viskores::cont::ArrayHandle<viskores::Id> offsets;
+    viskores::cont::Algorithm::ScanExtended(
+      viskores::cont::make_ArrayHandleCast<viskores::Id>(nVerts), offsets);
+
+    viskores::cont::ArrayHandle<viskores::UInt8> types;
+    if (cellNode.has_child("cell_types") && cellNode["cell_types"].has_child("constant"))
+    {
+      if (!cellNode["cell_types"].has_child("value"))
+      {
+        throw std::runtime_error("ViskoresBuilder: explicit cell_set has cell_types/constant "
+                                 "but no cell_types/value; the constant variant requires both.");
+      }
+      const auto value = static_cast<viskores::UInt8>(cellNode["cell_types/value"].to_int32());
+      const viskores::Id nCells = static_cast<viskores::Id>(nVertsBuf.NumValues);
+      types.Allocate(nCells);
+      auto portal = types.WritePortal();
+      for (viskores::Id i = 0; i < nCells; ++i)
+      {
+        portal.Set(i, value);
+      }
+    }
+    else
+    {
+      Buffer typesBuf = BufferFromNode(ir, cellNode, "cell_types");
+      if (!typesBuf.IsValid())
+      {
+        throw std::runtime_error("ViskoresBuilder: explicit cell_set is missing cell_types");
+      }
+      types = AsArrayHandleOf<viskores::UInt8>(typesBuf);
+    }
+
+    viskores::cont::CellSetExplicit<> cellSet;
+    cellSet.Fill(
+      dataSet.GetNumberOfPoints(), types, AsArrayHandleOf<viskores::Id>(connBuf), offsets);
+    dataSet.SetCellSet(cellSet);
+    return;
+  }
+  if (type == "polydata")
+  {
+    // Viskores has no native polydata; flattening the four roles into a
+    // single CellSetExplicit (with strip expansion) is left as a
+    // follow-up. Polydata reads through the VTK backend work.
+    throw std::runtime_error("ViskoresBuilder: polydata is not yet supported by the Viskores "
+                             "backend; use the VTK backend.");
+  }
+  throw std::runtime_error("ViskoresBuilder: unsupported cell_set type: " + type);
 }
 
-std::vector<viskores::cont::PartitionedDataSet> ViskoresBuilder::GetResultCollection()
+void MaterializeField(const OutputBuilder& ir,
+                      const conduit::Node& fieldNode,
+                      viskores::cont::DataSet& dataSet)
+{
+  const std::string name = RequireChild(fieldNode, "name", "field").as_string();
+  const FieldAssociation assoc =
+    FieldAssociationFromString(RequireChild(fieldNode, "association", "field").as_string());
+  const auto viskoresAssoc = fides::internal::ConvertToViskoresFieldAssociation(assoc);
+
+  if (fieldNode.has_child("components"))
+  {
+    // SOA-shaped field: K per-component buffers under components/[c]/values.
+    const conduit::Node& comps = fieldNode["components"];
+    const conduit::index_t K = comps.number_of_children();
+    std::vector<Buffer> compBufs;
+    compBufs.reserve(static_cast<size_t>(K));
+    for (conduit::index_t c = 0; c < K; ++c)
+    {
+      Buffer cb = BufferFromNode(ir, comps.child(c), "values");
+      if (!cb.IsValid())
+      {
+        return;
+      }
+      compBufs.push_back(std::move(cb));
+    }
+    if (compBufs.empty())
+    {
+      return;
+    }
+    auto trySOA = [&](auto sentinelT, auto sentinelN) -> bool {
+      using T = decltype(sentinelT);
+      constexpr int N = decltype(sentinelN)::value;
+      if (static_cast<int>(K) != N || compBufs.front().Type != fides::GetDataType<T>())
+      {
+        return false;
+      }
+      viskores::cont::ArrayHandleSOA<viskores::Vec<T, N>> soa;
+      for (int c = 0; c < N; ++c)
+      {
+        soa.SetArray(c, AsArrayHandleOf<T>(compBufs[static_cast<size_t>(c)]));
+      }
+      dataSet.AddField(viskores::cont::Field(name, viskoresAssoc, soa));
+      return true;
+    };
+    if (trySOA(float{}, std::integral_constant<int, 2>{}) ||
+        trySOA(float{}, std::integral_constant<int, 3>{}) ||
+        trySOA(float{}, std::integral_constant<int, 4>{}) ||
+        trySOA(double{}, std::integral_constant<int, 2>{}) ||
+        trySOA(double{}, std::integral_constant<int, 3>{}) ||
+        trySOA(double{}, std::integral_constant<int, 4>{}))
+    {
+      return;
+    }
+    throw std::runtime_error("ViskoresBuilder: SOA field '" + name +
+                             "' has an unsupported component type or count");
+  }
+
+  Buffer buf = BufferFromNode(ir, fieldNode, "values");
+  if (!buf.IsValid())
+  {
+    return;
+  }
+  dataSet.AddField(viskores::cont::Field(name, viskoresAssoc, ViskoresBuilder::MakeHandle(buf)));
+}
+
+
+// --- Fusion post-processing -------------------------------------------------
+
+/// Read the first value of a one-element whole-dataset field as an Id.
+viskores::Id ReadFirstAsId(const viskores::cont::UnknownArrayHandle& uah)
+{
+  viskores::Id result = 0;
+  uah.CastAndCallForTypes<viskores::TypeListBaseC, viskores::cont::StorageListBasic>(
+    [&result](const auto& concrete) {
+      result = static_cast<viskores::Id>(concrete.ReadPortal().Get(0));
+    });
+  return result;
+}
+
+size_t NumInsertPlanes(const metadata::MetaData& selections)
+{
+  if (selections.Has(fides::keys::fusion::PLANE_INSERTION()))
+  {
+    return selections.Get<metadata::Size>(fides::keys::fusion::PLANE_INSERTION()).NumberOfItems;
+  }
+  return 0;
+}
+
+bool SelectionFlag(const metadata::MetaData& selections, const fides::keys::KeyType& key)
+{
+  return selections.Has(key) && selections.Get<metadata::Bool>(key).Value;
+}
+
+/// Expand every point field of a plane-stacked mesh after plane insertion.
+void ExpandPlaneInsertedFields(viskores::cont::DataSet& ds,
+                               viskores::Id origPlanes,
+                               viskores::Id ptsPerPlane,
+                               viskores::Id numInsertPlanes)
+{
+  using FloatAH = viskores::cont::ArrayHandle<float>;
+  using DoubleAH = viskores::cont::ArrayHandle<double>;
+  if (numInsertPlanes <= 0)
+  {
+    return;
+  }
+  const viskores::Id totalPlanes = origPlanes * (1 + numInsertPlanes);
+  const viskores::Id expected3DSize = origPlanes * ptsPerPlane;
+  const viskores::Id expandedSize = totalPlanes * ptsPerPlane;
+  viskores::cont::Invoker invoke;
+  viskores_internal::PlaneInserterField planeInserter(origPlanes, ptsPerPlane, numInsertPlanes);
+  viskores::IdComponent numFields = ds.GetNumberOfFields();
+  for (viskores::IdComponent fi = 0; fi < numFields; ++fi)
+  {
+    auto field = ds.GetField(fi);
+    if (field.GetAssociation() != viskores::cont::Field::Association::Points)
+    {
+      continue;
+    }
+    auto fieldArr = field.GetData();
+    if (fieldArr.GetNumberOfValues() != expected3DSize)
+    {
+      continue;
+    }
+    if (fieldArr.IsType<FloatAH>())
+    {
+      FloatAH outArr;
+      outArr.Allocate(expandedSize);
+      invoke(planeInserter, fieldArr.AsArrayHandle<FloatAH>(), outArr);
+      ds.AddPointField(field.GetName(), outArr);
+    }
+    else if (fieldArr.IsType<DoubleAH>())
+    {
+      DoubleAH outArr;
+      outArr.Allocate(expandedSize);
+      invoke(planeInserter, fieldArr.AsArrayHandle<DoubleAH>(), outArr);
+      ds.AddPointField(field.GetName(), outArr);
+    }
+  }
+}
+
+/// GTC: insert planes into the SOA coordinates, compute the wedge cell
+/// set from igrid / index_shift, expand fields and add optional R / Phi.
+void BuildGTC(const OutputBuilder& ir,
+              const conduit::Node& partition,
+              viskores::cont::DataSet& ds,
+              const metadata::MetaData& selections)
+{
+  using SOA32 = viskores::cont::ArrayHandleSOA<viskores::Vec3f_32>;
+  using SOA64 = viskores::cont::ArrayHandleSOA<viskores::Vec3f_64>;
+
+  const conduit::Node& cs = partition["cell_set"];
+  Buffer igridBuf = BufferFromNode(ir, cs, "igrid");
+  Buffer idxShiftBuf = BufferFromNode(ir, cs, "index_shift");
+  if (!igridBuf.IsValid() || !idxShiftBuf.IsValid())
+  {
+    throw std::runtime_error("ViskoresBuilder: fides/gtc cell_set is missing igrid / index_shift");
+  }
+  const bool isPeriodic = cs.has_child("is_periodic") && cs["is_periodic"].to_uint8() != 0;
+  const size_t numInsertPlanes = NumInsertPlanes(selections);
+  const bool addR = SelectionFlag(selections, fides::keys::fusion::ADD_R_FIELD());
+  const bool addPhi = SelectionFlag(selections, fides::keys::fusion::ADD_PHI_FIELD());
+
+  if (!ds.HasField("num_planes") || !ds.HasField("num_pts_per_plane"))
+  {
+    throw std::runtime_error("num_planes and/or num_pts_per_plane not found.");
+  }
+  const viskores::Id origNumPlanes = ReadFirstAsId(ds.GetField("num_planes").GetData());
+  const viskores::Id numPtsPerPlane = ReadFirstAsId(ds.GetField("num_pts_per_plane").GetData());
+  const viskores::Id numPlanes = origNumPlanes * static_cast<viskores::Id>(1 + numInsertPlanes);
+
+  // igrid is 1-based in the file.
+  viskores::cont::ArrayHandle<int> igrid;
+  viskores::cont::ArrayCopy(ViskoresBuilder::MakeHandle(igridBuf), igrid);
+  {
+    auto portal = igrid.WritePortal();
+    for (viskores::Id k = 0; k < portal.GetNumberOfValues(); ++k)
+    {
+      portal.Set(k, portal.Get(k) - 1);
+    }
+  }
+  viskores::cont::ArrayHandle<int> indexShift;
+  viskores::cont::ArrayCopy(ViskoresBuilder::MakeHandle(idxShiftBuf), indexShift);
+
+  auto coordData = ds.GetCoordinateSystem().GetData();
+  if (numInsertPlanes > 0)
+  {
+    viskores_internal::PlaneInserter plnIns(
+      origNumPlanes, numPtsPerPlane, static_cast<viskores::Id>(numInsertPlanes));
+    viskores::cont::Invoker invoke;
+    if (coordData.IsType<SOA32>())
+    {
+      SOA32 newCoords;
+      newCoords.Allocate(numPlanes * numPtsPerPlane);
+      invoke(plnIns, coordData.AsArrayHandle<SOA32>(), newCoords);
+      coordData = newCoords;
+    }
+    else if (coordData.IsType<SOA64>())
+    {
+      SOA64 newCoords;
+      newCoords.Allocate(numPlanes * numPtsPerPlane);
+      invoke(plnIns, coordData.AsArrayHandle<SOA64>(), newCoords);
+      coordData = newCoords;
+    }
+    else
+    {
+      throw std::runtime_error("ViskoresBuilder: unsupported GTC coordinates storage type");
+    }
+    ds.AddCoordinateSystem(viskores::cont::CoordinateSystem("coords", coordData));
+  }
+
+  std::vector<viskores::Id> connIds;
+  viskores::Id numCoords = 0;
+  if (coordData.IsType<SOA32>())
+  {
+    auto coords = coordData.AsArrayHandle<SOA32>();
+    connIds = viskores_internal::ComputeGTCConnectivity(
+      coords, igrid, indexShift, numPtsPerPlane, numPlanes, isPeriodic);
+    numCoords = coords.GetNumberOfValues();
+  }
+  else if (coordData.IsType<SOA64>())
+  {
+    auto coords = coordData.AsArrayHandle<SOA64>();
+    connIds = viskores_internal::ComputeGTCConnectivity(
+      coords, igrid, indexShift, numPtsPerPlane, numPlanes, isPeriodic);
+    numCoords = coords.GetNumberOfValues();
+  }
+  else
+  {
+    throw std::runtime_error("ViskoresBuilder: unsupported GTC coordinates storage type");
+  }
+
+  viskores::cont::CellSetSingleType<> cellSet;
+  auto connIdsAH = viskores::cont::make_ArrayHandle(connIds, viskores::CopyFlag::On);
+  cellSet.Fill(numCoords, viskores::CELL_SHAPE_WEDGE, 6, connIdsAH);
+  ds.SetCellSet(cellSet);
+
+  ExpandPlaneInsertedFields(
+    ds, origNumPlanes, numPtsPerPlane, static_cast<viskores::Id>(numInsertPlanes));
+
+  if (addR || addPhi)
+  {
+    viskores::cont::Invoker invoke;
+    const auto& finalCoords = ds.GetCoordinateSystem().GetData();
+    if (addR)
+    {
+      viskores::cont::ArrayHandle<viskores::Float32> var;
+      invoke(viskores_internal::CalcRadius{}, finalCoords, var);
+      ds.AddPointField("R", var);
+    }
+    if (addPhi)
+    {
+      viskores_internal::CalcPhi calcPhi(numPlanes, numPtsPerPlane);
+      viskores::cont::ArrayHandle<viskores::Float32> var;
+      invoke(calcPhi, finalCoords, var);
+      ds.AddPointField("Phi", var);
+    }
+  }
+}
+
+/// GX: synthesize coordinates from Fourier amplitudes, add the Lambda
+/// field and metadata fields, build quad cells, then clean the grid.
+void BuildGX(const OutputBuilder& ir, const conduit::Node& partition, viskores::cont::DataSet& ds)
+{
+  using DoubleAH = viskores::cont::ArrayHandle<double>;
+  using IdAH = viskores::cont::ArrayHandle<viskores::Id>;
+  using IntAH = viskores::cont::ArrayHandle<int>;
+  using Vec3AH = viskores::cont::ArrayHandle<viskores::Vec3f_64>;
+
+  const conduit::Node& cs = partition["coordinate_system"];
+  Buffer xmBuf = BufferFromNode(ir, cs, "xm_values");
+  Buffer xnBuf = BufferFromNode(ir, cs, "xn_values");
+  Buffer nfpBuf = BufferFromNode(ir, cs, "nfp_values");
+  Buffer rmncBuf = BufferFromNode(ir, cs, "rmnc_values");
+  Buffer zmnsBuf = BufferFromNode(ir, cs, "zmns_values");
+  Buffer lmnsBuf = BufferFromNode(ir, cs, "lmns_values");
+  if (!xmBuf.IsValid() || !xnBuf.IsValid() || !nfpBuf.IsValid() || !rmncBuf.IsValid() ||
+      !zmnsBuf.IsValid() || !lmnsBuf.IsValid())
+  {
+    throw std::runtime_error(
+      "ViskoresBuilder: fides/gx coordinate_system is missing amplitude/index buffers");
+  }
+  const bool fullTorus = RequireChild(cs, "full_torus", "fides/gx").to_uint8() != 0;
+  const bool thetaZeroMid = RequireChild(cs, "theta_zero_mid", "fides/gx").to_uint8() != 0;
+  const bool zetaZeroMid = RequireChild(cs, "zeta_zero_mid", "fides/gx").to_uint8() != 0;
+  const viskores::Id NumTheta =
+    static_cast<viskores::Id>(RequireChild(cs, "num_theta", "fides/gx").to_int64());
+  const viskores::Id NumZeta =
+    static_cast<viskores::Id>(RequireChild(cs, "num_zeta", "fides/gx").to_int64());
+  const int64_t surfMinIdxRaw = RequireChild(cs, "surface_min_idx", "fides/gx").to_int64();
+  const int64_t surfMaxIdxRaw = RequireChild(cs, "surface_max_idx", "fides/gx").to_int64();
+
+  if (!fullTorus)
+  {
+    throw std::runtime_error("ViskoresBuilder: GX only supports the full-torus case");
+  }
+
+  auto xm = ViskoresBuilder::MakeHandle(xmBuf).AsArrayHandle<DoubleAH>();
+  auto xn = ViskoresBuilder::MakeHandle(xnBuf).AsArrayHandle<DoubleAH>();
+  if (xm.GetNumberOfValues() != xn.GetNumberOfValues())
+  {
+    throw std::runtime_error("ViskoresBuilder: GX xm and xn must be the same size");
+  }
+  auto rmnc = ViskoresBuilder::MakeHandle(rmncBuf)
+                .AsArrayHandle<viskores::cont::ArrayHandleRuntimeVec<double>>();
+  auto zmns = ViskoresBuilder::MakeHandle(zmnsBuf)
+                .AsArrayHandle<viskores::cont::ArrayHandleRuntimeVec<double>>();
+  auto lmns = ViskoresBuilder::MakeHandle(lmnsBuf)
+                .AsArrayHandle<viskores::cont::ArrayHandleRuntimeVec<double>>();
+  if (rmnc.GetNumberOfValues() != zmns.GetNumberOfValues() ||
+      rmnc.GetNumberOfValues() != lmns.GetNumberOfValues() ||
+      rmnc.GetNumberOfComponents() != zmns.GetNumberOfComponents() ||
+      rmnc.GetNumberOfComponents() != lmns.GetNumberOfComponents())
+  {
+    throw std::runtime_error("ViskoresBuilder: GX rmnc/zmns/lmns shape mismatch");
+  }
+  const viskores::Id numSurfacesAvailable = rmnc.GetNumberOfValues();
+
+  // Surfaces [srfIdxMin, srfIdxMax) are synthesized; an unset bound (-1)
+  // defaults to the first / one past the last surface in the file.
+  const viskores::Id srfIdxMin = (surfMinIdxRaw < 0) ? 0 : static_cast<viskores::Id>(surfMinIdxRaw);
+  const viskores::Id srfIdxMax =
+    (surfMaxIdxRaw < 0) ? numSurfacesAvailable : static_cast<viskores::Id>(surfMaxIdxRaw);
+  if (srfIdxMin > srfIdxMax || srfIdxMax > numSurfacesAvailable)
+  {
+    throw std::runtime_error("ViskoresBuilder: GX surface index range [" +
+                             std::to_string(srfIdxMin) + ", " + std::to_string(srfIdxMax) +
+                             ") is not within the " + std::to_string(numSurfacesAvailable) +
+                             " surfaces available.");
+  }
+  const viskores::Id numSurfaces = srfIdxMax - srfIdxMin;
+
+  const viskores::Id NFP = static_cast<viskores::Id>(
+    ViskoresBuilder::MakeHandle(nfpBuf).AsArrayHandle<IntAH>().ReadPortal().Get(0));
+  const auto z0 = viskores::Pi() / NFP;
+
+  // Whole-dataset metadata fields visible to applications.
+  auto addMeta = [&](const char* name, viskores::Id value) {
+    ds.AddField(viskores::cont::make_Field(
+      name, viskores::cont::Field::Association::WholeDataSet, &value, 1, viskores::CopyFlag::On));
+  };
+  addMeta("num_theta", NumTheta);
+  addMeta("num_zeta", NumZeta);
+  addMeta("nfp", NFP);
+  addMeta("num_surfaces", numSurfaces);
+  addMeta("surface_min_index", srfIdxMin);
+
+  viskores::cont::ArrayHandleCounting<viskores::Float64> tax, zax;
+  if (thetaZeroMid)
+  {
+    tax = viskores::cont::make_ArrayHandleCounting(
+      -viskores::Pi(), viskores::Pi() / static_cast<double>(NumTheta - 1), NumTheta);
+  }
+  else
+  {
+    tax = viskores::cont::make_ArrayHandleCounting(
+      0.0, viskores::TwoPi() / static_cast<double>(NumTheta - 1), NumTheta);
+  }
+  if (zetaZeroMid)
+  {
+    zax =
+      viskores::cont::make_ArrayHandleCounting(-z0, z0 / static_cast<double>(NumZeta - 1), NumZeta);
+  }
+  else
+  {
+    zax = viskores::cont::make_ArrayHandleCounting(
+      0.0, 2 * z0 / static_cast<double>(NumZeta - 1), NumZeta);
+  }
+
+  const viskores::Id numZetaTheta = NumZeta * NumTheta;
+  const viskores::Id numAmplitudes = xm.GetNumberOfValues();
+
+  viskores::cont::ArrayHandle<viskores::Float64> cosValuesBase, sinValuesBase, xValuesBase;
+  cosValuesBase.Allocate(NumZeta * NumTheta * numAmplitudes);
+  sinValuesBase.Allocate(NumZeta * NumTheta * numAmplitudes);
+  xValuesBase.Allocate(NumZeta * NumTheta * numAmplitudes);
+  auto cosValues = viskores::cont::make_ArrayHandleRuntimeVec(numAmplitudes, cosValuesBase);
+  auto sinValues = viskores::cont::make_ArrayHandleRuntimeVec(numAmplitudes, sinValuesBase);
+  auto xValues = viskores::cont::make_ArrayHandleRuntimeVec(numAmplitudes, xValuesBase);
+
+  viskores::cont::Invoker invoke;
+  viskores_internal::CalcCosSin calcCosSin(NumZeta, NumTheta, numAmplitudes);
+  invoke(calcCosSin, zax, tax, xm, xn, cosValues, sinValues, xValues);
+
+  Vec3AH RZLArray, XYZArrayGlobal;
+  viskores::cont::ArrayHandle<viskores::Float64> LambdaArrayGlobal;
+  RZLArray.Allocate(numZetaTheta);
+  XYZArrayGlobal.Allocate(numSurfaces * numZetaTheta * NFP);
+  LambdaArrayGlobal.Allocate(numSurfaces * numZetaTheta * NFP);
+
+  const viskores::Id numPtsPerSrf = NumZeta * NumTheta * NFP;
+  viskores::Id offset = 0;
+  auto zn = viskores::cont::make_ArrayHandleCounting(
+    0.0, viskores::TwoPi() / static_cast<double>(NFP), NFP);
+
+  for (viskores::Id si = srfIdxMin; si < srfIdxMax; si++, offset += numPtsPerSrf)
+  {
+    viskores_internal::CalcRZL calcRZL(numAmplitudes, si);
+    invoke(calcRZL, RZLArray, rmnc, zmns, lmns, cosValues, sinValues);
+
+    auto XYZArray = viskores::cont::make_ArrayHandleView(XYZArrayGlobal, offset, numPtsPerSrf);
+    auto LambdaArray =
+      viskores::cont::make_ArrayHandleView(LambdaArrayGlobal, offset, numPtsPerSrf);
+
+    viskores::cont::ArrayHandle<viskores::Float64> Phi_n;
+    Vec3AH RZL_n;
+    Phi_n.Allocate(NFP * NumZeta * NumTheta);
+    RZL_n.Allocate(NFP * NumZeta * NumTheta);
+
+    viskores_internal::CalcNFP calcNFP(NFP, NumZeta, NumTheta);
+    invoke(calcNFP, RZLArray, zn, zax, Phi_n, RZL_n);
+
+    viskores_internal::ConvertRZPhiToXYZ convertRZPhiToXYZ(NFP, NumZeta, NumTheta);
+    invoke(convertRZPhiToXYZ, XYZArray, LambdaArray, Phi_n, RZL_n);
+  }
+
+  ds.AddCoordinateSystem(viskores::cont::CoordinateSystem("coordinates", XYZArrayGlobal));
+  ds.AddPointField("Lambda", LambdaArrayGlobal);
+
+  // Quad cells per surface, then merge duplicate points / drop degenerate cells.
+  const viskores::Id ptsPerPlane = NumTheta;
+  const viskores::Id numPlanes = NumZeta * NFP;
+  const viskores::Id numCellsPerSurface = (ptsPerPlane - 1) * (numPlanes - 1);
+  const viskores::Id totNumCells = numSurfaces * numCellsPerSurface;
+
+  viskores::cont::CellSetSingleType<> cellSet;
+  IdAH connIds;
+  viskores::cont::ArrayHandle<viskores::Id> surfaceIndices;
+  connIds.Allocate(totNumCells * 4);
+  cellSet.Fill(ds.GetNumberOfPoints(), viskores::CELL_SHAPE_QUAD, 4, connIds);
+  viskores_internal::CalcGXCellSetConnIds connWorklet(numPlanes, NumTheta, srfIdxMin);
+  invoke(connWorklet, cellSet, connIds, surfaceIndices);
+
+  ds.SetCellSet(cellSet);
+  ds.AddCellField("SurfaceIndex", surfaceIndices);
+
+  viskores::filter::clean_grid::CleanGrid cleaner;
+  cleaner.SetMergePoints(true);
+  cleaner.SetCompactPointFields(false);
+  cleaner.SetRemoveDegenerateCells(true);
+  cleaner.SetTolerance(1e-6);
+  ds = cleaner.Execute(ds);
+}
+
+// --- XGC completion --------------------------------------------------------
+
+/// A 2D XGC field holds one plane; repeat it for every plane of the mesh.
+struct SetPlaneField
+{
+  template <typename T>
+  VISKORES_CONT void operator()(
+    const viskores::cont::ArrayHandle<T, viskores::cont::StorageTagBasic>& array,
+    viskores::cont::DataSet& dataSet,
+    const std::string& fieldName,
+    viskores::Id numberOfPlanes) const
+  {
+    dataSet.AddPointField(
+      fieldName,
+      viskores::cont::ArrayHandleStride<T>(
+        array, array.GetNumberOfValues() * numberOfPlanes, 1, 0, array.GetNumberOfValues()));
+  }
+};
+
+/// Interpolate a field-following XGC field (block planes plus one bounding
+/// plane) onto the mesh points.
+struct ApplyFieldFollowing
+{
+  template <typename T>
+  VISKORES_CONT void operator()(
+    const viskores::cont::ArrayHandle<T, viskores::cont::StorageTagBasic>& input,
+    viskores::cont::DataSet& dataSet,
+    const std::string& fieldName,
+    const viskores::cont::ArrayHandle<viskores::Int32>& reverseIndices,
+    const viskores::cont::ArrayHandle<viskores::Float64>& reverseWeights,
+    const viskores::cont::ArrayHandle<viskores::Int32>& forwardIndices,
+    const viskores::cont::ArrayHandle<viskores::Float64>& forwardWeights,
+    viskores::Id numberOfPointsPerPlane,
+    viskores::Id mappingWidth) const
+  {
+    viskores::cont::ArrayHandle<T> output;
+    viskores::cont::Invoker invoke;
+    invoke(viskores_internal::MapFieldFollowing(numberOfPointsPerPlane, mappingWidth),
+           viskores::cont::ArrayHandleIndex(dataSet.GetNumberOfPoints()),
+           input,
+           reverseIndices,
+           reverseWeights,
+           forwardIndices,
+           forwardWeights,
+           output);
+    dataSet.AddPointField(fieldName, output);
+  }
+};
+
+/// Optional derived point fields on an XGC mesh: R, Phi and normalized Psi.
+struct AddXGCDerivedFields
+{
+  template <typename T, typename S>
+  VISKORES_CONT void operator()(const viskores::cont::ArrayHandle<T, S>& coordinates,
+                                viskores::cont::DataSet& dataSet,
+                                bool addR,
+                                bool addPhi,
+                                bool addPsi,
+                                viskores::Id numberOfCoordinatePlanes,
+                                viskores::Id numberOfPointsPerPlane,
+                                viskores::Id planeStartId,
+                                viskores::Float64 planeOffset) const
+  {
+    viskores::cont::Invoker invoke;
+    if (addR)
+    {
+      viskores::cont::ArrayHandle<viskores::Float64> var;
+      invoke(viskores_internal::CalcRadius{}, coordinates, var);
+      dataSet.AddPointField("R", var);
+    }
+    if (addPhi)
+    {
+      viskores_internal::CalcPhi calcPhi(
+        numberOfCoordinatePlanes, numberOfPointsPerPlane, planeStartId, planeOffset);
+      viskores::cont::ArrayHandle<viskores::Float64> var;
+      invoke(calcPhi, coordinates, var);
+      dataSet.AddPointField("Phi", var);
+    }
+    if (addPsi)
+    {
+      viskores::Float64 psiX = dataSet.GetField("psi_x")
+                                 .GetData()
+                                 .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                                 .ReadPortal()
+                                 .Get(0);
+      auto psi = dataSet.GetField("PSI")
+                   .GetData()
+                   .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>();
+      viskores::cont::ArrayHandle<viskores::Float64> var;
+      var.Allocate(coordinates.GetNumberOfValues());
+      viskores_internal::CalcPsi calcPsi(psiX, numberOfPointsPerPlane);
+      invoke(calcPsi, psi, var);
+      dataSet.AddPointField("Psi", var);
+    }
+  }
+};
+
+void BuildXGC(const OutputBuilder& ir,
+              const conduit::Node& partition,
+              viskores::cont::DataSet& ds,
+              const metadata::MetaData& selections)
+{
+  const conduit::Node& cs = partition["coordinate_system"];
+  const auto planesOwned =
+    static_cast<viskores::Id>(RequireChild(cs, "num_planes_owned", "fides/xgc").to_int64());
+  const auto totalPlanes =
+    static_cast<viskores::Id>(RequireChild(cs, "num_total_planes", "fides/xgc").to_int64());
+  const auto planeStartId =
+    static_cast<viskores::Id>(RequireChild(cs, "plane_start_id", "fides/xgc").to_int64());
+  const double planeOffset = cs.has_child("plane_offset") ? cs["plane_offset"].to_float64() : 0.0;
+  const viskores::Id numPoints = ds.GetNumberOfPoints();
+  if (planesOwned <= 0 || numPoints % planesOwned != 0)
+  {
+    throw std::runtime_error("XGC coordinates do not contain a whole number of planes.");
+  }
+  const viskores::Id ptsPerPlane = numPoints / planesOwned;
+
+  // The derived fields come first: Psi is computed from the one-plane PSI
+  // array, which the loop below replaces with its per-plane expansion when
+  // PSI is itself an xgc_field.
+  const bool addR = SelectionFlag(selections, fides::keys::fusion::ADD_R_FIELD());
+  const bool addPhi = SelectionFlag(selections, fides::keys::fusion::ADD_PHI_FIELD());
+  const bool addPsi = SelectionFlag(selections, fides::keys::fusion::ADD_PSI_FIELD());
+  if (addR || addPhi || addPsi)
+  {
+    using CoordinateTypes = viskores::List<viskores::Vec3f_32, viskores::Vec3f_64>;
+    using CoordinateStorage =
+      viskores::List<viskores::cont::StorageTagBasic, viskores::cont::StorageTagXGCCoordinates>;
+    ds.GetCoordinateSystem().GetData().CastAndCallForTypes<CoordinateTypes, CoordinateStorage>(
+      AddXGCDerivedFields{},
+      ds,
+      addR,
+      addPhi,
+      addPsi,
+      totalPlanes,
+      ptsPerPlane,
+      planeStartId,
+      planeOffset);
+  }
+
+  if (partition.has_child("fields"))
+  {
+    const conduit::Node& fields = partition["fields"];
+    for (conduit::index_t k = 0; k < fields.number_of_children(); ++k)
+    {
+      const conduit::Node& fieldNode = fields[k];
+      const std::string name = RequireChild(fieldNode, "name", "field").as_string();
+      if (fieldNode.has_child("xgc_2d") && fieldNode["xgc_2d"].to_uint8() != 0)
+      {
+        if (!ds.HasPointField(name))
+        {
+          continue;
+        }
+        auto arr = ds.GetField(name).GetData();
+        const viskores::Id valuesPerPlane = arr.GetNumberOfValues();
+        if (valuesPerPlane <= 0 || numPoints % valuesPerPlane != 0)
+        {
+          throw std::runtime_error("XGC 2D field size does not match the number of mesh points.");
+        }
+        arr.CastAndCallForTypes<viskores::TypeListScalarAll, viskores::cont::StorageListBasic>(
+          SetPlaneField{}, ds, name, numPoints / valuesPerPlane);
+      }
+      else if (fieldNode.has_child("xgc_field_following") &&
+               fieldNode["xgc_field_following"].to_uint8() != 0)
+      {
+        Buffer input = BufferFromNode(ir, fieldNode, "values");
+        const conduit::Node& mapping = RequireChild(fieldNode, "xgc_mapping", "field-following");
+        Buffer fwdIdx = BufferFromNode(ir, mapping, "forward_indices");
+        Buffer fwdW = BufferFromNode(ir, mapping, "forward_weights");
+        Buffer revIdx = BufferFromNode(ir, mapping, "reverse_indices");
+        Buffer revW = BufferFromNode(ir, mapping, "reverse_weights");
+        if (!input.IsValid())
+        {
+          throw std::runtime_error("Missing XGC input field for field-following mapping.");
+        }
+        if (!fwdIdx.IsValid() || !fwdW.IsValid() || !revIdx.IsValid() || !revW.IsValid())
+        {
+          throw std::runtime_error("Missing XGC field-following mapping arrays.");
+        }
+        if (fwdIdx.Type != DataType::Int32 || revIdx.Type != DataType::Int32 ||
+            fwdW.Type != DataType::Float64 || revW.Type != DataType::Float64)
+        {
+          throw std::runtime_error(
+            "XGC field-following eindex must be int32 and value must be float64.");
+        }
+        const viskores::Id expectedInputSize = (planesOwned + 1) * ptsPerPlane;
+        if (static_cast<viskores::Id>(input.NumValues * input.NumComponents) != expectedInputSize)
+        {
+          throw std::runtime_error(
+            "XGC field-following input does not contain both bounding planes.");
+        }
+        const viskores::Id mapSize = static_cast<viskores::Id>(fwdIdx.NumValues);
+        if (mapSize != static_cast<viskores::Id>(fwdW.NumValues) ||
+            mapSize != static_cast<viskores::Id>(revIdx.NumValues) ||
+            mapSize != static_cast<viskores::Id>(revW.NumValues) || mapSize % ptsPerPlane != 0)
+        {
+          throw std::runtime_error(
+            "XGC field-following mapping arrays have inconsistent dimensions.");
+        }
+        const viskores::Id mappingWidth = mapSize / ptsPerPlane;
+        if (mappingWidth <= 0)
+        {
+          throw std::runtime_error("XGC field-following mapping width must be positive.");
+        }
+        const int32_t* fwd = fwdIdx.GetPointer<int32_t>();
+        const int32_t* rev = revIdx.GetPointer<int32_t>();
+        for (viskores::Id index = 0; index < mapSize; ++index)
+        {
+          if (fwd[index] < 1 || fwd[index] > ptsPerPlane || rev[index] < 1 ||
+              rev[index] > ptsPerPlane)
+          {
+            throw std::runtime_error("XGC field-following eindex is outside the mesh.");
+          }
+        }
+        Buffer flatInput = input;
+        flatInput.NumValues *= static_cast<size_t>(flatInput.NumComponents);
+        flatInput.NumComponents = 1;
+        ViskoresBuilder::MakeHandle(flatInput)
+          .CastAndCallForTypes<viskores::TypeListScalarAll, viskores::cont::StorageListBasic>(
+            ApplyFieldFollowing{},
+            ds,
+            name,
+            AsArrayHandleOf<viskores::Int32>(revIdx),
+            AsArrayHandleOf<viskores::Float64>(revW),
+            AsArrayHandleOf<viskores::Int32>(fwdIdx),
+            AsArrayHandleOf<viskores::Float64>(fwdW),
+            ptsPerPlane,
+            mappingWidth);
+      }
+    }
+  }
+}
+
+viskores::cont::DataSet MaterializePartition(const OutputBuilder& ir,
+                                             const conduit::Node& partition,
+                                             const metadata::MetaData& selections)
+{
+  if (partition.has_child("cell_grid"))
+  {
+    throw std::runtime_error("ViskoresBuilder: cell_grid partitions are not representable in "
+                             "Viskores. Materialize this dataset on the VTK side (vtkCellGrid).");
+  }
+  viskores::cont::DataSet ds;
+  if (partition.has_child("coordinate_system"))
+  {
+    MaterializeCoordinateSystem(ir, partition, ds);
+  }
+  if (partition.has_child("cell_set"))
+  {
+    MaterializeCellSet(ir, partition, ds);
+  }
+  if (partition.has_child("fields"))
+  {
+    const conduit::Node& fields = partition["fields"];
+    for (conduit::index_t k = 0; k < fields.number_of_children(); ++k)
+    {
+      MaterializeField(ir, fields[k], ds);
+    }
+  }
+
+  // Fusion completion (needs the fields above: GTC reads num_planes /
+  // num_pts_per_plane, GX's CleanGrid must see every field).
+  const std::string coordType = partition.has_path("coordinate_system/type")
+    ? partition["coordinate_system/type"].as_string()
+    : std::string();
+  const std::string cellType =
+    partition.has_path("cell_set/type") ? partition["cell_set/type"].as_string() : std::string();
+  if (coordType == "fides/gx")
+  {
+    BuildGX(ir, partition, ds);
+  }
+  else if (cellType == "fides/gtc")
+  {
+    BuildGTC(ir, partition, ds, selections);
+  }
+  else if (coordType == "fides/xgc")
+  {
+    BuildXGC(ir, partition, ds, selections);
+  }
+  return ds;
+}
+
+} // anonymous namespace
+
+ViskoresBuilder::ViskoresBuilder(const OutputBuilder& ir, const metadata::MetaData& selections)
+{
+  const conduit::Node& root = ir.GetOutputNode();
+  if (!root.has_child("items"))
+  {
+    return;
+  }
+  const conduit::Node& items = root["items"];
+  for (conduit::index_t i = 0; i < items.number_of_children(); ++i)
+  {
+    const conduit::Node& item = items[i];
+    this->ItemNames.push_back(item.has_child("name") ? item["name"].as_string() : std::string());
+    this->ItemDataSets.emplace_back();
+    if (!item.has_child("partitions"))
+    {
+      continue;
+    }
+    const conduit::Node& partitions = item["partitions"];
+    for (conduit::index_t j = 0; j < partitions.number_of_children(); ++j)
+    {
+      this->ItemDataSets.back().push_back(MaterializePartition(ir, partitions[j], selections));
+    }
+  }
+}
+
+bool ViskoresBuilder::IsMultiItem() const
+{
+  return this->ItemNames.size() > 1 ||
+    (this->ItemNames.size() == 1 && !this->ItemNames.front().empty());
+}
+
+std::vector<viskores::cont::DataSet>& ViskoresBuilder::GetDataSets(size_t item)
+{
+  if (item >= this->ItemDataSets.size())
+  {
+    this->Empty.clear();
+    return this->Empty;
+  }
+  return this->ItemDataSets[item];
+}
+
+viskores::cont::PartitionedDataSet ViskoresBuilder::GetResult(size_t item) const
+{
+  if (item >= this->ItemDataSets.size())
+  {
+    return viskores::cont::PartitionedDataSet();
+  }
+  return viskores::cont::PartitionedDataSet(this->ItemDataSets[item]);
+}
+
+std::vector<viskores::cont::PartitionedDataSet> ViskoresBuilder::GetResultCollection() const
 {
   std::vector<viskores::cont::PartitionedDataSet> result;
-  const size_t nItems = this->GetNumberOfItems();
-  result.reserve(nItems);
-  for (size_t i = 0; i < nItems; ++i)
+  result.reserve(this->ItemDataSets.size());
+  for (const auto& datasets : this->ItemDataSets)
   {
-    std::vector<viskores::cont::DataSet> partitions;
-    for (auto token : this->GetItemPartitions(i))
-    {
-      auto it = this->DataSetTokenMap.find(token);
-      if (it != this->DataSetTokenMap.end())
-      {
-        partitions.push_back(this->DataSetsVec[it->second]);
-      }
-    }
-    result.emplace_back(partitions);
+    result.emplace_back(datasets);
   }
   return result;
 }
