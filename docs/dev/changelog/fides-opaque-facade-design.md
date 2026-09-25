@@ -1,9 +1,10 @@
 ## Breaking Changes: Public API Consolidation
 
-As part of a major version update, Fides has transitioned to an opaque facade
-architecture. This design hides from the end-user any data types from optional
-backends (such as from VTK, Viskores, etc). One of the goals of this change is
-to ensure a stable and agnostic public interface.
+As part of a major version update, the Fides public interface is reduced to
+the backend-agnostic intermediate representation (`fides::OutputBuilder`,
+see the `conduit-ir` entry) and the reader / writer classes that produce
+and consume it. Data types from backends (VTK, Viskores) never appear in
+the core public headers.
 
 To enforce this boundary, several classes that were previously exposed in the
 public installation have been moved to a private internal implementation.

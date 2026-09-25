@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Fides is a C++ library that bridges simulation data (in the form of ADIOS2 `.bp` files or in-memory Conduit nodes) and specific backend representations, such as Viskores (VTK-m visualization framework) or VTK. It adds metadata to input data via JSON data models so they can be read and visualized by Viskores or VTK. Users create `.json` files describing how to map variables to Viskores or VTK dataset structures (coordinate systems, cell sets, fields).
 
-**Dependencies:** ADIOS2 (>= 2.10.2), Conduit (>= 0.9.6), RapidJSON (bundled by default), Optional: VTK (>= 9.6.2), Viskores (>= 1.0)
+**Dependencies:** ADIOS2 (>= 2.10.2), Conduit (>= 0.9.6), RapidJSON (bundled by default), Optional: Viskores (>= 1.0) for the Viskores adapter
 
 ## Build Commands
 
@@ -43,14 +43,13 @@ cmake -DFIDES_USE_EXTERNAL_RAPIDJSON=ON  # use system RapidJSON
 
 ### Core Data Flow
 
-`DataSetReader` is the main entry point for reading. It takes a JSON data model (file, string, or BP file with attributes), opens ADIOS2 or Conduit data sources, and produces backend-specific data objects. `FidesDataSetWriter` does the reverse. Currently supported backend-specific data objects include `viskores::cont::PartitionedDataSet` and `vtkSmartPointer<vtkPartitionedDataSet>` objects, but any backend-specific objects in the API are type-erased using the `DataContainer` and `ConcreteDataWrapper` classes, so that applications see a single unified API.
+`DataSetReader` is the main entry point for reading. It takes a JSON data model (file, string, or BP file with attributes), opens ADIOS2 or Conduit data sources, and produces the Fides intermediate representation (IR): a backend-agnostic `conduit::Node` held by `fides::OutputBuilder` (`fides/OutputBuilder.h`, contract in `docs/dev/ir.md`). `DataSetReader::ReadDataSet` returns that IR as `std::shared_ptr<fides::OutputBuilder>`. Writing is symmetric: `fides::io::DataSetWriter` (`fides/DataSetWriter.h`) writes an IR to ADIOS2 with an embedded schema. Backends live outside the core: the optional `fides/viskores/Adapter.h` (built with `FIDES_USE_VISKORES`) provides `fides::ToViskores` / `fides::FromViskores` and `fides::io::ViskoresDataSetWriter`, and VTK's `IO/Fides` module materializes the IR itself. Fides has no VTK dependency.
 
 To consume in-memory Conduit nodes, users will typically wrap their Conduit node and register it with Fides as follows:
 
 ```cpp
 conduit::Node node;
-auto wrappedNode = fides::WrapExternal(&node);
-std::string token = fides::io::ExternalDataRegistry::Instance().Register(wrappedNode);
+std::string token = fides::io::ExternalDataRegistry::Instance().Register(&node);
 ```
 
 Then the returned token can be used similar to a `.bp` file path when reading the data:
@@ -58,7 +57,7 @@ Then the returned token can be used similar to a `.bp` file path when reading th
 ```cpp
 const std::unordered_map<std::string, std::string> tokens{ { "source", token } };
 auto metaData = reader.ReadMetaData(tokens);
-auto container = reader.ReadDataSet(tokens, metaData);
+auto ir = reader.ReadDataSet(tokens, metaData);
 ```
 
 ### MPI Usage
@@ -84,10 +83,10 @@ Many Fides classes do not need to be seen or used by consuming applications or l
 The JSON data model is parsed into a hierarchy of C++ objects that each know how to read their portion of data from ADIOS2:
 
 - **`DataModel`** (`DataModelBase`) — base class; parses JSON, manages data source references and variable names
-- **`Array`** — reads raw arrays from ADIOS2 into Viskores array handles
-- **`CoordinateSystem`** — maps ADIOS2 variables to Viskores coordinate systems (uniform, rectilinear, explicit/unstructured)
-- **`CellSet`** — maps to Viskores cell sets (structured, unstructured with connectivity, XGC-specific)
-- **`Field`** — maps ADIOS2 variables to Viskores fields (point/cell association)
+- **`Array`** — reads raw arrays from the data source into `Buffer`s recorded on the IR
+- **`CoordinateSystem`** — maps ADIOS2 variables to IR coordinate systems (uniform, rectilinear, explicit/unstructured)
+- **`CellSet`** — maps to IR cell sets (structured, unstructured with connectivity, polydata, fusion-specific)
+- **`Field`** — maps ADIOS2 variables to IR fields (point/cell association)
 - **`Value`** — handles scalar values and dimensions
 - **`DataSource`** — wraps ADIOS2 IO/Engine; handles opening files, reading variables, streaming
 
@@ -100,16 +99,22 @@ For common simulation codes, Fides can auto-generate data models from ADIOS2 fil
 - `PredefinedDataModel` — base for all predefined models
 - `InternalMetadataSource` — reads Fides-specific attributes from ADIOS2 files
 
-### XGC Support (`fides/xgc/`)
+### Fusion models (XGC, GTC, GX)
 
-Special handling for XGC fusion simulation data, which has unique mesh structures (2D planes extruded into 3D).
+The data model layer records the raw inputs of the XGC, GTC and GX fusion models on the IR (`fides/xgc`, `fides/gtc`, `fides/gx` coordinate-system and cell-set types; plane bookkeeping in `fides/internal/XGCCommon.*`). The geometry completion (extrusion, plane insertion, Fourier synthesis, field-following interpolation) is a Viskores-side computation in `fides/viskores/ViskoresBuilder.cxx` and `fides/viskores/internal/`.
+
+### Library layout
+
+- `fides_core` (`fides::fides_core`): everything under `fides/` except `fides/viskores/`; depends on ADIOS2, Conduit, RapidJSON only. Gate: `nm libfides_core.dylib | grep viskores` is empty.
+- `fides_viskores` (`fides::fides_viskores`, `FIDES_USE_VISKORES=ON`): `fides/viskores/Adapter.h` and its internals.
+- `fides` (`fides::fides`): INTERFACE umbrella linking both.
 
 ### Key Types (`FidesTypes.h`)
 
 - `Params` — maps data source names to engine parameter maps
 - `DataSourceParams` — key-value parameter map for a single data source
 - `StepStatus` — streaming step status (OK, NotReady, EndOfStream)
-- `DataContainer` - Type-erasing container for passing backend-specific types through public API
+- `Buffer` - zero-copy array view (`Data`, `NumValues`, `NumComponents`, `Type`, `Space`) used by the IR
 
 ## Git Workflow
 

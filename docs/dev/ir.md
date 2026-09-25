@@ -1,0 +1,299 @@
+# The Fides intermediate representation (IR)
+
+Status: contract. This document is the authoritative description of the
+node layout that `fides::OutputBuilder` (`fides/OutputBuilder.h`) holds.
+Producers (the reader's data-model layer, backend extractors on the write
+side) and consumers (backend builders, the writer) code against it.
+Changing a key here is an API change and needs a changelog entry.
+
+## Principles
+
+1. A user who understands the JSON data model understands the IR.
+   `cell_set/type: "single_type"` means the same thing in both.
+2. The reader's output and the writer's input are structurally
+   identical: a tree of partitions with concrete buffers, not a graph of
+   token references.
+3. Every array is bound zero-copy. The IR never copies bulk data.
+4. Anything master's ADIOS2 wire format can express is representable, so
+   a file written by Fides round-trips through the IR byte-identically.
+
+## Buffers and lifetime
+
+Bulk data is carried as `fides::Buffer` (`fides/FidesTypes.h`):
+
+```cpp
+struct Buffer {
+  std::shared_ptr<void> Data;      // lifetime handle
+  size_t NumValues;                // tuples
+  int NumComponents;               // 1 = scalar
+  DataType Type;
+  MemorySpace Space;               // Host today
+};
+```
+
+`OutputBuilder::BindBuffer(parent, key, buffer)` stores the pointer in the
+node with `conduit::Node::set_external` and parks `buffer.Data` in a
+pointer-keyed lifetime table on the builder. When `NumComponents != 1` a
+sibling `<key>_num_components` (int32) is written; the Conduit node itself
+holds `NumValues * NumComponents` elements.
+
+`fides::BufferFromNode(builder, parent, key)` is the inverse. It recovers
+the lifetime handle through `OutputBuilder::LookupBufferLifetime`, so a
+`Buffer` obtained from the IR keeps the data alive independently of the
+builder. Backend arrays that wrap IR memory must capture that handle (in a
+Viskores `ArrayHandle` deleter, a VTK free-function trampoline, ...).
+
+Consumers must read bulk data through `BufferFromNode`, not through
+`conduit::Node::data_ptr()`. A producer may hand over leaves that were not
+bound with `BindBuffer`, and `BufferFromNode` is what makes them uniform:
+
+- A leaf the Conduit node owns (`node.set(...)`) or a bare `set_external`
+  comes back as a non-owning view, valid as long as the builder is.
+- A leaf may start at a dtype offset into a larger allocation (the leaves
+  of a compacted Conduit tree share one allocation and are told apart by
+  their offsets). The view starts at the leaf's first element and stays
+  zero-copy.
+- A strided or byte-swapped leaf (for example every other element of a
+  larger array, bound with `set_external`) is not a contiguous array. The `Buffer` then owns a
+  compacted copy; this is the only place where reading the IR copies.
+
+Binding the same raw pointer twice is idempotent when both `Buffer`s share
+a control block. Sub-views made with the `shared_ptr` aliasing constructor
+are fine. Two independent owners of one allocation are a programmer error.
+
+IR buffers are read-only views. Writing through them can corrupt ADIOS2
+engine memory or a user's Conduit node.
+
+Consumers may attach their own optional sibling metadata next to a bound
+buffer using the suffix `_type_hint` (for example `values_type_hint:
+"vtkIdType"`, written and read only by VTK's IO/Fides module). Producers other
+than the one that defined a hint must ignore it.
+
+## Top-level shape
+
+```
+/items/[i]/name                       optional string; required when /assembly/ is present
+/items/[i]/partitions/[j]/coordinate_system/...
+                          cell_set/...
+                          fields/[k]/...
+                          cell_grid/...       (alternative to the three above)
+/assembly/                            optional, see "Assembly"
+```
+
+Items are positional. One item is a `vtkPartitionedDataSet` /
+`viskores::cont::PartitionedDataSet`; several items are a
+`vtkPartitionedDataSetCollection`. A partition carries exactly one of
+`{coordinate_system + cell_set + fields}` or `cell_grid`. Mixing the two
+kinds inside one item is rejected by consumers.
+
+The reader emits one item per entry of a `datasets[]` schema (named), one
+item per selected group, or a single unnamed item for a plain schema.
+
+## Coordinate systems (`coordinate_system/type`)
+
+| type | children |
+|---|---|
+| `uniform` | `dims: int64[3]`, `origin: float64[3]`, `spacing: float64[3]`. `origin` is the **global** origin; the per-block offset lives in `cell_set/start`. |
+| `rectilinear` | `x_values`, `y_values`, `z_values` (1-D buffers, per axis) |
+| `composite` | `x_values`, `y_values`, `z_values` (SOA point components, equal length) |
+| `array` | `values` (interleaved points, `values_num_components: 3`) |
+| `fides/xgc` | `rz_values` (flat interleaved R,Z of one plane, shared by every block), `num_planes_owned`, `num_total_planes`, `plane_start_id` (int64), `is_cylindrical` (uint8), `plane_offset` (float64, 0 or 0.5 for field-following meshes) |
+| `fides/gtc` | `x_values`, `y_values`, `z_values` |
+| `fides/gx` | `xm_values`, `xn_values`, `nfp_values`, `rmnc_values`, `zmns_values`, `lmns_values`, `phi_values`, `num_theta`, `num_zeta` (int64), `full_torus`, `theta_zero_mid`, `zeta_zero_mid` (uint8), `surface_min_idx`, `surface_max_idx` (int64, -1 = default) |
+
+## Cell sets (`cell_set/type`)
+
+Every cell set may carry `start: int64[3]`, the global index of this
+partition's first point along each axis. Structured consumers use it for
+extents (VTK `SetExtent`, Viskores `SetGlobalPointIndexStart`); with a
+`uniform` coordinate system it is also what offsets the local origin. The
+writer stores it for every structured partition (uniform, rectilinear and
+curvilinear), so extents survive a write.
+
+| type | children |
+|---|---|
+| `structured` | `dims: int64[3]` (point dimensions), optional `start` |
+| `single_type` | `shape` (string, see below), `verts_per_cell` (int32), `connectivity` |
+| `explicit` | `cell_types` (uint8 buffer, or the constant form below), `number_of_vertices` (int32 buffer), `connectivity` |
+| `polydata` | up to four children `verts`, `lines`, `polys`, `strips`, each `{offsets, connectivity}` in vtkCellArray layout; a child is absent when that role is empty |
+| `fides/xgc` | `connectivity` (int32 triangles of one plane), `num_planes` (int64, planes owned by this block), `is_periodic` (uint8, true only when the block is the whole torus) |
+| `fides/gtc` | `igrid`, `index_shift`, `is_periodic` |
+| `fides/gx` | no children; the backend reads `num_theta`/`num_zeta`/`nfp` from the coordinate system |
+
+`shape` uses the Fides cell-shape strings accepted by
+`ConvertStringToCellShape` (`vertex`, `line`, `triangle`, `quad`,
+`tetrahedron`, `hexahedron`, `wedge`, `pyramid`, ...).
+
+Constant explicit cell types: an `explicit` cell set may replace the
+`cell_types` buffer with `cell_types/constant: uint8(1)` plus
+`cell_types/value: uint8`, meaning every cell has that type. Consumers must
+accept both forms.
+
+## Fields
+
+```
+fields/[k]/name: string
+fields/[k]/association: "points" | "cells" | "whole_dataset" | "cellgrid"
+fields/[k]/values            (bound buffer; values_num_components when > 1)
+```
+
+`fides::FieldAssociationFromString` also accepts the schema spelling
+`cell_set` for `cells`. Producers emit only the canonical spellings.
+
+SOA fields (`fields/[k]/components/[c]/values`) are reserved for a later
+additive change; consumers may reject them today.
+
+XGC fields carry raw inputs; the Viskores adapter (`fides::ToViskores`) completes them:
+
+- `xgc_2d: uint8(1)`: `values` hold one plane and are repeated for every
+  plane of the block.
+- `xgc_field_following: uint8(1)`: `values` hold the block's planes plus one
+  bounding plane, and `xgc_mapping/{forward_indices, forward_weights,
+  reverse_indices, reverse_weights}` (int32 1-based indices, float64
+  weights, `mapping_width` entries per mesh point) are the field-line
+  mapping tables. The interpolation onto the mesh points is a consumer-side
+  computation.
+
+## Cell grids (`cell_grid`)
+
+vtkCellGrid partitions replace the three regular children with:
+
+```
+cell_grid/cell_types/[i]/cell_type_name: string      e.g. "vtkDGHex"
+cell_grid/cell_types/[i]/shape_name: string          e.g. "hexahedron"
+cell_grid/attributes/[j]/name: string
+cell_grid/attributes/[j]/space: string
+cell_grid/attributes/[j]/components: int32
+cell_grid/attributes/[j]/is_shape: uint8
+cell_grid/attributes/[j]/per_cell_type/[k]/cell_type_name: string
+cell_grid/attributes/[j]/per_cell_type/[k]/function_space: string
+cell_grid/attributes/[j]/per_cell_type/[k]/basis: string
+cell_grid/attributes/[j]/per_cell_type/[k]/order: int32
+cell_grid/attributes/[j]/per_cell_type/[k]/dof_sharing: string   (may be empty)
+cell_grid/attributes/[j]/per_cell_type/[k]/offset: int64          (optional, default 0)
+cell_grid/attributes/[j]/per_cell_type/[k]/blanked: uint8         (optional, default 0)
+cell_grid/attributes/[j]/per_cell_type/[k]/roles/<role>/group: string
+cell_grid/attributes/[j]/per_cell_type/[k]/roles/<role>/array_name: string
+cell_grid/attributes/[j]/per_cell_type/[k]/roles/<role>/data      (bound buffer)
+```
+
+`<role>` is an arbitrary vtkCellAttribute role name; the canonical ones are
+`values` and `connectivity`. `offset` and `blanked` feed the vtkDGCell
+source specification and are meaningful on the shape attribute. The reader
+emits both for every attribute (0 / false unless the file says otherwise);
+consumers default them to 0 / false when absent.
+
+## Assembly
+
+```
+/assembly/name: string
+/assembly/children/[c]/name: string
+/assembly/children/[c]/children/...        (recursive)
+/assembly/children/[c]/datasets/[d]: string   item names (/items/[i]/name)
+```
+
+The tree is copied verbatim from the schema's `assembly` key. The reader
+never injects generated nodes into it; a backend that wants a flat
+"by name" hierarchy synthesizes it at materialization time (VTK does so
+under the reserved name `__fides_auto_names`, which is therefore invalid
+as a user node name and is skipped by the writer).
+
+## Writer constraints
+
+`fides::io::DataSetWriter` accepts any IR a reader can produce for the
+regular data-set and cell-grid shapes, with these limits:
+
+- Every partition of one item must share the same coordinate-system type
+  and cell-set type (one ADIOS variable set per item).
+- Partitions must be non-empty. Producers skip empty partitions
+  (`fides::FromViskores` and VTK's `vtkFidesWriter` do).
+- Array sizes must agree with the mesh, and the writer checks them before
+  touching ADIOS: a point (cell) field has exactly one tuple per point
+  (cell) of its partition, `array` coordinates under structured cells have
+  `dims[0] * dims[1] * dims[2]` points, `single_type` connectivity is a
+  whole number of cells, and `cell_types` and `number_of_vertices` have
+  the same length.
+- `uniform` and `rectilinear` coordinates are written only with
+  `structured` cells. Unstructured cells need their points as an `array`
+  coordinate system (`fides::FromViskores` materializes them).
+- `whole_dataset` fields are written as field data (schema association
+  `field_data`): one block per partition, of any length. `cellgrid`
+  fields have no place in a data-set partition and are not written.
+- Every partition of an item must carry the same written fields, with the
+  same type and number of components. Blocks are matched to partitions by
+  position on read, so a partition without a field would shift the ones
+  after it; the writer rejects that. With MPI the same holds across ranks
+  (fields, and the element types of the coordinate and connectivity
+  arrays): ranks that disagree get an exception on every rank.
+- With MPI every rank must write the same kind of data in a step (data
+  sets, cell grids or a collection). A rank without partitions passes an
+  item with no partitions (or no item) and follows the others; for a
+  collection every rank lists the same named items.
+- Field names need not be unique across associations: a point field and a
+  cell field may share a name, and a field may be named like a variable of
+  the mesh (`coordinates`, `connectivity`, `dims`, ...) or `time`. Such a
+  field is written to a variable with the association appended
+  (`<name>_points`, `<name>_cells`, `<name>_field_data`); the schema records
+  it, so reading is unaffected. The same (name, association) twice in one
+  partition is rejected.
+- Polydata partitions may have different cell kinds (`verts`, `lines`,
+  `polys`, `strips`), across partitions and across MPI ranks. A kind is
+  written when any partition has cells of it; partitions without it get an
+  empty role in the file (offsets `[0]`, no connectivity) so that blocks
+  stay aligned, and read back without it. Within a kind the offsets, and
+  the connectivity, must have one element type. Every kind must be present
+  in some partition at the first step: variables are defined then.
+- The `dims` / `origin` / `spacing` / `start` triples, like buffers, may be
+  strided, offset or in the other byte order.
+- Explicit `cell_types` and `number_of_vertices` may be any integer type.
+  The file stores them as uint8 and int32, so other types are converted
+  (copied), and values that do not fit are rejected.
+- Item names must be unique within a collection.
+- An item holds data set or cell-grid partitions, not both. All cell-grid
+  partitions of an item, on every MPI rank and in every step, share one
+  structure (cell types, attributes, function spaces, array names, element
+  types). A partition without data in any role is skipped; one with data in
+  some roles but not others (no cells of one of its cell types) is
+  rejected, since ADIOS2 cannot read empty blocks back.
+- Cell-grid items of a collection share the file-scope (unprefixed) ADIOS2
+  attributes that describe their structure; only their variables carry the
+  item name, and each item's schema entry lists its cell types. Items with
+  the same attribute on the same cell type must define it identically.
+- Cell attributes are dynamic unless the writer is told otherwise
+  (`DataSetWriter::SetStaticCellAttributes`); static attributes require the
+  partition count to stay the same between steps.
+- `composite` coordinates, the `cell_types/{constant, value}` form and
+  the fusion types are not written today and throw.
+
+## Reserved for later additive work
+
+- SOA fields (`fields/[k]/components/[c]/values`).
+- `composite` coordinates on the write side.
+- Per-partition ghost/blanking metadata.
+
+Consumers should ignore unknown children rather than fail, so that
+additive extensions do not break older backends.
+
+## Example: uniform grid, one block, two fields
+
+```yaml
+items:
+  - partitions:
+      - coordinate_system:
+          type: "uniform"
+          dims: [10, 10, 10]
+          origin: [0.0, 0.0, 0.0]
+          spacing: [1.0, 1.0, 1.0]
+        cell_set:
+          type: "structured"
+          dims: [10, 10, 10]
+          start: [0, 0, 0]
+        fields:
+          - name: "temperature"
+            association: "points"
+            values: <external float32[1000]>
+          - name: "velocity"
+            association: "cells"
+            values: <external float64[2187]>
+            values_num_components: 3
+```

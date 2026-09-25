@@ -75,7 +75,7 @@ selections.Set(fides::keys::DATASET_SELECTION(),
                fides::metadata::Vector<fides::metadata::String>{
                  fides::metadata::String("fluid") });
 
-auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+auto ir = reader.ReadDataSet(paths, selections);
 ```
 
 `DATASET_SELECTION` applies to both code paths: when a `datasets[]`
@@ -101,50 +101,51 @@ source can't be opened) — pass real `paths` to enumerate.
 
 ### Reading a collection
 
-The reader returns a `vtkPartitionedDataSetCollection` or a Viskores
-vector by way of the existing opaque `DataContainer`:
+The reader returns one IR item per selected data set, in schema order,
+each carrying its name (`/items/[i]/name`), and the schema's `assembly`
+tree verbatim under `/assembly/` (also available before any read through
+`DataSetReader::GetSchemaAssembly()`). With the Viskores adapter:
 
 ```cpp
-auto pdc = fides::GetAsVTKPDC(*container);
-//    or
-auto datasets = fides::GetAsViskoresCollection(*container);
+std::vector<viskores::cont::PartitionedDataSet> datasets =
+  fides::ToViskoresCollection(*ir, selections);
 ```
 
-`vtkPartitionedDataSetCollection` carries its item names as a
-`vtkDataAssembly` automatically populated under a synthesized `names`
-subtree. Any `assembly` subtrees declared in the schema are
-materialized as siblings of `names`, with leaf nodes resolved to the
-correct dataset slots.
+VTK's `vtkFidesReader` materializes a `vtkPartitionedDataSetCollection`
+whose item names populate a `vtkDataAssembly` under a synthesized
+`__fides_auto_names` subtree; any `assembly` subtrees declared in the
+schema become its siblings, with leaf nodes resolved to the correct
+dataset slots.
 
 ### Writing a collection
 
-The framework-facing writer adds two `WriteCollection` overloads:
+An IR with several items (or one named item) is written as a collection
+by `fides::io::DataSetWriter`; `OutputBuilder::SetAssembly` attaches the
+assembly tree:
 
 ```cpp
-fides::io::FidesDataSetWriter writer(fileName, "BPFile");
+fides::OutputBuilder builder;
+conduit::Node& fluid = builder.AddItem();
+fluid["name"] = "fluid";
+// ... AddPartition / BindBuffer ...
+builder.SetAssembly(assemblyTree);
+
+fides::io::DataSetWriter writer(fileName, "BPFile");
 writer.BeginStep();
-writer.WriteCollection(pdc);   // vtkPartitionedDataSetCollection
+writer.Write(builder);
 writer.EndStep();
 writer.Close();
 ```
 
-The VTK overload extracts the item names from each partitioned dataset's
-`NAME()` metadata (falling back to `dataset_<i>`) and serializes the
-PDC's `vtkDataAssembly` subtrees other than the auto-synthesized
-`names` subtree.
-
-For Viskores, parallel name and dataset vectors are accepted; Viskores
-has no assembly concept:
+For Viskores, `fides::io::ViskoresDataSetWriter` accepts parallel name and
+dataset vectors plus an optional assembly node; Viskores itself has no
+assembly concept:
 
 ```cpp
 std::vector<std::string> names = { "fluid", "vapor" };
-std::vector<fides::ViskoresCollection> datasets = { fluidPDS, vaporPDS };
-writer.WriteCollection(names, datasets);
+std::vector<viskores::cont::PartitionedDataSet> datasets = { fluidPDS, vaporPDS };
+writer.Write(names, datasets);
 ```
-
-The lower-level `fides::FidesWriter::WriteCollection(items, assembly)`
-accepts pre-extracted `CollectionItem`s and a `fides::AssemblyNode`
-tree for callers that build the IR directly.
 
 On the ADIOS2 side, each item's variables are written under its item
 name as a variable group prefix (`fluid/temperature`, `vapor/density`,

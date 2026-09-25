@@ -10,7 +10,9 @@ Dependencies
 ************
 * `ADIOS2 <https://github.com/ornladios/ADIOS2>`_: Most recent release is preferred, but most ADIOS2 versions should be fine.
 
-* `Viskores <https://github.com/Viskores/viskores>`_: Version 1.0 or later.
+* `Conduit <https://github.com/LLNL/conduit>`_: Version 0.9.6 or later. Conduit is the substrate of the Fides intermediate representation.
+
+* `Viskores <https://github.com/Viskores/viskores>`_ (optional, ``-DFIDES_USE_VISKORES=ON``, the default): Version 1.0 or later. Builds the Viskores adapter (``fides/viskores/Adapter.h``).
 
 *****************************************
 Building, Testing, and Installing Fides

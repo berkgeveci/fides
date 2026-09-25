@@ -1,0 +1,128 @@
+## Fides reads and writes a backend-agnostic intermediate representation
+
+Fides no longer produces or consumes VTK or Viskores objects in its core.
+Both directions of the library now go through one public, backend-agnostic
+intermediate representation (IR): a `conduit::Node` tree held by
+`fides::OutputBuilder` (`fides/OutputBuilder.h`) whose layout is the
+contract documented in `docs/dev/ir.md`. Bulk arrays are bound zero-copy
+as `fides::Buffer` and recovered with `fides::BufferFromNode`.
+
+Reading:
+
+```cpp
+fides::io::DataSetReader reader("model.json");
+auto ir = reader.ReadDataSet(paths, selections);   // std::shared_ptr<fides::OutputBuilder>
+```
+
+`ReadDataSet` returns the IR for every schema: plain data sets, `datasets[]`
+collections (one named item per data set plus the `/assembly/` tree, also
+available before any read through `DataSetReader::GetSchemaAssembly()`),
+`cell_grid` schemas and the XGC / GTC / GX fusion models, whose raw inputs
+are recorded with the `fides/xgc`, `fides/gtc` and `fides/gx` coordinate
+system and cell set types.
+
+Writing:
+
+```cpp
+fides::io::DataSetWriter writer("output.bp");
+writer.BeginStep();
+writer.SetCurrentTime(t);
+writer.Write(ir);          // any fides::OutputBuilder
+writer.EndStep();
+writer.Close();
+```
+
+The wire format and the embedded schema are unchanged, so files written by
+earlier Fides versions read back identically and files written now are
+read by earlier versions.
+
+Backends consume the IR outside the core:
+
+- Viskores: the optional adapter library built with `FIDES_USE_VISKORES`
+  installs `fides/viskores/Adapter.h` with `fides::ToViskores(ir,
+  selections)`, `fides::ToViskoresCollection`, `fides::FromViskores(pds,
+  builder)`, `fides::FromViskoresCollection` and the convenience
+  `fides::io::ViskoresDataSetWriter`. The fusion post-processing (XGC
+  extrusion, field-following interpolation, GTC plane insertion, GX Fourier
+  synthesis and the optional `R` / `Phi` / `Psi` fields) runs inside
+  `ToViskores`, driven by the same `fides::keys::fusion` selections as
+  before.
+- VTK: VTK's `IO/Fides` module materializes `vtkPartitionedDataSet` /
+  `vtkPartitionedDataSetCollection` / `vtkCellGrid` from the IR and emits
+  the IR for `vtkFidesWriter` itself, and links Fides as an external
+  package. Fides has no VTK dependency any more.
+
+In-memory Conduit sources register their node directly:
+
+```cpp
+std::string token = fides::io::ExternalDataRegistry::Instance().Register(&node);
+```
+
+Removed, with their replacement:
+
+- `fides::DataContainer`, `ConcreteDataWrapper`, `GetDataAs`,
+  `GetAsViskoresPDS`, `GetAsViskoresCollection`, `GetAsVTKPDS`,
+  `GetAsVTKPDC`, `GetAsConduit`, `Wrap`, `WrapExternal`: use the IR and
+  `fides::ToViskores` / `ToViskoresCollection`.
+- `fides::DataSetType` and `ReadDataSet(..., DataSetType)`: `ReadDataSet`
+  returns the IR.
+- `fides::io::FidesDataSetWriter` (`fides/FidesDataSetWriter.h`): use
+  `fides::io::DataSetWriter` with an IR, or `fides::io::ViskoresDataSetWriter`
+  for Viskores data. The Viskores-only `fides::io::DataSetWriter` /
+  `DataSetAppendWriter` that were deprecated in 2.1 are gone as well; the
+  append use case is the explicit step lifecycle above.
+- `fides::FidesWriter` and `fides/PartitionInfo.h`: internal now.
+- `HasVTKSupport`, `HasViskoresSupport`, `HasConduitSupport`: check
+  `FIDES_USE_VISKORES` in `fides/FidesOptions.h`; Conduit is always present.
+- `FIDES_USE_VTK` and the `VTK` component of `find_package(Fides)`.
+- `fides::io::ExternalDataRegistry::Register` takes a `conduit::Node*` or a
+  `std::shared_ptr<conduit::Node>` instead of a `DataContainer`.
+
+The library is split in two CMake targets. `fides::fides_core` holds the
+reader, the writer and the IR and depends on ADIOS2, Conduit and RapidJSON
+only; `fides::fides_viskores` (built with `FIDES_USE_VISKORES`, on by
+default) holds the adapter and links Viskores. `fides::fides` remains as
+an umbrella that links both, so existing `target_link_libraries(...
+fides::fides)` lines keep working; backend-agnostic consumers link
+`fides::fides_core`. The adapter's symbols use `FIDES_VISKORES_EXPORT`
+from `fides/fides_viskores_export.h`; the core keeps `FIDES_EXPORT` from
+`fides/fides_export.h`.
+
+The writer validates the IR before writing: array lengths must match the
+partition's points and cells, uniform / rectilinear coordinates must come
+with structured cells, and every partition of an item must carry the same
+fields. A malformed IR is an exception, not a corrupt file.
+
+Two additions to what is written, both ignored by earlier readers:
+
+- Structured cell sets over rectilinear or explicit points record each
+  block's global start in a `start` variable, referenced from the schema as
+  `cell_set.start` (uniform grids already did through their coordinate
+  system). Multi-block rectilinear and curvilinear grids keep their extents.
+- Whole-dataset fields (`fields/[k]/association: "whole_dataset"`) are
+  written as `field_data` fields instead of being dropped.
+
+The writer also accepts what used to fail or corrupt the file: a point and
+a cell field of the same name (or a field named like a mesh variable) go to
+distinct variables, explicit `cell_types` / `number_of_vertices` of any
+integer type are converted, and collections are written correctly with
+engines that defer their puts (BP4). With MPI, ranks agree on the kind of
+data a step writes, so a rank without partitions works for cell grids as
+well, and ranks that disagree on fields or element types get an exception
+instead of an unreadable file. Polydata partitions may carry different cell
+kinds (across partitions and ranks): a kind that the first partition lacked
+used to be left out of the schema and lost.
+
+`fides::FromViskores` records a structured cell set's global point index
+start and whole-dataset fields accordingly, keeps float64 rectilinear axes
+rectilinear, and shares (rather than copies) any array whose values already
+sit in one flat buffer.
+
+`ReadDataSet` no longer requires a preceding `ReadMetaData` for data models
+whose field list comes from attributes of the file.
+
+Conduit is a required dependency: it is the substrate of the IR.
+`find_package(Conduit REQUIRED)` runs unconditionally, `conduit::conduit`
+is a `PUBLIC` link dependency of `fides`, and `FIDES_USE_CONDUIT` stays
+defined (always on) for downstream configure checks. `fides::Buffer`
+replaces `RawArray`, which remains an alias.
