@@ -42,6 +42,16 @@ fides_add_ir_test(test-pdc-collection-read ARGS ${CMAKE_CURRENT_SOURCE_DIR}/data
 fides_add_ir_test(test-pdc-polydata-write WORKDIR)
 
 # cell_grid schemas (vtkCellGrid / DG finite elements) at the IR level.
+fides_add_ir_test(test-cellgrid-read
+  ARGS
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-cellgrid.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-cellgrid-static-conn.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-cellgrid-static-roles.json)
+fides_add_ir_test(test-cellgrid-ghostspec
+  ARGS ${CMAKE_CURRENT_SOURCE_DIR}/test-cellgrid-ghostspec.json)
+fides_add_ir_test(test-cellgrid-write WORKDIR)
+fides_add_ir_test(test-cellgrid-pdc-write WORKDIR)
 fides_add_ir_test(test-conduit-cellgrid
   ARGS ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid.json)
 fides_add_ir_test(test-conduit-cellgrid-pdc
@@ -52,11 +62,61 @@ fides_add_ir_test(test-conduit-multiblock
   ARGS ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid.json)
 target_link_libraries(test-conduit-multiblock PRIVATE fides_rapidjson)
 
+# Writer engine semantics driven from hand-built IRs.
+fides_add_ir_test(test-ir-write WORKDIR)
+fides_add_ir_test(test-ir-aliasing WORKDIR)
+if(FIDES_USE_MPI)
+  add_executable(test-ir-write-mpi test-ir-write-mpi.cxx)
+  target_link_libraries(test-ir-write-mpi PRIVATE fides adios2::adios2 conduit::conduit ${MPI_LIBS})
+  add_test(NAME test-ir-write-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 2 $<TARGET_FILE:test-ir-write-mpi>
+  )
+  fides_test_workdir(test-ir-write-mpi)
+  # A rank that takes the wrong collective path makes this test hang
+  # rather than fail: bound it.
+  set_tests_properties(test-ir-write-mpi PROPERTIES TIMEOUT 300)
+
+  add_executable(test-cellgrid-write-mpi test-cellgrid-write-mpi.cxx)
+  target_link_libraries(test-cellgrid-write-mpi PRIVATE fides adios2::adios2 conduit::conduit
+    ${MPI_LIBS})
+  add_test(NAME test-cellgrid-write-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-cellgrid-write-mpi>
+  )
+  fides_test_workdir(test-cellgrid-write-mpi)
+  # A collective mismatch shows up as a hang, not a failure.
+  set_tests_properties(test-cellgrid-write-mpi PROPERTIES TIMEOUT 120)
+endif()
+
 add_executable(test-partition-info test-partition-info.cxx)
 target_compile_definitions(test-partition-info PRIVATE ${MPI_DEFS})
 target_link_libraries(test-partition-info PRIVATE fides adios2::adios2 ${MPI_LIBS})
 add_test(NAME test-partition-info
   COMMAND test-partition-info)
+
+# Public IR container (fides::OutputBuilder) in isolation; no backend needed.
+add_executable(test-ir-builder test-ir-builder.cxx)
+target_compile_definitions(test-ir-builder PRIVATE ${MPI_DEFS})
+target_link_libraries(test-ir-builder PRIVATE fides adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-ir-builder
+  COMMAND test-ir-builder)
+
+# IR contract: read the standard fixtures via ReadDataSet and assert the
+# node layout from docs/dev/ir.md. Backend-free.
+add_executable(test-ir-read test-ir-read.cxx)
+target_compile_definitions(test-ir-read PRIVATE ${MPI_DEFS})
+target_link_libraries(test-ir-read PRIVATE fides adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-ir-read
+  COMMAND test-ir-read ${CMAKE_CURRENT_SOURCE_DIR})
+
+# IR writer: hand-built IR -> DataSetWriter -> BP -> ReadDataSet. Backend-free.
+add_executable(test-ir-writer-roundtrip test-ir-writer-roundtrip.cxx)
+target_compile_definitions(test-ir-writer-roundtrip PRIVATE ${MPI_DEFS})
+target_link_libraries(test-ir-writer-roundtrip PRIVATE fides adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-ir-writer-roundtrip
+  COMMAND test-ir-writer-roundtrip)
+fides_test_workdir(test-ir-writer-roundtrip)
 
 add_executable(test-fides-writer-features test-fides-writer-features.cxx)
 target_compile_definitions(test-fides-writer-features PRIVATE ${MPI_DEFS})
@@ -299,7 +359,6 @@ endif()
 # IR (fides::io::DataSetWriter / ReadDataSet returning an OutputBuilder):
 #   test-block-selection-cache (Viskores)
 #   test-cellgrid-missing-types (also -sst)
-#   test-cellgrid-pdc-write, test-cellgrid-write-mpi
 #   test-empty-blocks
 #   test-empty-steps
 #   test-pdc-item-blocks
