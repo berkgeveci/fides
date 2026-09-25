@@ -15,12 +15,6 @@
 // unstructured_grid model and a uniform grid with per-block starts, with and
 // without a block selection, and variables with no blocks on this rank.
 
-#include <fides/FidesOptions.h>
-
-#if !FIDES_USE_CONDUIT
-#error ConfigError: Please, reconfigure with -DFIDES_USE_CONDUIT=ON
-#endif
-
 #include <fides/ConduitDataSource.h>
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>

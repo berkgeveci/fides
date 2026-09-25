@@ -106,14 +106,12 @@ inline std::unique_ptr<DataContainer> Wrap(vtkSmartPointer<vtkPartitionedDataSet
 }
 #endif
 
-#if FIDES_USE_CONDUIT
 /// For the Conduit data type backend, take a Conduit node and yield exclusive
 /// ownership to the reader pipeline
 inline std::unique_ptr<DataContainer> Wrap(std::shared_ptr<fides::ConduitNode> node)
 {
   return std::make_unique<ConcreteDataWrapper<std::shared_ptr<conduit::Node>>>(std::move(node));
 }
-#endif
 
 }
 }

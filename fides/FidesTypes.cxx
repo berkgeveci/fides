@@ -21,9 +21,7 @@
 #include <vtkSmartPointer.h>
 #endif
 
-#if FIDES_USE_CONDUIT
 #include <conduit/conduit.hpp>
-#endif
 
 namespace fides
 {
@@ -171,11 +169,8 @@ bool HasViskoresSupport()
 
 bool HasConduitSupport()
 {
-#if FIDES_USE_CONDUIT
+  // Conduit is a required dependency; kept for API compatibility.
   return true;
-#else
-  return false;
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -252,16 +247,11 @@ fides::ViskoresPartitionedCollection GetAsViskoresCollection(fides::DataContaine
 // to wrap it.
 fides::ConduitCollection GetAsConduit(fides::DataContainer& container)
 {
-#if FIDES_USE_CONDUIT
   if (auto* nodePtr = GetDataAs<fides::ConduitCollection>(container))
   {
     return *nodePtr;
   }
   throw std::runtime_error("Container does not hold a std::shared_ptr<conduit::Node>.");
-#else
-  (void)container;
-  throw std::runtime_error("Fides was not compiled with Conduit support.");
-#endif
 }
 
 //-----------------------------------------------------------------------------
@@ -291,19 +281,13 @@ std::shared_ptr<fides::DataContainer> Wrap(const fides::ViskoresCollection& data
 //-----------------------------------------------------------------------------
 std::shared_ptr<fides::DataContainer> Wrap(const fides::ConduitCollection& node)
 {
-#if FIDES_USE_CONDUIT
   // Just copy the shared_ptr into the wrapper
   return std::make_shared<ConcreteDataWrapper<fides::ConduitCollection>>(node);
-#else
-  (void)node;
-  throw std::runtime_error("Fides was not compiled with Conduit support.");
-#endif
 }
 
 //-----------------------------------------------------------------------------
 std::shared_ptr<fides::DataContainer> WrapExternal(fides::ConduitNode* node)
 {
-#if FIDES_USE_CONDUIT
   if (node == nullptr)
   {
     throw std::invalid_argument("WrapExternal received a null fides::ConduitNode pointer.");
@@ -314,10 +298,6 @@ std::shared_ptr<fides::DataContainer> WrapExternal(fides::ConduitNode* node)
 
   // Now store it like Wrap does
   return std::make_shared<ConcreteDataWrapper<fides::ConduitCollection>>(shared_node);
-#else
-  (void)node;
-  throw std::runtime_error("Fides was not compiled with Conduit support.");
-#endif
 }
 
 }

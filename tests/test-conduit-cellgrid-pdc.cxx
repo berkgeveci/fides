@@ -16,10 +16,6 @@
 
 #include <fides/FidesOptions.h>
 
-#if !FIDES_USE_CONDUIT
-#error ConfigError: Please, reconfigure with -DFIDES_USE_CONDUIT=ON
-#endif
-
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/ExternalDataRegistry.h>

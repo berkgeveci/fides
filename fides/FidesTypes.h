@@ -65,12 +65,10 @@ class vtkPartitionedDataSetCollection;
 VTK_ABI_NAMESPACE_END
 #endif
 
-#if FIDES_USE_CONDUIT
 namespace conduit
 {
 class Node;
 }
-#endif
 
 namespace fides
 {
@@ -111,16 +109,8 @@ using VTKCollection = VTKMissingStub;
 using VTKPDC = VTKMissingStub;
 #endif
 
-#if FIDES_USE_CONDUIT
 using ConduitNode = conduit::Node;
 using ConduitCollection = std::shared_ptr<conduit::Node>;
-#else
-struct ConduitMissingStub
-{
-};
-using ConduitNode = ConduitMissingStub;
-using ConduitCollection = ConduitMissingStub;
-#endif
 
 /// Public output extractors
 FIDES_EXPORT ViskoresCollection GetAsViskoresPDS(DataContainer& container);

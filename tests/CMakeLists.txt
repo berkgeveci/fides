@@ -9,9 +9,7 @@ if(FIDES_USE_VTK)
   list(APPEND TEST_DEP_LIBS VTK::CommonCore VTK::CommonDataModel)
 endif()
 
-if(FIDES_USE_CONDUIT)
-  list(APPEND TEST_DEP_LIBS conduit::conduit)
-endif()
+list(APPEND TEST_DEP_LIBS conduit::conduit)
 
 # Helper: give a test its own output directory under the build tree. The test
 # itself is responsible for cleaning up files from prior runs (via
@@ -190,120 +188,118 @@ add_test(NAME test-fides-install
     -P ${CMAKE_CURRENT_BINARY_DIR}/FidesInstallTest.cmake
 )
 
-if(FIDES_USE_CONDUIT)
-  # We need to create the directory at test time, not configure time, in
-  # order to run in gitlab ci (gitlab does not preserve empty directories
-  # in the artifact upload/download/extract process)
-  add_test(NAME setup-conduit-data-dir
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/data/conduit")
-  set_tests_properties(setup-conduit-data-dir PROPERTIES FIXTURES_SETUP CREATEDIRS)
+# We need to create the directory at test time, not configure time, in
+# order to run in gitlab ci (gitlab does not preserve empty directories
+# in the artifact upload/download/extract process)
+add_test(NAME setup-conduit-data-dir
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/data/conduit")
+set_tests_properties(setup-conduit-data-dir PROPERTIES FIXTURES_SETUP CREATEDIRS)
 
-  add_executable(test-adios-to-conduit test-adios-to-conduit.cxx)
-  target_link_libraries(test-adios-to-conduit PRIVATE fides ${TEST_DEP_LIBS})
-  # This test includes <adios2.h>, and with it <mpi.h>, without first
-  # including a Fides header that would skip the MPI C++ bindings, so skip
-  # them on the target instead, as the user guide describes.
-  if(FIDES_USE_MPI)
-    target_compile_definitions(test-adios-to-conduit PRIVATE
-      OMPI_SKIP_MPICXX=1
-      MPICH_SKIP_MPICXX=1
-      MPI_NO_CPPBIND=1
-      _MPICC_H=1
-    )
-  endif()
+add_executable(test-adios-to-conduit test-adios-to-conduit.cxx)
+target_link_libraries(test-adios-to-conduit PRIVATE fides ${TEST_DEP_LIBS})
+# This test includes <adios2.h>, and with it <mpi.h>, without first
+# including a Fides header that would skip the MPI C++ bindings, so skip
+# them on the target instead, as the user guide describes.
+if(FIDES_USE_MPI)
+  target_compile_definitions(test-adios-to-conduit PRIVATE
+    OMPI_SKIP_MPICXX=1
+    MPICH_SKIP_MPICXX=1
+    MPI_NO_CPPBIND=1
+    _MPICC_H=1
+  )
+endif()
 
-  # Convert cartesian.bp to a Conduit node stored on disk as yaml
-  add_test(NAME cartesian-to-conduit
-    COMMAND test-adios-to-conduit
-      ${CMAKE_CURRENT_SOURCE_DIR}/data/cartesian.bp
-      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/cartesian-conduit.yaml)
+# Convert cartesian.bp to a Conduit node stored on disk as yaml
+add_test(NAME cartesian-to-conduit
+  COMMAND test-adios-to-conduit
+    ${CMAKE_CURRENT_SOURCE_DIR}/data/cartesian.bp
+    ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/cartesian-conduit.yaml)
 
-  # Convert structured.bp to a Conduit node stored on disk as yaml
-  add_test(NAME structured-to-conduit
-    COMMAND test-adios-to-conduit
-      ${CMAKE_CURRENT_SOURCE_DIR}/data/structured.bp
-      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/structured-conduit.yaml)
+# Convert structured.bp to a Conduit node stored on disk as yaml
+add_test(NAME structured-to-conduit
+  COMMAND test-adios-to-conduit
+    ${CMAKE_CURRENT_SOURCE_DIR}/data/structured.bp
+    ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/structured-conduit.yaml)
 
-  # Convert rectilinear.bp to a Conduit node stored on disk as yaml
-  add_test(NAME rectilinear-to-conduit
-    COMMAND test-adios-to-conduit
-      ${CMAKE_CURRENT_SOURCE_DIR}/data/rectilinear.bp
-      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/rectilinear-conduit.yaml)
+# Convert rectilinear.bp to a Conduit node stored on disk as yaml
+add_test(NAME rectilinear-to-conduit
+  COMMAND test-adios-to-conduit
+    ${CMAKE_CURRENT_SOURCE_DIR}/data/rectilinear.bp
+    ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/rectilinear-conduit.yaml)
 
-  set_tests_properties(cartesian-to-conduit PROPERTIES FIXTURES_REQUIRED CREATEDIRS)
-  set_tests_properties(structured-to-conduit PROPERTIES FIXTURES_REQUIRED CREATEDIRS)
-  set_tests_properties(rectilinear-to-conduit PROPERTIES FIXTURES_REQUIRED CREATEDIRS)
+set_tests_properties(cartesian-to-conduit PROPERTIES FIXTURES_REQUIRED CREATEDIRS)
+set_tests_properties(structured-to-conduit PROPERTIES FIXTURES_REQUIRED CREATEDIRS)
+set_tests_properties(rectilinear-to-conduit PROPERTIES FIXTURES_REQUIRED CREATEDIRS)
 
-  if (FIDES_USE_VISKORES)
-    set_tests_properties(cartesian-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
-    set_tests_properties(structured-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
-    set_tests_properties(rectilinear-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
+if (FIDES_USE_VISKORES)
+  set_tests_properties(cartesian-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
+  set_tests_properties(structured-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
+  set_tests_properties(rectilinear-to-conduit PROPERTIES FIXTURES_SETUP CONVERT)
 
-    add_executable(test-conduit-cartesian test-conduit-cartesian.cxx)
-    target_link_libraries(test-conduit-cartesian PRIVATE fides ${TEST_DEP_LIBS})
-    add_test(NAME test-conduit-cartesian
-      COMMAND test-conduit-cartesian
-        ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/cartesian-conduit.yaml
-        ${CMAKE_CURRENT_SOURCE_DIR}/cartesian-conduit.json)
+  add_executable(test-conduit-cartesian test-conduit-cartesian.cxx)
+  target_link_libraries(test-conduit-cartesian PRIVATE fides ${TEST_DEP_LIBS})
+  add_test(NAME test-conduit-cartesian
+    COMMAND test-conduit-cartesian
+      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/cartesian-conduit.yaml
+      ${CMAKE_CURRENT_SOURCE_DIR}/cartesian-conduit.json)
 
-    add_executable(test-conduit-structured test-conduit-structured.cxx)
-    target_link_libraries(test-conduit-structured PRIVATE fides ${TEST_DEP_LIBS})
-    add_test(NAME test-conduit-structured
-      COMMAND test-conduit-structured
-        ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/structured-conduit.yaml
-        ${CMAKE_CURRENT_SOURCE_DIR}/structured-conduit.json)
+  add_executable(test-conduit-structured test-conduit-structured.cxx)
+  target_link_libraries(test-conduit-structured PRIVATE fides ${TEST_DEP_LIBS})
+  add_test(NAME test-conduit-structured
+    COMMAND test-conduit-structured
+      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/structured-conduit.yaml
+      ${CMAKE_CURRENT_SOURCE_DIR}/structured-conduit.json)
 
-    add_executable(test-conduit-rectilinear test-conduit-rectilinear.cxx)
-    target_link_libraries(test-conduit-rectilinear PRIVATE fides ${TEST_DEP_LIBS})
-    add_test(NAME test-conduit-rectilinear
-      COMMAND test-conduit-rectilinear
-        ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/rectilinear-conduit.yaml
-        ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-conduit.json)
+  add_executable(test-conduit-rectilinear test-conduit-rectilinear.cxx)
+  target_link_libraries(test-conduit-rectilinear PRIVATE fides ${TEST_DEP_LIBS})
+  add_test(NAME test-conduit-rectilinear
+    COMMAND test-conduit-rectilinear
+      ${CMAKE_CURRENT_BINARY_DIR}/data/conduit/rectilinear-conduit.yaml
+      ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-conduit.json)
 
-    set_tests_properties(test-conduit-cartesian PROPERTIES FIXTURES_REQUIRED CONVERT)
-    set_tests_properties(test-conduit-structured PROPERTIES FIXTURES_REQUIRED CONVERT)
-    set_tests_properties(test-conduit-rectilinear PROPERTIES FIXTURES_REQUIRED CONVERT)
-  endif()
+  set_tests_properties(test-conduit-cartesian PROPERTIES FIXTURES_REQUIRED CONVERT)
+  set_tests_properties(test-conduit-structured PROPERTIES FIXTURES_REQUIRED CONVERT)
+  set_tests_properties(test-conduit-rectilinear PROPERTIES FIXTURES_REQUIRED CONVERT)
+endif()
 
-  if(FIDES_USE_VTK)
-    # cellgrid only produces VTK output (no Viskores backend); test it
-    # against an in-memory Conduit Node built right inside the test, so
-    # no fixture or conversion step is required.
-    add_executable(test-conduit-cellgrid test-conduit-cellgrid.cxx)
-    target_link_libraries(test-conduit-cellgrid PRIVATE fides
-      VTK::CommonCore VTK::CommonDataModel
-      VTK::FiltersCellGrid VTK::IOCellGrid
-      conduit::conduit
-      ${TEST_DEP_LIBS})
-    add_test(NAME test-conduit-cellgrid
-      COMMAND test-conduit-cellgrid
-        ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid.json)
+if(FIDES_USE_VTK)
+  # cellgrid only produces VTK output (no Viskores backend); test it
+  # against an in-memory Conduit Node built right inside the test, so
+  # no fixture or conversion step is required.
+  add_executable(test-conduit-cellgrid test-conduit-cellgrid.cxx)
+  target_link_libraries(test-conduit-cellgrid PRIVATE fides
+    VTK::CommonCore VTK::CommonDataModel
+    VTK::FiltersCellGrid VTK::IOCellGrid
+    conduit::conduit
+    ${TEST_DEP_LIBS})
+  add_test(NAME test-conduit-cellgrid
+    COMMAND test-conduit-cellgrid
+      ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid.json)
 
-    # Test per-entry cell_types filter. Creates one source with two cell types,
-    # read into a PDC with a single-cell-specific grid in each datasets[] item.
-    add_executable(test-conduit-cellgrid-pdc test-conduit-cellgrid-pdc.cxx)
-    target_link_libraries(test-conduit-cellgrid-pdc PRIVATE fides
-      VTK::CommonCore VTK::CommonDataModel
-      VTK::FiltersCellGrid VTK::IOCellGrid
-      conduit::conduit
-      ${TEST_DEP_LIBS})
-    add_test(NAME test-conduit-cellgrid-pdc
-      COMMAND test-conduit-cellgrid-pdc
-        ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid-pdc.json)
+  # Test per-entry cell_types filter. Creates one source with two cell types,
+  # read into a PDC with a single-cell-specific grid in each datasets[] item.
+  add_executable(test-conduit-cellgrid-pdc test-conduit-cellgrid-pdc.cxx)
+  target_link_libraries(test-conduit-cellgrid-pdc PRIVATE fides
+    VTK::CommonCore VTK::CommonDataModel
+    VTK::FiltersCellGrid VTK::IOCellGrid
+    conduit::conduit
+    ${TEST_DEP_LIBS})
+  add_test(NAME test-conduit-cellgrid-pdc
+    COMMAND test-conduit-cellgrid-pdc
+      ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid-pdc.json)
 
-    # Test Conduit variables with more than one block (one partition each),
-    # through the data source API, a cell_grid and an unstructured_grid model.
-    add_executable(test-conduit-multiblock test-conduit-multiblock.cxx)
-    target_link_libraries(test-conduit-multiblock PRIVATE fides
-      fides_rapidjson
-      VTK::CommonCore VTK::CommonDataModel
-      VTK::FiltersCellGrid VTK::IOCellGrid
-      conduit::conduit
-      ${TEST_DEP_LIBS})
-    add_test(NAME test-conduit-multiblock
-      COMMAND test-conduit-multiblock
-        ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid.json)
-  endif()
+  # Test Conduit variables with more than one block (one partition each),
+  # through the data source API, a cell_grid and an unstructured_grid model.
+  add_executable(test-conduit-multiblock test-conduit-multiblock.cxx)
+  target_link_libraries(test-conduit-multiblock PRIVATE fides
+    fides_rapidjson
+    VTK::CommonCore VTK::CommonDataModel
+    VTK::FiltersCellGrid VTK::IOCellGrid
+    conduit::conduit
+    ${TEST_DEP_LIBS})
+  add_test(NAME test-conduit-multiblock
+    COMMAND test-conduit-multiblock
+      ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid.json)
 endif()
 
 if(FIDES_USE_MPI)

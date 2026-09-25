@@ -49,15 +49,13 @@ int main(int argc, char** argv)
     return 1;
   }
 
-  bool headerHasConduit = false;
-#if FIDES_USE_CONDUIT
-  headerHasConduit = true;
+  // Conduit is a required dependency: the macro and the runtime query must both say so.
+#if !FIDES_USE_CONDUIT
+#error FIDES_USE_CONDUIT must be defined to 1 in FidesOptions.h
 #endif
-
-  if (fides::HasConduitSupport() != headerHasConduit)
+  if (!fides::HasConduitSupport())
   {
-    std::cerr << "FATAL: Conduit runtime state (" << fides::HasConduitSupport()
-              << ") does not match header macro (" << headerHasConduit << ")!" << std::endl;
+    std::cerr << "FATAL: HasConduitSupport() returned false; Conduit is required." << std::endl;
     return 1;
   }
 

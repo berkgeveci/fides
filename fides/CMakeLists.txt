@@ -95,14 +95,12 @@ configure_file(
   @ONLY
 )
 
-if (FIDES_USE_CONDUIT)
-  list(APPEND headers
-    ConduitDataSource.h
-  )
-  list(APPEND fides_srcs
-    ConduitDataSource.cxx
-  )
-endif()
+list(APPEND headers
+  ConduitDataSource.h
+)
+list(APPEND fides_srcs
+  ConduitDataSource.cxx
+)
 
 # Tell CMake to keep external library paths (eg Conduit) in the RPATH upon install
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
@@ -115,16 +113,13 @@ add_library(fides ${fides_srcs} ${private_headers})
 include(${FIDES_SOURCE_DIR}/cmake/fides_generate_export_header.cmake)
 fides_generate_export_header(fides)
 
-target_link_libraries(fides PUBLIC adios2::adios2 PRIVATE fides_rapidjson)
+# Conduit is PUBLIC: conduit::Node appears in public Fides headers.
+target_link_libraries(fides PUBLIC adios2::adios2 conduit::conduit PRIVATE fides_rapidjson)
 
 if(FIDES_USE_MPI)
   # Fides directly includes <mpi.h>, so we need to explicitly link MPI to make sure
   # include directories are always available
   target_link_libraries(fides PUBLIC ${MPI_LIBS})
-endif()
-
-if (FIDES_USE_CONDUIT)
-  target_link_libraries(fides PRIVATE conduit::conduit)
 endif()
 
 # Set up include dirs with appropriate visibility

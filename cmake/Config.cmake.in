@@ -30,9 +30,7 @@ if(FIDES_PACKAGE_IN_BUILD)
   if(@FIDES_USE_VTK@) # FIDES_USE_VTK
     set(VTK_DIR "@VTK_DIR@")
   endif()
-  if (@FIDES_USE_CONDUIT@) # FIDES_USE_CONDUIT
-    set(Conduit_DIR "@Conduit_DIR@")
-  endif()
+  set(Conduit_DIR "@Conduit_DIR@")
 endif()
 
 # Use the modern dependency forwarder to respect user's REQUIRED/QUIET flags
@@ -43,7 +41,8 @@ find_dependency(ADIOS2 2.10.2)
 
 set(Fides_VTK_FOUND @FIDES_USE_VTK@)
 set(Fides_Viskores_FOUND @FIDES_USE_VISKORES@)
-set(Fides_Conduit_FOUND @FIDES_USE_CONDUIT@)
+# Conduit is always present; kept for consumers requesting the component.
+set(Fides_Conduit_FOUND TRUE)
 
 # Find conditional dependencies based on how Fides was built
 if(@FIDES_USE_VISKORES@) # FIDES_USE_VISKORES
@@ -54,9 +53,10 @@ if(@FIDES_USE_VTK@) # FIDES_USE_VTK
   find_dependency(VTK COMPONENTS CommonCore CommonDataModel)
 endif()
 
-if (@FIDES_USE_CONDUIT@)
-  find_dependency(Conduit)
-endif()
+# Conduit is required. It is found after the optional backends: Conduit's
+# package configuration leaves policy CMP0074 unset, after which a
+# Viskores_ROOT hint would be ignored.
+find_dependency(Conduit)
 
 # Include the exported targets
 if(FIDES_PACKAGE_IN_BUILD)
