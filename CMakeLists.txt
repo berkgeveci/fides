@@ -77,6 +77,11 @@ add_subdirectory(fides)
 # add third party
 add_subdirectory(thirdparty/rapidjson)
 
+option(FIDES_ENABLE_PYTHON "Build the Python bindings (needs pybind11 and a Python-enabled Conduit)" OFF)
+if (FIDES_ENABLE_PYTHON)
+  add_subdirectory(python)
+endif()
+
 if (FIDES_ENABLE_TESTING)
   enable_testing()
   include(CTest)

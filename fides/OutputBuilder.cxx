@@ -318,6 +318,49 @@ void OutputBuilder::SetAssembly(const conduit::Node& tree)
   this->Output["assembly"] = tree;
 }
 
+namespace
+{
+void RegisterLeaves(const conduit::Node& node,
+                    const std::shared_ptr<void>& lifetime,
+                    std::unordered_map<void*, std::shared_ptr<void>>& table)
+{
+  if (node.dtype().is_object() || node.dtype().is_list())
+  {
+    for (conduit::index_t i = 0; i < node.number_of_children(); ++i)
+    {
+      RegisterLeaves(node.child(i), lifetime, table);
+    }
+    return;
+  }
+  if (node.dtype().is_empty())
+  {
+    return;
+  }
+  void* ptr = const_cast<void*>(node.data_ptr());
+  if (ptr == nullptr)
+  {
+    return;
+  }
+  if (lifetime)
+  {
+    // Aliasing constructor: share the owner's control block, point at
+    // this leaf.
+    table[ptr] = std::shared_ptr<void>(lifetime, ptr);
+  }
+  else
+  {
+    table[ptr] = std::shared_ptr<void>(ptr, [](void*) {});
+  }
+}
+} // anonymous namespace
+
+void OutputBuilder::SetExternal(const conduit::Node& tree, std::shared_ptr<void> lifetime)
+{
+  this->Reset();
+  this->Output.set_external(tree);
+  RegisterLeaves(this->Output, lifetime, this->BufferLifetimes);
+}
+
 std::shared_ptr<void> OutputBuilder::LookupBufferLifetime(void* rawPtr) const
 {
   auto it = this->BufferLifetimes.find(rawPtr);

@@ -127,6 +127,18 @@ public:
   /// same item set. Replaces any prior \c /assembly/ entry.
   void SetAssembly(const conduit::Node& tree);
 
+  /// Adopt an IR tree built outside this builder (for example a
+  /// `conduit.Node` assembled in Python, or a node produced by another
+  /// library) without copying its bulk data. The whole tree is aliased
+  /// with `conduit::Node::set_external` and every leaf's data pointer is
+  /// registered in the lifetime table so that BufferFromNode returns
+  /// valid Buffers. \c lifetime, when given, is the owner of the memory
+  /// behind \c tree (all leaves share it); when empty the leaves are
+  /// non-owning and the caller must keep \c tree alive as long as this
+  /// builder or any Buffer recovered from it is in use. Replaces the
+  /// current contents.
+  void SetExternal(const conduit::Node& tree, std::shared_ptr<void> lifetime = nullptr);
+
   /// Recover the shared_ptr<void> that owns the buffer at \c rawPtr,
   /// or a null shared_ptr if \c rawPtr is unknown. Backend adapters
   /// use this to bump their own reference on the buffer when they

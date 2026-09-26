@@ -452,6 +452,17 @@ if (FIDES_USE_VISKORES)
   set_tests_properties(test-conduit-rectilinear PROPERTIES FIXTURES_REQUIRED CONVERT)
 endif()
 
+if(FIDES_ENABLE_PYTHON)
+  # Python bindings: read the fixtures, round-trip a hand-built IR, serve a
+  # Conduit node. Needs the build-tree package and Conduit's Python modules.
+  add_test(NAME test-python
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/test_fides.py
+      ${CMAKE_CURRENT_SOURCE_DIR})
+  set_tests_properties(test-python PROPERTIES
+    ENVIRONMENT "PYTHONPATH=${FIDES_BINARY_DIR}/python:${FIDES_CONDUIT_PYTHON_DIR}")
+  fides_test_workdir(test-python)
+endif()
+
 if(FIDES_USE_MPI)
   add_executable(test-mpi-type-validation test-mpi-type-validation.cxx)
   target_link_libraries(test-mpi-type-validation PRIVATE fides adios2::adios2 ${MPI_LIBS})

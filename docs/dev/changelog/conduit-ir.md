@@ -130,6 +130,34 @@ report a failure on one MPI rank so that every rank throws instead of
 waiting in the write's collective calls; `fides::io::ViskoresDataSetWriter`
 uses it, and other producers (VTK's IO/Fides) must.
 
+Python bindings (`-DFIDES_ENABLE_PYTHON=ON`, needs pybind11 and a Conduit
+built with Python support for the same interpreter) expose the same two
+classes with the IR carried as `conduit.Node` objects:
+
+```python
+import fides
+reader = fides.Reader("model.json")
+reader.set_data_source_path("source", "data.bp")
+meta = reader.read_metadata()                       # dict
+data = reader.read({"step_selection": 2})           # fides.Data
+node = data.node                                    # zero-copy conduit.Node view
+
+writer = fides.Writer("out.bp")
+writer.begin_step()
+writer.write(node)                                  # or any conduit.Node in the IR layout
+writer.end_step()
+writer.close()
+```
+
+`Reader.set_data_source_node(source, node)` serves a `conduit` data source
+from an in-memory node. Constructors accept an `mpi4py` communicator when
+mpi4py was available at configure time. The package installs under
+`<prefix>/python-modules/fides`.
+
+`fides::OutputBuilder::SetExternal(tree, lifetime)` adopts an IR tree built
+outside the builder without copying it; the Python writer uses it for
+`conduit.Node` input.
+
 Two additions to what is written, both ignored by earlier readers:
 
 - Structured cell sets over rectilinear or explicit points record each
