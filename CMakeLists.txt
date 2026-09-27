@@ -48,6 +48,15 @@ option(BUILD_SHARED_LIBS "Build fides with shared libraries" ON)
 option(FIDES_ENABLE_TESTING "Enable Fides Testing" ON)
 option(FIDES_ENABLE_EXAMPLES "Build Fides Examples" ON)
 
+# Name of an MPI "variant" install (mpich, openmpi, ...): the fides-io-mpi
+# wheel carries one Fides MPI build per MPI ABI next to the serial build. Only
+# affects the installed config (dependency hints); the install dirs are set
+# through FIDES_INSTALL_*_DIR and FIDES_PYTHON_MPI_VARIANT.
+set(FIDES_INSTALL_MPI_VARIANT "" CACHE STRING
+  "MPI variant name for side-by-side MPI installs")
+mark_as_advanced(FIDES_INSTALL_MPI_VARIANT)
+
+set(FIDES_USE_MPI FALSE)
 if(ADIOS2_HAVE_MPI)
   set(FIDES_USE_MPI TRUE)
 
@@ -66,6 +75,17 @@ endif()
 
 if (NOT DEFINED FIDES_INSTALL_INCLUDE_DIR)
   set(FIDES_INSTALL_INCLUDE_DIR "include/fides")
+endif()
+
+# Where libraries and the CMake package go, relative to the install prefix.
+# Relocatable layouts (e.g. the fides-io wheel) put the libraries next to the
+# python module and the CMake package under cmake/fides.
+if (NOT DEFINED FIDES_INSTALL_LIB_DIR)
+  set(FIDES_INSTALL_LIB_DIR "lib")
+endif()
+
+if (NOT DEFINED FIDES_INSTALL_CMAKE_DIR)
+  set(FIDES_INSTALL_CMAKE_DIR "lib/cmake/fides")
 endif()
 
 if (NOT DEFINED FIDES_EXPORT_NAME)

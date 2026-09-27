@@ -29,10 +29,16 @@ function(fides_generate_export_header lib_name)
     "$<BUILD_INTERFACE:${export_file}>"
   )
 
-  # make sure it will be found by us and consumers (installed below)
+  # make sure it will be found by us and consumers (installed below).
+  # Headers install to ${FIDES_INSTALL_INCLUDE_DIR} (default include/fides),
+  # so the include root consumers need is its parent.
+  get_filename_component(_fides_include_root "${FIDES_INSTALL_INCLUDE_DIR}" DIRECTORY)
+  if(NOT _fides_include_root)
+    set(_fides_include_root ".")
+  endif()
   target_include_directories(${lib_name} PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_BINARY_DIR}>"
-    "$<INSTALL_INTERFACE:include>"
+    "$<INSTALL_INTERFACE:${_fides_include_root}>"
   )
 
   # handle when we build a static library

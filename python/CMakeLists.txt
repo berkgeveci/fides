@@ -12,28 +12,67 @@ if(NOT CONDUIT_PYTHON_ENABLED)
     "(CONDUIT_PYTHON_ENABLED is not set by ${Conduit_DIR}).")
 endif()
 
-# conduit_python.hpp ships next to the conduit Python module.
-set(_conduit_python_dir "${CONDUIT_INSTALL_PREFIX}/${CONDUIT_PYTHON_MODULE_DIR}")
-if(NOT EXISTS "${_conduit_python_dir}/conduit/conduit_python.hpp")
-  message(FATAL_ERROR
-    "Could not find conduit_python.hpp under ${_conduit_python_dir}/conduit.")
+# conduit_python.hpp (Conduit's Python C API) ships next to the conduit Python
+# module, and newer Conduits also install it with the regular headers. Look in
+# both places, then fall back to asking the interpreter where the conduit
+# package is (the case when Conduit was pip installed).
+set(_conduit_python_header_dirs
+  "${CONDUIT_INSTALL_PREFIX}/${CONDUIT_PYTHON_MODULE_DIR}/conduit"
+  ${CONDUIT_INCLUDE_DIRS})
+execute_process(
+  COMMAND ${Python3_EXECUTABLE} -c "import conduit, os; print(os.path.dirname(conduit.__file__))"
+  OUTPUT_VARIABLE _conduit_py_pkg_dir
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  RESULT_VARIABLE _conduit_py_pkg_result
+  ERROR_QUIET)
+if(_conduit_py_pkg_result EQUAL 0)
+  list(APPEND _conduit_python_header_dirs "${_conduit_py_pkg_dir}")
 endif()
+set(_conduit_python_dir "")
+foreach(_dir IN LISTS _conduit_python_header_dirs)
+  if(EXISTS "${_dir}/conduit_python.hpp")
+    set(_conduit_python_dir "${_dir}")
+    break()
+  endif()
+endforeach()
+if(NOT _conduit_python_dir)
+  message(FATAL_ERROR
+    "Could not find conduit_python.hpp; looked in: ${_conduit_python_header_dirs}")
+endif()
+message(STATUS "Fides Python: conduit_python.hpp found in ${_conduit_python_dir}")
 set(FIDES_CONDUIT_PYTHON_DIR "${_conduit_python_dir}" CACHE INTERNAL
-  "Directory holding Conduit's Python modules")
+  "Directory holding conduit_python.hpp")
 
 pybind11_add_module(_fides fides_python.cxx)
 target_link_libraries(_fides PRIVATE fides_core ${MPI_LIBS})
-target_include_directories(_fides PRIVATE "${_conduit_python_dir}/conduit")
+target_include_directories(_fides PRIVATE "${_conduit_python_dir}")
 target_compile_definitions(_fides PRIVATE ${MPI_DEFS}
   FIDES_PY_VERSION="${PROJECT_VERSION}")
 set(FIDES_PYTHON_MODULE_DIR "python-modules" CACHE STRING
-  "Install directory for the fides Python package, relative to the prefix")
+  "Install directory for the fides Python package (relative to the prefix, or absolute)")
+set(FIDES_PYTHON_MPI_VARIANT "" CACHE STRING
+  "Install the compiled module to fides/_<variant>/ (one MPI build per MPI ABI; fides/__init__.py picks one)")
+mark_as_advanced(FIDES_PYTHON_MPI_VARIANT)
 
-# The installed module lives in <prefix>/${FIDES_PYTHON_MODULE_DIR}/fides and
-# must find <prefix>/lib/libfides_core plus the ADIOS2 / Conduit libraries.
+# The installed module lives in ${FIDES_PYTHON_MODULE_DIR}/fides (or a
+# _<variant> subpackage of it) and must find
+# <prefix>/${FIDES_INSTALL_LIB_DIR}/libfides_core plus the ADIOS2 / Conduit
+# libraries (the latter via CMAKE_INSTALL_RPATH / the link path, see
+# fides/CMakeLists.txt).
+set(_fides_py_pkg_subdir "fides")
+if(FIDES_PYTHON_MPI_VARIANT)
+  set(_fides_py_pkg_subdir "fides/_${FIDES_PYTHON_MPI_VARIANT}")
+endif()
+set(_fides_py_dir "${FIDES_PYTHON_MODULE_DIR}/${_fides_py_pkg_subdir}")
+if(NOT IS_ABSOLUTE "${_fides_py_dir}")
+  set(_fides_py_dir "${CMAKE_INSTALL_PREFIX}/${_fides_py_dir}")
+endif()
 file(RELATIVE_PATH _fides_py_to_lib
-  "${CMAKE_INSTALL_PREFIX}/${FIDES_PYTHON_MODULE_DIR}/fides"
-  "${CMAKE_INSTALL_PREFIX}/lib")
+  "${_fides_py_dir}"
+  "${CMAKE_INSTALL_PREFIX}/${FIDES_INSTALL_LIB_DIR}")
+if(NOT _fides_py_to_lib)
+  set(_fides_py_to_lib ".")
+endif()
 if(APPLE)
   set(_fides_py_rpath "@loader_path/${_fides_py_to_lib}")
 else()
@@ -41,8 +80,8 @@ else()
 endif()
 set_target_properties(_fides PROPERTIES
   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fides"
-  INSTALL_RPATH "${_fides_py_rpath}"
-  INSTALL_RPATH_USE_LINK_PATH TRUE)
+  INSTALL_RPATH "${_fides_py_rpath};${CMAKE_INSTALL_RPATH}"
+  INSTALL_RPATH_USE_LINK_PATH ${CMAKE_INSTALL_RPATH_USE_LINK_PATH})
 
 if(FIDES_USE_MPI)
   # Optional: accept mpi4py communicators in the constructors.
@@ -64,5 +103,5 @@ endif()
 # Make `import fides` work from the build tree.
 configure_file(fides/__init__.py "${CMAKE_CURRENT_BINARY_DIR}/fides/__init__.py" COPYONLY)
 
-install(TARGETS _fides DESTINATION "${FIDES_PYTHON_MODULE_DIR}/fides")
+install(TARGETS _fides DESTINATION "${FIDES_PYTHON_MODULE_DIR}/${_fides_py_pkg_subdir}")
 install(FILES fides/__init__.py DESTINATION "${FIDES_PYTHON_MODULE_DIR}/fides")

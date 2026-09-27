@@ -36,6 +36,28 @@ if(FIDES_PACKAGE_IN_BUILD)
   endif()
 endif()
 
+# When Fides is installed inside a python site-packages directory (the
+# fides-io wheel), its dependencies are sibling packages: the conduit-libs
+# wheel (conduit_libs/) and the adios2 wheel (adios2/). Hint at them unless
+# the consumer already pointed at specific installs.
+if(NOT FIDES_PACKAGE_IN_BUILD)
+  get_filename_component(_fides_site_dir "${PACKAGE_PREFIX_DIR}" DIRECTORY)
+  # an MPI variant of Fides pairs with the same MPI variant of adios2
+  # (the adios2-mpi wheel) and the serial conduit
+  set(_fides_adios2_pkg "adios2/cmake/adios2")
+  if(NOT "@FIDES_INSTALL_MPI_VARIANT@" STREQUAL "")
+    set(_fides_adios2_pkg "adios2/mpi/@FIDES_INSTALL_MPI_VARIANT@/cmake/adios2")
+  endif()
+  if(NOT ADIOS2_DIR AND EXISTS "${_fides_site_dir}/${_fides_adios2_pkg}/adios2-config.cmake")
+    set(ADIOS2_DIR "${_fides_site_dir}/${_fides_adios2_pkg}")
+  endif()
+  if(NOT Conduit_DIR AND EXISTS "${_fides_site_dir}/conduit_libs/lib/cmake/conduit/ConduitConfig.cmake")
+    set(Conduit_DIR "${_fides_site_dir}/conduit_libs/lib/cmake/conduit")
+  endif()
+  unset(_fides_adios2_pkg)
+  unset(_fides_site_dir)
+endif()
+
 # Use the modern dependency forwarder to respect user's REQUIRED/QUIET flags
 include(CMakeFindDependencyMacro)
 
@@ -47,6 +69,12 @@ if(@FIDES_USE_VISKORES@) # FIDES_USE_VISKORES
   find_dependency(Viskores)
 endif()
 find_dependency(Conduit)
+
+# fides_core links MPI::MPI_C when built against an MPI-enabled ADIOS2
+set(FIDES_USE_MPI @FIDES_USE_MPI@)
+if(FIDES_USE_MPI AND NOT TARGET MPI::MPI_C)
+  find_dependency(MPI COMPONENTS C)
+endif()
 
 set(Fides_Viskores_FOUND @FIDES_USE_VISKORES@)
 # Conduit is always present; kept for consumers requesting the component.

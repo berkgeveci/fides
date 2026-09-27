@@ -17,19 +17,43 @@ writes such trees back to ADIOS2.
     writer.write(node)        # any conduit.Node in the IR layout, or a Data
     writer.end_step()
     writer.close()
+
+MPI: an install may carry one build of the bindings per MPI ABI next to the
+serial one (fides/_mpich/, fides/_openmpi/, ... from the fides-io-mpi wheel).
+The MPI build is used when ``mpi4py.MPI`` was imported before ``fides`` (or
+``CONDUIT_MPI_ABI`` names the ABI); it accepts mpi4py communicators in the
+``Reader`` / ``Writer`` constructors.
 """
+
+import importlib
 
 # conduit must be importable: the bindings hand out conduit.Node objects and
 # use Conduit's Python C API to accept them.
 import conduit  # noqa: F401
 
-from ._fides import (  # noqa: E402
-    Data,
-    InputType,
-    Reader,
-    StepStatus,
-    Writer,
-    __version__,
-)
 
-__all__ = ["Data", "InputType", "Reader", "StepStatus", "Writer", "__version__"]
+def _load():
+    try:
+        from conduit._mpi_abi import mpi_abi
+    except ImportError:  # older conduit: no MPI variant support
+        mpi_abi = lambda: None  # noqa: E731
+    abi = mpi_abi()
+    if abi is not None:
+        try:
+            return importlib.import_module(f"{__name__}._{abi}._fides"), True
+        except ImportError:
+            pass  # no MPI build for this ABI installed: fall back to serial
+    return importlib.import_module(f"{__name__}._fides"), False
+
+
+_fides, is_built_with_mpi = _load()
+
+Data = _fides.Data
+InputType = _fides.InputType
+Reader = _fides.Reader
+StepStatus = _fides.StepStatus
+Writer = _fides.Writer
+__version__ = _fides.__version__
+
+__all__ = ["Data", "InputType", "Reader", "StepStatus", "Writer", "__version__",
+           "is_built_with_mpi"]
