@@ -48,6 +48,18 @@ target_link_libraries(test-fides-writer-features PRIVATE fides adios2::adios2 ${
 add_test(NAME test-fides-writer-features
   COMMAND test-fides-writer-features)
 
+add_executable(test-array-block-min-max test-array-block-min-max.cxx)
+target_compile_definitions(test-array-block-min-max PRIVATE ${MPI_DEFS})
+target_link_libraries(test-array-block-min-max PRIVATE fides fides_rapidjson adios2::adios2 ${MPI_LIBS})
+if(FIDES_USE_VISKORES)
+  target_link_libraries(test-array-block-min-max PRIVATE viskores::cont)
+endif()
+add_test(NAME test-array-block-min-max
+  COMMAND test-array-block-min-max
+    ${CMAKE_CURRENT_SOURCE_DIR}/uniform-8-blocks.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-8-blocks.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/explicit-8-blocks.json)
+
 add_executable(validate-schema validate-schema.cxx)
 target_link_libraries(validate-schema PRIVATE fides_rapidjson)
 add_test(NAME validate-vtk-uns-grid-2

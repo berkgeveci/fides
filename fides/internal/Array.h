@@ -75,6 +75,14 @@ struct ArrayBase : public DataModelBase
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources) = 0;
 
+  /// Returns one min/max range per selected block for this array when
+  /// available. When \c BLOCK_SELECTION is present, ranges are returned in
+  /// the same order as that selection. Unsupported arrays return false.
+  virtual bool GetBlockMinMax(const std::unordered_map<std::string, std::string>& paths,
+                              DataSourcesType& sources,
+                              const fides::metadata::MetaData& selections,
+                              std::vector<std::pair<double, double>>& ranges);
+
   /// This is called after all data is read from disk/buffers,
   /// enabling any work that needs to access array values and other
   /// dataset data.
@@ -191,6 +199,11 @@ struct Array : public DataModelBase
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
                                       DataSourcesType&);
 
+  bool GetBlockMinMax(const std::unordered_map<std::string, std::string>& paths,
+                      DataSourcesType& sources,
+                      const fides::metadata::MetaData& selections,
+                      std::vector<std::pair<double, double>>& ranges);
+
 private:
   std::unique_ptr<ArrayBase> ArrayImpl = nullptr;
   // only used when this array belongs to a wildcard field
@@ -234,6 +247,11 @@ struct ArrayBasic : public ArrayBase
   /// Used by the reader to provide group names
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
                                       DataSourcesType&) override;
+
+  bool GetBlockMinMax(const std::unordered_map<std::string, std::string>& paths,
+                      DataSourcesType& sources,
+                      const fides::metadata::MetaData& selections,
+                      std::vector<std::pair<double, double>>& ranges) override;
 
 private:
   /// Build the \c ReadRequest this ArrayBasic would issue for a given

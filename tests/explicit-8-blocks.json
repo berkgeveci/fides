@@ -1,0 +1,50 @@
+{
+  "Explicit_8_Blocks": {
+    "data_sources": [
+      {
+        "name": "source",
+        "filename_mode": "relative",
+        "filename": "data/explicit-8-blocks.bp"
+      }
+    ],
+    "coordinate_system": {
+      "array": {
+        "array_type": "basic",
+        "data_source": "source",
+        "variable": "points",
+        "is_vector": "true",
+        "static": true
+      }
+    },
+    "cell_set": {
+      "cell_set_type": "explicit",
+      "connectivity": {
+        "array_type": "basic",
+        "data_source": "source",
+        "variable": "connectivity"
+      },
+      "cell_types": {
+        "array_type": "basic",
+        "data_source": "source",
+        "variable": "cell_types"
+      },
+      "number_of_vertices": {
+        "array_type": "basic",
+        "data_source": "source",
+        "variable": "num_verts"
+      },
+      "static": true
+    },
+    "fields": [
+      {
+        "name": "point_value",
+        "association": "points",
+        "array": {
+          "array_type": "basic",
+          "data_source": "source",
+          "variable": "point_value"
+        }
+      }
+    ]
+  }
+}
