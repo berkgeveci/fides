@@ -529,6 +529,32 @@ def test_blocking_calls_release_the_gil():
     reader.close()
 
 
+def test_write_strided_geometry_metadata():
+    # The case from the 2026-10-16 review: an origin given as a numpy
+    # slice representing [10, 20, 30] was written as [10, -99, 20].
+    filename = "python-strided-origin.bp"
+    shutil.rmtree(filename, ignore_errors=True)
+    ir, keep = hand_built_ir()
+    wide = np.array([10.0, -99.0, 20.0, -99.0, 30.0, -99.0])
+    for block in range(2):
+        cs = partition(ir, 0, block)["coordinate_system"]
+        cs.fetch("origin").set_external(wide[::2])
+    writer = fides.Writer(filename)
+    writer.begin_step()
+    writer.write(ir)
+    writer.end_step()
+    writer.close()
+
+    reader = fides.Reader(filename, fides.InputType.BPFile)
+    reader.set_data_source_path("source", filename)
+    reader.read_metadata()
+    data = reader.read()
+    for block in range(2):
+        origin = partition(data.node, 0, block)["coordinate_system/origin"]
+        check(np.array_equal(origin, [10.0, 20.0, 30.0]),
+              f"block {block}: strided origin written by value, got {origin}")
+
+
 def main(argv):
     if len(argv) != 2:
         print(__doc__)
@@ -549,6 +575,7 @@ def main(argv):
     test_write_whole_dataset_field()
     test_version_and_build_flags(src)
     test_blocking_calls_release_the_gil()
+    test_write_strided_geometry_metadata()
     print("all Python binding tests passed")
     return 0
 
