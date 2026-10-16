@@ -8,6 +8,7 @@
 //
 //============================================================================
 
+#include <fides/IRDecode.h>
 #include <fides/Keys.h>
 #include <fides/viskores/ViskoresBuilder.h>
 #include <fides/viskores/internal/DataWrapHelper.h>
@@ -103,97 +104,15 @@ viskores::cont::UnknownArrayHandle ViskoresBuilder::MakeHandle(const Buffer& raw
 namespace
 {
 
-bool IsFusionType(const std::string& type)
-{
-  return type.rfind("fides/", 0) == 0;
-}
-
-const conduit::Node& RequireChild(const conduit::Node& node,
-                                  const std::string& key,
-                                  const std::string& context)
-{
-  if (!node.has_child(key))
-  {
-    throw std::runtime_error("ViskoresBuilder: IR is missing required key '" + key +
-                             "' (context: " + context + ").");
-  }
-  return node[key];
-}
-
-/// The first three values of a numeric leaf, read with the layout the
-/// leaf declares. Conduit leaves can be strided (a numpy slice) or in a
-/// byte order other than the machine's; indexing the raw pointer as a
-/// native contiguous array would read the wrong values.
-template <typename T>
-void ReadTripleValues(const conduit::Node& node, T out[3])
-{
-  const conduit::DataType& dt = node.dtype();
-  if (dt.stride() == dt.element_bytes() && dt.endianness_matches_machine())
-  {
-    const T* p = static_cast<const T*>(node.element_ptr(0));
-    out[0] = p[0];
-    out[1] = p[1];
-    out[2] = p[2];
-    return;
-  }
-  conduit::Node compact;
-  node.compact_to(compact);
-  if (!compact.dtype().endianness_matches_machine())
-  {
-    compact.endian_swap_to_machine_default();
-  }
-  const T* p = static_cast<const T*>(compact.element_ptr(0));
-  out[0] = p[0];
-  out[1] = p[1];
-  out[2] = p[2];
-}
-
-void ReadInt64Triple(const conduit::Node& node, const char* context, int64_t out[3])
-{
-  if (!node.dtype().is_int64() || node.dtype().number_of_elements() < 3)
-  {
-    throw std::runtime_error(std::string("ViskoresBuilder: ") + context +
-                             " expected an int64 triple but got Conduit dtype " +
-                             node.dtype().name() + ".");
-  }
-  ReadTripleValues(node, out);
-}
-
-void ReadDoubleTriple(const conduit::Node& node, const char* context, double out[3])
-{
-  if (!node.dtype().is_float64() || node.dtype().number_of_elements() < 3)
-  {
-    throw std::runtime_error(std::string("ViskoresBuilder: ") + context +
-                             " expected a float64 triple but got Conduit dtype " +
-                             node.dtype().name() + ".");
-  }
-  ReadTripleValues(node, out);
-}
-
-void ReadStartOrZero(const conduit::Node& partition, int64_t out[3])
-{
-  out[0] = out[1] = out[2] = 0;
-  if (partition.has_path("cell_set/start"))
-  {
-    ReadInt64Triple(partition["cell_set/start"], "cell_set/start", out);
-  }
-}
-
 void ReadXYZBuffers(const OutputBuilder& ir,
                     const conduit::Node& coordNode,
-                    const std::string& context,
                     Buffer& xBuf,
                     Buffer& yBuf,
                     Buffer& zBuf)
 {
-  xBuf = BufferFromNode(ir, coordNode, "x_values");
-  yBuf = BufferFromNode(ir, coordNode, "y_values");
-  zBuf = BufferFromNode(ir, coordNode, "z_values");
-  if (!xBuf.IsValid() || !yBuf.IsValid() || !zBuf.IsValid())
-  {
-    throw std::runtime_error("ViskoresBuilder: " + context +
-                             " requires non-empty x_values, y_values, z_values buffers");
-  }
+  xBuf = RequireBuffer(ir, coordNode, "x_values");
+  yBuf = RequireBuffer(ir, coordNode, "y_values");
+  zBuf = RequireBuffer(ir, coordNode, "z_values");
 }
 
 // Three per-axis or per-component buffers as one coordinate array:
@@ -245,13 +164,13 @@ void MaterializeCoordinateSystem(const OutputBuilder& ir,
                                  viskores::cont::DataSet& dataSet)
 {
   const conduit::Node& coordNode = partition["coordinate_system"];
-  const std::string type = RequireChild(coordNode, "type", "coordinate_system").as_string();
+  const std::string type = RequireChild(coordNode, "type").as_string();
   if (type == "fides/gtc")
   {
     // GTC points are SOA x/y/z of one plane-stacked mesh; the cell set and
     // any plane insertion follow in BuildGTC.
     Buffer xBuf, yBuf, zBuf;
-    ReadXYZBuffers(ir, coordNode, "fides/gtc coordinate_system", xBuf, yBuf, zBuf);
+    ReadXYZBuffers(ir, coordNode, xBuf, yBuf, zBuf);
     viskores::cont::UnknownArrayHandle result;
     if (xBuf.Type == DataType::Float32)
     {
@@ -281,14 +200,13 @@ void MaterializeCoordinateSystem(const OutputBuilder& ir,
     Buffer flat = rz;
     flat.NumValues *= static_cast<size_t>(flat.NumComponents);
     flat.NumComponents = 1;
-    const auto planesOwned = static_cast<viskores::Id>(
-      RequireChild(coordNode, "num_planes_owned", "fides/xgc").to_int64());
-    const auto totalPlanes = static_cast<viskores::Id>(
-      RequireChild(coordNode, "num_total_planes", "fides/xgc").to_int64());
+    const auto planesOwned =
+      static_cast<viskores::Id>(RequireChild(coordNode, "num_planes_owned").to_int64());
+    const auto totalPlanes =
+      static_cast<viskores::Id>(RequireChild(coordNode, "num_total_planes").to_int64());
     const auto planeStartId =
-      static_cast<viskores::Id>(RequireChild(coordNode, "plane_start_id", "fides/xgc").to_int64());
-    const bool isCylindrical =
-      RequireChild(coordNode, "is_cylindrical", "fides/xgc").to_uint8() != 0;
+      static_cast<viskores::Id>(RequireChild(coordNode, "plane_start_id").to_int64());
+    const bool isCylindrical = RequireChild(coordNode, "is_cylindrical").to_uint8() != 0;
     const double planeOffset =
       coordNode.has_child("plane_offset") ? coordNode["plane_offset"].to_float64() : 0.0;
     viskores::cont::UnknownArrayHandle result;
@@ -319,19 +237,13 @@ void MaterializeCoordinateSystem(const OutputBuilder& ir,
     int64_t dims[3];
     double origin[3];
     double spacing[3];
-    ReadInt64Triple(RequireChild(coordNode, "dims", "uniform coordinate_system"),
-                    "uniform coordinate_system/dims",
-                    dims);
-    ReadDoubleTriple(RequireChild(coordNode, "origin", "uniform coordinate_system"),
-                     "uniform coordinate_system/origin",
-                     origin);
-    ReadDoubleTriple(RequireChild(coordNode, "spacing", "uniform coordinate_system"),
-                     "uniform coordinate_system/spacing",
-                     spacing);
+    ReadInt64Triple(RequireChild(coordNode, "dims"), dims);
+    ReadFloat64Triple(RequireChild(coordNode, "origin"), origin);
+    ReadFloat64Triple(RequireChild(coordNode, "spacing"), spacing);
     // Viskores works in local coordinates: fold the block start into the
     // global origin.
     int64_t start[3];
-    ReadStartOrZero(partition, start);
+    ReadCellSetStart(partition["cell_set"], start);
     viskores::Vec3f localOrigin;
     for (int i = 0; i < 3; ++i)
     {
@@ -352,7 +264,7 @@ void MaterializeCoordinateSystem(const OutputBuilder& ir,
   if (type == "rectilinear" || type == "composite")
   {
     Buffer xBuf, yBuf, zBuf;
-    ReadXYZBuffers(ir, coordNode, type + " coordinate_system", xBuf, yBuf, zBuf);
+    ReadXYZBuffers(ir, coordNode, xBuf, yBuf, zBuf);
     const bool cartesian = (type == "rectilinear");
     viskores::cont::UnknownArrayHandle result;
     if (xBuf.Type == DataType::Float32)
@@ -396,26 +308,13 @@ viskores::cont::ArrayHandle<T> AsArrayHandleOf(const Buffer& buf)
   return unknown.AsArrayHandle<viskores::cont::ArrayHandle<T>>();
 }
 
-/// Connectivity as the flat index stream the Viskores cell sets take. A
-/// 2-D [cells, verts-per-cell] variable arrives as a multi-component
-/// buffer; the values are the same stream.
-Buffer FlatConnectivity(const OutputBuilder& ir, const conduit::Node& cellNode)
-{
-  Buffer conn = BufferFromNode(ir, cellNode, "connectivity");
-  if (conn.NumComponents > 1)
-  {
-    conn.NumValues *= static_cast<size_t>(conn.NumComponents);
-    conn.NumComponents = 1;
-  }
-  return conn;
-}
 
 void MaterializeCellSet(const OutputBuilder& ir,
                         const conduit::Node& partition,
                         viskores::cont::DataSet& dataSet)
 {
   const conduit::Node& cellNode = partition["cell_set"];
-  const std::string type = RequireChild(cellNode, "type", "cell_set").as_string();
+  const std::string type = RequireChild(cellNode, "type").as_string();
   if (type == "fides/xgc")
   {
     Buffer conn = BufferFromNode(ir, cellNode, "connectivity");
@@ -424,7 +323,7 @@ void MaterializeCellSet(const OutputBuilder& ir,
       throw std::runtime_error("ViskoresBuilder: fides/xgc cell_set is missing connectivity");
     }
     const auto numPlanes =
-      static_cast<viskores::Id>(RequireChild(cellNode, "num_planes", "fides/xgc").to_int64());
+      static_cast<viskores::Id>(RequireChild(cellNode, "num_planes").to_int64());
     const bool periodic =
       cellNode.has_child("is_periodic") && cellNode["is_periodic"].to_uint8() != 0;
     const viskores::Id numCoords = dataSet.GetNumberOfPoints();
@@ -456,11 +355,10 @@ void MaterializeCellSet(const OutputBuilder& ir,
   if (type == "structured")
   {
     int64_t dims[3];
-    ReadInt64Triple(
-      RequireChild(cellNode, "dims", "structured cell_set"), "structured cell_set/dims", dims);
+    ReadInt64Triple(RequireChild(cellNode, "dims"), dims);
     int64_t start[3];
     const bool hasStart = cellNode.has_child("start");
-    ReadStartOrZero(partition, start);
+    ReadCellSetStart(partition["cell_set"], start);
     if (dims[2] > 1)
     {
       viskores::cont::CellSetStructured<3> cellSet;
@@ -495,14 +393,13 @@ void MaterializeCellSet(const OutputBuilder& ir,
   }
   if (type == "single_type")
   {
-    Buffer connBuf = FlatConnectivity(ir, cellNode);
+    Buffer connBuf = FlatBufferFromNode(ir, cellNode, "connectivity");
     if (!connBuf.IsValid())
     {
       throw std::runtime_error("ViskoresBuilder: single_type cell_set is missing connectivity");
     }
-    CellShape shape =
-      ConvertStringToCellShape(RequireChild(cellNode, "shape", "single_type cell_set").as_string());
-    const int vpc = RequireChild(cellNode, "verts_per_cell", "single_type cell_set").to_int32();
+    CellShape shape = ConvertStringToCellShape(RequireChild(cellNode, "shape").as_string());
+    const int vpc = RequireChild(cellNode, "verts_per_cell").to_int32();
     viskores::cont::CellSetSingleType<> cellSet;
     cellSet.Fill(dataSet.GetNumberOfPoints(),
                  fides::internal::ConvertCellShapeToViskores(shape),
@@ -514,7 +411,7 @@ void MaterializeCellSet(const OutputBuilder& ir,
   if (type == "explicit")
   {
     Buffer nVertsBuf = BufferFromNode(ir, cellNode, "number_of_vertices");
-    Buffer connBuf = FlatConnectivity(ir, cellNode);
+    Buffer connBuf = FlatBufferFromNode(ir, cellNode, "connectivity");
     if (!nVertsBuf.IsValid() || !connBuf.IsValid())
     {
       throw std::runtime_error(
@@ -573,9 +470,9 @@ void MaterializeField(const OutputBuilder& ir,
                       const conduit::Node& fieldNode,
                       viskores::cont::DataSet& dataSet)
 {
-  const std::string name = RequireChild(fieldNode, "name", "field").as_string();
+  const std::string name = RequireChild(fieldNode, "name").as_string();
   const FieldAssociation assoc =
-    FieldAssociationFromString(RequireChild(fieldNode, "association", "field").as_string());
+    FieldAssociationFromString(RequireChild(fieldNode, "association").as_string());
   const auto viskoresAssoc = fides::internal::ConvertToViskoresFieldAssociation(assoc);
 
   if (fieldNode.has_child("components"))
@@ -850,15 +747,13 @@ void BuildGX(const OutputBuilder& ir, const conduit::Node& partition, viskores::
     throw std::runtime_error(
       "ViskoresBuilder: fides/gx coordinate_system is missing amplitude/index buffers");
   }
-  const bool fullTorus = RequireChild(cs, "full_torus", "fides/gx").to_uint8() != 0;
-  const bool thetaZeroMid = RequireChild(cs, "theta_zero_mid", "fides/gx").to_uint8() != 0;
-  const bool zetaZeroMid = RequireChild(cs, "zeta_zero_mid", "fides/gx").to_uint8() != 0;
-  const viskores::Id NumTheta =
-    static_cast<viskores::Id>(RequireChild(cs, "num_theta", "fides/gx").to_int64());
-  const viskores::Id NumZeta =
-    static_cast<viskores::Id>(RequireChild(cs, "num_zeta", "fides/gx").to_int64());
-  const int64_t surfMinIdxRaw = RequireChild(cs, "surface_min_idx", "fides/gx").to_int64();
-  const int64_t surfMaxIdxRaw = RequireChild(cs, "surface_max_idx", "fides/gx").to_int64();
+  const bool fullTorus = RequireChild(cs, "full_torus").to_uint8() != 0;
+  const bool thetaZeroMid = RequireChild(cs, "theta_zero_mid").to_uint8() != 0;
+  const bool zetaZeroMid = RequireChild(cs, "zeta_zero_mid").to_uint8() != 0;
+  const viskores::Id NumTheta = static_cast<viskores::Id>(RequireChild(cs, "num_theta").to_int64());
+  const viskores::Id NumZeta = static_cast<viskores::Id>(RequireChild(cs, "num_zeta").to_int64());
+  const int64_t surfMinIdxRaw = RequireChild(cs, "surface_min_idx").to_int64();
+  const int64_t surfMaxIdxRaw = RequireChild(cs, "surface_max_idx").to_int64();
 
   if (!fullTorus)
   {
@@ -1116,11 +1011,11 @@ void BuildXGC(const OutputBuilder& ir,
 {
   const conduit::Node& cs = partition["coordinate_system"];
   const auto planesOwned =
-    static_cast<viskores::Id>(RequireChild(cs, "num_planes_owned", "fides/xgc").to_int64());
+    static_cast<viskores::Id>(RequireChild(cs, "num_planes_owned").to_int64());
   const auto totalPlanes =
-    static_cast<viskores::Id>(RequireChild(cs, "num_total_planes", "fides/xgc").to_int64());
+    static_cast<viskores::Id>(RequireChild(cs, "num_total_planes").to_int64());
   const auto planeStartId =
-    static_cast<viskores::Id>(RequireChild(cs, "plane_start_id", "fides/xgc").to_int64());
+    static_cast<viskores::Id>(RequireChild(cs, "plane_start_id").to_int64());
   const double planeOffset = cs.has_child("plane_offset") ? cs["plane_offset"].to_float64() : 0.0;
   const viskores::Id numPoints = ds.GetNumberOfPoints();
   if (planesOwned <= 0 || numPoints % planesOwned != 0)
@@ -1158,7 +1053,7 @@ void BuildXGC(const OutputBuilder& ir,
     for (conduit::index_t k = 0; k < fields.number_of_children(); ++k)
     {
       const conduit::Node& fieldNode = fields[k];
-      const std::string name = RequireChild(fieldNode, "name", "field").as_string();
+      const std::string name = RequireChild(fieldNode, "name").as_string();
       if (fieldNode.has_child("xgc_2d") && fieldNode["xgc_2d"].to_uint8() != 0)
       {
         if (!ds.HasPointField(name))
@@ -1178,7 +1073,7 @@ void BuildXGC(const OutputBuilder& ir,
                fieldNode["xgc_field_following"].to_uint8() != 0)
       {
         Buffer input = BufferFromNode(ir, fieldNode, "values");
-        const conduit::Node& mapping = RequireChild(fieldNode, "xgc_mapping", "field-following");
+        const conduit::Node& mapping = RequireChild(fieldNode, "xgc_mapping");
         Buffer fwdIdx = BufferFromNode(ir, mapping, "forward_indices");
         Buffer fwdW = BufferFromNode(ir, mapping, "forward_weights");
         Buffer revIdx = BufferFromNode(ir, mapping, "reverse_indices");

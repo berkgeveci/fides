@@ -10,6 +10,7 @@
 
 #include <fides/internal/WriterPartition.h>
 
+#include <fides/IRDecode.h>
 #include <fides/OutputBuilder.h>
 
 #include <cstdint>
@@ -23,82 +24,6 @@ namespace internal
 
 namespace
 {
-
-const conduit::Node& Require(const conduit::Node& node,
-                             const std::string& key,
-                             const std::string& context)
-{
-  if (!node.has_child(key))
-  {
-    throw std::runtime_error("DataSetWriter: IR is missing required key '" + key +
-                             "' (context: " + context + ").");
-  }
-  return node[key];
-}
-
-/// The first three values of a numeric leaf, read with the layout the
-/// leaf declares. Conduit leaves can be strided (a numpy slice) or in a
-/// byte order other than the machine's; indexing the raw pointer as a
-/// native contiguous array would read the wrong values.
-template <typename T>
-void ReadTripleValues(const conduit::Node& node, T out[3])
-{
-  const conduit::DataType& dt = node.dtype();
-  if (dt.stride() == dt.element_bytes() && dt.endianness_matches_machine())
-  {
-    const T* p = static_cast<const T*>(node.element_ptr(0));
-    out[0] = p[0];
-    out[1] = p[1];
-    out[2] = p[2];
-    return;
-  }
-  conduit::Node compact;
-  node.compact_to(compact);
-  if (!compact.dtype().endianness_matches_machine())
-  {
-    compact.endian_swap_to_machine_default();
-  }
-  const T* p = static_cast<const T*>(compact.element_ptr(0));
-  out[0] = p[0];
-  out[1] = p[1];
-  out[2] = p[2];
-}
-
-void ReadInt64Triple(const conduit::Node& node, const char* context, int64_t out[3])
-{
-  if (!node.dtype().is_int64() || node.dtype().number_of_elements() < 3)
-  {
-    throw std::runtime_error(std::string("DataSetWriter: ") + context +
-                             " expected an int64 triple but got Conduit dtype " +
-                             node.dtype().name() + ".");
-  }
-  ReadTripleValues(node, out);
-}
-
-void ReadDoubleTriple(const conduit::Node& node, const char* context, double out[3])
-{
-  if (!node.dtype().is_float64() || node.dtype().number_of_elements() < 3)
-  {
-    throw std::runtime_error(std::string("DataSetWriter: ") + context +
-                             " expected a float64 triple but got Conduit dtype " +
-                             node.dtype().name() + ".");
-  }
-  ReadTripleValues(node, out);
-}
-
-/// Connectivity is a flat index stream to the writer. A reader may hand
-/// it back as [cells, verts-per-cell] tuples (a 2-D variable read as a
-/// vector); flatten that so the element counts come out right.
-Buffer FlatBufferFromNode(const OutputBuilder& ir, const conduit::Node& parent, const char* key)
-{
-  Buffer buffer = BufferFromNode(ir, parent, key);
-  if (buffer.NumComponents > 1)
-  {
-    buffer.NumValues *= static_cast<size_t>(buffer.NumComponents);
-    buffer.NumComponents = 1;
-  }
-  return buffer;
-}
 
 /// \c in as a buffer of \c T. The file stores explicit cell types as uint8
 /// and vertex counts as int32, whatever integer type the producer used
@@ -158,17 +83,12 @@ Buffer AsIntegersOf(const Buffer& in, const std::string& what)
   return out;
 }
 
-bool IsFusionType(const std::string& type)
-{
-  return type.rfind("fides/", 0) == 0;
-}
-
 void TranslateCoordinates(const OutputBuilder& ir,
                           const conduit::Node& partition,
                           PartitionInfo& pi)
 {
   const conduit::Node& cs = partition["coordinate_system"];
-  const std::string type = Require(cs, "type", "coordinate_system").as_string();
+  const std::string type = RequireChild(cs, "type").as_string();
   if (IsFusionType(type))
   {
     throw std::runtime_error("DataSetWriter: fusion partitions (" + type +
@@ -178,11 +98,9 @@ void TranslateCoordinates(const OutputBuilder& ir,
   {
     pi.Coordinates = PartitionInfo::CoordType::Uniform;
     int64_t dims[3];
-    ReadInt64Triple(Require(cs, "dims", "uniform coordinate_system"), "uniform dims", dims);
-    ReadDoubleTriple(
-      Require(cs, "origin", "uniform coordinate_system"), "uniform origin", pi.Origin);
-    ReadDoubleTriple(
-      Require(cs, "spacing", "uniform coordinate_system"), "uniform spacing", pi.Spacing);
+    ReadInt64Triple(RequireChild(cs, "dims"), dims);
+    ReadFloat64Triple(RequireChild(cs, "origin"), pi.Origin);
+    ReadFloat64Triple(RequireChild(cs, "spacing"), pi.Spacing);
     for (int i = 0; i < 3; ++i)
     {
       pi.Dims[i] = dims[i] > 0 ? static_cast<size_t>(dims[i]) : 0;
@@ -231,7 +149,7 @@ void TranslateCoordinates(const OutputBuilder& ir,
 void TranslateCells(const OutputBuilder& ir, const conduit::Node& partition, PartitionInfo& pi)
 {
   const conduit::Node& cells = partition["cell_set"];
-  const std::string type = Require(cells, "type", "cell_set").as_string();
+  const std::string type = RequireChild(cells, "type").as_string();
   if (IsFusionType(type))
   {
     throw std::runtime_error("DataSetWriter: fusion partitions (" + type +
@@ -239,7 +157,7 @@ void TranslateCells(const OutputBuilder& ir, const conduit::Node& partition, Par
   }
   if (cells.has_child("start"))
   {
-    ReadInt64Triple(cells["start"], "cell_set/start", pi.Start);
+    ReadInt64Triple(cells["start"], pi.Start);
   }
   if (type == "structured")
   {
@@ -247,7 +165,7 @@ void TranslateCells(const OutputBuilder& ir, const conduit::Node& partition, Par
     if (cells.has_child("dims"))
     {
       int64_t dims[3];
-      ReadInt64Triple(cells["dims"], "structured cell_set/dims", dims);
+      ReadInt64Triple(cells["dims"], dims);
       if (pi.Coordinates != PartitionInfo::CoordType::Uniform)
       {
         for (int i = 0; i < 3; ++i)
@@ -266,9 +184,8 @@ void TranslateCells(const OutputBuilder& ir, const conduit::Node& partition, Par
   if (type == "single_type")
   {
     pi.Cells = PartitionInfo::CellType::SingleType;
-    pi.SingleCellShape =
-      ConvertStringToCellShape(Require(cells, "shape", "single_type cell_set").as_string());
-    pi.VertsPerCell = Require(cells, "verts_per_cell", "single_type cell_set").to_int64();
+    pi.SingleCellShape = ConvertStringToCellShape(RequireChild(cells, "shape").as_string());
+    pi.VertsPerCell = RequireChild(cells, "verts_per_cell").to_int64();
     pi.SingleTypeConnectivity = FlatBufferFromNode(ir, cells, "connectivity");
     return;
   }
@@ -325,8 +242,8 @@ void TranslateFields(const OutputBuilder& ir, const conduit::Node& partition, Pa
   {
     const conduit::Node& f = fields[k];
     FieldInfo info;
-    info.Name = Require(f, "name", "field").as_string();
-    info.Association = FieldAssociationFromString(Require(f, "association", "field").as_string());
+    info.Name = RequireChild(f, "name").as_string();
+    info.Association = FieldAssociationFromString(RequireChild(f, "association").as_string());
     if (f.has_child("components"))
     {
       throw std::runtime_error("DataSetWriter: SOA field '" + info.Name +
@@ -344,34 +261,33 @@ void TranslateFields(const OutputBuilder& ir, const conduit::Node& partition, Pa
 CellGridPartitionInfo TranslateCellGrid(const OutputBuilder& ir, const conduit::Node& cg)
 {
   CellGridPartitionInfo out;
-  const conduit::Node& cellTypes = Require(cg, "cell_types", "cell_grid");
+  const conduit::Node& cellTypes = RequireChild(cg, "cell_types");
   for (conduit::index_t i = 0; i < cellTypes.number_of_children(); ++i)
   {
     CellGridPartitionInfo::CellTypeEntry ct;
-    ct.CellTypeName = Require(cellTypes[i], "cell_type_name", "cell_types entry").as_string();
-    ct.ShapeName = Require(cellTypes[i], "shape_name", "cell_types entry").as_string();
+    ct.CellTypeName = RequireChild(cellTypes[i], "cell_type_name").as_string();
+    ct.ShapeName = RequireChild(cellTypes[i], "shape_name").as_string();
     out.CellTypes.push_back(std::move(ct));
   }
-  const conduit::Node& attrs = Require(cg, "attributes", "cell_grid");
+  const conduit::Node& attrs = RequireChild(cg, "attributes");
   for (conduit::index_t j = 0; j < attrs.number_of_children(); ++j)
   {
     const conduit::Node& a = attrs[j];
     CellGridPartitionInfo::Attribute attr;
-    attr.Name = Require(a, "name", "cell_grid attribute").as_string();
-    const std::string ctx = "cell_grid attribute '" + attr.Name + "'";
-    attr.Space = Require(a, "space", ctx).as_string();
-    attr.Components = Require(a, "components", ctx).to_int32();
-    attr.IsShape = Require(a, "is_shape", ctx).to_uint8() != 0;
-    const conduit::Node& perTypes = Require(a, "per_cell_type", ctx);
+    attr.Name = RequireChild(a, "name").as_string();
+    attr.Space = RequireChild(a, "space").as_string();
+    attr.Components = RequireChild(a, "components").to_int32();
+    attr.IsShape = RequireChild(a, "is_shape").to_uint8() != 0;
+    const conduit::Node& perTypes = RequireChild(a, "per_cell_type");
     for (conduit::index_t k = 0; k < perTypes.number_of_children(); ++k)
     {
       const conduit::Node& p = perTypes[k];
       CellGridPartitionInfo::AttributePerType pt;
-      pt.CellTypeName = Require(p, "cell_type_name", ctx).as_string();
-      pt.FunctionSpace = Require(p, "function_space", ctx).as_string();
-      pt.Basis = Require(p, "basis", ctx).as_string();
-      pt.Order = Require(p, "order", ctx).to_int32();
-      pt.DOFSharing = Require(p, "dof_sharing", ctx).as_string();
+      pt.CellTypeName = RequireChild(p, "cell_type_name").as_string();
+      pt.FunctionSpace = RequireChild(p, "function_space").as_string();
+      pt.Basis = RequireChild(p, "basis").as_string();
+      pt.Order = RequireChild(p, "order").to_int32();
+      pt.DOFSharing = RequireChild(p, "dof_sharing").as_string();
       pt.Offset = p.has_child("offset") ? p["offset"].to_int64() : 0;
       pt.Blanked = p.has_child("blanked") && p["blanked"].to_uint8() != 0;
       if (p.has_child("roles"))
@@ -381,8 +297,8 @@ CellGridPartitionInfo TranslateCellGrid(const OutputBuilder& ir, const conduit::
         {
           const conduit::Node& role = roles.child(r);
           CellGridPartitionInfo::RoleArray ra;
-          ra.Group = Require(role, "group", ctx + " role").as_string();
-          ra.ArrayName = Require(role, "array_name", ctx + " role").as_string();
+          ra.Group = RequireChild(role, "group").as_string();
+          ra.ArrayName = RequireChild(role, "array_name").as_string();
           ra.Data = BufferFromNode(ir, role, "data");
           pt.Roles[role.name()] = std::move(ra);
         }

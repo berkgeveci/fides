@@ -33,6 +33,7 @@ set(fides_core_srcs
   DataSourceFactory.cxx
   ExternalDataRegistry.cxx
   FidesTypes.cxx
+  IRDecode.cxx
   Keys.cxx
   MetaData.cxx
   OutputBuilder.cxx
@@ -75,6 +76,7 @@ set(fides_core_public_headers
   Deprecated.h
   ExternalDataRegistry.h
   FidesTypes.h
+  IRDecode.h
   Keys.h
   MetaData.h
   OutputBuilder.h

@@ -95,6 +95,11 @@ target_link_libraries(test-partition-info PRIVATE fides adios2::adios2 ${MPI_LIB
 add_test(NAME test-partition-info
   COMMAND test-partition-info)
 
+# IR decoding helpers (fides/IRDecode.h) shared by every consumer of the IR.
+add_executable(test-ir-decode test-ir-decode.cxx)
+target_link_libraries(test-ir-decode PRIVATE fides conduit::conduit ${MPI_LIBS})
+add_test(NAME test-ir-decode COMMAND test-ir-decode)
+
 # Public IR container (fides::OutputBuilder) in isolation; no backend needed.
 add_executable(test-ir-builder test-ir-builder.cxx)
 target_compile_definitions(test-ir-builder PRIVATE ${MPI_DEFS})

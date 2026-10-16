@@ -113,6 +113,15 @@ instead of an unreadable file. Polydata partitions may carry different cell
 kinds (across partitions and ranks): a kind that the first partition lacked
 used to be left out of the schema and lost.
 
+`fides/IRDecode.h` exports the helpers every consumer of the IR uses to read
+its leaves: `RequireChild`, `ReadInt64Triple`, `ReadFloat64Triple`,
+`ReadCellSetStart`, `RequireBuffer`, `FlatBufferFromNode` and
+`IsFusionType`. They read any Conduit layout (strided, offset, byte-swapped)
+and report errors with the Conduit path of the offending node. Consumers
+(the writer, the Viskores adapter, VTK's IO/Fides) use them instead of
+private copies. `docs/dev/ir.md` now states the ownership contract that
+`OutputBuilder` and `BufferFromNode` implement.
+
 `fides::FromViskores` records a structured cell set's global point index
 start and whole-dataset fields accordingly, keeps float64 rectilinear axes
 rectilinear, and shares (rather than copies) any array whose values already
