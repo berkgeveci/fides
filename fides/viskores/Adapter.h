@@ -48,9 +48,12 @@ class DataSetWriter;
 ///
 /// Every partition of the first item becomes one viskores::cont::DataSet.
 /// Bulk arrays are wrapped zero-copy and keep their IR buffers alive, so
-/// the result outlives \c builder. \c selections carries the fusion
-/// post-processing keys (fides::keys::fusion::*) honoured for the
-/// "fides/xgc", "fides/gtc" and "fides/gx" partition types.
+/// the result outlives \c builder. \c selections carries the options for
+/// the "fides/xgc", "fides/gtc" and "fides/gx" partition types
+/// (fides::keys::fusion::*): this is where every fusion transformation
+/// happens (extrusion, plane insertion, periodicity, Fourier synthesis,
+/// field-following interpolation, the R / Phi / Psi fields). The reader
+/// ignores these keys; other keys in \c selections are ignored here.
 FIDES_VISKORES_EXPORT viskores::cont::PartitionedDataSet ToViskores(
   const OutputBuilder& builder,
   const metadata::MetaData& selections = metadata::MetaData());

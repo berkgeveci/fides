@@ -44,9 +44,11 @@ Backends consume the IR outside the core:
   builder)`, `fides::FromViskoresCollection` and the convenience
   `fides::io::ViskoresDataSetWriter`. The fusion post-processing (XGC
   extrusion, field-following interpolation, GTC plane insertion, GX Fourier
-  synthesis and the optional `R` / `Phi` / `Psi` fields) runs inside
-  `ToViskores`, driven by the same `fides::keys::fusion` selections as
-  before.
+  synthesis, periodicity and the optional `R` / `Phi` / `Psi` fields) runs
+  inside `ToViskores`, driven by the same `fides::keys::fusion` keys as
+  before, which are now its options: pass them to `ToViskores`.
+  `ReadDataSet` ignores them, and the IR it produces is the same with or
+  without them.
 - VTK: VTK's `IO/Fides` module materializes `vtkPartitionedDataSet` /
   `vtkPartitionedDataSetCollection` / `vtkCellGrid` from the IR and emits
   the IR for `vtkFidesWriter` itself, and links Fides as an external

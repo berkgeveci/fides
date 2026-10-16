@@ -58,26 +58,23 @@ struct XGCCommon
 
   /// Gets the XGCBlock info for the blocks requested by the user.
   /// If userBlocks is not provided/empty, then it is assumed that all
-  /// blocks are being requested.
-  std::vector<XGCBlockInfo> GetXGCBlockInfo(const std::vector<size_t>& userBlocks,
-                                            bool periodic = true);
+  /// blocks are being requested. With more than one block, every block
+  /// also owns the first plane of the next one, and the last block owns
+  /// plane 0 again (the plane after the last one around the torus),
+  /// whether or not the data is periodic: whether to use that plane is
+  /// decided by the consumer (the Viskores importer), not by the reader.
+  std::vector<XGCBlockInfo> GetXGCBlockInfo(const std::vector<size_t>& userBlocks);
 
-  /// Gets the XGCBlock info for the blocks requested by the user, but
-  /// also returns a set of plane selections to be used for reading 3D
-  /// variables.
-  /// If userBlocks is not provided/empty, then it is assumed that all
-  /// blocks are being requested.
-  std::pair<std::vector<XGCBlockInfo>, fides::metadata::Set<size_t>>
-  GetXGCBlockInfoWithPlaneSelection(const std::vector<size_t>& userBlocks, bool periodic = true);
-
-  /// Sets the default periodicity for the current XGC data model.
+  /// Sets the periodicity the data model declares (cell_set "periodic").
   void SetIsPeriodic(bool periodic);
 
   /// Sets the data source that may provide XGC's optional delta_phi scalar.
   void SetPlaneSpacingDataSource(const std::string& dataSourceName);
 
-  /// Returns the XGC periodicity, honoring a run-time selection when present.
-  bool GetIsPeriodic(const fides::metadata::MetaData& selections) const;
+  /// Returns the periodicity the data model declares. Recorded in the IR
+  /// as is; the Viskores importer combines it with the plane coverage and
+  /// the FUSION_PERIODIC_CELLSET option.
+  bool GetIsPeriodic() const;
 
   /// Sets the offset, in toroidal plane spacings, used by XGC coordinates and
   /// derived toroidal coordinate fields.

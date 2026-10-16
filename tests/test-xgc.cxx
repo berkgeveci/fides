@@ -9,12 +9,15 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
+#include <fides/OutputBuilder.h>
 #include <fides/viskores/Adapter.h>
 
 #include <viskores/cont/ArrayHandleStride.h>
 #include <viskores/cont/CellSetExtrude.h>
 #include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/io/VTKDataSetWriter.h>
+
+#include <conduit.hpp>
 
 #if FIDES_USE_MPI
 #include <mpi.h>
@@ -334,9 +337,12 @@ static void CheckPlaneInsertion(const std::string& dataModelFile)
   fides::metadata::MetaData selections;
   selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
   selections.Set(fides::keys::fusion::PLANE_INSERTION(), fides::metadata::Size(1));
+  // Plane insertion is an option of the Viskores importer: the read
+  // ignores it, ToViskores rejects it.
+  auto ir = reader.ReadDataSet(selections);
   try
   {
-    reader.ReadDataSet(selections);
+    fides::ToViskores(*ir, selections);
   }
   catch (const std::runtime_error& error)
   {
@@ -346,6 +352,55 @@ static void CheckPlaneInsertion(const std::string& dataModelFile)
   }
   throw std::runtime_error(
     "XGC plane insertion should fail until field-following interpolation exists.");
+}
+
+// The fusion options belong to the Viskores importer: the IR does not
+// depend on them, and one IR gives either periodicity.
+static void CheckOptionsOnlyAtImport(const std::string& multiBlockDataModelFile)
+{
+  fides::metadata::MetaData plain;
+  plain.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+  fides::metadata::MetaData withOptions = plain;
+  withOptions.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), fides::metadata::Bool(false));
+  withOptions.Set(fides::keys::fusion::PLANE_INSERTION(), fides::metadata::Size(0));
+
+  fides::io::DataSetReader reader(multiBlockDataModelFile);
+  reader.ReadMetaData();
+  auto ir = reader.ReadDataSet(plain);
+  fides::io::DataSetReader otherReader(multiBlockDataModelFile);
+  otherReader.ReadMetaData();
+  auto irWithOptions = otherReader.ReadDataSet(withOptions);
+  conduit::Node info;
+  if (ir->GetOutputNode().diff(irWithOptions->GetOutputNode(), info))
+  {
+    throw std::runtime_error("The XGC IR depends on the fusion options: " + info.to_yaml());
+  }
+
+  // Both blocks hold three planes in the IR; the last one holds plane 0
+  // again, which a non-periodic import drops.
+  const conduit::Node& partitions = ir->GetOutputNode()["items"][0]["partitions"];
+  for (conduit::index_t p = 0; p < 2; ++p)
+  {
+    const conduit::Node& cs = partitions[p]["coordinate_system"];
+    if (cs["num_planes_owned"].to_int64() != 3 || cs["num_blocks"].to_int64() != 2 ||
+        cs["num_stored_planes"].to_int64() != 4 ||
+        partitions[p]["cell_set"].has_child("is_periodic"))
+    {
+      throw std::runtime_error("Unexpected XGC IR: " + cs.to_yaml());
+    }
+  }
+
+  for (const bool periodic : { true, false })
+  {
+    fides::metadata::MetaData options;
+    options.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), fides::metadata::Bool(periodic));
+    viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, options);
+    if (output.GetNumberOfPartitions() != 2)
+      throw std::runtime_error("Expected two XGC partitions.");
+    CheckDataSet(output.GetPartition(0), 4, 3, 0, false);
+    CheckDataSet(output.GetPartition(1), 4, periodic ? 3 : 2, 2, false);
+    CheckPointFieldSize(output.GetPartition(1), "dpot");
+  }
 }
 
 static void CheckMultiBlock(const std::string& singleBlockDataModelFile,
@@ -639,6 +694,7 @@ int main(int argc, char** argv)
 
   CheckMultiBlock(argv[1], argv[2]);
   CheckReaderReuse(argv[1], argv[2]);
+  CheckOptionsOnlyAtImport(argv[2]);
 
 #if FIDES_USE_MPI
   MPI_Finalize();

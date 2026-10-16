@@ -214,6 +214,36 @@ int main(int argc, char** argv)
     }
   }
 
+  // The fusion options belong to the Viskores importer: one IR, read
+  // without them, gives every combination.
+  {
+    fides::io::DataSetReader reader(argv[1]);
+    reader.ReadMetaData();
+    reader.PrepareNextStep();
+    auto ir = reader.ReadDataSet(fides::metadata::MetaData());
+    for (const bool isPeriodic : { true, false })
+    {
+      for (size_t addPlanes = 0; addPlanes < 2; ++addPlanes)
+      {
+        fides::metadata::MetaData options;
+        options.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(),
+                    fides::metadata::Bool(isPeriodic));
+        options.Set(fides::keys::fusion::PLANE_INSERTION(), fides::metadata::Size(addPlanes));
+        viskores::cont::DataSet ds = fides::ToViskores(*ir, options).GetPartition(0);
+        const viskores::Id planes =
+          8 * static_cast<viskores::Id>(1 + addPlanes) - (isPeriodic ? 0 : 1);
+        if (ds.GetNumberOfCells() != 3868 * planes ||
+            ds.GetNumberOfPoints() != 17160 * static_cast<viskores::Id>(1 + addPlanes))
+        {
+          std::cerr << "One GTC IR imported with periodic=" << isPeriodic
+                    << " plane_insertion=" << addPlanes << ": " << ds.GetNumberOfCells()
+                    << " cells, " << ds.GetNumberOfPoints() << " points" << std::endl;
+          retVal = 1;
+        }
+      }
+    }
+  }
+
 #if FIDES_USE_MPI
   MPI_Finalize();
 #endif

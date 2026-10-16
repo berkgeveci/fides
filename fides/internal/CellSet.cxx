@@ -643,17 +643,6 @@ void CellSetXGC::Read(const std::unordered_map<std::string, std::string>& paths,
     this->NumberOfPlanes = this->CommonImpl->GetNumberOfPlanes(paths, sources);
   }
 
-  if (selections.Has(fides::keys::fusion::PLANE_INSERTION()))
-  {
-    const size_t numInsertPlanes =
-      selections.Get<fides::metadata::Size>(fides::keys::fusion::PLANE_INSERTION()).NumberOfItems;
-    if (numInsertPlanes > 0)
-    {
-      throw std::runtime_error(
-        "XGC PLANE_INSERTION requires field-following interpolation and is not supported yet.");
-    }
-  }
-
   fides::metadata::MetaData newSelections = selections;
   newSelections.Remove(fides::keys::BLOCK_SELECTION());
 
@@ -677,17 +666,15 @@ void CellSetXGC::Read(const std::unordered_map<std::string, std::string>& paths,
     this->ConnectivityRead = true;
   }
 
-  const bool isPeriodic = this->CommonImpl->GetIsPeriodic(selections);
   std::vector<XGCBlockInfo> blocksInfo;
   if (selections.Has(fides::keys::BLOCK_SELECTION()))
   {
     blocksInfo = this->CommonImpl->GetXGCBlockInfo(
-      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data,
-      isPeriodic);
+      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data);
   }
   else
   {
-    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>(), isPeriodic);
+    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>());
   }
   if (blocksInfo.empty())
   {
@@ -695,13 +682,13 @@ void CellSetXGC::Read(const std::unordered_map<std::string, std::string>& paths,
       "No XGC block info returned. May want to double check block selection.");
   }
 
-  // A block only wraps around toroidally when it is the whole torus.
-  const bool localPeriodic = isPeriodic && this->CommonImpl->GetNumberOfBlocks() == 1;
+  // The periodicity the data model declares, recorded as is: the Viskores
+  // importer decides whether the cells wrap around the torus.
   for (const auto& block : blocksInfo)
   {
     conduit::Node scalars;
     scalars["num_planes"] = static_cast<conduit::int64>(block.NumberOfPlanesOwned);
-    scalars["is_periodic"] = static_cast<conduit::uint8>(localPeriodic ? 1 : 0);
+    scalars["periodic"] = static_cast<conduit::uint8>(this->CommonImpl->GetIsPeriodic() ? 1 : 0);
     EmitCustom(builder,
                blocks.append(),
                "fides/xgc",
@@ -742,12 +729,6 @@ void CellSetGTC::Read(const std::unordered_map<std::string, std::string>& paths,
                       OutputBuilder& builder,
                       conduit::Node& blocks)
 {
-  if (selections.Has(fides::keys::fusion::FUSION_PERIODIC_CELLSET()))
-  {
-    this->PeriodicCellSet =
-      selections.Get<fides::metadata::Bool>(fides::keys::fusion::FUSION_PERIODIC_CELLSET()).Value;
-  }
-
   if (!this->IsCached)
   {
     auto readOne = [&](const std::unique_ptr<Array>& var, const char* what) {
@@ -770,13 +751,12 @@ void CellSetGTC::Read(const std::unordered_map<std::string, std::string>& paths,
     this->IsCached = true;
   }
 
-  // The Viskores backend computes the wedge connectivity from igrid /
-  // index_shift and the coordinates (see ViskoresBuilder).
-  conduit::Node scalars;
-  scalars["is_periodic"] = static_cast<conduit::uint8>(this->PeriodicCellSet ? 1 : 0);
+  // The Viskores importer computes the wedge connectivity from igrid /
+  // index_shift and the coordinates, periodic unless its
+  // FUSION_PERIODIC_CELLSET option says otherwise (see ViskoresBuilder).
   std::map<std::string, fides::Buffer> arrays = { { "igrid", this->IGridArray },
                                                   { "index_shift", this->IndexShiftArray } };
-  EmitCustom(builder, blocks.append(), "fides/gtc", scalars, arrays);
+  EmitCustom(builder, blocks.append(), "fides/gtc", conduit::Node(), arrays);
 }
 
 void CellSetGX::Read(const std::unordered_map<std::string, std::string>&,

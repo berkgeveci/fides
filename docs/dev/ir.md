@@ -149,7 +149,7 @@ item per selected group, or a single unnamed item for a plain schema.
 | `rectilinear` | `x_values`, `y_values`, `z_values` (1-D buffers, per axis) |
 | `composite` | `x_values`, `y_values`, `z_values` (SOA point components, equal length) |
 | `array` | `values` (interleaved points, `values_num_components: 3`) |
-| `fides/xgc` | `rz_values` (flat interleaved R,Z of one plane, shared by every block), `num_planes_owned`, `num_total_planes`, `plane_start_id` (int64), `is_cylindrical` (uint8), `plane_offset` (float64, 0 or 0.5 for field-following meshes) |
+| `fides/xgc` | `rz_values` (flat interleaved R,Z of one plane, shared by every block), `num_planes_owned` (planes this block holds, see below), `num_stored_planes` (planes in the file), `num_total_planes` (planes in a full turn; more than stored for a wedge), `num_blocks`, `plane_start_id` (int64), `is_cylindrical` (uint8), `plane_offset` (float64, 0 or 0.5 for field-following meshes) |
 | `fides/gtc` | `x_values`, `y_values`, `z_values` |
 | `fides/gx` | `xm_values`, `xn_values`, `nfp_values`, `rmnc_values`, `zmns_values`, `lmns_values`, `phi_values`, `num_theta`, `num_zeta` (int64), `full_torus`, `theta_zero_mid`, `zeta_zero_mid` (uint8), `surface_min_idx`, `surface_max_idx` (int64, -1 = default) |
 
@@ -168,9 +168,22 @@ curvilinear), so extents survive a write.
 | `single_type` | `shape` (string, see below), `verts_per_cell` (int32), `connectivity` |
 | `explicit` | `cell_types` (uint8 buffer, or the constant form below), `number_of_vertices` (int32 buffer), `connectivity` |
 | `polydata` | up to four children `verts`, `lines`, `polys`, `strips`, each `{offsets, connectivity}` in vtkCellArray layout; a child is absent when that role is empty |
-| `fides/xgc` | `connectivity` (int32 triangles of one plane), `num_planes` (int64, planes owned by this block), `is_periodic` (uint8, true only when the block is the whole torus) |
-| `fides/gtc` | `igrid`, `index_shift`, `is_periodic` |
+| `fides/xgc` | `connectivity` (int32 triangles of one plane), `num_planes` (int64, the coordinate system's `num_planes_owned`), `periodic` (uint8, as the data model declares it) |
+| `fides/gtc` | `igrid`, `index_shift` |
 | `fides/gx` | no children; the backend reads `num_theta`/`num_zeta`/`nfp` from the coordinate system |
+
+The fusion types (`fides/xgc`, `fides/gtc`, `fides/gx`) are consumed only
+by the Viskores importer (`fides::ToViskores`), and the IR carries their
+data as the file has it, with no decision made: the extrusion, plane
+insertion, periodicity, Fourier synthesis, field-following interpolation
+and the derived `R` / `Phi` / `Psi` fields all happen in the importer,
+driven by its `fides::keys::fusion` options. The IR does not depend on
+those options. An XGC block holds its planes as the reader decomposed
+them: with `num_blocks > 1` every block also holds the first plane of the
+next one, and the last block holds plane 0 again. The importer keeps that
+last plane only when the data is periodic (the `FUSION_PERIODIC_CELLSET`
+option, or by default `periodic` with `num_stored_planes ==
+num_total_planes`), and only a single block's cells wrap around the torus.
 
 `shape` uses the Fides cell-shape strings accepted by
 `ConvertStringToCellShape` (`vertex`, `line`, `triangle`, `quad`,

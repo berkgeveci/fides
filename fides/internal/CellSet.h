@@ -333,7 +333,6 @@ private:
   fides::RawArray IndexShiftArray;
   std::unique_ptr<Array> IGrid = nullptr;
   std::unique_ptr<Array> IndexShift = nullptr;
-  bool PeriodicCellSet = true;
 };
 
 /// \brief Class to read GX cell set.

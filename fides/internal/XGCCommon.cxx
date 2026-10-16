@@ -35,7 +35,6 @@ public:
   double PlaneOffset = 0;
   std::string PlaneSpacingDataSource = "mesh";
   bool PlaneSpacingChecked = false;
-  bool CoversFullToroidalDomain = true;
   bool IsPeriodic = true;
 };
 
@@ -149,13 +148,9 @@ public:
     }
   }
 
-  // need to determine a plane to block mapping, then when the user does a block
-  // selection, we use this mapping to determine which planes (adios blocks) to read
-  std::pair<std::vector<XGCBlockInfo>, fides::metadata::Set<size_t>>
-  GetXGCBlockInfo(const std::vector<size_t>& userBlocks, bool getPlaneSelection, bool periodic)
+  std::vector<XGCBlockInfo> GetXGCBlockInfo(const std::vector<size_t>& userBlocks)
   {
     std::vector<XGCBlockInfo> allBlocks;
-    fides::metadata::Set<size_t> planesToRead;
     for (const auto& b : userBlocks)
     {
       if (b < this->NumberOfBlocks)
@@ -165,31 +160,10 @@ public:
         blockInfo.BlockId = b;
         blockInfo.NumberOfPlanesOwned = block.second;
         blockInfo.PlaneStartId = block.first;
-        if (!periodic && this->NumberOfBlocks > 1 && b == this->NumberOfBlocks - 1)
-        {
-          // The last block only needs plane 0 as a ghost when the global
-          // XGC mesh is periodic.
-          --blockInfo.NumberOfPlanesOwned;
-        }
-        if (getPlaneSelection)
-        {
-          for (int64_t i = blockInfo.PlaneStartId;
-               i < blockInfo.PlaneStartId + blockInfo.NumberOfPlanesOwned;
-               ++i)
-          {
-            int64_t planeId = i;
-            if (planeId == this->NumberOfPlanes)
-            {
-              // to handle last plane on n-1 block
-              planeId = 0;
-            }
-            planesToRead.Data.insert(static_cast<size_t>(planeId));
-          }
-        }
         allBlocks.push_back(std::move(blockInfo));
       }
     }
-    return std::make_pair(allBlocks, planesToRead);
+    return allBlocks;
   }
 
   size_t GetNumberOfBlocks() const
@@ -276,7 +250,6 @@ int64_t XGCCommon::GetNumberOfPlanes(const std::unordered_map<std::string, std::
             "XGC delta_phi does not describe an integral number of planes in a full turn.");
         }
         this->Config->NumberOfCoordinatePlanes = coordinatePlanes;
-        this->Config->CoversFullToroidalDomain = coordinatePlanes == numberOfPlanes;
       }
     }
     this->Config->PlaneSpacingChecked = true;
@@ -297,8 +270,7 @@ size_t XGCCommon::GetNumberOfBlocks()
   return this->Impl->GetNumberOfBlocks();
 }
 
-std::vector<XGCBlockInfo> XGCCommon::GetXGCBlockInfo(const std::vector<size_t>& userBlocks,
-                                                     bool periodic)
+std::vector<XGCBlockInfo> XGCCommon::GetXGCBlockInfo(const std::vector<size_t>& userBlocks)
 {
   if (userBlocks.empty())
   {
@@ -306,23 +278,9 @@ std::vector<XGCBlockInfo> XGCCommon::GetXGCBlockInfo(const std::vector<size_t>& 
     std::vector<size_t> blocks;
     blocks.resize(this->Impl->GetNumberOfBlocks());
     std::iota(blocks.begin(), blocks.end(), 0);
-    return this->Impl->GetXGCBlockInfo(blocks, false, periodic).first;
+    return this->Impl->GetXGCBlockInfo(blocks);
   }
-  return this->Impl->GetXGCBlockInfo(userBlocks, false, periodic).first;
-}
-
-std::pair<std::vector<XGCBlockInfo>, fides::metadata::Set<size_t>>
-XGCCommon::GetXGCBlockInfoWithPlaneSelection(const std::vector<size_t>& userBlocks, bool periodic)
-{
-  if (userBlocks.empty())
-  {
-    // In this case, we assume the user wants all blocks
-    std::vector<size_t> blocks;
-    blocks.resize(this->Impl->GetNumberOfBlocks());
-    std::iota(blocks.begin(), blocks.end(), 0);
-    return this->Impl->GetXGCBlockInfo(blocks, true, periodic);
-  }
-  return this->Impl->GetXGCBlockInfo(userBlocks, true, periodic);
+  return this->Impl->GetXGCBlockInfo(userBlocks);
 }
 
 void XGCCommon::SetIsPeriodic(bool periodic)
@@ -335,14 +293,9 @@ void XGCCommon::SetPlaneSpacingDataSource(const std::string& dataSourceName)
   this->Config->PlaneSpacingDataSource = dataSourceName;
 }
 
-bool XGCCommon::GetIsPeriodic(const fides::metadata::MetaData& selections) const
+bool XGCCommon::GetIsPeriodic() const
 {
-  if (selections.Has(fides::keys::fusion::FUSION_PERIODIC_CELLSET()))
-  {
-    return selections.Get<fides::metadata::Bool>(fides::keys::fusion::FUSION_PERIODIC_CELLSET())
-      .Value;
-  }
-  return this->Config->IsPeriodic && this->Config->CoversFullToroidalDomain;
+  return this->Config->IsPeriodic;
 }
 
 void XGCCommon::SetPlaneOffset(double planeOffset)

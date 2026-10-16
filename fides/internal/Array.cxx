@@ -1308,17 +1308,6 @@ void ArrayXGCCoordinates::Read(const std::unordered_map<std::string, std::string
   }
   this->NumberOfCoordinatePlanes = this->CommonImpl->GetNumberOfCoordinatePlanes();
 
-  if (selections.Has(fides::keys::fusion::PLANE_INSERTION()))
-  {
-    const size_t numInsertPlanes =
-      selections.Get<fides::metadata::Size>(fides::keys::fusion::PLANE_INSERTION()).NumberOfItems;
-    if (numInsertPlanes > 0)
-    {
-      throw std::runtime_error(
-        "XGC PLANE_INSERTION requires field-following interpolation and is not supported yet.");
-    }
-  }
-
   fides::metadata::MetaData newSelections = selections;
   newSelections.Remove(fides::keys::BLOCK_SELECTION());
 
@@ -1331,17 +1320,15 @@ void ArrayXGCCoordinates::Read(const std::unordered_map<std::string, std::string
   }
   const fides::RawArray& rz = coordArrays[0];
 
-  const bool isPeriodic = this->CommonImpl->GetIsPeriodic(selections);
   std::vector<XGCBlockInfo> blocksInfo;
   if (selections.Has(fides::keys::BLOCK_SELECTION()))
   {
     blocksInfo = this->CommonImpl->GetXGCBlockInfo(
-      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data,
-      isPeriodic);
+      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data);
   }
   else
   {
-    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>(), isPeriodic);
+    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>());
   }
 
   for (const auto& block : blocksInfo)
@@ -1349,6 +1336,8 @@ void ArrayXGCCoordinates::Read(const std::unordered_map<std::string, std::string
     conduit::Node scalars;
     scalars["num_planes_owned"] = static_cast<conduit::int64>(block.NumberOfPlanesOwned);
     scalars["num_total_planes"] = static_cast<conduit::int64>(this->NumberOfCoordinatePlanes);
+    scalars["num_stored_planes"] = static_cast<conduit::int64>(this->NumberOfPlanes);
+    scalars["num_blocks"] = static_cast<conduit::int64>(this->CommonImpl->GetNumberOfBlocks());
     scalars["plane_start_id"] = static_cast<conduit::int64>(block.PlaneStartId);
     scalars["is_cylindrical"] = static_cast<conduit::uint8>(this->IsCylindrical ? 1 : 0);
     scalars["plane_offset"] = static_cast<conduit::float64>(this->CommonImpl->GetPlaneOffset());
@@ -1413,17 +1402,6 @@ void ArrayXGCField::Read(const std::unordered_map<std::string, std::string>& pat
   if (this->NumberOfPlanes < 0)
   {
     this->NumberOfPlanes = this->CommonImpl->GetNumberOfPlanes(paths, sources);
-  }
-
-  if (selections.Has(fides::keys::fusion::PLANE_INSERTION()))
-  {
-    const size_t numInsertPlanes =
-      selections.Get<fides::metadata::Size>(fides::keys::fusion::PLANE_INSERTION()).NumberOfItems;
-    if (numInsertPlanes > 0)
-    {
-      throw std::runtime_error(
-        "XGC PLANE_INSERTION requires field-following interpolation and is not supported yet.");
-    }
   }
 
   if (!this->FieldDimsChecked)
@@ -1498,18 +1476,15 @@ void ArrayXGCField::Read(const std::unordered_map<std::string, std::string>& pat
     this->MappingDataRequested = true;
   }
 
-  const bool isPeriodic = this->CommonImpl->GetIsPeriodic(selections);
-  // Get XGC block info
   std::vector<XGCBlockInfo> blocksInfo;
   if (selections.Has(fides::keys::BLOCK_SELECTION()))
   {
     blocksInfo = this->CommonImpl->GetXGCBlockInfo(
-      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data,
-      isPeriodic);
+      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data);
   }
   else
   {
-    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>(), isPeriodic);
+    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>());
   }
 
   if (this->Is2DField)
