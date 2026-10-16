@@ -81,7 +81,9 @@ public:
   /// memory survives the lifetime of the OutputBuilder. When
   /// \c buffer.NumComponents != 1, writes a sibling node
   /// \c parent[key+"_num_components"] so consumers can recover the
-  /// tuple count. Invalid buffers are ignored (no node is created).
+  /// tuple count, and removes a sibling left by an earlier binding of
+  /// \c key otherwise. Invalid buffers are ignored (no node is created,
+  /// an existing one is left as it is).
   ///
   /// IR buffers are logically read-only views into the backing memory.
   /// Conduit's \c set_external API takes non-const pointers; the

@@ -310,6 +310,34 @@ bool TestAssembly()
 
 } // anonymous namespace
 
+// Rebinding a leaf replaces its component count too: a vector rebound as
+// a scalar must not keep the vector's _num_components.
+bool TestRebindComponents()
+{
+  bool ok = true;
+  fides::OutputBuilder builder;
+  conduit::Node& field = builder.AddPartition(builder.AddItem())["fields"].append();
+  builder.BindBuffer(field, "values", WrapVec(std::vector<double>(12, 1.0), 3));
+  ok &=
+    Check(field.has_child("values_num_components") && field["values_num_components"].to_int() == 3,
+          "a vector binding writes values_num_components");
+  builder.BindBuffer(field, "values", WrapVec(std::vector<double>(4, 2.0)));
+  ok &= Check(!field.has_child("values_num_components"),
+              "a scalar rebinding removes values_num_components");
+  fides::Buffer scalar = fides::BufferFromNode(builder, field, "values");
+  ok &=
+    Check(scalar.NumValues == 4 && scalar.NumComponents == 1 && scalar.GetValue<double>(0) == 2.0,
+          "the scalar rebinding reads back as 4 scalars");
+
+  // 6 values bound as 3 pairs, then rebound as 6 scalars: with a stale
+  // count of 2 they would read back as 3 tuples.
+  builder.BindBuffer(field, "values", WrapVec(std::vector<float>(6, 1.0f), 2));
+  builder.BindBuffer(field, "values", WrapVec(std::vector<float>(6, 3.0f)));
+  fides::Buffer six = fides::BufferFromNode(builder, field, "values");
+  ok &= Check(six.NumValues == 6 && six.NumComponents == 1, "6 scalars, not 3 pairs");
+  return ok;
+}
+
 int main(int, char**)
 {
   bool ok = true;
@@ -317,6 +345,7 @@ int main(int, char**)
   ok &= TestLifetime();
   ok &= TestForeignLeaves();
   ok &= TestAssembly();
+  ok &= TestRebindComponents();
   if (!ok)
   {
     std::cerr << "test-ir-builder FAILED" << std::endl;

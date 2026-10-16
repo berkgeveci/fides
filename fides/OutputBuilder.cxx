@@ -232,9 +232,17 @@ void OutputBuilder::BindBuffer(conduit::Node& parent, const std::string& key, co
       dst.set_external(const_cast<uint64_t*>(buffer.GetPointer<uint64_t>()), total);
       break;
   }
+  // The component count of a previous binding of this leaf must not
+  // survive it: a scalar rebinding would otherwise be read back with the
+  // old tuple shape.
+  const std::string componentsKey = key + "_num_components";
   if (buffer.NumComponents != 1)
   {
-    parent[key + "_num_components"] = buffer.NumComponents;
+    parent[componentsKey] = buffer.NumComponents;
+  }
+  else if (parent.has_child(componentsKey))
+  {
+    parent.remove(componentsKey);
   }
 }
 
