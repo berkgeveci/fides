@@ -788,6 +788,39 @@ def test_ir_rejects():
     check(ir.node["assembly/name"] == "root", "set_assembly copies the tree")
 
 
+def test_ir_array_bound_back_does_not_leak():
+    # ir.array of a leaf the IR does not own (an origin stored in the node
+    # itself) is a copy. Were it a view pinning the IR, binding it back
+    # into the same IR would make the IR keep itself alive.
+    ir = fides.IR()
+    item = ir.add_item()
+    p0 = uniform_partition(ir, item, 0)
+    p1 = uniform_partition(ir, item, 1)
+    big = np.arange(1000.0)
+    ref = weakref.ref(big)
+    add_field(ir, p0, "big", "points", big)
+    del big
+    origin = ir.array("items/0/partitions/0/coordinate_system/origin")
+    check(origin.base is None, "a leaf the IR does not own comes back as a copy")
+    ir.bind(p1["coordinate_system"], "origin", origin)
+    check(np.array_equal(ir.array("items/0/partitions/1/coordinate_system/origin"), [0, 0, 0]),
+          "the copied origin is bound")
+    del origin, p0, p1, item, ir
+    gc.collect()
+    check(ref() is None, "deleting the IR frees its arrays")
+
+
+def test_ir_rebind_components():
+    # Rebinding a vector leaf as a scalar drops its component count.
+    ir = fides.IR()
+    f = ir.add_partition(ir.add_item())["fields"].append()
+    ir.bind(f, "values", np.zeros((4, 3)))
+    check(int(f["values_num_components"]) == 3, "a vector writes values_num_components")
+    ir.bind(f, "values", np.ones(4))
+    check(not f.has_child("values_num_components"), "a scalar rebinding removes it")
+    check(ir.array("items/0/partitions/0/fields/0/values").shape == (4,), "read back as 4 scalars")
+
+
 def test_fusion_options_are_not_read_selections(src):
     # The fusion options belong to the Viskores importer (fides::ToViskores);
     # the IR a read returns does not depend on them.
@@ -829,6 +862,8 @@ def main(argv):
     test_ir_bind_copies_other_layouts()
     test_ir_rejects()
     test_fusion_options_are_not_read_selections(src)
+    test_ir_array_bound_back_does_not_leak()
+    test_ir_rebind_components()
     print("all Python binding tests passed")
     return 0
 

@@ -134,7 +134,7 @@ API:
 
 | C++ | Python |
 |---|---|
-| `BufferFromNode(builder, parent, key)` | `data.array(path)`, `ir.array(path)`: a read-only numpy array over the `Buffer`, shaped `(n,)` or `(n, components)`, whose `base` holds the `Buffer`'s owner and nothing else (rule 4). A strided or byte-swapped leaf comes back as a compacted copy. For a leaf the node itself stores (rule 3) the base also holds the tree, which that leaf lives in. |
+| `BufferFromNode(builder, parent, key)` | `data.array(path)`, `ir.array(path)`: a read-only numpy array over the `Buffer`, shaped `(n,)` or `(n, components)`, whose `base` holds the `Buffer`'s owner and nothing else (rule 4). A strided or byte-swapped leaf comes back as a compacted copy. So does a leaf without an owner (rule 3): a view of it would have to keep the whole tree alive, and bound back into the same IR it would keep the IR alive forever. |
 | `OutputBuilder` with `AddItem`, `AddPartition`, `BindBuffer`, `SetAssembly` | `fides.IR` with `add_item`, `add_partition`, `bind`, `set_assembly`. `bind` uses the numpy array as the owner (rule 6), so the caller need not keep it; an array that is not contiguous or not in the machine's byte order is bound as a contiguous copy. |
 | `SetExternal(tree)` without an owner | `Writer.write(node)` with a plain `conduit.Node`: its `set_external` leaves are borrowed (rule 3). The writer keeps the node, not the arrays it references, until `end_step`. |
 

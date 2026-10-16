@@ -318,14 +318,14 @@ bool DataTypeOf(const py::dtype& dtype, fides::DataType& type)
 /// The bulk leaf at \c path of \c builder's IR as a read-only numpy array
 /// over fides::BufferFromNode's Buffer, shaped (n,) or (n, components).
 /// Its base holds that Buffer's owner only, as a Buffer does in C++: the
-/// array may outlive the IR and everything else read with it. A leaf the
-/// IR does not own (one stored in the Conduit node itself) is valid as
-/// long as the node is, so for it the base also holds \c container, the
-/// owner of the tree. A strided or byte-swapped leaf comes back as a
-/// compacted copy.
-py::array ArrayFromIR(const fides::OutputBuilder& builder,
-                      const std::string& path,
-                      std::shared_ptr<void> container)
+/// array may outlive the IR and everything else read with it. A strided or
+/// byte-swapped leaf comes back as a compacted copy.
+///
+/// A leaf the IR does not own (one stored in the Conduit node itself, or a
+/// bare set_external) comes back as a copy too. A view of it would have to
+/// keep the whole tree alive, and binding such a view into the same IR
+/// would then make the IR keep itself alive forever.
+py::array ArrayFromIR(const fides::OutputBuilder& builder, const std::string& path)
 {
   const auto leafRef = ResolveLeaf(builder.GetOutputNode(), path);
   const conduit::Node& parent = *leafRef.first;
@@ -348,25 +348,27 @@ py::array ArrayFromIR(const fides::OutputBuilder& builder,
     const void* first = leaf.element_ptr(0);
     const bool owned = buffer.Data.get() != first ||
       builder.LookupBufferLifetime(const_cast<void*>(first)) != nullptr;
-    struct Owner
-    {
-      std::shared_ptr<void> Data;
-      std::shared_ptr<void> Container;
-    };
-    auto* owner = new Owner{ buffer.Data, owned ? nullptr : std::move(container) };
-    py::capsule base(owner, [](void* p) { delete static_cast<Owner*>(p); });
 
     const auto n = static_cast<py::ssize_t>(buffer.NumValues);
     const auto c = static_cast<py::ssize_t>(buffer.NumComponents);
     const auto item = static_cast<py::ssize_t>(fides::SizeOfDataType(buffer.Type));
-    if (c == 1)
+    std::vector<py::ssize_t> shape = { n };
+    std::vector<py::ssize_t> strides = { item };
+    if (c != 1)
     {
-      array = py::array(DtypeOf(buffer.Type), { n }, { item }, buffer.Data.get(), base);
+      shape = { n, c };
+      strides = { c * item, item };
+    }
+    if (owned)
+    {
+      auto* owner = new std::shared_ptr<void>(buffer.Data);
+      py::capsule base(owner, [](void* p) { delete static_cast<std::shared_ptr<void>*>(p); });
+      array = py::array(DtypeOf(buffer.Type), shape, strides, buffer.Data.get(), base);
     }
     else
     {
-      array =
-        py::array(DtypeOf(buffer.Type), { n, c }, { c * item, item }, buffer.Data.get(), base);
+      // Without a base, numpy copies the data.
+      array = py::array(DtypeOf(buffer.Type), shape, strides, buffer.Data.get());
     }
   }
   // IR buffers are read-only views (docs/dev/ir.md).
@@ -665,10 +667,7 @@ public:
   py::object Copy() const { return CopyNodeToPython(this->Builder->GetOutputNode()); }
   std::string ToYaml() const { return this->Builder->DumpAsYaml(); }
   size_t NumberOfItems() const { return NumberOfItemsOf(*this->Builder); }
-  py::array Array(const std::string& path) const
-  {
-    return ArrayFromIR(*this->Builder, path, this->Builder);
-  }
+  py::array Array(const std::string& path) const { return ArrayFromIR(*this->Builder, path); }
   const std::shared_ptr<fides::OutputBuilder>& GetBuilder() const { return this->Builder; }
 
   static size_t NumberOfItemsOf(const fides::OutputBuilder& builder)
@@ -754,10 +753,7 @@ public:
 
   void SetAssembly(const py::object& tree) { this->Builder->SetAssembly(*NodeFromPython(tree)); }
 
-  py::array Array(const std::string& path) const
-  {
-    return ArrayFromIR(*this->Builder, path, this->Builder);
-  }
+  py::array Array(const std::string& path) const { return ArrayFromIR(*this->Builder, path); }
 
   std::string ToYaml() const { return this->Builder->DumpAsYaml(); }
   size_t NumberOfItems() const { return Data::NumberOfItemsOf(*this->Builder); }
@@ -1133,7 +1129,8 @@ PYBIND11_MODULE(_fides, m)
          "also be written [0]) as a read-only numpy array, shaped (n,) or (n, components). "
          "Zero-copy: its base keeps that array's memory alive and nothing else, so it may "
          "outlive this Data, the Reader and the rest of the read. A strided or byte-swapped "
-         "array comes back as a compacted copy.")
+         "array comes back as a compacted copy, and so does an array the IR does not own "
+         "(stored in the Conduit node itself, such as dims).")
     .def_property_readonly("number_of_items", &Data::NumberOfItems)
     .def("to_yaml", &Data::ToYaml)
     .def("__repr__",
