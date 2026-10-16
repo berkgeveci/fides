@@ -419,11 +419,6 @@ const std::vector<KeyInfo>& Keys()
     { fides::keys::TIME_ARRAY(), "time_array" },
     { fides::keys::PLANE_SELECTION(), "plane_selection" },
     { fides::keys::READ_AS_MULTIBLOCK(), "read_as_multiblock" },
-    { fides::keys::fusion::PLANE_INSERTION(), "plane_insertion" },
-    { fides::keys::fusion::ADD_R_FIELD(), "add_r_field" },
-    { fides::keys::fusion::FUSION_PERIODIC_CELLSET(), "fusion_periodic_cellset" },
-    { fides::keys::fusion::ADD_PHI_FIELD(), "add_phi_field" },
-    { fides::keys::fusion::ADD_PSI_FIELD(), "add_psi_field" },
   };
   return keys;
 }
@@ -549,24 +544,18 @@ fides::metadata::MetaData SelectionsFromPython(const py::object& obj)
       }
       md.Set(fides::keys::DATASET_SELECTION(), v);
     }
-    else if (name == "plane_insertion")
+    else if (name == "read_as_multiblock")
     {
-      md.Set(fides::keys::fusion::PLANE_INSERTION(), fides::metadata::Size(value.cast<size_t>()));
+      md.Set(fides::keys::READ_AS_MULTIBLOCK(), fides::metadata::Bool(value.cast<bool>()));
     }
-    else if (name == "read_as_multiblock" || name == "add_r_field" || name == "add_phi_field" ||
+    else if (name == "plane_insertion" || name == "add_r_field" || name == "add_phi_field" ||
              name == "add_psi_field" || name == "fusion_periodic_cellset")
     {
-      fides::metadata::Bool b(value.cast<bool>());
-      if (name == "read_as_multiblock")
-        md.Set(fides::keys::READ_AS_MULTIBLOCK(), b);
-      else if (name == "add_r_field")
-        md.Set(fides::keys::fusion::ADD_R_FIELD(), b);
-      else if (name == "add_phi_field")
-        md.Set(fides::keys::fusion::ADD_PHI_FIELD(), b);
-      else if (name == "add_psi_field")
-        md.Set(fides::keys::fusion::ADD_PSI_FIELD(), b);
-      else
-        md.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), b);
+      // Options of the Viskores importer (fides::ToViskores), which does
+      // every fusion transformation; a read ignores them.
+      throw py::key_error("'" + name +
+                          "' is an option of the Viskores importer (fides::ToViskores), not a "
+                          "read selection: the IR a read returns does not depend on it");
     }
     else
     {
@@ -1242,7 +1231,7 @@ PYBIND11_MODULE(_fides, m)
          py::arg("selections") = py::none(),
          py::arg("paths") = py::none(),
          "Read the data selected by `selections` ({step_selection, block_selection, fields, "
-         "group_selection, dataset_selection, plane_insertion, add_r_field, ...}) and return "
+         "group_selection, dataset_selection, read_as_multiblock}) and return "
          "it as a Data whose .node is the IR. `fields` is a list of names (the field "
          "whatever its association), (name, association) pairs or {name, association} dicts.")
     .def("prepare_next_step", &Reader::PrepareNextStep, py::arg("paths") = py::none())

@@ -40,6 +40,8 @@ Installed CMake package (`cmake/Config.cmake.in`):
 
 Reader and writer edge cases:
 
+- `PLANE_SELECTION` (Python `plane_selection`) is accepted but no reader uses
+  it; XGC blocks are selected with `BLOCK_SELECTION`.
 - An out-of-range `STEP_SELECTION` is accepted silently.
 - `BeginStep()` after `Close()` succeeds; `EndStep()` without `BeginStep()`
   surfaces a raw ADIOS error.

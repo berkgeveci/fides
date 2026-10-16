@@ -788,6 +788,20 @@ def test_ir_rejects():
     check(ir.node["assembly/name"] == "root", "set_assembly copies the tree")
 
 
+def test_fusion_options_are_not_read_selections(src):
+    # The fusion options belong to the Viskores importer (fides::ToViskores);
+    # the IR a read returns does not depend on them.
+    reader = fides.Reader(os.path.join(src, "structured.json"))
+    for key, value in (("plane_insertion", 1), ("add_r_field", True),
+                       ("fusion_periodic_cellset", False)):
+        try:
+            reader.read({key: value})
+        except KeyError as error:
+            check("Viskores importer" in str(error), f"{key}: {error}")
+            continue
+        raise AssertionError(f"read accepted the importer option '{key}'")
+
+
 def main(argv):
     if len(argv) != 2:
         print(__doc__)
@@ -814,6 +828,7 @@ def main(argv):
     test_ir_bind_pins_arrays()
     test_ir_bind_copies_other_layouts()
     test_ir_rejects()
+    test_fusion_options_are_not_read_selections(src)
     print("all Python binding tests passed")
     return 0
 
