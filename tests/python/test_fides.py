@@ -15,6 +15,7 @@ import shutil
 import sys
 import threading
 import time
+import weakref
 
 import numpy as np
 
@@ -555,6 +556,238 @@ def test_write_strided_geometry_metadata():
               f"block {block}: strided origin written by value, got {origin}")
 
 
+FIELD0 = "items/0/partitions/0/fields/0/values"
+
+
+def test_array_outlives_read(src):
+    # Data.array: one buffer of the read, owning its memory like a
+    # fides::Buffer in C++, so it outlives the Data and the Reader.
+    model = os.path.join(src, "structured.json")
+    reference = fides.Reader(model).read()
+    expected = partition(reference.node).fetch("fields").child(0)["values"].copy()
+    expected_points = partition(reference.node)["coordinate_system/values"].copy()
+
+    def read_arrays():
+        data = fides.Reader(model).read()
+        return (data.array(FIELD0),
+                data.array("items/[0]/partitions/[0]/coordinate_system/values"),
+                data.array("items/0/partitions/0/cell_set/dims"))
+
+    density, points, dims = read_arrays()
+    churn(expected.nbytes)
+    check(np.array_equal(density, expected), "Data.array stays valid after its Data and Reader")
+    check(points.shape == (expected_points.size // 3, 3), f"points shaped (n, 3): {points.shape}")
+    check(np.array_equal(points.ravel(), expected_points), "points values")
+    check(list(dims) == list(partition(reference.node)["cell_set/dims"]),
+          "a small leaf stored in the node itself (dims) outlives the Data too")
+    check(not density.flags.writeable, "IR arrays are read-only")
+    check(density.base is not None, "the array's base holds its owner")
+
+    data = fides.Reader(model).read()
+    for path, error in (("items/0/partitions/9/fields", KeyError),
+                        ("items/0/partitions/0/fields/0", KeyError),
+                        ("items/0/partitions/0/cell_set/type", TypeError),
+                        ("", KeyError)):
+        try:
+            data.array(path)
+        except error:
+            continue
+        raise AssertionError(f"Data.array({path!r}) should raise {error.__name__}")
+
+
+def test_array_pins_only_its_buffer(src):
+    # Reading from a conduit.Node: every buffer of the read is the node's
+    # memory, so the node stays referenced exactly as long as an array
+    # recovered from the read does, and no longer.
+    nx, ny, nz = 4, 3, 2
+    node = conduit.Node()
+    node["variables/density/shape"].set(np.array([nx, ny, nz], dtype=np.int64))
+    node["variables/density/data"].set(np.arange(nx * ny * nz, dtype=np.float64))
+    gc.collect()
+    baseline = sys.getrefcount(node)
+
+    reader = fides.Reader(os.path.join(src, "cartesian-conduit.json"))
+    reader.set_data_source_node("source", node)
+    data = reader.read()
+    values = data.array(FIELD0)
+    del data
+    reader.close()
+    del reader
+    gc.collect()
+    check(sys.getrefcount(node) == baseline + 1,
+          f"the array alone keeps the source node: {sys.getrefcount(node)} vs {baseline}")
+    check(values[-1] == nx * ny * nz - 1, "values served from the node")
+    del values
+    gc.collect()
+    check(sys.getrefcount(node) == baseline, "dropping the array releases the source node")
+
+
+def uniform_partition(ir, item, block, nx=4, ny=3, nz=2):
+    p = ir.add_partition(item)
+    cs = p["coordinate_system"]
+    cs["type"] = "uniform"
+    cs["dims"].set(np.array([nx, ny, nz], dtype=np.int64))
+    cs["origin"].set(np.array([0.0, 0.0, 0.0]))
+    cs["spacing"].set(np.array([0.5, 1.0, 2.0]))
+    cell = p["cell_set"]
+    cell["type"] = "structured"
+    cell["dims"].set(np.array([nx, ny, nz], dtype=np.int64))
+    cell["start"].set(np.array([0, 0, block * (nz - 1)], dtype=np.int64))
+    return p
+
+
+def add_field(ir, p, name, association, values):
+    f = p["fields"].append()
+    f["name"] = name
+    f["association"] = association
+    ir.bind(f, "values", values)
+
+
+def read_back(filename):
+    reader = fides.Reader(filename, fides.InputType.BPFile)
+    reader.set_data_source_path("source", filename)
+    reader.read_metadata()
+    return reader.read()
+
+
+def fields_of(data, block):
+    fields = partition(data.node, 0, block).fetch("fields")
+    return {fields.child(i)["name"]: f"items/0/partitions/{block}/fields/{i}/values"
+            for i in range(fields.number_of_children())}
+
+
+def test_ir_bind_pins_arrays():
+    # fides.IR.bind keeps the arrays alive (OutputBuilder::BindBuffer): the
+    # caller drops its references right after binding.
+    filename = "python-ir.bp"
+    shutil.rmtree(filename, ignore_errors=True)
+    npts, ncells = 4 * 3 * 2, 3 * 2 * 1
+    ir = fides.IR()
+    item = ir.add_item("mesh")
+    expected, refs = [], []
+    for block in range(2):
+        p = uniform_partition(ir, item, block)
+        temp = np.arange(npts, dtype=np.float64) + 100.0 * block
+        pres = np.arange(ncells, dtype=np.float32) + 0.5 + block
+        vel = np.arange(3 * npts, dtype=np.float32).reshape(npts, 3) * (block + 1)
+        expected.append({"temperature": temp.copy(), "pressure": pres.copy(), "velocity": vel.copy()})
+        refs += [weakref.ref(temp), weakref.ref(pres), weakref.ref(vel)]
+        add_field(ir, p, "temperature", "points", temp)
+        add_field(ir, p, "pressure", "cells", pres)
+        add_field(ir, p, "velocity", "points", vel)
+        del temp, pres, vel
+    churn(8 * npts)
+    check(all(r() is not None for r in refs), "the IR keeps the bound arrays alive")
+    check(ir.number_of_items == 1, "one item")
+    check(int(partition(ir.node).fetch("fields").child(2)["values_num_components"]) == 3,
+          "an (n, 3) array writes values_num_components")
+
+    writer = fides.Writer(filename)
+    writer.begin_step()
+    writer.write(ir)
+    writer.end_step()
+    writer.close()
+
+    data = read_back(filename)
+    for block in range(2):
+        paths = fields_of(data, block)
+        for name, values in expected[block].items():
+            check(np.array_equal(data.array(paths[name]), values), f"{name} of block {block}")
+    check(data.array(fields_of(data, 0)["velocity"]).shape == (npts, 3), "velocity as (n, 3)")
+
+    # An array recovered from the IR keeps its own buffer, and only it.
+    kept = ir.array("items/0/partitions/1/fields/0/values")
+    del ir
+    gc.collect()
+    check(refs[3]() is not None, "the recovered array keeps its buffer (block 1 temperature)")
+    check(all(r() is None for i, r in enumerate(refs) if i != 3),
+          "the other arrays were released with the IR")
+    check(np.array_equal(kept, expected[1]["temperature"]), "the recovered array's values")
+    del kept
+    gc.collect()
+    check(refs[3]() is None, "dropping the recovered array releases its buffer")
+
+
+def test_ir_bind_copies_other_layouts():
+    # bind: a slice, a column and a byte-swapped array are bound as
+    # contiguous native copies; ir.array of a strided set_external leaf
+    # comes back compacted.
+    filename = "python-ir-layouts.bp"
+    shutil.rmtree(filename, ignore_errors=True)
+    npts = 4 * 3 * 2
+    wide = np.arange(2 * npts, dtype=np.float64)
+    xyz = np.arange(3 * npts, dtype=np.int32).reshape(npts, 3)
+    swapped = (np.arange(npts, dtype=np.float64) * 0.25).astype(
+        np.dtype(np.float64).newbyteorder("S"))
+    ir = fides.IR()
+    item = ir.add_item()
+    for block in range(2):
+        p = uniform_partition(ir, item, block)
+        add_field(ir, p, "every_other", "points", wide[block::2])
+        add_field(ir, p, "column", "points", xyz[:, block])
+        add_field(ir, p, "swapped", "points", swapped)
+    bound = ir.array("items/0/partitions/0/fields/0/values")
+    check(not np.shares_memory(bound, wide), "a slice is bound as a copy")
+    wide[:] = -1.0  # the copy is what was bound
+
+    writer = fides.Writer(filename)
+    writer.begin_step()
+    writer.write(ir)
+    writer.end_step()
+    writer.close()
+
+    data = read_back(filename)
+    for block in range(2):
+        paths = fields_of(data, block)
+        check(np.array_equal(data.array(paths["every_other"]),
+                             np.arange(2 * npts, dtype=np.float64)[block::2]),
+              f"every_other of block {block}")
+        check(np.array_equal(data.array(paths["column"]), xyz[:, block]), f"column of block {block}")
+        check(np.array_equal(data.array(paths["swapped"]), np.arange(npts) * 0.25),
+              f"swapped of block {block}")
+
+    # A leaf set with Conduit's own set_external is borrowed, not bound:
+    # ir.array of a strided one is a compacted copy.
+    p = partition(ir.node)
+    origin = np.array([10.0, -99.0, 20.0, -99.0, 30.0, -99.0])
+    p["coordinate_system"].fetch("origin").set_external(origin[::2])
+    got = ir.array("items/0/partitions/0/coordinate_system/origin")
+    check(np.array_equal(got, [10.0, 20.0, 30.0]) and not np.shares_memory(got, origin),
+          f"a strided leaf comes back compacted: {got}")
+
+
+def test_ir_rejects():
+    ir = fides.IR()
+    p = ir.add_partition(ir.add_item())
+    other = fides.IR()
+    for parent in (other.add_partition(other.add_item()), conduit.Node()):
+        try:
+            ir.bind(parent, "values", np.zeros(3))
+        except ValueError:
+            continue
+        raise AssertionError("bind accepts only nodes of its own IR")
+    try:
+        ir.add_partition(conduit.Node())
+        raise AssertionError("add_partition accepts only items of its own IR")
+    except ValueError:
+        pass
+    for values, error in ((np.zeros(3, dtype=bool), TypeError),
+                          (np.zeros((2, 2, 2)), ValueError),
+                          (np.zeros(3, dtype=np.complex128), TypeError)):
+        try:
+            ir.bind(p, "values", values)
+        except error:
+            continue
+        raise AssertionError(f"bind of {values.dtype} {values.shape} should raise {error.__name__}")
+    ir.bind(p, "empty", np.zeros(0))
+    check(not p.has_child("empty"), "an empty array is ignored, as by BindBuffer")
+
+    tree = conduit.Node()
+    tree["name"] = "root"
+    ir.set_assembly(tree)
+    check(ir.node["assembly/name"] == "root", "set_assembly copies the tree")
+
+
 def main(argv):
     if len(argv) != 2:
         print(__doc__)
@@ -576,6 +809,11 @@ def main(argv):
     test_version_and_build_flags(src)
     test_blocking_calls_release_the_gil()
     test_write_strided_geometry_metadata()
+    test_array_outlives_read(src)
+    test_array_pins_only_its_buffer(src)
+    test_ir_bind_pins_arrays()
+    test_ir_bind_copies_other_layouts()
+    test_ir_rejects()
     print("all Python binding tests passed")
     return 0
 

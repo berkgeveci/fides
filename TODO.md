@@ -51,8 +51,8 @@ Python bindings:
 - MPI is initialized on import of an MPI-enabled build even for serial use,
   with no thread level requested.
 - `Reader` and `Writer` are not context managers.
-- Arrays fetched from `Data.node` are writable and write into the reader's
-  buffers.
+- Arrays fetched from `Data.node` with Conduit's API are writable and write
+  into the reader's buffers (`Data.array` returns read-only arrays).
 
 Build and packaging:
 

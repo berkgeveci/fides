@@ -141,15 +141,25 @@ reader.set_data_source_path("source", "data.bp")
 meta = reader.read_metadata()                       # dict
 data = reader.read({"step_selection": 2})           # fides.Data
 node = data.node                                    # zero-copy conduit.Node view
+values = data.array("items/0/partitions/0/fields/0/values")  # one array, owns its memory
+
+ir = fides.IR()                                     # fides::OutputBuilder
+p = ir.add_partition(ir.add_item())
+...                                                 # structure with Conduit's API
+ir.bind(p["fields"].append(), "values", values)     # BindBuffer: the IR keeps the array
 
 writer = fides.Writer("out.bp")
 writer.begin_step()
-writer.write(node)                                  # or any conduit.Node in the IR layout
+writer.write(ir)                                    # or a Data, or any conduit.Node in the IR layout
 writer.end_step()
 writer.close()
 ```
 
-`data.node` shares ownership of the arrays it views, so it may outlive the
+Ownership follows the C++ rules of `docs/dev/ir.md`. `data.array(path)` is
+`BufferFromNode`: a read-only numpy array whose base keeps that one array's
+memory alive. `fides.IR` is `OutputBuilder` (`add_item`, `add_partition`,
+`bind`, `set_assembly`), whose `bind` keeps the bound array alive.
+`data.node` shares ownership of the whole read, so it may outlive the
 `Data` and the `Reader`; `data.copy()` returns an independent deep copy.
 `Reader.set_data_source_node(source, node)` serves a `conduit` data source
 from an in-memory node, which the reader and the data read from it keep

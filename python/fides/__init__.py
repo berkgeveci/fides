@@ -12,16 +12,34 @@ writes such trees back to ADIOS2.
     data = reader.read({"step_selection": 0})
     node = data.node          # conduit.Node, zero-copy view of the read arrays
 
+    density = data.array("items/0/partitions/0/fields/0/values")
+
+    ir = fides.IR()
+    part = ir.add_partition(ir.add_item())
+    ...                       # structure with Conduit's API on `part`
+    field = part["fields"].append()
+    field["name"] = "density"
+    field["association"] = "points"
+    ir.bind(field, "values", density)   # the IR keeps `density` alive
+
     writer = fides.Writer("out.bp")
     writer.begin_step()
-    writer.write(node)        # any conduit.Node in the IR layout, or a Data
+    writer.write(ir)          # an IR, a Data or any conduit.Node in the IR layout
     writer.end_step()
     writer.close()
 
-``data.node`` keeps the arrays it views alive on its own (it may outlive
+Ownership follows the C++ rules of ``docs/dev/ir.md``. ``data.array(path)``
+is a read-only numpy array whose base keeps that one array's memory alive,
+so it may outlive ``data``, ``reader`` and the rest of the read.
+``ir.bind(parent, key, array)`` makes the IR keep ``array`` alive.
+
+``data.node`` keeps everything the read produced alive (it may outlive
 ``data`` and ``reader``). As with any ``conduit.Node``, children and numpy
 arrays fetched from it are views into it: keep the node alive while they are
-in use, or take an independent deep copy with ``data.copy()``.
+in use, use ``data.array``, or take an independent deep copy with
+``data.copy()``. A plain ``conduit.Node`` handed to ``Writer.write`` only
+borrows the arrays it references with ``set_external``: keep them alive until
+``end_step``.
 
 MPI: an install may carry one build of the bindings per MPI ABI next to the
 serial one (fides/_mpich/, fides/_openmpi/, ... from the fides-io-mpi wheel).
@@ -59,11 +77,12 @@ _fides = _load()
 is_built_with_mpi = _fides.is_built_with_mpi
 
 Data = _fides.Data
+IR = _fides.IR
 InputType = _fides.InputType
 Reader = _fides.Reader
 StepStatus = _fides.StepStatus
 Writer = _fides.Writer
 __version__ = _fides.__version__
 
-__all__ = ["Data", "InputType", "Reader", "StepStatus", "Writer", "__version__",
+__all__ = ["Data", "IR", "InputType", "Reader", "StepStatus", "Writer", "__version__",
            "is_built_with_mpi"]

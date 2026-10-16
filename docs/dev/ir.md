@@ -129,6 +129,21 @@ Binding the same raw pointer twice is idempotent when both `Buffer`s share
 a control block. Sub-views made with the `shared_ptr` aliasing constructor
 are fine. Two independent owners of one allocation are a programmer error.
 
+**Python.** The bindings (`python/`) apply the same rules through the same
+API:
+
+| C++ | Python |
+|---|---|
+| `BufferFromNode(builder, parent, key)` | `data.array(path)`, `ir.array(path)`: a read-only numpy array over the `Buffer`, shaped `(n,)` or `(n, components)`, whose `base` holds the `Buffer`'s owner and nothing else (rule 4). A strided or byte-swapped leaf comes back as a compacted copy. For a leaf the node itself stores (rule 3) the base also holds the tree, which that leaf lives in. |
+| `OutputBuilder` with `AddItem`, `AddPartition`, `BindBuffer`, `SetAssembly` | `fides.IR` with `add_item`, `add_partition`, `bind`, `set_assembly`. `bind` uses the numpy array as the owner (rule 6), so the caller need not keep it; an array that is not contiguous or not in the machine's byte order is bound as a contiguous copy. |
+| `SetExternal(tree)` without an owner | `Writer.write(node)` with a plain `conduit.Node`: its `set_external` leaves are borrowed (rule 3). The writer keeps the node, not the arrays it references, until `end_step`. |
+
+`data.node` is a Conduit view of the whole read and keeps all of it alive.
+The children and numpy arrays Conduit's Python API fetches from it carry no
+owner (Conduit sets no `base`) and are valid only while the node is. The
+nodes `fides.IR` hands out are such children of the IR's tree, valid while
+the `IR` is.
+
 ### Decoding
 
 Consumers read leaves through `fides/IRDecode.h` and `BufferFromNode`, not
