@@ -149,14 +149,18 @@ writer.end_step()
 writer.close()
 ```
 
+`data.node` shares ownership of the arrays it views, so it may outlive the
+`Data` and the `Reader`; `data.copy()` returns an independent deep copy.
 `Reader.set_data_source_node(source, node)` serves a `conduit` data source
-from an in-memory node. Constructors accept an `mpi4py` communicator when
+from an in-memory node, which the reader and the data read from it keep
+alive; calling it again serves the next read from the new node. Constructors accept an `mpi4py` communicator when
 mpi4py was available at configure time. The package installs under
 `<prefix>/python-modules/fides`.
 
 `fides::OutputBuilder::SetExternal(tree, lifetime)` adopts an IR tree built
 outside the builder without copying it; the Python writer uses it for
-`conduit.Node` input.
+`conduit.Node` input. Any Conduit layout is accepted (node-owned leaves,
+compacted trees, strided numpy views; the last are copied when read).
 
 Two additions to what is written, both ignored by earlier readers:
 

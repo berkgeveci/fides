@@ -43,6 +43,17 @@ message(STATUS "Fides Python: conduit_python.hpp found in ${_conduit_python_dir}
 set(FIDES_CONDUIT_PYTHON_DIR "${_conduit_python_dir}" CACHE INTERNAL
   "Directory holding conduit_python.hpp")
 
+# Where `import conduit` resolves from, for running the bindings out of the
+# build tree (tests): the directory holding the conduit package the configuring
+# interpreter imports, else Conduit's install-tree module directory.
+if(_conduit_py_pkg_result EQUAL 0)
+  get_filename_component(_conduit_pythonpath "${_conduit_py_pkg_dir}" DIRECTORY)
+else()
+  set(_conduit_pythonpath "${CONDUIT_INSTALL_PREFIX}/${CONDUIT_PYTHON_MODULE_DIR}")
+endif()
+set(FIDES_CONDUIT_PYTHONPATH "${_conduit_pythonpath}" CACHE INTERNAL
+  "PYTHONPATH entry that makes the conduit Python package importable")
+
 pybind11_add_module(_fides fides_python.cxx)
 target_link_libraries(_fides PRIVATE fides_core ${MPI_LIBS})
 target_include_directories(_fides PRIVATE "${_conduit_python_dir}")
@@ -80,8 +91,7 @@ else()
 endif()
 set_target_properties(_fides PROPERTIES
   LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/fides"
-  INSTALL_RPATH "${_fides_py_rpath};${CMAKE_INSTALL_RPATH}"
-  INSTALL_RPATH_USE_LINK_PATH ${CMAKE_INSTALL_RPATH_USE_LINK_PATH})
+  INSTALL_RPATH "${_fides_py_rpath};${CMAKE_INSTALL_RPATH}")
 
 if(FIDES_USE_MPI)
   # Optional: accept mpi4py communicators in the constructors.

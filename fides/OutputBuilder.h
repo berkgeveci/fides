@@ -65,7 +65,8 @@ public:
   ///
   /// The returned reference stays valid while further items are appended
   /// (Conduit keeps every child node at a fixed address), until the
-  /// builder is reset or destroyed.
+  /// builder is reset, adopts another tree with \c SetExternal, or is
+  /// destroyed.
   conduit::Node& AddItem();
 
   /// Append a new partition under \c item. Returns a reference to the
@@ -130,13 +131,18 @@ public:
   /// Adopt an IR tree built outside this builder (for example a
   /// `conduit.Node` assembled in Python, or a node produced by another
   /// library) without copying its bulk data. The whole tree is aliased
-  /// with `conduit::Node::set_external` and every leaf's data pointer is
+  /// with `conduit::Node::set_external` and every leaf's first element is
   /// registered in the lifetime table so that BufferFromNode returns
   /// valid Buffers. \c lifetime, when given, is the owner of the memory
   /// behind \c tree (all leaves share it); when empty the leaves are
   /// non-owning and the caller must keep \c tree alive as long as this
   /// builder or any Buffer recovered from it is in use. Replaces the
   /// current contents.
+  ///
+  /// Any Conduit layout is accepted: leaves of a compacted tree (one
+  /// allocation, per-leaf dtype offsets) stay zero-copy; strided or
+  /// byte-swapped leaves are compacted into a copy when BufferFromNode
+  /// reads them.
   void SetExternal(const conduit::Node& tree, std::shared_ptr<void> lifetime = nullptr);
 
   /// Recover the shared_ptr<void> that owns the buffer at \c rawPtr,
@@ -194,7 +200,7 @@ FIDES_EXPORT FieldAssociation FieldAssociationFromString(const std::string& s);
 /// pointer, \c NumValues == 0, and the leaf's element type and component
 /// count (\c IsTypedEmpty() true). Neither is \c IsValid().
 ///
-/// A leaf that was not bound through BindBuffer (data the
+/// A leaf that was not bound through BindBuffer / SetExternal (data the
 /// node owns after \c node.set(...), or a bare \c set_external) yields
 /// a non-owning view that is valid as long as the node is. A leaf whose
 /// elements are not contiguous in native byte order (a strided or

@@ -759,8 +759,8 @@ bool TestImplicitCoordsWithUnstructuredCellsRejected()
 }
 
 // --------------------------------------------------------------------------
-// Arrays the Conduit node owns (node.set) or bound with set_external at a
-// stride are written like bound buffers.
+// Arrays the Conduit node owns (node.set) or that sit in a compacted /
+// strided tree adopted with SetExternal are written like bound buffers.
 // --------------------------------------------------------------------------
 bool TestForeignLeavesWritten()
 {
@@ -832,6 +832,34 @@ bool TestForeignLeavesWritten()
     const std::string fname = "ir-write-strided-builder-leaf.bp";
     WriteOneStep(fname, b);
     ok &= check(fname, "strided leaf on a builder");
+  }
+
+  conduit::Node tree;
+  fill(tree["items"].append()["partitions"].append());
+
+  // Compacted tree adopted with SetExternal.
+  {
+    conduit::Node compact;
+    tree.compact_to(compact);
+    fides::OutputBuilder b;
+    b.SetExternal(compact);
+    const std::string fname = "ir-write-compact-tree.bp";
+    WriteOneStep(fname, b);
+    ok &= check(fname, "compacted tree");
+  }
+
+  // Strided field leaf adopted with SetExternal.
+  {
+    std::vector<double> wide = { 10.0, -1.0, 20.0, -1.0, 30.0, -1.0, 40.0, -1.0 };
+    conduit::Node strided;
+    strided.set(tree);
+    strided["items"][0]["partitions"][0]["fields"][0]["values"].set_external(
+      conduit::DataType::float64(4, 0, 2 * sizeof(double)), static_cast<void*>(wide.data()));
+    fides::OutputBuilder b;
+    b.SetExternal(strided);
+    const std::string fname = "ir-write-strided-leaf.bp";
+    WriteOneStep(fname, b);
+    ok &= check(fname, "strided leaf");
   }
   return ok;
 }

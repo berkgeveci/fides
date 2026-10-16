@@ -168,7 +168,7 @@ Buffer BufferFromNode(const OutputBuilder& builder,
   auto sharedPtr = builder.LookupBufferLifetime(ptr);
   if (!sharedPtr)
   {
-    // Not bound through BindBuffer (for example data the
+    // Not bound through BindBuffer / SetExternal (for example data the
     // node itself owns after node.set(...)): a non-owning view, valid as
     // long as the node is.
     sharedPtr = std::shared_ptr<void>(ptr, [](void*) {});
@@ -336,7 +336,9 @@ void RegisterLeaves(const conduit::Node& node,
   {
     return;
   }
-  void* ptr = const_cast<void*>(node.data_ptr());
+  // Keyed on the first element, as BufferFromNode looks it up: leaves of a
+  // compacted tree share data_ptr() and differ by their dtype offset.
+  void* ptr = const_cast<void*>(node.element_ptr(0));
   if (ptr == nullptr)
   {
     return;

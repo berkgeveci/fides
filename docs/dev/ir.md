@@ -100,15 +100,17 @@ producer and consumer.
    `OutputBuilder::LookupBufferLifetime` returns it; `BufferFromNode`
    puts it in the `Buffer` it returns.
 2. **Every bulk leaf of an IR produced by the reader has an owner.** So
-   does every leaf bound with `BindBuffer`. For data read from an
+   does every leaf bound with `BindBuffer`, and every leaf of a tree
+   adopted with an owner (`OutputBuilder::SetExternal(tree, owner)`). For
+   data read from an
    in-memory Conduit source the owner is the handle the node was
    registered with (`ExternalDataRegistry::Register`): a node registered
    by raw pointer is not kept alive by it and must outlive the data read
    from it.
 3. **A leaf without an owner is borrowed.** That is a leaf the Conduit node
-   owns (`node.set(...)`) or a bare `set_external`. `BufferFromNode`
-   returns a non-owning view of it, valid only as long as the node and
-   whatever the node points into.
+   owns (`node.set(...)`), a bare `set_external`, or a leaf of a tree
+   adopted without an owner. `BufferFromNode` returns a non-owning view of
+   it, valid only as long as the node and whatever the node points into.
 4. **A buffer recovered from the IR may outlive the builder and pins only
    its own memory.** A consumer that wraps IR memory in its own arrays
    captures the `Buffer`'s handle in them (a Viskores `ArrayHandle`
@@ -147,11 +149,12 @@ They accept any Conduit layout and report errors with the Conduit path of
 the offending node (`items/[0]/partitions/[1]/coordinate_system`):
 
 - A leaf may start at a dtype offset into a larger allocation (the leaves
-  of a compacted Conduit tree share one allocation and are told apart by
+  of a compacted Conduit tree, such as one adopted with
+  `OutputBuilder::SetExternal`, share one allocation and are told apart by
   their offsets). The view starts at the leaf's first element and stays
   zero-copy.
-- A strided or byte-swapped leaf (for example every other element of a
-  larger array, bound with `set_external`) is not a contiguous array. A
+- A strided or byte-swapped leaf (for example a numpy slice such as
+  `a[::2]` set with `set_external`) is not a contiguous array. A
   `Buffer` then owns a compacted copy, and the triple readers read the
   values in place of the pointer. This is the only place where reading
   the IR copies.

@@ -89,13 +89,6 @@ configure_file(
   @ONLY
 )
 
-# Tell CMake to keep external library paths (eg Conduit) in the RPATH upon
-# install, unless the configuring project decided otherwise (relocatable
-# builds pass their own loader-relative CMAKE_INSTALL_RPATH and turn this off).
-if(NOT DEFINED CMAKE_INSTALL_RPATH_USE_LINK_PATH)
-  set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
-endif()
-
 add_library(fides_core ${fides_core_srcs} ${fides_core_private_headers})
 
 # fides_export.h / FIDES_EXPORT: the historical names, generated for fides_core.

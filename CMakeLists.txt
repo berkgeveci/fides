@@ -92,6 +92,14 @@ if (NOT DEFINED FIDES_EXPORT_NAME)
   set(FIDES_EXPORT_NAME "FidesTargets")
 endif()
 
+# Tell CMake to keep external library paths (eg Conduit) in the RPATH upon
+# install, unless the configuring project decided otherwise (relocatable
+# builds pass their own loader-relative CMAKE_INSTALL_RPATH and turn this off).
+# Set here so that every target (fides/, python/) picks up the same default.
+if(NOT DEFINED CMAKE_INSTALL_RPATH_USE_LINK_PATH)
+  set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
+endif()
+
 add_subdirectory(fides)
 
 # add third party

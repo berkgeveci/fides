@@ -10,13 +10,18 @@ writes such trees back to ADIOS2.
     reader.set_data_source_path("source", "data.bp")
     meta = reader.read_metadata()
     data = reader.read({"step_selection": 0})
-    node = data.node          # conduit.Node, zero-copy view; keep `data` alive
+    node = data.node          # conduit.Node, zero-copy view of the read arrays
 
     writer = fides.Writer("out.bp")
     writer.begin_step()
     writer.write(node)        # any conduit.Node in the IR layout, or a Data
     writer.end_step()
     writer.close()
+
+``data.node`` keeps the arrays it views alive on its own (it may outlive
+``data`` and ``reader``). As with any ``conduit.Node``, children and numpy
+arrays fetched from it are views into it: keep the node alive while they are
+in use, or take an independent deep copy with ``data.copy()``.
 
 MPI: an install may carry one build of the bindings per MPI ABI next to the
 serial one (fides/_mpich/, fides/_openmpi/, ... from the fides-io-mpi wheel).

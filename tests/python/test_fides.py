@@ -8,6 +8,7 @@ data model from an in-memory conduit.Node, and round-trips hand-built and
 read IR trees through the writer.
 """
 
+import gc
 import os
 import shutil
 import sys
@@ -206,6 +207,262 @@ def test_write_from_data(src):
     check(np.array_equal(p0.fetch("fields").child(0)["values"], before), "density survives")
 
 
+def churn(nbytes):
+    """Collect garbage and recycle freed memory so that a dangling view
+    would not keep showing the values it used to alias."""
+    gc.collect()
+    junk = [np.full(max(nbytes // 8, 1), -12345.0) for _ in range(8)]
+    del junk
+    gc.collect()
+
+
+def test_node_outlives_data(src):
+    model = os.path.join(src, "structured.json")
+    reference = fides.Reader(model).read()
+    expected = partition(reference.node).fetch("fields").child(0)["values"].copy()
+
+    # The node is all that is kept: the Reader and the Data are temporaries.
+    def read_node():
+        return fides.Reader(model).read().node
+
+    node = read_node()
+    churn(expected.nbytes)
+    check(isinstance(node, conduit.Node), "the view is a conduit.Node")
+    check(np.array_equal(partition(node).fetch("fields").child(0)["values"], expected),
+          "Data.node stays valid after its Data and Reader are gone")
+
+    # Same for a temporary Data handed straight to the writer.
+    filename = "python-temporary-data.bp"
+    shutil.rmtree(filename, ignore_errors=True)
+    writer = fides.Writer(filename)
+    writer.begin_step()
+    writer.write(fides.Reader(model).read().node)
+    churn(expected.nbytes)
+    writer.end_step()
+    writer.close()
+    again = fides.Reader(filename, fides.InputType.BPFile)
+    again.set_data_source_path("source", filename)
+    written = again.read().node  # children are views into the node: hold on to it
+    check(np.array_equal(partition(written).fetch("fields").child(0)["values"], expected),
+          "writing the node of a temporary Data writes the right values")
+
+    # copy() is independent of everything.
+    copy = fides.Reader(model).read().copy()
+    churn(expected.nbytes)
+    check(isinstance(copy, conduit.Node), "copy() returns a conduit.Node")
+    check(np.array_equal(partition(copy).fetch("fields").child(0)["values"], expected),
+          "copy() holds its own arrays")
+
+
+def test_conduit_source_lifetime(src):
+    model = os.path.join(src, "cartesian-conduit.json")
+    nx, ny, nz = 40, 30, 20
+    n = nx * ny * nz
+
+    def make(offset):
+        node = conduit.Node()
+        node["variables/density/shape"].set(np.array([nx, ny, nz], dtype=np.int64))
+        node["variables/density/data"].set(np.arange(n, dtype=np.float64) + offset)
+        return node
+
+    def values(data):
+        return partition(data.node).fetch("fields").child(0)["values"]
+
+    # One reader, a new node per step: each read must see the new node, and
+    # the Data of earlier steps must survive their node being replaced.
+    reader = fides.Reader(model)
+    kept = []
+    for step in range(3):
+        node = make(1000.0 * step)
+        reader.set_data_source_node("source", node)
+        data = reader.read()
+        got = values(data)
+        check(got[0] == 1000.0 * step and got[-1] == 1000.0 * step + n - 1,
+              f"step {step} read from the newly set node, got {got[0]}")
+        kept.append(data)
+    del node
+    churn(8 * n)
+    for step, data in enumerate(kept):
+        check(values(data)[0] == 1000.0 * step, f"Data of step {step} valid after its node was replaced")
+    reader.close()
+
+    # A Data that outlives both the node it was read from and the reader.
+    def read_and_drop():
+        r = fides.Reader(model)
+        r.set_data_source_node("source", make(7.0))
+        return r.read()
+
+    data = read_and_drop()
+    churn(8 * n)
+    got = values(data)
+    check(got[0] == 7.0 and got[-1] == 7.0 + n - 1, "Data keeps its Conduit source node alive")
+
+
+def test_write_strided_arrays():
+    # numpy views with a stride (every other element, one column of an
+    # (n, 3) array) become strided Conduit leaves: they must be written by
+    # value, not as the first n elements of the underlying buffer.
+    filename = "python-strided.bp"
+    shutil.rmtree(filename, ignore_errors=True)
+    ir, keep = hand_built_ir()
+    npts = keep[0].size
+    wide = np.arange(2 * npts, dtype=np.float64)
+    xyz = np.arange(3 * npts, dtype=np.float64).reshape(npts, 3)
+    p0 = partition(ir)
+    for name, array in (("every_other", wide[::2]), ("column", xyz[:, 1])):
+        f = p0["fields"].append()
+        f["name"] = name
+        f["association"] = "points"
+        f["values"].set_external(array)
+    p1 = partition(ir, 0, 1)
+    for name, array in (("every_other", wide[1::2]), ("column", xyz[:, 2])):
+        f = p1["fields"].append()
+        f["name"] = name
+        f["association"] = "points"
+        f["values"].set_external(array)
+
+    writer = fides.Writer(filename)
+    writer.begin_step()
+    writer.write(ir)
+    writer.end_step()
+    writer.close()
+
+    reader = fides.Reader(filename, fides.InputType.BPFile)
+    reader.set_data_source_path("source", filename)
+    reader.read_metadata()
+    data = reader.read()
+    expected = [{"every_other": wide[::2], "column": xyz[:, 1]},
+                {"every_other": wide[1::2], "column": xyz[:, 2]}]
+    for block in range(2):
+        fields = partition(data.node, 0, block).fetch("fields")
+        got = {fields.child(i)["name"]: fields.child(i)["values"]
+               for i in range(fields.number_of_children())}
+        for name, array in expected[block].items():
+            check(np.array_equal(got[name], array), f"strided field '{name}' of block {block}")
+
+
+def test_write_rejects_mismatched_sizes():
+    # A field shorter than its mesh used to be read past its end.
+    ir, keep = hand_built_ir()
+    short = np.arange(7, dtype=np.float64)
+    f = partition(ir)["fields"].append()
+    f["name"] = "short"
+    f["association"] = "points"
+    f["values"].set_external(short)
+    filename = "python-short-field.bp"
+    shutil.rmtree(filename, ignore_errors=True)
+    writer = fides.Writer(filename)
+    writer.begin_step()
+    try:
+        writer.write(ir)
+    except RuntimeError as e:
+        check("short" in str(e), f"error names the field: {e}")
+    else:
+        raise AssertionError("a field shorter than the mesh must be rejected")
+    writer.end_step()
+    writer.close()
+    shutil.rmtree(filename, ignore_errors=True)
+
+
+def test_selections():
+    # A bare field name selects the field whatever its association; other
+    # shapes of `selections` are errors, not "read everything".
+    filename = "python-selections.bp"
+    shutil.rmtree(filename, ignore_errors=True)
+    ir, keep = hand_built_ir()
+    writer = fides.Writer(filename)
+    writer.begin_step()
+    writer.write(ir)
+    writer.end_step()
+    writer.close()
+
+    reader = fides.Reader(filename, fides.InputType.BPFile)
+    reader.set_data_source_path("source", filename)
+    reader.read_metadata()
+
+    def names(selections):
+        data = reader.read(selections)
+        p = partition(data.node)
+        if not p.has_child("fields"):
+            return []
+        fields = p.fetch("fields")
+        return sorted(fields.child(i)["name"] for i in range(fields.number_of_children()))
+
+    check(names({"fields": ["pressure"]}) == ["pressure"], "bare name selects a cell field")
+    check(names({"fields": ["temperature"]}) == ["temperature"], "bare name selects a point field")
+    check(names({"fields": [{"name": "pressure"}]}) == ["pressure"], "dict without association")
+    check(names({"fields": [("pressure", "points")]}) == [], "explicit association is exact")
+    check(names({"fields": [("pressure", "cells"), "temperature"]}) == ["pressure", "temperature"],
+          "mixed selection forms")
+
+    for bad in (0, "temperature", [("block_selection", [1])],
+                {"fields": "temperature"}, {"block_selection": 1},
+                {"dataset_selection": "a"}):
+        try:
+            reader.read(bad)
+        except TypeError:
+            pass
+        else:
+            raise AssertionError(f"selections={bad!r} must raise TypeError")
+    try:
+        reader.read({"no_such_key": 1})
+    except KeyError:
+        pass
+    else:
+        raise AssertionError("an unknown selection key must raise KeyError")
+    reader.close()
+
+
+def test_read_without_metadata(src):
+    # A data model that takes its field list from attributes of the file:
+    # read() without a read_metadata() first used to crash the interpreter.
+    filename = os.path.join(src, "data", "tris-blocks-attr.bp")
+
+    def field_names(call_metadata):
+        reader = fides.Reader(filename, fides.InputType.BPFile)
+        reader.set_data_source_path("source", filename)
+        if call_metadata:
+            reader.read_metadata()
+        data = reader.read()
+        fields = partition(data.node).fetch("fields")
+        return sorted(fields.child(i)["name"] for i in range(fields.number_of_children()))
+
+    expected = field_names(True)
+    check(len(expected) > 0, "the fixture has fields")
+    check(field_names(False) == expected, "read() without read_metadata() reads the same fields")
+
+
+def test_write_whole_dataset_field():
+    filename = "python-field-data.bp"
+    shutil.rmtree(filename, ignore_errors=True)
+    ir, keep = hand_built_ir()
+    summaries = [np.array([1.0, 2.0, 3.0]), np.array([4.0])]
+    for block, summary in enumerate(summaries):
+        f = partition(ir, 0, block)["fields"].append()
+        f["name"] = "summary"
+        f["association"] = "whole_dataset"
+        f["values"].set_external(summary)
+    writer = fides.Writer(filename)
+    writer.begin_step()
+    writer.write(ir)
+    writer.end_step()
+    writer.close()
+
+    reader = fides.Reader(filename, fides.InputType.BPFile)
+    reader.set_data_source_path("source", filename)
+    meta = reader.read_metadata()
+    check({"name": "summary", "association": "whole_dataset"} in meta["fields"],
+          f"whole-dataset field listed: {meta['fields']}")
+    data = reader.read({"fields": ["summary"]})
+    for block, summary in enumerate(summaries):
+        fields = partition(data.node, 0, block).fetch("fields")
+        check(fields.number_of_children() == 1 and fields.child(0)["association"] == "whole_dataset",
+              f"block {block}: one whole-dataset field")
+        # (Conduit hands a one-element leaf back as a scalar.)
+        check(np.array_equal(np.atleast_1d(fields.child(0)["values"]), summary),
+              f"block {block}: values")
+
+
 def main(argv):
     if len(argv) != 2:
         print(__doc__)
@@ -217,6 +474,13 @@ def main(argv):
     test_conduit_source(src)
     test_write_roundtrip()
     test_write_from_data(src)
+    test_node_outlives_data(src)
+    test_conduit_source_lifetime(src)
+    test_write_strided_arrays()
+    test_write_rejects_mismatched_sizes()
+    test_selections()
+    test_read_without_metadata(src)
+    test_write_whole_dataset_field()
     print("all Python binding tests passed")
     return 0
 

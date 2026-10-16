@@ -91,19 +91,70 @@ py::object CopyNodeToPython(const conduit::Node& src)
   return py::reinterpret_steal<py::object>(obj);
 }
 
-/// A new conduit.Node owned by Python whose leaves alias \c src.
-py::object ViewNodeToPython(const conduit::Node& src)
+/// The Python type of IR views: a subclass of conduit.Node, so that it is
+/// accepted wherever a conduit.Node is, whose instances have a __dict__
+/// in which the view can hold a reference to the owner of the memory it
+/// aliases (plain conduit.Node objects cannot carry attributes).
+py::object ViewNodeType()
+{
+  static PyObject* type = nullptr; // immortal: kept for the life of the interpreter
+  if (type == nullptr)
+  {
+    py::object base = py::module_::import("conduit").attr("Node");
+    py::dict ns;
+    ns["__doc__"] = "conduit.Node view of a Fides intermediate representation; keeps the "
+                    "data it aliases alive.";
+    ns["__module__"] = "fides";
+    py::object cls =
+      py::module_::import("builtins").attr("type")("IRNode", py::make_tuple(base), ns);
+    type = cls.release().ptr();
+  }
+  return py::reinterpret_borrow<py::object>(type);
+}
+
+/// A new conduit.Node owned by Python whose leaves alias \c src. The node
+/// holds \c owner, which keeps the aliased memory valid, for as long as
+/// the Python object lives.
+py::object ViewNodeToPython(const conduit::Node& src, std::shared_ptr<void> owner)
 {
   EnsureConduitApi();
-  auto* view = new conduit::Node();
-  view->set_external(src);
-  PyObject* obj = PyConduit_Node_Python_Wrap(view, /*owns=*/1);
-  if (!obj)
+  py::object view = ViewNodeType()();
+  PyConduit_Node_Get_Node_Ptr(view.ptr())->set_external(src);
+  auto* held = new std::shared_ptr<void>(std::move(owner));
+  py::capsule capsule(held, [](void* p) { delete static_cast<std::shared_ptr<void>*>(p); });
+  py::setattr(view, "_fides_owner", capsule);
+  return view;
+}
+
+/// Shares ownership of a Python conduit.Node with C++: the object stays
+/// referenced until the last copy of the shared_ptr is gone, wherever and
+/// whenever that happens.
+std::shared_ptr<conduit::Node> ShareNodeFromPython(const py::object& obj)
+{
+  conduit::Node* ptr = NodeFromPython(obj);
+  struct Holder
   {
-    delete view;
-    throw py::error_already_set();
-  }
-  return py::reinterpret_steal<py::object>(obj);
+    explicit Holder(py::object o)
+      : Object(std::move(o))
+    {
+    }
+    ~Holder()
+    {
+      if (Py_IsInitialized())
+      {
+        py::gil_scoped_acquire gil;
+        this->Object = py::object();
+      }
+      else
+      {
+        // The interpreter is gone; there is nothing left to release into.
+        this->Object.release();
+      }
+    }
+    py::object Object;
+  };
+  auto holder = std::make_shared<Holder>(obj);
+  return std::shared_ptr<conduit::Node>(holder, ptr);
 }
 
 // --- MPI -------------------------------------------------------------------
@@ -166,22 +217,55 @@ fides::FieldAssociation AssociationFromPython(const py::handle& obj)
   return fides::FieldAssociationFromString(s);
 }
 
-fides::metadata::FieldInformation FieldInfoFromPython(const py::handle& obj)
+/// A list or tuple (not a str, which is a sequence of characters) as a
+/// sequence, or a TypeError naming the selection key.
+py::sequence SequenceFromPython(const py::handle& obj, const std::string& key)
 {
+  if (!py::isinstance<py::list>(obj) && !py::isinstance<py::tuple>(obj))
+  {
+    throw py::type_error("selection '" + key + "' must be a list or tuple, got " +
+                         std::string(py::str(py::type::of(obj).attr("__name__"))));
+  }
+  return py::reinterpret_borrow<py::sequence>(obj);
+}
+
+/// One entry of the `fields` selection. A bare name (or a dict without an
+/// association) selects the field whatever it is attached to, so it is
+/// listed under every association; the reader keeps the ones that exist.
+void AppendFieldInfoFromPython(const py::handle& obj,
+                               std::vector<fides::metadata::FieldInformation>& out)
+{
+  auto anyAssociation = [&out](const std::string& name)
+  {
+    for (auto assoc : { fides::FieldAssociation::Points,
+                        fides::FieldAssociation::Cells,
+                        fides::FieldAssociation::WholeDataSet })
+    {
+      out.emplace_back(name, assoc);
+    }
+  };
   if (py::isinstance<py::str>(obj))
   {
-    return fides::metadata::FieldInformation(py::str(obj), fides::FieldAssociation::Points);
+    anyAssociation(py::str(obj));
+    return;
   }
   if (py::isinstance<py::dict>(obj))
   {
     py::dict d = py::reinterpret_borrow<py::dict>(obj);
+    if (!d.contains("name"))
+    {
+      throw py::key_error("a field selection dict needs a 'name'");
+    }
     const std::string name = py::str(d["name"]);
-    fides::FieldAssociation assoc = fides::FieldAssociation::Points;
     if (d.contains("association"))
     {
-      assoc = AssociationFromPython(d["association"]);
+      out.emplace_back(name, AssociationFromPython(d["association"]));
     }
-    return fides::metadata::FieldInformation(name, assoc);
+    else
+    {
+      anyAssociation(name);
+    }
+    return;
   }
   if (py::isinstance<py::tuple>(obj) || py::isinstance<py::list>(obj))
   {
@@ -190,7 +274,8 @@ fides::metadata::FieldInformation FieldInfoFromPython(const py::handle& obj)
     {
       throw py::value_error("a field selection pair must be (name, association)");
     }
-    return fides::metadata::FieldInformation(py::str(seq[0]), AssociationFromPython(seq[1]));
+    out.emplace_back(py::str(seq[0]), AssociationFromPython(seq[1]));
+    return;
   }
   throw py::type_error("field selections are names, (name, association) pairs or dicts");
 }
@@ -203,6 +288,11 @@ fides::metadata::MetaData SelectionsFromPython(const py::object& obj)
   {
     return md;
   }
+  if (!py::isinstance<py::dict>(obj))
+  {
+    throw py::type_error("selections must be a dict such as {'step_selection': 0}, got " +
+                         std::string(py::str(py::type::of(obj).attr("__name__"))));
+  }
   py::dict d = py::reinterpret_borrow<py::dict>(obj);
   for (auto item : d)
   {
@@ -214,6 +304,7 @@ fides::metadata::MetaData SelectionsFromPython(const py::object& obj)
     }
     else if (name == "block_selection" || name == "plane_selection")
     {
+      SequenceFromPython(value, name);
       fides::metadata::Vector<size_t> v(value.cast<std::vector<size_t>>());
       md.Set(name == "block_selection" ? fides::keys::BLOCK_SELECTION()
                                        : fides::keys::PLANE_SELECTION(),
@@ -222,9 +313,9 @@ fides::metadata::MetaData SelectionsFromPython(const py::object& obj)
     else if (name == "fields")
     {
       fides::metadata::Vector<fides::metadata::FieldInformation> v;
-      for (auto f : py::reinterpret_borrow<py::sequence>(value))
+      for (auto f : SequenceFromPython(value, name))
       {
-        v.Data.push_back(FieldInfoFromPython(f));
+        AppendFieldInfoFromPython(f, v.Data);
       }
       md.Set(fides::keys::FIELDS(), v);
     }
@@ -235,7 +326,7 @@ fides::metadata::MetaData SelectionsFromPython(const py::object& obj)
     else if (name == "dataset_selection")
     {
       fides::metadata::Vector<fides::metadata::String> v;
-      for (auto s : py::reinterpret_borrow<py::sequence>(value))
+      for (auto s : SequenceFromPython(value, name))
       {
         v.Data.push_back(fides::metadata::String(py::str(s)));
       }
@@ -340,7 +431,10 @@ py::dict MetaDataToPython(const fides::metadata::MetaData& md)
 // --- Data: the IR handed to Python -----------------------------------------
 
 /// Holds the OutputBuilder a read produced. `node` is a zero-copy
-/// conduit.Node view into it, valid as long as this object lives.
+/// conduit.Node view into it. The view shares ownership of the builder, so
+/// it stays valid on its own; as everywhere in Conduit's Python API, the
+/// children and numpy arrays fetched from it are only valid while it (or
+/// this object) is alive.
 class Data
 {
 public:
@@ -356,10 +450,13 @@ public:
   {
     if (this->View.is_none())
     {
-      this->View = ViewNodeToPython(this->Builder->GetOutputNode());
+      this->View = ViewNodeToPython(this->Builder->GetOutputNode(), this->Builder);
     }
     return this->View;
   }
+  /// An independent conduit.Node: structure and arrays are copied, nothing
+  /// refers back to the reader's buffers.
+  py::object Copy() const { return CopyNodeToPython(this->Builder->GetOutputNode()); }
   std::string ToYaml() const { return this->Builder->DumpAsYaml(); }
   size_t NumberOfItems() const
   {
@@ -426,11 +523,13 @@ public:
 
   void SetDataSourceNode(const std::string& source, const py::object& node)
   {
-    conduit::Node* ptr = NodeFromPython(node);
+    // The registry, the data source and every zero-copy buffer read from
+    // the node share ownership of the Python object, so a Data read from
+    // it stays valid after the node is replaced or the reader is gone.
+    std::shared_ptr<conduit::Node> shared = ShareNodeFromPython(node);
     this->ReleaseToken(source);
-    std::string token = fides::io::ExternalDataRegistry::Instance().Register(ptr);
+    std::string token = fides::io::ExternalDataRegistry::Instance().Register(std::move(shared));
     this->Tokens[source] = token;
-    this->Nodes[source] = node; // keep the Python node alive
     this->SourcePaths[source] = token;
   }
 
@@ -504,14 +603,12 @@ private:
     {
       fides::io::ExternalDataRegistry::Instance().Unregister(it->second);
       this->Tokens.erase(it);
-      this->Nodes.erase(source);
     }
   }
 
   std::unique_ptr<fides::io::DataSetReader> Impl;
   Paths SourcePaths;
   std::map<std::string, std::string> Tokens;
-  std::map<std::string, py::object> Nodes;
 };
 
 // --- Writer ----------------------------------------------------------------
@@ -555,9 +652,11 @@ public:
   void Write(const py::object& data)
   {
     auto builder = BuilderFromPython(data);
-    this->Impl->Write(*builder);
-    // ADIOS2 defers the puts until EndStep: keep the source alive until then.
+    // Pinned before the write: the BP engines copy the data inside Write,
+    // but an engine may read the arrays as late as EndStep, and a write
+    // that throws half way has already queued some of them.
     this->Pending.emplace_back(data, builder);
+    this->Impl->Write(*builder);
   }
 
   void EndStep()
@@ -593,8 +692,10 @@ private:
     return builder;
   }
 
-  std::unique_ptr<fides::io::DataSetWriter> Impl;
+  // Declared before Impl so that it outlives it: the writer's destructor
+  // ends an open step and may still read the pinned arrays.
   std::vector<std::pair<py::object, std::shared_ptr<fides::OutputBuilder>>> Pending;
+  std::unique_ptr<fides::io::DataSetWriter> Impl;
 };
 
 } // anonymous namespace
@@ -641,8 +742,13 @@ PYBIND11_MODULE(_fides, m)
   py::class_<Data>(m, "Data", "The intermediate representation produced by Reader.read()")
     .def_property_readonly("node",
                            &Data::Node,
-                           "Zero-copy conduit.Node view of the IR (docs/dev/ir.md). Valid "
-                           "while this Data object is alive.")
+                           "Zero-copy conduit.Node view of the IR (docs/dev/ir.md). The node "
+                           "keeps the data it views alive, so it may outlive this Data and the "
+                           "Reader. Children and numpy arrays fetched from it are views too: "
+                           "keep the node (or this Data) alive while using them, or use copy().")
+    .def("copy",
+         &Data::Copy,
+         "An independent conduit.Node holding a deep copy of the IR (arrays included).")
     .def_property_readonly("number_of_items", &Data::NumberOfItems)
     .def("to_yaml", &Data::ToYaml)
     .def("__repr__",
@@ -676,7 +782,9 @@ PYBIND11_MODULE(_fides, m)
          py::arg("source"),
          py::arg("node"),
          "Serve a data_sources[] entry of type 'conduit' from an in-memory conduit.Node. "
-         "The reader keeps a reference to the node.")
+         "The reader and the Data objects read from the node keep it alive; call again "
+         "with another node to serve the next step from it. Arrays the node only "
+         "references (set_external) must be kept alive by the caller.")
     .def("set_data_source_parameters",
          &Reader::SetDataSourceParameters,
          py::arg("source"),
@@ -698,7 +806,8 @@ PYBIND11_MODULE(_fides, m)
          py::arg("paths") = py::none(),
          "Read the data selected by `selections` ({step_selection, block_selection, fields, "
          "group_selection, dataset_selection, plane_insertion, add_r_field, ...}) and return "
-         "it as a Data whose .node is the IR.")
+         "it as a Data whose .node is the IR. `fields` is a list of names (the field "
+         "whatever its association), (name, association) pairs or {name, association} dicts.")
     .def("prepare_next_step", &Reader::PrepareNextStep, py::arg("paths") = py::none())
     .def_property_readonly("data_source_names", &Reader::GetDataSourceNames)
     .def("group_names", &Reader::GetGroupNames, py::arg("paths") = py::none())

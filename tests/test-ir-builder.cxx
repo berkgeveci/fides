@@ -201,9 +201,10 @@ bool TestLifetime()
   return ok;
 }
 
-// Leaves that did not come through BindBuffer: data the node owns, and
-// external leaves that carry a dtype offset or a stride. BufferFromNode
-// must hand back the right values for all of them.
+// Leaves that did not come through BindBuffer: data the node owns, trees
+// adopted with SetExternal whose leaves carry a dtype offset (compacted
+// trees) or a stride. BufferFromNode must hand back the right values for
+// all of them.
 bool TestForeignLeaves()
 {
   bool ok = true;
@@ -271,6 +272,93 @@ bool TestForeignLeaves()
     ok &= Check(strided.IsValid() && strided.NumValues == 3 && strided.GetValue<float>(0) == 10.f &&
                   strided.GetValue<float>(1) == 20.f && strided.GetValue<float>(2) == 30.f,
                 "strided leaf: values follow the stride");
+  }
+
+  conduit::Node tree;
+  conduit::Node& part = tree["items"].append()["partitions"].append();
+  part["coordinate_system/type"] = "array";
+  part["coordinate_system/values"].set(std::vector<double>{ 0, 0, 0, 1, 0, 0, 0, 1, 0 });
+  part["coordinate_system/values_num_components"] = 3;
+  part["cell_set/type"] = "single_type";
+  part["cell_set/connectivity"].set(std::vector<int32_t>{ 0, 1, 2 });
+  conduit::Node& field = part["fields"].append();
+  field["name"] = "v";
+  field["values"].set(std::vector<float>{ 10.f, 20.f, 30.f });
+
+  // Compacted tree: every leaf shares one allocation and is located by its
+  // dtype offset.
+  {
+    conduit::Node compact;
+    tree.compact_to(compact);
+    fides::OutputBuilder builder;
+    builder.SetExternal(compact);
+    const conduit::Node& p = builder.GetOutputNode()["items"][0]["partitions"][0];
+    ok &= Check(p["cell_set/connectivity"].dtype().offset() != 0,
+                "compacted leaf carries a dtype offset");
+    fides::Buffer pts = fides::BufferFromNode(builder, p["coordinate_system"], "values");
+    fides::Buffer conn = fides::BufferFromNode(builder, p["cell_set"], "connectivity");
+    fides::Buffer vals = fides::BufferFromNode(builder, p["fields"][0], "values");
+    ok &= Check(pts.IsValid() && conn.IsValid() && vals.IsValid(), "compacted leaves valid");
+    ok &= Check(pts.IsValid() && pts.NumValues == 3 && pts.GetValue<double>(3) == 1.0 &&
+                  pts.GetValue<double>(7) == 1.0,
+                "compacted leaf: coordinates");
+    ok &= Check(conn.IsValid() && conn.GetValue<int32_t>(0) == 0 &&
+                  conn.GetValue<int32_t>(1) == 1 && conn.GetValue<int32_t>(2) == 2,
+                "compacted leaf: connectivity");
+    ok &=
+      Check(vals.IsValid() && vals.GetValue<float>(0) == 10.f && vals.GetValue<float>(2) == 30.f,
+            "compacted leaf: field values");
+    ok &= Check(conn.IsValid() &&
+                  conn.GetPointer<int32_t>() == p["cell_set/connectivity"].as_int32_ptr(),
+                "compacted leaf is a zero-copy view");
+  }
+
+  // SetExternal with an owner: recovered buffers keep the owner alive.
+  {
+    auto owner = std::make_shared<conduit::Node>(tree);
+    std::weak_ptr<conduit::Node> watcher = owner;
+    fides::Buffer vals;
+    {
+      fides::OutputBuilder builder;
+      builder.SetExternal(*owner, owner);
+      owner.reset();
+      const conduit::Node& p = builder.GetOutputNode()["items"][0]["partitions"][0];
+      vals = fides::BufferFromNode(builder, p["fields"][0], "values");
+    }
+    ok &= Check(!watcher.expired(), "buffer from SetExternal keeps the tree's owner alive");
+    ok &= Check(vals.IsValid() && vals.GetValue<float>(1) == 20.f, "owned external leaf: values");
+    vals = fides::Buffer{};
+    ok &= Check(watcher.expired(), "owner released with the last buffer");
+  }
+
+  // Strided leaf: every other element of a wider array. A Buffer cannot
+  // describe that, so BufferFromNode returns a compacted copy.
+  {
+    std::vector<float> wide = { 10.f, -1.f, 20.f, -1.f, 30.f, -1.f };
+    conduit::Node strided;
+    strided.set(tree);
+    conduit::Node& f = strided["items"][0]["partitions"][0]["fields"][0];
+    f["values"].set_external(conduit::DataType::float32(3, 0, 2 * sizeof(float)),
+                             static_cast<void*>(wide.data()));
+    fides::OutputBuilder builder;
+    builder.SetExternal(strided);
+    const conduit::Node& p = builder.GetOutputNode()["items"][0]["partitions"][0];
+    fides::Buffer vals = fides::BufferFromNode(builder, p["fields"][0], "values");
+    ok &= Check(vals.IsValid() && vals.NumValues == 3, "strided leaf: valid, three values");
+    ok &= Check(vals.IsValid() && vals.GetValue<float>(0) == 10.f &&
+                  vals.GetValue<float>(1) == 20.f && vals.GetValue<float>(2) == 30.f,
+                "strided leaf: values follow the stride");
+
+    // A strided leaf with a non-zero offset (the odd elements).
+    wide = { -1.f, 1.f, -1.f, 2.f, -1.f, 3.f };
+    f["values"].set_external(conduit::DataType::float32(3, sizeof(float), 2 * sizeof(float)),
+                             static_cast<void*>(wide.data()));
+    builder.SetExternal(strided);
+    const conduit::Node& p2 = builder.GetOutputNode()["items"][0]["partitions"][0];
+    vals = fides::BufferFromNode(builder, p2["fields"][0], "values");
+    ok &= Check(vals.IsValid() && vals.GetValue<float>(0) == 1.f &&
+                  vals.GetValue<float>(1) == 2.f && vals.GetValue<float>(2) == 3.f,
+                "strided leaf with offset: values");
   }
   return ok;
 }
