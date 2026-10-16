@@ -17,7 +17,19 @@ Changing a key here is an API change and needs a changelog entry.
 4. Anything master's ADIOS2 wire format can express is representable, so
    a file written by Fides round-trips through the IR byte-identically.
 
-## Buffers and lifetime
+## The API between Fides and its consumers
+
+The IR is a Conduit tree, but the API between Fides and the code that
+produces or consumes it (VTK's IO/Fides module, the Viskores adapter,
+the writer) is the tree **plus** Fides's
+data-management and decoding API. Conduit records where external memory
+is, not who owns it, so ownership travels next to the tree in
+`fides::OutputBuilder`. Producers and consumers always depend on Fides
+for it, and read the tree's leaves through Fides's decoding helpers
+rather than through Conduit's pointer accessors, so that every consumer
+interprets a leaf the same way.
+
+### Buffers
 
 Bulk data is carried as `fides::Buffer` (`fides/FidesTypes.h`):
 
@@ -37,32 +49,72 @@ pointer-keyed lifetime table on the builder. When `NumComponents != 1` a
 sibling `<key>_num_components` (int32) is written; the Conduit node itself
 holds `NumValues * NumComponents` elements.
 
-`fides::BufferFromNode(builder, parent, key)` is the inverse. It recovers
-the lifetime handle through `OutputBuilder::LookupBufferLifetime`, so a
-`Buffer` obtained from the IR keeps the data alive independently of the
-builder. Backend arrays that wrap IR memory must capture that handle (in a
-Viskores `ArrayHandle` deleter, a VTK free-function trampoline, ...).
+`fides::BufferFromNode(builder, parent, key)` is the inverse: it reads a
+leaf with the layout it declares and recovers its owner.
 
-Consumers must read bulk data through `BufferFromNode`, not through
-`conduit::Node::data_ptr()`. A producer may hand over leaves that were not
-bound with `BindBuffer`, and `BufferFromNode` is what makes them uniform:
+### Ownership
 
-- A leaf the Conduit node owns (`node.set(...)`) or a bare `set_external`
-  comes back as a non-owning view, valid as long as the builder is.
-- A leaf may start at a dtype offset into a larger allocation (the leaves
-  of a compacted Conduit tree share one allocation and are told apart by
-  their offsets). The view starts at the leaf's first element and stays
-  zero-copy.
-- A strided or byte-swapped leaf (for example every other element of a
-  larger array, bound with `set_external`) is not a contiguous array. The `Buffer` then owns a
-  compacted copy; this is the only place where reading the IR copies.
+These rules are the data-management contract. They hold for every
+producer and consumer.
+
+1. **The owner of a leaf is keyed by the address of its first element**
+   (`conduit::Node::element_ptr(0)`), which the builder's lifetime table
+   maps to the `shared_ptr` that keeps the memory alive.
+   `OutputBuilder::LookupBufferLifetime` returns it; `BufferFromNode`
+   puts it in the `Buffer` it returns.
+2. **Every bulk leaf of an IR produced by the reader has an owner.** So
+   does every leaf bound with `BindBuffer`. For data read from an
+   in-memory Conduit source the owner is the handle the node was
+   registered with (`ExternalDataRegistry::Register`): a node registered
+   by raw pointer is not kept alive by it and must outlive the data read
+   from it.
+3. **A leaf without an owner is borrowed.** That is a leaf the Conduit node
+   owns (`node.set(...)`) or a bare `set_external`. `BufferFromNode`
+   returns a non-owning view of it, valid only as long as the node and
+   whatever the node points into.
+4. **A buffer recovered from the IR may outlive the builder and pins only
+   its own memory.** A consumer that wraps IR memory in its own arrays
+   captures the `Buffer`'s handle in them (a Viskores `ArrayHandle`
+   deleter, a VTK free-function table), so that dropping the builder frees
+   every buffer no array still uses, and keeping one array keeps exactly
+   its buffer.
+5. **IR buffers are read-only views.** Writing through them can corrupt
+   ADIOS2 engine memory, a user's Conduit node, or a buffer the reader
+   reuses for static data.
+6. **Producers keep their memory alive through the owner they bind.** A
+   backend extractor binds its arrays with an owner that holds the
+   backend's array (a `vtkSmartPointer`, a Viskores `ArrayHandle`), so the
+   IR may outlive the backend object it was extracted from.
 
 Binding the same raw pointer twice is idempotent when both `Buffer`s share
 a control block. Sub-views made with the `shared_ptr` aliasing constructor
 are fine. Two independent owners of one allocation are a programmer error.
 
-IR buffers are read-only views. Writing through them can corrupt ADIOS2
-engine memory or a user's Conduit node.
+### Decoding
+
+Consumers read leaves through `fides/IRDecode.h` and `BufferFromNode`, not
+through `conduit::Node::data_ptr()` or the `as_*_ptr()` accessors:
+
+- `BufferFromNode` for bulk leaves, `RequireBuffer` when the leaf is
+  mandatory, `FlatBufferFromNode` for connectivity and offsets (which a
+  reader may return as `[cells, vertices per cell]` tuples).
+- `ReadInt64Triple` / `ReadFloat64Triple` for `dims`, `start`, `origin`
+  and `spacing`; `ReadCellSetStart` for `cell_set/start`.
+- `RequireChild` for mandatory children; `IsFusionType` for the
+  `fides/...` types.
+
+They accept any Conduit layout and report errors with the Conduit path of
+the offending node (`items/[0]/partitions/[1]/coordinate_system`):
+
+- A leaf may start at a dtype offset into a larger allocation (the leaves
+  of a compacted Conduit tree share one allocation and are told apart by
+  their offsets). The view starts at the leaf's first element and stays
+  zero-copy.
+- A strided or byte-swapped leaf (for example every other element of a
+  larger array, bound with `set_external`) is not a contiguous array. A
+  `Buffer` then owns a compacted copy, and the triple readers read the
+  values in place of the pointer. This is the only place where reading
+  the IR copies.
 
 Consumers may attach their own optional sibling metadata next to a bound
 buffer using the suffix `_type_hint` (for example `values_type_hint:
