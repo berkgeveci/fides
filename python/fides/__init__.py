@@ -45,13 +45,18 @@ def _load():
     abi = mpi_abi()
     if abi is not None:
         try:
-            return importlib.import_module(f"{__name__}._{abi}._fides"), True
+            return importlib.import_module(f"{__name__}._{abi}._fides")
         except ImportError:
-            pass  # no MPI build for this ABI installed: fall back to serial
-    return importlib.import_module(f"{__name__}._fides"), False
+            pass  # no MPI build for this ABI installed: fall back to the default
+    return importlib.import_module(f"{__name__}._fides")
 
 
-_fides, is_built_with_mpi = _load()
+_fides = _load()
+
+# Whether the loaded bindings were compiled with MPI: reported by the module
+# itself, so it is right for a plain MPI-enabled build as well as for the
+# per-ABI builds of the fides-io-mpi wheel.
+is_built_with_mpi = _fides.is_built_with_mpi
 
 Data = _fides.Data
 InputType = _fides.InputType

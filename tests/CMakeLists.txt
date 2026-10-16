@@ -460,7 +460,10 @@ if(FIDES_ENABLE_PYTHON)
       ${CMAKE_CURRENT_SOURCE_DIR})
   # MallocScribble (macOS) / MALLOC_PERTURB_ (glibc) overwrite freed memory,
   # so that the lifetime tests cannot pass by reading stale values.
+  # The timeout bounds the one test whose failure mode is a hang (a blocking
+  # read that does not release the GIL).
   set_tests_properties(test-python PROPERTIES
+    TIMEOUT 300
     ENVIRONMENT "PYTHONPATH=${FIDES_BINARY_DIR}/python:${FIDES_CONDUIT_PYTHONPATH};MallocScribble=1;MALLOC_PERTURB_=165")
   fides_test_workdir(test-python)
 endif()

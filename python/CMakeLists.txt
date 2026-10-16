@@ -57,8 +57,9 @@ set(FIDES_CONDUIT_PYTHONPATH "${_conduit_pythonpath}" CACHE INTERNAL
 pybind11_add_module(_fides fides_python.cxx)
 target_link_libraries(_fides PRIVATE fides_core ${MPI_LIBS})
 target_include_directories(_fides PRIVATE "${_conduit_python_dir}")
+# The Fides version (version.txt / git describe), not project()'s placeholder.
 target_compile_definitions(_fides PRIVATE ${MPI_DEFS}
-  FIDES_PY_VERSION="${PROJECT_VERSION}")
+  FIDES_PY_VERSION="${Fides_VERSION_MAJOR}.${Fides_VERSION_MINOR}.${Fides_VERSION_PATCH}")
 set(FIDES_PYTHON_MODULE_DIR "python-modules" CACHE STRING
   "Install directory for the fides Python package (relative to the prefix, or absolute)")
 set(FIDES_PYTHON_MPI_VARIANT "" CACHE STRING

@@ -489,11 +489,15 @@ public:
     {
       p = params.cast<fides::Params>();
     }
+    // Opening a BP file or a stream can block (an SST reader waits for its
+    // writer): let other Python threads run meanwhile.
 #if FIDES_USE_MPI && defined(FIDES_HAS_MPI4PY)
     if (!comm.is_none())
     {
+      MPI_Comm mpiComm = CommFromPython(comm);
+      py::gil_scoped_release release;
       this->Impl = std::make_unique<fides::io::DataSetReader>(
-        dataModel, inputType, streamSteps, CommFromPython(comm), p, createSharedPoints);
+        dataModel, inputType, streamSteps, mpiComm, p, createSharedPoints);
       return;
     }
 #else
@@ -503,6 +507,7 @@ public:
                             "(mpi4py was not found when it was configured)");
     }
 #endif
+    py::gil_scoped_release release;
     this->Impl = std::make_unique<fides::io::DataSetReader>(
       dataModel, inputType, streamSteps, p, createSharedPoints);
   }
@@ -543,33 +548,56 @@ public:
     this->Impl->SetDataSourceIO(source, ioAddress);
   }
 
+  // The calls below do file or stream I/O and may block for a long time
+  // (waiting for the next step of a stream). The arguments are converted
+  // first, then the GIL is released for the Fides call so that other
+  // Python threads keep running, and taken again to build the result.
+
   py::dict ReadMetaData(const std::string& group, const py::object& paths)
   {
-    return MetaDataToPython(this->Impl->ReadMetaData(this->ResolvePaths(paths), group));
+    const Paths resolved = this->ResolvePaths(paths);
+    fides::metadata::MetaData md;
+    {
+      py::gil_scoped_release release;
+      md = this->Impl->ReadMetaData(resolved, group);
+    }
+    return MetaDataToPython(md);
   }
 
   Data Read(const py::object& selections, const py::object& paths)
   {
-    auto md = SelectionsFromPython(selections);
-    return Data(this->Impl->ReadDataSet(this->ResolvePaths(paths), md));
+    const auto md = SelectionsFromPython(selections);
+    const Paths resolved = this->ResolvePaths(paths);
+    std::shared_ptr<fides::OutputBuilder> ir;
+    {
+      py::gil_scoped_release release;
+      ir = this->Impl->ReadDataSet(resolved, md);
+    }
+    return Data(std::move(ir));
   }
 
   fides::StepStatus PrepareNextStep(const py::object& paths)
   {
-    return this->Impl->PrepareNextStep(this->ResolvePaths(paths));
+    const Paths resolved = this->ResolvePaths(paths);
+    py::gil_scoped_release release;
+    return this->Impl->PrepareNextStep(resolved);
   }
 
   std::vector<std::string> GetDataSourceNames() { return this->Impl->GetDataSourceNames(); }
 
   std::vector<std::string> GetGroupNames(const py::object& paths)
   {
-    auto names = this->Impl->GetGroupNames(this->ResolvePaths(paths));
+    const Paths resolved = this->ResolvePaths(paths);
+    py::gil_scoped_release release;
+    auto names = this->Impl->GetGroupNames(resolved);
     return std::vector<std::string>(names.begin(), names.end());
   }
 
   std::vector<std::string> GetDataSetNames(const py::object& paths)
   {
-    return this->Impl->GetDataSetNames(this->ResolvePaths(paths));
+    const Paths resolved = this->ResolvePaths(paths);
+    py::gil_scoped_release release;
+    return this->Impl->GetDataSetNames(resolved);
   }
 
   py::object SchemaAssembly() const { return CopyNodeToPython(this->Impl->GetSchemaAssembly()); }
@@ -584,7 +612,11 @@ public:
     return d;
   }
 
-  void Close() { this->Impl->Close(); }
+  void Close()
+  {
+    py::gil_scoped_release release;
+    this->Impl->Close();
+  }
 
 private:
   Paths ResolvePaths(const py::object& paths) const
@@ -646,7 +678,14 @@ public:
   }
   void SetWriteAllFields(bool all) { this->Impl->SetWriteAllFields(all); }
 
-  void BeginStep() { this->Impl->BeginStep(); }
+  // As in Reader, the GIL is released around the calls that do I/O (the
+  // first BeginStep opens the engine, which blocks for an SST writer
+  // waiting for its reader).
+  void BeginStep()
+  {
+    py::gil_scoped_release release;
+    this->Impl->BeginStep();
+  }
   void SetCurrentTime(double t) { this->Impl->SetCurrentTime(t); }
 
   void Write(const py::object& data)
@@ -656,18 +695,25 @@ public:
     // but an engine may read the arrays as late as EndStep, and a write
     // that throws half way has already queued some of them.
     this->Pending.emplace_back(data, builder);
+    py::gil_scoped_release release;
     this->Impl->Write(*builder);
   }
 
   void EndStep()
   {
-    this->Impl->EndStep();
+    {
+      py::gil_scoped_release release;
+      this->Impl->EndStep();
+    }
     this->Pending.clear();
   }
 
   void Close()
   {
-    this->Impl->Close();
+    {
+      py::gil_scoped_release release;
+      this->Impl->Close();
+    }
     this->Pending.clear();
   }
 
@@ -704,6 +750,9 @@ PYBIND11_MODULE(_fides, m)
 {
   m.doc() = "Fides: read ADIOS2 / Conduit data into a Conduit intermediate representation";
   m.attr("__version__") = FIDES_PY_VERSION;
+  // Whether this module was compiled against an MPI-enabled Fides / ADIOS2
+  // (it then initializes MPI on import when nobody else has).
+  m.attr("is_built_with_mpi") = py::bool_(FIDES_USE_MPI != 0);
 
 #if FIDES_USE_MPI
   // ADIOS2 was built with MPI and needs it initialized. mpi4py, when

@@ -10,8 +10,11 @@ read IR trees through the writer.
 
 import gc
 import os
+import re
 import shutil
 import sys
+import threading
+import time
 
 import numpy as np
 
@@ -463,6 +466,69 @@ def test_write_whole_dataset_field():
               f"block {block}: values")
 
 
+def test_version_and_build_flags(src):
+    # The package reports the Fides version (version.txt), not a placeholder.
+    check(re.fullmatch(r"\d+\.\d+\.\d+", fides.__version__) is not None,
+          f"__version__ is major.minor.patch: {fides.__version__!r}")
+    with open(os.path.join(src, "..", "version.txt")) as f:
+        expected = f.read().strip()
+    check(fides.__version__.split(".")[:2] == expected.split(".")[:2],
+          f"__version__ {fides.__version__} matches version.txt {expected}")
+    # Reported by the compiled module, whichever way it was installed.
+    check(isinstance(fides.is_built_with_mpi, bool), "is_built_with_mpi is a bool")
+    check(fides.is_built_with_mpi == fides._fides.is_built_with_mpi,
+          "is_built_with_mpi comes from the loaded module")
+
+
+def test_blocking_calls_release_the_gil():
+    # A reader waiting for the next step of a stream must not hold the GIL:
+    # here the step it waits for is written by another Python thread, which
+    # could never run otherwise (the test would hang).
+    filename = "python-live-stream.bp"
+    shutil.rmtree(filename, ignore_errors=True)
+
+    def ir_for(step):
+        ir, _ = hand_built_ir()
+        for block in range(2):
+            temperature = partition(ir, 0, block).fetch("fields").child(0)
+            check(temperature["name"] == "temperature", "first hand-built field")
+            temperature.fetch("values").set(np.full(24, float(step)))
+        return ir
+
+    def first_value(data):
+        fields = partition(data.node).fetch("fields")
+        for i in range(fields.number_of_children()):
+            if fields.child(i)["name"] == "temperature":
+                return fields.child(i)["values"][0]
+        raise AssertionError("no temperature field")
+
+    writer = fides.Writer(filename)
+    writer.begin_step()
+    writer.write(ir_for(0))
+    writer.end_step()
+
+    reader = fides.Reader(filename, fides.InputType.BPFile, stream_steps=True)
+    reader.set_data_source_path("source", filename)
+    check(reader.prepare_next_step() == fides.StepStatus.OK, "step 0 is there")
+    check(first_value(reader.read()) == 0.0, "step 0 values")
+
+    def write_next_step():
+        time.sleep(0.5)
+        writer.begin_step()
+        writer.write(ir_for(1))
+        writer.end_step()
+        writer.close()
+
+    thread = threading.Thread(target=write_next_step)
+    thread.start()
+    status = reader.prepare_next_step()  # blocks until the thread wrote step 1
+    thread.join()
+    check(status == fides.StepStatus.OK, f"step 1 arrived: {status}")
+    check(first_value(reader.read()) == 1.0, "step 1 values")
+    check(reader.prepare_next_step() == fides.StepStatus.EndOfStream, "stream ends")
+    reader.close()
+
+
 def main(argv):
     if len(argv) != 2:
         print(__doc__)
@@ -481,6 +547,8 @@ def main(argv):
     test_selections()
     test_read_without_metadata(src)
     test_write_whole_dataset_field()
+    test_version_and_build_flags(src)
+    test_blocking_calls_release_the_gil()
     print("all Python binding tests passed")
     return 0
 
