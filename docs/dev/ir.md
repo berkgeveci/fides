@@ -144,6 +144,14 @@ owner (Conduit sets no `base`) and are valid only while the node is. The
 nodes `fides.IR` hands out are such children of the IR's tree, valid while
 the `IR` is.
 
+Other extension modules that produce or consume the IR in C++ exchange it
+with the bindings as a `PyCapsule` named `fides.OutputBuilder`, whose pointer
+is a heap-allocated `std::shared_ptr<fides::OutputBuilder>` that the capsule
+deletes. `fides.Data.from_capsule(c)` wraps one without copying, and
+`Data.capsule()` / `IR.capsule()` produce one. The receiver copies the
+`shared_ptr`, so ownership is shared, not transferred. Both modules must
+link the same `libfides_core`.
+
 ### Decoding
 
 Consumers read leaves through `fides/IRDecode.h` and `BufferFromNode`, not

@@ -636,6 +636,42 @@ py::dict MetaDataToPython(const fides::metadata::MetaData& md)
   return out;
 }
 
+// --- Capsules: the IR across extension modules ------------------------------
+
+/// Other extension modules that produce or consume the IR in C++ (an
+/// asynchronous service, for example) exchange it with these bindings as a
+/// PyCapsule with this name. Its pointer is a heap-allocated
+/// std::shared_ptr<fides::OutputBuilder>, which the capsule deletes. A module
+/// that receives one copies the shared_ptr and so shares ownership of the
+/// builder. Both sides must link the same libfides_core.
+constexpr const char* BuilderCapsuleName = "fides.OutputBuilder";
+
+py::capsule BuilderToCapsule(std::shared_ptr<fides::OutputBuilder> builder)
+{
+  auto* holder = new std::shared_ptr<fides::OutputBuilder>(std::move(builder));
+  return py::capsule(holder,
+                     BuilderCapsuleName,
+                     [](PyObject* capsule)
+                     {
+                       delete static_cast<std::shared_ptr<fides::OutputBuilder>*>(
+                         PyCapsule_GetPointer(capsule, BuilderCapsuleName));
+                     });
+}
+
+std::shared_ptr<fides::OutputBuilder> BuilderFromCapsule(const py::capsule& capsule)
+{
+  if (capsule.name() == nullptr || std::string(capsule.name()) != BuilderCapsuleName)
+  {
+    throw py::type_error(std::string("expected a capsule named '") + BuilderCapsuleName + "'");
+  }
+  auto* holder = capsule.get_pointer<std::shared_ptr<fides::OutputBuilder>>();
+  if (holder == nullptr || !*holder)
+  {
+    throw py::value_error("the capsule holds no OutputBuilder");
+  }
+  return *holder;
+}
+
 // --- Data: the IR handed to Python -----------------------------------------
 
 /// Holds the OutputBuilder a read produced. `node` is a zero-copy
@@ -1133,6 +1169,17 @@ PYBIND11_MODULE(_fides, m)
          "(stored in the Conduit node itself, such as dims).")
     .def_property_readonly("number_of_items", &Data::NumberOfItems)
     .def("to_yaml", &Data::ToYaml)
+    .def_static("from_capsule",
+                [](const py::capsule& capsule) { return Data(BuilderFromCapsule(capsule)); },
+                py::arg("capsule"),
+                "Wrap an IR another extension module produced in C++, handed over as a "
+                "'fides.OutputBuilder' capsule (see capsule()). Zero-copy: the Data shares "
+                "ownership of the builder.")
+    .def("capsule",
+         [](const Data& d) { return BuilderToCapsule(d.GetBuilder()); },
+         "This IR as a 'fides.OutputBuilder' capsule: a heap-allocated "
+         "std::shared_ptr<fides::OutputBuilder> that the capsule deletes. For handing the IR "
+         "to another extension module that links the same libfides_core.")
     .def("__repr__",
          [](const Data& d)
          { return "<fides.Data with " + std::to_string(d.NumberOfItems()) + " item(s)>"; });
@@ -1172,6 +1219,9 @@ PYBIND11_MODULE(_fides, m)
          py::arg("tree"),
          "Copy an assembly tree ({name, children[], datasets[]}) into the IR's /assembly.")
     .def("array", &IR::Array, py::arg("path"), "The array at `path` as Data.array returns it.")
+    .def("capsule",
+         [](const IR& ir) { return BuilderToCapsule(ir.GetBuilder()); },
+         "This IR as a 'fides.OutputBuilder' capsule, as Data.capsule().")
     .def_property_readonly("number_of_items", &IR::NumberOfItems)
     .def("to_yaml", &IR::ToYaml)
     .def("__repr__",

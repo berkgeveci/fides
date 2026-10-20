@@ -835,6 +835,44 @@ def test_fusion_options_are_not_read_selections(src):
         raise AssertionError(f"read accepted the importer option '{key}'")
 
 
+def test_capsule_roundtrip(src):
+    # Data.capsule() / IR.capsule() / Data.from_capsule(): the IR crosses
+    # extension modules as a shared_ptr<OutputBuilder> without being copied.
+    import ctypes
+
+    reader = fides.Reader(os.path.join(src, "structured.json"))
+    data = reader.read()
+    expected = data.array("items/0/partitions/0/fields/0/values").copy()
+    cap = data.capsule()
+    check(type(cap).__name__ == "PyCapsule", "capsule() returns a PyCapsule")
+    again = fides.Data.from_capsule(cap)
+    del data, cap, reader
+    gc.collect()
+    churn(4 * expected.size)
+    got = again.array("items/0/partitions/0/fields/0/values")
+    check(np.array_equal(got, expected), "the wrapped IR outlives the original Data and capsule")
+    check(again.number_of_items == 1, "same IR")
+
+    ir = fides.IR()
+    p = uniform_partition(ir, ir.add_item("mesh"), 0)
+    temp = np.arange(4 * 3 * 2, dtype=np.float64)
+    add_field(ir, p, "temperature", "points", temp)
+    viewed = fides.Data.from_capsule(ir.capsule())
+    check(np.shares_memory(viewed.array("items/0/partitions/0/fields/0/values"), temp),
+          "IR.capsule() shares the bound arrays")
+
+    new = ctypes.pythonapi.PyCapsule_New
+    new.restype = ctypes.py_object
+    new.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_void_p]
+    for name in (b"not.fides", None):
+        try:
+            fides.Data.from_capsule(new(ctypes.c_void_p(1), name, None))
+        except TypeError:
+            pass
+        else:
+            raise AssertionError(f"a capsule named {name} must be rejected")
+
+
 def main(argv):
     if len(argv) != 2:
         print(__doc__)
@@ -864,6 +902,7 @@ def main(argv):
     test_fusion_options_are_not_read_selections(src)
     test_ir_array_bound_back_does_not_leak()
     test_ir_rebind_components()
+    test_capsule_roundtrip(src)
     print("all Python binding tests passed")
     return 0
 
