@@ -576,9 +576,10 @@ void ArrayBasic::CollectReadRequests(const std::unordered_map<std::string, std::
                                      const fides::metadata::MetaData& selections,
                                      std::vector<ReadRequest>& out)
 {
+  const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, this->IsVector);
   // Static-cache hit: nothing to read this pass; EmitTokens will use
   // this->Cache directly.
-  if (this->IsStatic && !this->Cache.empty())
+  if (this->IsStatic && !this->Cache.empty() && (this->CacheKey == cacheKey))
   {
     return;
   }
@@ -593,7 +594,8 @@ std::vector<size_t> ArrayBasic::EmitTokens(
   OutputBuilder& builder)
 {
   std::vector<fides::RawArray> rawArrays;
-  if (this->IsStatic && !this->Cache.empty())
+  const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, this->IsVector);
+  if (this->IsStatic && !this->Cache.empty() && (this->CacheKey == cacheKey))
   {
     rawArrays = this->Cache;
   }
@@ -610,6 +612,7 @@ std::vector<size_t> ArrayBasic::EmitTokens(
     if (this->IsStatic)
     {
       this->Cache = rawArrays;
+      this->CacheKey = cacheKey;
     }
   }
   std::vector<size_t> tokens;

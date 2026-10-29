@@ -404,13 +404,10 @@ bool TestCellGrid(const std::string& schemaPath)
     }
   }
 
-  // A selection of blocks 2 and 0. This uses a new reader: the cell grid model
-  // caches static roles (here "shape") on its first read, and a reader always
-  // reads the same blocks of a static role on a given rank.
+  // A selection of blocks 2 and 0, from the same reader. The static "shape"
+  // role cached by the read above must not be reused for this selection.
   {
-    fides::io::DataSetReader selectingReader(schemaPath);
-    auto container =
-      selectingReader.ReadDataSet(paths, SelectBlocks({ 2, 0 }), fides::DataSetType::VTK);
+    auto container = reader.ReadDataSet(paths, SelectBlocks({ 2, 0 }), fides::DataSetType::VTK);
     auto output = fides::GetAsVTKPDS(*container);
     ok = ok &&
       Check(output->GetNumberOfPartitions() == 2,

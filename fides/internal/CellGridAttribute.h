@@ -59,6 +59,26 @@ struct CellGridAttribute : public DataModelBase
   /// Roles whose cache has been populated (and is therefore reusable).
   std::set<std::string> ValidCachedRoles;
 
+  /// Returns whether the cache for \c role is populated and was read with
+  /// selections matching \c key.
+  bool IsRoleCached(const std::string& role, const ReadCacheKey& key) const
+  {
+    return this->IsRoleStatic(role) && this->ValidCachedRoles.count(role) > 0 &&
+      (this->CacheKey == key);
+  }
+
+  /// Marks the cache for \c role as populated by a read with selections
+  /// matching \c key.
+  void SetRoleCached(const std::string& role, const ReadCacheKey& key)
+  {
+    if (!(this->CacheKey == key))
+    {
+      this->ValidCachedRoles.clear();
+      this->CacheKey = key;
+    }
+    this->ValidCachedRoles.insert(role);
+  }
+
   /// Schema-driven static policy. \c AllRolesStatic comes from the
   /// \c "static" shorthand; \c StaticRoleOverrides holds explicit
   /// per-role choices (\c "static_values" -> "values",

@@ -169,8 +169,8 @@ protected:
 #endif
 
   std::pair<unsigned char, int> CellInformation;
-  std::vector<size_t> CellSetCache;
   std::vector<fides::RawArray> ConnectivityArrays;
+  std::optional<DataModelBase::ReadCacheKey> CacheKey;
 };
 
 /// \brief Class to read unstructured grids of mixed cell types.
@@ -211,13 +211,13 @@ protected:
                        const fides::metadata::MetaData& selections) override;
 #endif
 
-  std::vector<size_t> CellSetCache;
   std::unique_ptr<Array> CellTypes = nullptr;
   std::unique_ptr<Array> NumberOfVertices = nullptr;
   std::unique_ptr<Array> Connectivity = nullptr;
   std::vector<fides::RawArray> CellTypesArrays;
   std::vector<fides::RawArray> NumberOfVerticesArrays;
   std::vector<fides::RawArray> ConnectivityArrays;
+  std::optional<DataModelBase::ReadCacheKey> CacheKey;
 };
 
 /// \brief Class to read polydata cell sets.

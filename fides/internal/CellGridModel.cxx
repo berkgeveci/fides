@@ -364,6 +364,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
   std::vector<AttributeInfo> attrData;
   attrData.reserve(this->Attributes.size());
   std::vector<ReadRequest> requests;
+  const DataModelBase::ReadCacheKey cacheKey(selections, true, fides::io::IsVector::Auto);
 
   for (const auto& attribute : this->Attributes)
   {
@@ -433,8 +434,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
         roleInfo.Variable = variable;
         SplitVariableName(variable, roleInfo.Group, roleInfo.ArrayName);
 
-        const bool useCached =
-          attribute->IsRoleStatic(role) && attribute->ValidCachedRoles.count(role) > 0;
+        const bool useCached = attribute->IsRoleCached(role, cacheKey);
         if (useCached)
         {
           auto& byCellType = attribute->CachedArraysByRole[role];
@@ -487,8 +487,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
     {
       for (auto& [role, roleInfo] : perType.Roles)
       {
-        const bool useCached =
-          attribute->IsRoleStatic(role) && attribute->ValidCachedRoles.count(role) > 0;
+        const bool useCached = attribute->IsRoleCached(role, cacheKey);
         if (roleInfo.Variable.empty() || useCached)
         {
           continue;
@@ -510,7 +509,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
     // been cached, so the next call's useCached check is consistent.
     for (const auto& role : rolesPopulatedThisCall)
     {
-      attribute->ValidCachedRoles.insert(role);
+      attribute->SetRoleCached(role, cacheKey);
     }
   }
 

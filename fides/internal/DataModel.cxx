@@ -11,6 +11,7 @@
 #include <fides/internal/DataModel.h>
 
 #include <fides/DataSource.h>
+#include <fides/Keys.h>
 
 #if FIDES_USE_VISKORES
 #include <viskores/cont/ArrayHandle.h>
@@ -23,13 +24,46 @@ namespace fides
 namespace datamodel
 {
 
+DataModelBase::ReadCacheKey::ReadCacheKey(const fides::metadata::MetaData& selections,
+                                          bool isStatic,
+                                          fides::io::IsVector isItVector)
+{
+  if (selections.Has(fides::keys::BLOCK_SELECTION()))
+  {
+    this->BlockSelection =
+      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data;
+  }
+  if (!isStatic && selections.Has(fides::keys::STEP_SELECTION()))
+  {
+    this->StepSelection =
+      selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
+  }
+  if (selections.Has(fides::keys::GROUP_SELECTION()))
+  {
+    this->GroupSelection =
+      selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
+  }
+  this->ReadAsMultiBlock = selections.Has(fides::keys::READ_AS_MULTIBLOCK()) &&
+    selections.Get<fides::metadata::Bool>(fides::keys::READ_AS_MULTIBLOCK()).Value;
+  this->IsVector = isItVector;
+}
+
+bool DataModelBase::ReadCacheKey::operator==(const ReadCacheKey& other) const
+{
+  return (this->BlockSelection == other.BlockSelection) &&
+    (this->StepSelection == other.StepSelection) &&
+    (this->GroupSelection == other.GroupSelection) &&
+    (this->ReadAsMultiBlock == other.ReadAsMultiBlock) && (this->IsVector == other.IsVector);
+}
+
 std::vector<fides::RawArray> DataModelBase::ReadSelf(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections,
   fides::io::IsVector isItVector)
 {
-  if (this->IsStatic && !this->Cache.empty())
+  const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, isItVector);
+  if (this->IsStatic && !this->Cache.empty() && (this->CacheKey == cacheKey))
   {
     // RawArray uses shared_ptr internally, so returning a copy of the cache
     // shares the underlying data buffer without extra ownership machinery.
@@ -57,6 +91,7 @@ std::vector<fides::RawArray> DataModelBase::ReadSelf(
   if (this->IsStatic)
   {
     this->Cache = var;
+    this->CacheKey = cacheKey;
   }
   return var;
 }

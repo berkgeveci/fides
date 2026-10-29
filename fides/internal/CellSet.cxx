@@ -339,9 +339,10 @@ void CellSetSingleType::CollectReadRequests(
   const fides::metadata::MetaData& selections,
   std::vector<ReadRequest>& out)
 {
+  const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, fides::io::IsVector::No);
   // Static-cache hit: nothing to read this pass; EmitTokens will reissue
   // builder tokens from this->ConnectivityArrays.
-  if (this->IsStatic && !this->ConnectivityArrays.empty())
+  if (this->IsStatic && !this->ConnectivityArrays.empty() && (this->CacheKey == cacheKey))
   {
     return;
   }
@@ -355,10 +356,11 @@ std::vector<size_t> CellSetSingleType::EmitTokens(
   const ReadResultMap& results,
   OutputBuilder& builder)
 {
+  const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, fides::io::IsVector::No);
   // Builder tokens are scoped to one builder instance, so reissue them every
   // step. For static cell sets, the raw connectivity arrays are reused from
   // this->ConnectivityArrays; otherwise pull fresh ones from `results`.
-  if (!(this->IsStatic && !this->ConnectivityArrays.empty()))
+  if (!(this->IsStatic && !this->ConnectivityArrays.empty() && (this->CacheKey == cacheKey)))
   {
     auto req = MakeCellSetSingleTypeRequest(this->DataSourceName, this->VariableName, selections);
     auto it = results.find(req);
@@ -368,6 +370,7 @@ std::vector<size_t> CellSetSingleType::EmitTokens(
                                this->VariableName + "'.");
     }
     this->ConnectivityArrays = it->second;
+    this->CacheKey = cacheKey;
   }
 
   size_t nArrays = this->ConnectivityArrays.size();
@@ -415,6 +418,7 @@ void CellSetSingleType::ProcessViskores(std::vector<viskores::cont::DataSet>& pa
   if (!this->IsStatic)
   {
     this->ConnectivityArrays.clear();
+    this->CacheKey.reset();
   }
 }
 #endif // FIDES_USE_VISKORES
@@ -504,9 +508,10 @@ void CellSetExplicit::CollectReadRequests(
   const fides::metadata::MetaData& selections,
   std::vector<ReadRequest>& out)
 {
+  const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, fides::io::IsVector::No);
   // Static-cache hit: nothing to read this pass; EmitTokens will reissue
   // builder tokens from the per-role raw-array members.
-  if (this->IsStatic && !this->ConnectivityArrays.empty())
+  if (this->IsStatic && !this->ConnectivityArrays.empty() && (this->CacheKey == cacheKey))
   {
     return;
   }
@@ -525,10 +530,11 @@ std::vector<size_t> CellSetExplicit::EmitTokens(
   const ReadResultMap& results,
   OutputBuilder& builder)
 {
+  const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, fides::io::IsVector::No);
   // Builder tokens are scoped to one builder instance, so reissue them every
   // step. For static cell sets, the raw arrays are reused from the per-role
   // members; otherwise pull fresh ones from `results`.
-  if (!(this->IsStatic && !this->ConnectivityArrays.empty()))
+  if (!(this->IsStatic && !this->ConnectivityArrays.empty() && (this->CacheKey == cacheKey)))
   {
     auto lookup = [&](const std::string& src, const std::string& var) {
       auto req = MakeCellSetExplicitRequest(src, var, selections);
@@ -546,6 +552,7 @@ std::vector<size_t> CellSetExplicit::EmitTokens(
     this->NumberOfVerticesArrays =
       lookup(this->NumberOfVertices->DataSourceName, this->NumberOfVertices->VariableName);
     this->CellTypesArrays = lookup(this->CellTypes->DataSourceName, this->CellTypes->VariableName);
+    this->CacheKey = cacheKey;
   }
 
   size_t nArrays = this->ConnectivityArrays.size();
@@ -610,6 +617,7 @@ void CellSetExplicit::ProcessViskores(std::vector<viskores::cont::DataSet>& part
     this->ConnectivityArrays.clear();
     this->NumberOfVerticesArrays.clear();
     this->CellTypesArrays.clear();
+    this->CacheKey.reset();
   }
 }
 #endif // FIDES_USE_VISKORES
