@@ -421,6 +421,11 @@ void CellSetSingleType::ProcessViskores(std::vector<viskores::cont::DataSet>& pa
 
 void CellSetExplicit::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
+  if (json.HasMember("static") && json["static"].IsBool())
+  {
+    this->IsStatic = json["static"].GetBool();
+  }
+
   if (!json.HasMember("cell_types") || !json["cell_types"].IsObject())
   {
     std::string err = std::string(__FILE__) + ":" + std::to_string(__LINE__) +
