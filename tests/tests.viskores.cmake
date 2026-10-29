@@ -16,6 +16,20 @@ add_test(NAME test-legacy-bp4
     ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
 )
 
+add_executable(test-block-selection-cache test-block-selection-cache.cxx)
+viskores_add_target_information(test-block-selection-cache
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-block-selection-cache.cxx)
+target_compile_definitions(test-block-selection-cache PRIVATE ${MPI_DEFS})
+target_link_libraries(test-block-selection-cache
+  PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
+add_test(NAME test-block-selection-cache
+  COMMAND test-block-selection-cache
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+
 add_executable(test-unstructured-grids test-unstructured-grids.cxx)
 viskores_add_target_information(test-unstructured-grids
                             DROP_UNUSED_SYMBOLS
