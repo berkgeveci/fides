@@ -43,18 +43,6 @@ void CreateArrayCartesianProduct(rapidjson::Document::AllocatorType& allocator,
                                  std::shared_ptr<InternalMetadataSource> source,
                                  const std::string& dataSource);
 
-/// Creates DOM for an ArrayXGCCoordinates
-void CreateArrayXGCCoordinates(rapidjson::Document::AllocatorType& allocator,
-                               rapidjson::Value& parent,
-                               const std::string& dataSource,
-                               const std::string& variable);
-
-/// Creates DOM for an ArrayXGCField
-void CreateArrayXGCField(rapidjson::Document::AllocatorType& allocator,
-                         rapidjson::Value& parent,
-                         const std::string& dataSource,
-                         const std::string& variable);
-
 /// Creates DOM for an ValueVariableDimensions
 void CreateValueVariableDimensions(rapidjson::Document::AllocatorType& allocator,
                                    rapidjson::Value& parent,

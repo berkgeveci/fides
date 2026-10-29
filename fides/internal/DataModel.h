@@ -36,6 +36,8 @@ namespace datamodel
 using DataSourceType = fides::io::DataSource;
 using DataSourcesType = std::unordered_map<std::string, std::shared_ptr<DataSourceType>>;
 
+class UnitPartitioning;
+
 /// Transfer the tree under \c src into \c dst without copying bulk data.
 /// Leaves bound through OutputBuilder::BindBuffer stay external views of
 /// the same memory (their lifetime is held by the builder); owned leaves
@@ -47,16 +49,6 @@ void MoveNodeInto(const conduit::Node& src, conduit::Node& dst);
 /// Set an int64[3] / float64[3] leaf (dims, origin, spacing, start).
 void SetInt64Triple(conduit::Node& node, const int64_t v[3]);
 void SetDoubleTriple(conduit::Node& node, const double v[3]);
-
-/// Emit a backend-specific ("fides/xgc", "fides/gtc", "fides/gx")
-/// coordinate_system or cell_set node: \c scalars are copied verbatim
-/// first (so a producer cannot shadow \c type or a bound array), then
-/// \c type, then every array bound zero-copy under its key.
-void EmitCustom(fides::OutputBuilder& builder,
-                conduit::Node& node,
-                const std::string& type,
-                const conduit::Node& scalars,
-                const std::map<std::string, fides::Buffer>& arrays);
 
 /// \brief Superclass for all data model classes.
 ///
@@ -75,6 +67,7 @@ struct DataModelBase
       this->DataSourceName = other.DataSourceName;
       this->VariableName = other.VariableName;
       this->IsStatic = other.IsStatic;
+      this->Partitioning = other.Partitioning;
     }
   }
 
@@ -110,6 +103,15 @@ struct DataModelBase
   std::string VariableName = "";
   // Is the variable time dependent or static.
   bool IsStatic = false;
+
+  /// The data model's \c partitioning (Partitioning.h), when it declares
+  /// one: the data model sets it on every component after parsing them.
+  /// Components that hold others pass it on.
+  virtual void SetPartitioning(const std::shared_ptr<UnitPartitioning>& partitioning)
+  {
+    this->Partitioning = partitioning;
+  }
+  std::shared_ptr<UnitPartitioning> Partitioning;
 
 protected:
   std::string FindDataSource(const rapidjson::Value& dataModel, DataSourcesType& sources) const;

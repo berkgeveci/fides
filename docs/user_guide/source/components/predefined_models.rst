@@ -357,60 +357,65 @@ real-plane values to the field-following half plane, and averages them. If the m
 open rather than being stretched around a full turn. Plane insertion remains unsupported
 because this mapping does not synthesize additional toroidal planes.
 
+XGC data is read only by the Viskores importer (``fides::ToViskores``): the model uses
+custom types, which VTK and ParaView refuse. Fides itself only reads the arrays; the importer
+builds the mesh. See "Custom types and partitioning" in ``docs/dev/ir.md``.
+
 **Example JSON**
 
-The following JSON shows an example of what Fides generates for this data model.
+The following JSON shows an example of what Fides generates for this data model. Each
+partition is a group of 8 planes plus the next group's first plane (the last one wrapping
+around the torus to plane 0). The ``dpot`` variable additionally gets ``"extra_units": 1``
+and a ``fides/xgc_field_following`` custom block with the mapping tables of the
+``ff_hdp_fwd`` and ``ff_hdp_rev`` sources.
 
 .. code-block:: json
 
     {
         "xgc": {
             "data_sources": [
-                {
-                    "name": "mesh",
-                    "filename_mode": "relative",
-                    "filename": "xgc.mesh.bp"
-                },
-                {
-                    "name": "3d",
-                    "filename_mode": "relative",
-                    "filename": "xgc.3d.bp"
-                },
-                {
-                    "name": "diag",
-                    "filename_mode": "relative",
-                    "filename": "xgc.oneddiag.bp"
-                },
-                {
-                    "name": "ff_hdp_fwd",
-                    "filename_mode": "relative",
-                    "filename": "xgc.ff_hdp_fwd.bp"
-                },
-                {
-                    "name": "ff_hdp_rev",
-                    "filename_mode": "relative",
-                    "filename": "xgc.ff_hdp_rev.bp"
-                }
+                { "name": "mesh", "filename_mode": "relative", "filename": "xgc.mesh.bp" },
+                { "name": "3d", "filename_mode": "relative", "filename": "xgc.3d.bp" },
+                { "name": "diag", "filename_mode": "relative", "filename": "xgc.oneddiag.bp" },
+                { "name": "ff_hdp_fwd", "filename_mode": "relative", "filename": "xgc.ff_hdp_fwd.bp" },
+                { "name": "ff_hdp_rev", "filename_mode": "relative", "filename": "xgc.ff_hdp_rev.bp" }
             ],
+            "partitioning": {
+                "type": "unit_groups",
+                "count": { "source": "scalar", "data_source": "3d", "variable": "nphi" },
+                "group_size": 8,
+                "overlap": 1,
+                "wrap": true
+            },
             "coordinate_system": {
                 "array": {
-                    "array_type": "xgc_coordinates",
-                    "data_source": "mesh",
-                    "variable": "rz",
-                    "static": true,
-                    "is_cylindrical": false
+                    "array_type": "custom",
+                    "name": "fides/xgc",
+                    "arrays": {
+                        "rz_values": {
+                            "array_type": "basic", "data_source": "mesh", "variable": "rz",
+                            "static": true, "distribution": "shared"
+                        }
+                    },
+                    "values": {
+                        "is_cylindrical": false,
+                        "delta_phi": {
+                            "source": "scalar", "data_source": "mesh", "variable": "delta_phi",
+                            "optional": true
+                        }
+                    }
                 }
             },
             "cell_set": {
-                "cell_set_type": "xgc",
-                "periodic": true,
-                "cells": {
-                    "array_type": "basic",
-                    "data_source": "mesh",
-                    "variable": "nd_connect_list",
-                    "static": true,
-                    "is_vector": "false"
-                }
+                "cell_set_type": "custom",
+                "name": "fides/xgc",
+                "arrays": {
+                    "connectivity": {
+                        "array_type": "basic", "data_source": "mesh", "variable": "nd_connect_list",
+                        "static": true, "is_vector": "false", "distribution": "shared"
+                    }
+                },
+                "values": { "periodic": true }
             },
             "fields": [
                 {
@@ -425,10 +430,6 @@ The following JSON shows an example of what Fides generates for this data model.
                     }
                 }
             ],
-            "number_of_planes": {
-                "source": "scalar",
-                "data_source": "3d",
-                "variable": "nphi"
-            }
+            "step_information": { "data_source": "3d" }
         }
     }

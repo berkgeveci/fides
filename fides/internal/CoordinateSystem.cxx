@@ -91,9 +91,18 @@ void CoordinateSystem::Emit(const std::unordered_map<std::string, std::string>& 
   this->WrapArrays(arrays, blocks);
 }
 
+void CoordinateSystem::SetPartitioning(const std::shared_ptr<UnitPartitioning>& partitioning)
+{
+  this->DataModelBase::SetPartitioning(partitioning);
+  if (this->Array)
+  {
+    this->Array->SetPartitioning(partitioning);
+  }
+}
+
 void CoordinateSystem::WrapArrays(const conduit::Node& arrays, conduit::Node& blocks)
 {
-  // Coordinate arrays (uniform, rectilinear, composite, fusion) emit a
+  // Coordinate arrays (uniform, rectilinear, composite, custom) emit a
   // complete coordinate_system node with a "type". A plain array
   // ("array_type": "basic") emits only its values: wrap it as the "array"
   // coordinate system. An empty block of the file is a typed zero-length

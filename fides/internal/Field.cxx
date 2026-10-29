@@ -105,6 +105,67 @@ void Field::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     this->Array->ProcessJSON(json["array"], sources);
   }
+  this->ProcessCustom(json, sources);
+}
+
+void Field::ProcessCustom(const rapidjson::Value& json, DataSourcesType& sources)
+{
+  this->Custom.reset();
+  if (!json.HasMember("custom"))
+  {
+    return;
+  }
+  if (!json["custom"].IsObject())
+  {
+    throw std::runtime_error("field '" + this->Name + "': custom must be an object.");
+  }
+  this->Custom = std::make_unique<CustomObject>();
+  this->Custom->ProcessJSON(json["custom"], sources, "field '" + this->Name + "' custom");
+  if (this->Partitioning)
+  {
+    this->Custom->SetPartitioning(this->Partitioning);
+  }
+}
+
+void Field::SetPartitioning(const std::shared_ptr<UnitPartitioning>& partitioning)
+{
+  this->DataModelBase::SetPartitioning(partitioning);
+  if (this->Array)
+  {
+    this->Array->SetPartitioning(partitioning);
+  }
+  if (this->Custom)
+  {
+    this->Custom->SetPartitioning(partitioning);
+  }
+}
+
+void Field::EmitCustom(const std::unordered_map<std::string, std::string>& paths,
+                       DataSourcesType& sources,
+                       const fides::metadata::MetaData& selections,
+                       OutputBuilder& builder,
+                       conduit::Node& blocks)
+{
+  if (!this->Custom || blocks.number_of_children() == 0)
+  {
+    return;
+  }
+  conduit::Node custom;
+  this->Custom->Read(paths, sources, selections, builder, custom);
+  const auto n = custom.number_of_children();
+  if (n != 1 && n != blocks.number_of_children())
+  {
+    throw std::runtime_error("field '" + this->Name + "': its custom block has " +
+                             std::to_string(n) + " blocks for " +
+                             std::to_string(blocks.number_of_children()) + " field blocks.");
+  }
+  for (conduit::index_t i = 0; i < blocks.number_of_children(); ++i)
+  {
+    if (blocks[i].has_child("values"))
+    {
+      MoveNodeInto(custom.child(n == 1 ? 0 : i), blocks[i]["custom"]);
+    }
+  }
 }
 
 void Field::ProcessExpandedField(const std::string& name,
@@ -134,6 +195,7 @@ void Field::ProcessExpandedField(const std::string& name,
   this->Array = std::make_shared<fides::datamodel::Array>();
   this->Array->ObjectName = "array";
   this->Array->ProcessJSON(json["array"], sources);
+  this->ProcessCustom(json, sources);
 }
 
 void Field::Read(const std::unordered_map<std::string, std::string>& paths,
@@ -143,6 +205,7 @@ void Field::Read(const std::unordered_map<std::string, std::string>& paths,
                  conduit::Node& blocks)
 {
   this->Array->Read(paths, sources, selections, builder, blocks);
+  this->EmitCustom(paths, sources, selections, builder, blocks);
 }
 
 void Field::CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
@@ -161,6 +224,7 @@ void Field::Emit(const std::unordered_map<std::string, std::string>& paths,
                  conduit::Node& blocks)
 {
   this->Array->Emit(paths, sources, selections, results, builder, blocks);
+  this->EmitCustom(paths, sources, selections, builder, blocks);
 }
 
 Field::WildcardFieldInfo Field::GetWildcardFieldLists(

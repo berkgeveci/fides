@@ -32,6 +32,7 @@ namespace datamodel
 struct CellSet;
 struct CoordinateSystem;
 struct Field;
+class UnitPartitioning;
 
 /// \brief Top-level data model for traditional dataset-shaped data.
 ///
@@ -69,8 +70,17 @@ struct DataSetModel : public DataObjectModel
             fides::OutputBuilder& builder,
             conduit::Node& item) override;
 
+  std::set<std::string> GetCustomTypes() const override;
 
 private:
+  /// Sets the partitioning on every component.
+  void ApplyPartitioning();
+
+  /// The schema's \c partitioning, when it has one.
+  std::shared_ptr<UnitPartitioning> Partitioning;
+  /// The custom type names of the coordinate system and the cell set.
+  std::set<std::string> CustomTypes;
+
   /// Expands any wildcard fields using \c metadataSource. Updates \c Fields
   /// in place.
   void ExpandWildcardFields(

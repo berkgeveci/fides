@@ -1,0 +1,203 @@
+//============================================================================
+//  Copyright (c) Kitware, Inc.
+//  All rights reserved.
+//  See LICENSE.txt for details.
+//  This software is distributed WITHOUT ANY WARRANTY; without even
+//  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+//  PURPOSE.  See the above copyright notice for more information.
+//
+//============================================================================
+
+#include <fides/internal/Partitioning.h>
+
+#include <fides/Keys.h>
+#include <fides/internal/Value.h>
+
+#include <stdexcept>
+
+namespace fides
+{
+namespace datamodel
+{
+
+namespace
+{
+int64_t NonNegativeInt(const rapidjson::Value& json, const char* name, int64_t minimum)
+{
+  if (!json.HasMember(name))
+  {
+    return minimum;
+  }
+  if (!json[name].IsInt64() || json[name].GetInt64() < minimum)
+  {
+    throw std::runtime_error(std::string("partitioning: ") + name +
+                             " must be an integer >= " + std::to_string(minimum) + ".");
+  }
+  return json[name].GetInt64();
+}
+}
+
+UnitPartitioning::UnitPartitioning() = default;
+UnitPartitioning::~UnitPartitioning() = default;
+
+void UnitPartitioning::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
+{
+  if (!json.IsObject())
+  {
+    throw std::runtime_error("partitioning must be an object.");
+  }
+  if (!json.HasMember("type") || !json["type"].IsString() ||
+      std::string(json["type"].GetString()) != "unit_groups")
+  {
+    throw std::runtime_error("partitioning: type must be \"unit_groups\".");
+  }
+  if (!json.HasMember("count"))
+  {
+    throw std::runtime_error("partitioning: count (an integer or a value object) is required.");
+  }
+  const auto& count = json["count"];
+  if (count.IsInt64())
+  {
+    if (count.GetInt64() < 1)
+    {
+      throw std::runtime_error("partitioning: count must be positive.");
+    }
+    this->ConstantCount = count.GetInt64();
+  }
+  else if (count.IsObject())
+  {
+    this->Count.reset(new Value());
+    this->Count->ObjectName = "partitioning count";
+    this->Count->ProcessJSON(count, sources);
+  }
+  else
+  {
+    throw std::runtime_error("partitioning: count must be an integer or a value object.");
+  }
+  this->GroupSize = NonNegativeInt(json, "group_size", 1);
+  this->Overlap = NonNegativeInt(json, "overlap", 0);
+  if (json.HasMember("wrap"))
+  {
+    if (!json["wrap"].IsBool())
+    {
+      throw std::runtime_error("partitioning: wrap must be a boolean.");
+    }
+    this->Wrap = json["wrap"].GetBool();
+  }
+}
+
+int64_t UnitPartitioning::NumberOfUnits(const std::unordered_map<std::string, std::string>& paths,
+                                        DataSourcesType& sources)
+{
+  if (!this->Count)
+  {
+    return this->ConstantCount;
+  }
+  // The count is needed right away (it decides what is read), so it is read
+  // synchronously, with no selection: it is one value for the whole step.
+  auto raw =
+    this->Count->Read(paths, sources, fides::metadata::MetaData(), fides::io::ReadMode::Sync);
+  if (raw.empty() || raw[0].NumValues < 1)
+  {
+    throw std::runtime_error("partitioning: the count value is empty.");
+  }
+  const auto count = GetRawArrayValueAs<int64_t>(raw[0], 0);
+  if (count < 1)
+  {
+    throw std::runtime_error("partitioning: the count read from the data is " +
+                             std::to_string(count) + "; it must be positive.");
+  }
+  return count;
+}
+
+std::vector<UnitRange> UnitPartitioning::Groups(int64_t numberOfUnits) const
+{
+  std::vector<UnitRange> groups;
+  const int64_t numberOfGroups = numberOfUnits / this->GroupSize;
+  if (numberOfGroups <= 1)
+  {
+    groups.push_back(UnitRange{ 0, numberOfUnits });
+    return groups;
+  }
+  const int64_t base = numberOfUnits / numberOfGroups;
+  const int64_t remainder = numberOfUnits % numberOfGroups;
+  int64_t start = 0;
+  for (int64_t g = 0; g < numberOfGroups; ++g)
+  {
+    const int64_t own = base + (g < remainder ? 1 : 0);
+    int64_t count = own + this->Overlap;
+    if (!this->Wrap && start + count > numberOfUnits)
+    {
+      count = numberOfUnits - start;
+    }
+    groups.push_back(UnitRange{ start, count });
+    start += own;
+  }
+  return groups;
+}
+
+std::vector<std::pair<size_t, UnitRange>> UnitPartitioning::Selected(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections)
+{
+  const auto groups = this->Groups(this->NumberOfUnits(paths, sources));
+  std::vector<std::pair<size_t, UnitRange>> selected;
+  if (selections.Has(fides::keys::BLOCK_SELECTION()))
+  {
+    const auto& ids =
+      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data;
+    for (size_t id : ids)
+    {
+      if (id < groups.size())
+      {
+        selected.emplace_back(id, groups[id]);
+      }
+    }
+  }
+  else
+  {
+    for (size_t id = 0; id < groups.size(); ++id)
+    {
+      selected.emplace_back(id, groups[id]);
+    }
+  }
+  return selected;
+}
+
+std::vector<size_t> UnitPartitioning::UnitsToRead(const UnitRange& group,
+                                                  int64_t extraUnits,
+                                                  int64_t numberOfUnits) const
+{
+  std::vector<size_t> units;
+  for (int64_t u = group.Start; u < group.Start + group.Count + extraUnits; ++u)
+  {
+    if (u >= numberOfUnits && !this->Wrap)
+    {
+      break;
+    }
+    units.push_back(static_cast<size_t>(u % numberOfUnits));
+  }
+  return units;
+}
+
+size_t UnitPartitioning::NumberOfPartitions(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources)
+{
+  return this->Groups(this->NumberOfUnits(paths, sources)).size();
+}
+
+void UnitPartitioning::RecordUnits(conduit::Node& node,
+                                   const UnitRange& group,
+                                   int64_t numberOfUnits,
+                                   size_t numberOfPartitions)
+{
+  node["start"] = static_cast<conduit::int64>(group.Start);
+  node["count"] = static_cast<conduit::int64>(group.Count);
+  node["total"] = static_cast<conduit::int64>(numberOfUnits);
+  node["partitions"] = static_cast<conduit::int64>(numberOfPartitions);
+}
+
+}
+}

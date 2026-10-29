@@ -10,6 +10,8 @@
 
 #include <fides/ADIOSDataSource.h>
 #include <fides/internal/Array.h>
+#include <fides/internal/Custom.h>
+#include <fides/internal/Partitioning.h>
 
 #include <algorithm>
 #include <numeric>
@@ -341,31 +343,38 @@ void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     this->ArrayImpl.reset(new ArrayComposite());
   }
-  else if (arrayType == "gtc_coordinates")
+  else if (arrayType == "custom")
   {
-    this->ArrayImpl.reset(new ArrayGTCCoordinates());
+    this->ArrayImpl.reset(new ArrayCustom());
   }
-  else if (arrayType == "xgc_coordinates")
+  else if (arrayType == "xgc_coordinates" || arrayType == "xgc_field" ||
+           arrayType == "gtc_coordinates" || arrayType == "gtc_field" ||
+           arrayType == "gx_coordinates")
   {
-    this->ArrayImpl.reset(new ArrayXGCCoordinates());
-  }
-  else if (arrayType == "xgc_field")
-  {
-    this->ArrayImpl.reset(new ArrayXGCField());
-  }
-  else if (arrayType == "gtc_field")
-  {
-    this->ArrayImpl.reset(new ArrayGTCField());
-  }
-  else if (arrayType == "gx_coordinates")
-  {
-    this->ArrayImpl.reset(new ArrayGXCoordinates());
+    throw std::runtime_error(
+      "array_type '" + arrayType +
+      "' was removed: describe XGC, GTC and GX data with custom types and a partitioning "
+      "(docs/dev/ir.md, \"Custom types\"; tests/test-xgc.json is an example).");
   }
   else
   {
     throw std::runtime_error(arrayType + " is not a valid array type.");
   }
+  this->ArrayImpl->ObjectName = this->ObjectName;
   this->ArrayImpl->ProcessJSON(json, sources);
+  if (this->Partitioning)
+  {
+    this->ArrayImpl->SetPartitioning(this->Partitioning);
+  }
+}
+
+void Array::SetPartitioning(const std::shared_ptr<UnitPartitioning>& partitioning)
+{
+  this->DataModelBase::SetPartitioning(partitioning);
+  if (this->ArrayImpl)
+  {
+    this->ArrayImpl->SetPartitioning(partitioning);
+  }
 }
 
 void Array::CreatePlaceholder(const rapidjson::Value& json, DataSourcesType& sources)
@@ -402,6 +411,37 @@ void ArrayBasic::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
       throw std::runtime_error("Unrecognized value for is_vector: " + isVector);
     }
   }
+
+  if (json.HasMember("distribution"))
+  {
+    const std::string distribution =
+      json["distribution"].IsString() ? json["distribution"].GetString() : "";
+    if (distribution == "auto")
+    {
+      this->Distribution = DistributionType::Auto;
+    }
+    else if (distribution == "shared")
+    {
+      this->Distribution = DistributionType::Shared;
+    }
+    else if (distribution == "partitioned")
+    {
+      this->Distribution = DistributionType::Partitioned;
+    }
+    else
+    {
+      throw std::runtime_error(this->ObjectName +
+                               ": distribution must be \"auto\", \"shared\" or \"partitioned\".");
+    }
+  }
+  if (json.HasMember("extra_units"))
+  {
+    if (!json["extra_units"].IsInt64() || json["extra_units"].GetInt64() < 0)
+    {
+      throw std::runtime_error(this->ObjectName + ": extra_units must be an integer >= 0.");
+    }
+    this->ExtraUnits = json["extra_units"].GetInt64();
+  }
 }
 
 namespace
@@ -427,7 +467,104 @@ void ArrayBasic::Read(const std::unordered_map<std::string, std::string>& paths,
                       OutputBuilder& builder,
                       conduit::Node& blocks)
 {
+  if (this->Partitioning)
+  {
+    this->ReadDistributed(paths, sources, selections, builder, blocks);
+    return;
+  }
+  this->CheckNoDistribution();
   EmitValues(this->ReadSelf(paths, sources, selections, this->IsVector), builder, blocks);
+}
+
+void ArrayBasic::CheckNoDistribution() const
+{
+  if (this->Distribution != DistributionType::Unspecified || this->ExtraUnits != 0)
+  {
+    throw std::runtime_error(this->ObjectName + " ('" + this->VariableName +
+                             "'): distribution and extra_units need a partitioning in the data "
+                             "model.");
+  }
+}
+
+void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::string>& paths,
+                                 DataSourcesType& sources,
+                                 const fides::metadata::MetaData& selections,
+                                 OutputBuilder& builder,
+                                 conduit::Node& blocks)
+{
+  const int64_t numberOfUnits = this->Partitioning->NumberOfUnits(paths, sources);
+  const auto selected = this->Partitioning->Selected(paths, sources, selections);
+  const auto& ds = sources[this->DataSourceName];
+  ds->OpenSource(paths, this->DataSourceName);
+
+  bool partitioned = this->Distribution == DistributionType::Partitioned;
+  if (this->Distribution == DistributionType::Unspecified ||
+      this->Distribution == DistributionType::Auto)
+  {
+    std::string group;
+    if (selections.Has(fides::keys::GROUP_SELECTION()))
+    {
+      group = selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
+    }
+    partitioned =
+      ds->GetNumberOfBlocks(this->VariableName, group) == static_cast<size_t>(numberOfUnits);
+  }
+
+  if (!partitioned)
+  {
+    // One array, bound in every partition.
+    fides::metadata::MetaData whole = selections;
+    whole.Remove(fides::keys::BLOCK_SELECTION());
+    whole.Remove(fides::keys::READ_AS_MULTIBLOCK());
+    auto raw = this->ReadSelf(paths, sources, whole, this->IsVector);
+    if (raw.empty())
+    {
+      return;
+    }
+    if (raw.size() != 1)
+    {
+      throw std::runtime_error(this->ObjectName + " ('" + this->VariableName +
+                               "') is shared by every partition and must read as one array, "
+                               "but it reads as " +
+                               std::to_string(raw.size()) + ".");
+    }
+    for (size_t p = 0; p < selected.size(); ++p)
+    {
+      builder.BindBuffer(blocks.append(), "values", raw[0]);
+    }
+    return;
+  }
+
+  // Reading a unit's block needs block selection, which ADIOS2's inline
+  // engine does not offer.
+  if (auto* adios = dynamic_cast<fides::io::ADIOSDataSource*>(ds.get()))
+  {
+    if (adios->GetEngineType() == fides::io::EngineType::Inline)
+    {
+      throw std::runtime_error(this->ObjectName + " ('" + this->VariableName +
+                               "') is partitioned, which the ADIOS2 inline engine does not "
+                               "support: use BP files or SST.");
+    }
+  }
+  for (const auto& entry : selected)
+  {
+    const auto units =
+      this->Partitioning->UnitsToRead(entry.second, this->ExtraUnits, numberOfUnits);
+    fides::metadata::MetaData unitSelections = selections;
+    unitSelections.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>(units));
+    unitSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), fides::metadata::Bool(true));
+    auto raw = ds->ReadMultiBlockVariable(this->VariableName, unitSelections);
+    if (raw.empty())
+    {
+      // No partition gets the array when one cannot.
+      blocks.reset();
+      return;
+    }
+    conduit::Node& block = blocks.append();
+    builder.BindBuffer(block, "values", raw[0]);
+    block["values_units/start"] = static_cast<conduit::int64>(entry.second.Start);
+    block["values_units/count"] = static_cast<conduit::int64>(units.size());
+  }
 }
 
 ReadRequest ArrayBasic::MakeReadRequest(const fides::metadata::MetaData& selections) const
@@ -450,6 +587,12 @@ void ArrayBasic::CollectReadRequests(const std::unordered_map<std::string, std::
                                      const fides::metadata::MetaData& selections,
                                      std::vector<ReadRequest>& out)
 {
+  // A partitioned data model reads per partition, outside the plan.
+  if (this->Partitioning)
+  {
+    return;
+  }
+  this->CheckNoDistribution();
   const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, this->IsVector);
   // Static-cache hit: nothing to read this pass; Emit will use
   // this->Cache directly.
@@ -460,13 +603,18 @@ void ArrayBasic::CollectReadRequests(const std::unordered_map<std::string, std::
   out.push_back(this->MakeReadRequest(selections));
 }
 
-void ArrayBasic::Emit(const std::unordered_map<std::string, std::string>& /*paths*/,
-                      DataSourcesType& /*sources*/,
+void ArrayBasic::Emit(const std::unordered_map<std::string, std::string>& paths,
+                      DataSourcesType& sources,
                       const fides::metadata::MetaData& selections,
                       const ReadResultMap& results,
                       OutputBuilder& builder,
                       conduit::Node& blocks)
 {
+  if (this->Partitioning)
+  {
+    this->ReadDistributed(paths, sources, selections, builder, blocks);
+    return;
+  }
   std::vector<fides::RawArray> rawArrays;
   const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, this->IsVector);
   if (this->IsStatic && !this->Cache.empty() && (this->CacheKey == cacheKey))
@@ -1211,517 +1359,5 @@ void ArrayComposite::Emit(const std::unordered_map<std::string, std::string>& pa
            blocks);
 }
 
-namespace
-{
-
-/// Read one variable as a RawArray (first block only).
-fides::RawArray ReadVariableAsRawArray(const std::unordered_map<std::string, std::string>& paths,
-                                       DataSourcesType& sources,
-                                       const std::string& dataSourceName,
-                                       const std::string& variableName,
-                                       const fides::metadata::MetaData& selections,
-                                       fides::io::IsVector isVector = fides::io::IsVector::Auto)
-{
-  const auto& ds = sources[dataSourceName];
-  ds->OpenSource(paths, dataSourceName);
-  auto rawArrays = ds->ReadVariable(variableName, selections, isVector);
-  if (rawArrays.empty())
-  {
-    throw std::runtime_error("Failed to read variable: " + variableName);
-  }
-  return rawArrays[0];
-}
-
-} // anonymous namespace
-
-ArrayXGC::ArrayXGC()
-  : CommonImpl(new XGCCommon())
-{
-}
-
-size_t ArrayXGC::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
-                                   DataSourcesType& sources,
-                                   const std::string& /*groupName*/ /*=""*/)
-{
-  if (this->NumberOfPlanes < 0)
-  {
-    this->NumberOfPlanes = this->CommonImpl->GetNumberOfPlanes(paths, sources);
-  }
-  this->NumberOfCoordinatePlanes = this->CommonImpl->GetNumberOfCoordinatePlanes();
-  return this->CommonImpl->GetNumberOfBlocks();
-}
-
-void ArrayXGC::CheckEngineType(const std::unordered_map<std::string, std::string>&,
-                               DataSourcesType& sources,
-                               std::string& dataSourceName)
-{
-  const auto& ds = sources[dataSourceName];
-
-  fides::io::ADIOSDataSource* adiosSource = dynamic_cast<fides::io::ADIOSDataSource*>(ds.get());
-  if (adiosSource)
-  {
-    if (adiosSource->GetEngineType() == fides::io::EngineType::Inline)
-    {
-      throw std::runtime_error("Inline engine not supported for XGC."
-                               "Must use BP files and/or SST.");
-    }
-  }
-  this->EngineChecked = true;
-}
-
-std::vector<size_t> ArrayXGC::GetShape(const std::unordered_map<std::string, std::string>& paths,
-                                       DataSourcesType& sources,
-                                       const std::string& groupName /*=""*/)
-{
-  const auto& ds = sources[this->DataSourceName];
-  ds->OpenSource(paths, this->DataSourceName);
-  return ds->GetVariableShape(this->VariableName, groupName);
-}
-
-/// Functor created so that UnknownArrayHandle's CastAndCall() will handle making the
-/// appropriate cast to an ArrayHandle.
-/// The specialization is because it tries to use other StorageTags when compiling,
-/// but we only want to support StorageTagBasic.
-void ArrayXGCCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
-{
-  this->ArrayXGC::ProcessJSON(json, sources);
-  if (!json.HasMember("is_cylindrical") || !json["is_cylindrical"].IsBool())
-  {
-    throw std::runtime_error(this->ObjectName + " must provide a coordinates_type.");
-  }
-  this->IsCylindrical = json["is_cylindrical"].GetBool();
-  this->CommonImpl->SetPlaneSpacingDataSource(this->DataSourceName);
-}
-
-void ArrayXGCCoordinates::Read(const std::unordered_map<std::string, std::string>& paths,
-                               DataSourcesType& sources,
-                               const fides::metadata::MetaData& selections,
-                               OutputBuilder& builder,
-                               conduit::Node& blocks)
-{
-  if (!this->EngineChecked)
-  {
-    this->CheckEngineType(paths, sources, this->DataSourceName);
-  }
-
-  if (this->NumberOfPlanes < 0)
-  {
-    this->NumberOfPlanes = this->CommonImpl->GetNumberOfPlanes(paths, sources);
-  }
-  this->NumberOfCoordinatePlanes = this->CommonImpl->GetNumberOfCoordinatePlanes();
-
-  fides::metadata::MetaData newSelections = selections;
-  newSelections.Remove(fides::keys::BLOCK_SELECTION());
-
-  // The RZ plane (flat, interleaved) is shared by every block; the Viskores
-  // backend extrudes it per block (see ViskoresBuilder).
-  auto coordArrays = this->ReadSelf(paths, sources, newSelections, fides::io::IsVector::No);
-  if (coordArrays.size() != 1)
-  {
-    throw std::runtime_error("ArrayXGCCoordinates supports only one coordinates array");
-  }
-  const fides::RawArray& rz = coordArrays[0];
-
-  std::vector<XGCBlockInfo> blocksInfo;
-  if (selections.Has(fides::keys::BLOCK_SELECTION()))
-  {
-    blocksInfo = this->CommonImpl->GetXGCBlockInfo(
-      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data);
-  }
-  else
-  {
-    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>());
-  }
-
-  for (const auto& block : blocksInfo)
-  {
-    conduit::Node scalars;
-    scalars["num_planes_owned"] = static_cast<conduit::int64>(block.NumberOfPlanesOwned);
-    scalars["num_total_planes"] = static_cast<conduit::int64>(this->NumberOfCoordinatePlanes);
-    scalars["num_stored_planes"] = static_cast<conduit::int64>(this->NumberOfPlanes);
-    scalars["num_blocks"] = static_cast<conduit::int64>(this->CommonImpl->GetNumberOfBlocks());
-    scalars["plane_start_id"] = static_cast<conduit::int64>(block.PlaneStartId);
-    scalars["is_cylindrical"] = static_cast<conduit::uint8>(this->IsCylindrical ? 1 : 0);
-    scalars["plane_offset"] = static_cast<conduit::float64>(this->CommonImpl->GetPlaneOffset());
-    EmitCustom(builder, blocks.append(), "fides/xgc", scalars, { { "rz_values", rz } });
-  }
-}
-
-void ArrayXGCField::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
-{
-  this->ArrayXGC::ProcessJSON(json, sources);
-  if (!json.HasMember("field_following"))
-    return;
-
-  const auto& fieldFollowing = json["field_following"];
-  if (!fieldFollowing.IsObject())
-    throw std::runtime_error(this->ObjectName + " field_following must be an object.");
-
-  auto getDataSource = [&](const char* memberName) {
-    if (!fieldFollowing.HasMember(memberName) || !fieldFollowing[memberName].IsString())
-    {
-      throw std::runtime_error(this->ObjectName + " field_following must provide " + memberName +
-                               ".");
-    }
-    std::string dataSourceName = fieldFollowing[memberName].GetString();
-    if (sources.find(dataSourceName) == sources.end())
-      throw std::runtime_error("data_source." + dataSourceName + " was not found.");
-    return dataSourceName;
-  };
-
-  this->ForwardMappingDataSource = getDataSource("forward_data_source");
-  this->ReverseMappingDataSource = getDataSource("reverse_data_source");
-  if (fieldFollowing.HasMember("index_variable"))
-  {
-    if (!fieldFollowing["index_variable"].IsString())
-      throw std::runtime_error(this->ObjectName +
-                               " field_following index_variable must be a string.");
-    this->MappingIndexVariable = fieldFollowing["index_variable"].GetString();
-  }
-  if (fieldFollowing.HasMember("weight_variable"))
-  {
-    if (!fieldFollowing["weight_variable"].IsString())
-      throw std::runtime_error(this->ObjectName +
-                               " field_following weight_variable must be a string.");
-    this->MappingWeightVariable = fieldFollowing["weight_variable"].GetString();
-  }
-
-  this->UseFieldFollowingMapping = true;
-  this->CommonImpl->SetPlaneOffset(0.5);
-}
-
-void ArrayXGCField::Read(const std::unordered_map<std::string, std::string>& paths,
-                         DataSourcesType& sources,
-                         const fides::metadata::MetaData& selections,
-                         OutputBuilder& builder,
-                         conduit::Node& blocks)
-{
-  if (!this->EngineChecked)
-  {
-    this->CheckEngineType(paths, sources, this->DataSourceName);
-  }
-
-  if (this->NumberOfPlanes < 0)
-  {
-    this->NumberOfPlanes = this->CommonImpl->GetNumberOfPlanes(paths, sources);
-  }
-
-  if (!this->FieldDimsChecked)
-  {
-    std::string groupName;
-    if (selections.Has(fides::keys::GROUP_SELECTION()))
-    {
-      groupName = selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
-    }
-    auto shape = this->GetShape(paths, sources, groupName);
-    if (shape.size() == 1 || shape.size() == 2)
-    {
-      // shape.size() is 2 for 3d variables
-      // and size is 1 for 2d variables
-      for (auto& s : shape)
-      {
-        if (s == static_cast<size_t>(this->NumberOfPlanes))
-        {
-          // In this case, we know the variable has a dimension for the plane,
-          // so it's a 3D variable
-          this->Is2DField = false;
-        }
-      }
-    }
-
-    this->FieldDimsChecked = true;
-  }
-
-  if (this->UseFieldFollowingMapping && this->Is2DField)
-  {
-    throw std::runtime_error("XGC field-following mapping requires a three-dimensional field.");
-  }
-  if (this->UseFieldFollowingMapping && this->NumberOfPlanes < 2)
-  {
-    throw std::runtime_error("XGC field-following mapping requires at least two toroidal planes.");
-  }
-
-  // XGC block handling: remove ADIOS block selection (XGC uses its own)
-  fides::metadata::MetaData newSelections = selections;
-  newSelections.Remove(fides::keys::BLOCK_SELECTION());
-
-  if (this->UseFieldFollowingMapping && !this->MappingDataRequested)
-  {
-    // The mapping tables are static: read once, re-bound into every step.
-    fides::metadata::MetaData mappingSelections = newSelections;
-    mappingSelections.Remove(fides::keys::STEP_SELECTION());
-    mappingSelections.Remove(fides::keys::GROUP_SELECTION());
-    this->ForwardMappingIndices = ReadVariableAsRawArray(paths,
-                                                         sources,
-                                                         this->ForwardMappingDataSource,
-                                                         this->MappingIndexVariable,
-                                                         mappingSelections,
-                                                         fides::io::IsVector::No);
-    this->ForwardMappingWeights = ReadVariableAsRawArray(paths,
-                                                         sources,
-                                                         this->ForwardMappingDataSource,
-                                                         this->MappingWeightVariable,
-                                                         mappingSelections,
-                                                         fides::io::IsVector::No);
-    this->ReverseMappingIndices = ReadVariableAsRawArray(paths,
-                                                         sources,
-                                                         this->ReverseMappingDataSource,
-                                                         this->MappingIndexVariable,
-                                                         mappingSelections,
-                                                         fides::io::IsVector::No);
-    this->ReverseMappingWeights = ReadVariableAsRawArray(paths,
-                                                         sources,
-                                                         this->ReverseMappingDataSource,
-                                                         this->MappingWeightVariable,
-                                                         mappingSelections,
-                                                         fides::io::IsVector::No);
-    this->MappingDataRequested = true;
-  }
-
-  std::vector<XGCBlockInfo> blocksInfo;
-  if (selections.Has(fides::keys::BLOCK_SELECTION()))
-  {
-    blocksInfo = this->CommonImpl->GetXGCBlockInfo(
-      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data);
-  }
-  else
-  {
-    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>());
-  }
-
-  if (this->Is2DField)
-  {
-    // One plane's worth of values, shared by every block; the Viskores
-    // backend repeats it per plane (xgc_2d).
-    auto rawArrays = this->ReadSelf(paths, sources, newSelections);
-    if (rawArrays.empty())
-    {
-      return;
-    }
-    for (size_t b = 0; b < blocksInfo.size(); ++b)
-    {
-      conduit::Node& field = blocks.append();
-      builder.BindBuffer(field, "values", rawArrays[0]);
-      field["xgc_2d"] = static_cast<conduit::uint8>(1);
-    }
-  }
-  else
-  {
-    fides::metadata::Bool flag(true);
-    newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), flag);
-    const auto& ds = sources[this->DataSourceName];
-    ds->OpenSource(paths, this->DataSourceName);
-    for (const auto& block : blocksInfo)
-    {
-      fides::metadata::Vector<size_t> planesToRead;
-      const int64_t numberOfSourcePlanes =
-        block.NumberOfPlanesOwned + (this->UseFieldFollowingMapping ? 1 : 0);
-      for (int64_t plane = block.PlaneStartId; plane < block.PlaneStartId + numberOfSourcePlanes;
-           ++plane)
-      {
-        planesToRead.Data.push_back(static_cast<size_t>(plane % this->NumberOfPlanes));
-      }
-      newSelections.Set(fides::keys::BLOCK_SELECTION(), planesToRead);
-      auto rawArrays = ds->ReadMultiBlockVariable(this->VariableName, newSelections);
-      if (rawArrays.empty())
-      {
-        // No field at all when any block comes back empty.
-        blocks.reset();
-        return;
-      }
-      conduit::Node& field = blocks.append();
-      builder.BindBuffer(field, "values", rawArrays[0]);
-      if (this->UseFieldFollowingMapping)
-      {
-        // values hold the block's planes plus one bounding plane; the
-        // Viskores backend interpolates along the field lines.
-        field["xgc_field_following"] = static_cast<conduit::uint8>(1);
-        builder.BindBuffer(field, "xgc_mapping/forward_indices", this->ForwardMappingIndices);
-        builder.BindBuffer(field, "xgc_mapping/forward_weights", this->ForwardMappingWeights);
-        builder.BindBuffer(field, "xgc_mapping/reverse_indices", this->ReverseMappingIndices);
-        builder.BindBuffer(field, "xgc_mapping/reverse_weights", this->ReverseMappingWeights);
-      }
-    }
-  }
-}
-
-void ArrayGTCCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
-{
-  if (!json.HasMember("x_array") || !json["x_array"].IsObject())
-  {
-    throw std::runtime_error(this->ObjectName + " must provide a x_array object.");
-  }
-  this->XArray.reset(new ArrayBasic());
-  const auto& xarray = json["x_array"];
-  this->XArray->ProcessJSON(xarray, sources);
-
-  if (!json.HasMember("y_array") || !json["y_array"].IsObject())
-  {
-    throw std::runtime_error(this->ObjectName + " must provide a y_array object.");
-  }
-  this->YArray.reset(new ArrayBasic());
-  const auto& yarray = json["y_array"];
-  this->YArray->ProcessJSON(yarray, sources);
-
-  if (!json.HasMember("z_array") || !json["z_array"].IsObject())
-  {
-    throw std::runtime_error(this->ObjectName + " must provide a z_array object.");
-  }
-  this->ZArray.reset(new ArrayBasic());
-  const auto& zarray = json["z_array"];
-  this->ZArray->ProcessJSON(zarray, sources);
-}
-
-void ArrayGTCCoordinates::Read(const std::unordered_map<std::string, std::string>& paths,
-                               DataSourcesType& sources,
-                               const fides::metadata::MetaData& selections,
-                               OutputBuilder& builder,
-                               conduit::Node& blocks)
-{
-  // GTC coordinates are the SOA x/y/z arrays of one plane-stacked mesh;
-  // the Viskores backend inserts planes and builds the wedge cell set
-  // from them (see ViskoresBuilder). They are read as a single block.
-  auto newSelections = selections;
-  newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), fides::metadata::Bool(true));
-  newSelections.Remove(fides::keys::BLOCK_SELECTION());
-
-  conduit::Node xBlocks, yBlocks, zBlocks;
-  this->XArray->Read(paths, sources, newSelections, builder, xBlocks);
-  this->YArray->Read(paths, sources, newSelections, builder, yBlocks);
-  this->ZArray->Read(paths, sources, newSelections, builder, zBlocks);
-  if (!(xBlocks.number_of_children() == 1 && yBlocks.number_of_children() == 1 &&
-        zBlocks.number_of_children() == 1))
-  {
-    throw std::runtime_error("Wrong number arrays for GTC coords.");
-  }
-
-  std::map<std::string, fides::Buffer> arrays = {
-    { "x_values", BufferFromNode(builder, xBlocks[0], "values") },
-    { "y_values", BufferFromNode(builder, yBlocks[0], "values") },
-    { "z_values", BufferFromNode(builder, zBlocks[0], "values") }
-  };
-  EmitCustom(builder, blocks.append(), "fides/gtc", conduit::Node(), arrays);
-}
-
-size_t ArrayGTCCoordinates::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>&,
-                                              DataSourcesType&,
-                                              const std::string& /*=""*/)
-{
-  return 1;
-}
-
-std::set<std::string> ArrayGTCCoordinates::GetGroupNames(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources)
-{
-  return this->XArray->GetGroupNames(paths, sources);
-}
-
-/// Reads and returns array handles.
-void ArrayGTCField::Read(const std::unordered_map<std::string, std::string>& paths,
-                         DataSourcesType& sources,
-                         const fides::metadata::MetaData& selections,
-                         OutputBuilder& builder,
-                         conduit::Node& blocks)
-{
-  auto newSelections = selections;
-  fides::metadata::Bool flag(true);
-  newSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), flag);
-  // Removing because for XGC Fides blocks are not the same as ADIOS blocks
-  newSelections.Remove(fides::keys::BLOCK_SELECTION());
-
-  EmitValues(this->ReadSelf(paths, sources, newSelections), builder, blocks);
-}
-
-std::set<std::string> ArrayGTCField::GetGroupNames(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources)
-{
-  const auto& ds = sources[this->DataSourceName];
-  ds->OpenSource(paths, this->DataSourceName);
-  return ds->GetGroupNames(this->VariableName);
-}
-
-
-void ArrayGXCoordinates::ProcessJSONHelper(const rapidjson::Value& json,
-                                           DataSourcesType& sources,
-                                           const std::string& varName,
-                                           std::unique_ptr<ArrayBasic>& array)
-{
-  if (!json.HasMember(varName.c_str()) || !json[varName.c_str()].IsObject())
-  {
-    throw std::runtime_error(this->ObjectName + " must provide a " + varName + "object.");
-  }
-  array.reset(new ArrayBasic());
-  const auto& arrayJSON = json[varName.c_str()];
-  array->ProcessJSON(arrayJSON, sources);
-}
-
-
-/// Overridden to handle ArrayXGCCoordinates specific items.
-void ArrayGXCoordinates::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
-{
-  this->ProcessJSONHelper(json, sources, "xm", this->XM);
-  this->ProcessJSONHelper(json, sources, "xn", this->XN);
-  this->ProcessJSONHelper(json, sources, "rmnc", this->RMNC);
-  this->ProcessJSONHelper(json, sources, "zmns", this->ZMNS);
-  this->ProcessJSONHelper(json, sources, "lmns", this->LMNS);
-  this->ProcessJSONHelper(json, sources, "nfp", this->nfp);
-  this->ProcessJSONHelper(json, sources, "phi", this->phi);
-
-  if (json.HasMember("num_theta") && json["num_theta"].IsInt())
-  {
-    this->NumTheta = json["num_theta"].GetInt();
-  }
-  if (json.HasMember("num_zeta") && json["num_zeta"].IsInt())
-  {
-    this->NumZeta = json["num_zeta"].GetInt();
-  }
-  if (json.HasMember("surface_min_index") && json["surface_min_index"].IsInt())
-  {
-    this->SurfaceMinIdx = json["surface_min_index"].GetInt();
-  }
-  if (json.HasMember("surface_max_index") && json["surface_max_index"].IsInt())
-  {
-    this->SurfaceMaxIdx = json["surface_max_index"].GetInt();
-  }
-  if (json.HasMember("full_torus") && json["full_torus"].IsBool())
-  {
-    this->FullTorus = json["full_torus"].GetBool();
-  }
-}
-
-/// Helper to read a variable from a data source and return the RawArray.
-void ArrayGXCoordinates::Read(const std::unordered_map<std::string, std::string>& paths,
-                              DataSourcesType& sources,
-                              const fides::metadata::MetaData& selections,
-                              OutputBuilder& builder,
-                              conduit::Node& blocks)
-{
-  // GX carries Fourier amplitudes plus mode numbers; the Viskores backend
-  // synthesizes the coordinates and quad cells (see ViskoresBuilder).
-  auto read = [&](const std::unique_ptr<ArrayBasic>& var, fides::io::IsVector isVector) {
-    return ReadVariableAsRawArray(
-      paths, sources, var->DataSourceName, var->VariableName, selections, isVector);
-  };
-  std::map<std::string, fides::Buffer> arrays = {
-    { "xm_values", read(this->XM, fides::io::IsVector::No) },
-    { "xn_values", read(this->XN, fides::io::IsVector::No) },
-    { "rmnc_values", read(this->RMNC, fides::io::IsVector::Auto) },
-    { "zmns_values", read(this->ZMNS, fides::io::IsVector::Auto) },
-    { "lmns_values", read(this->LMNS, fides::io::IsVector::Auto) },
-    { "nfp_values", read(this->nfp, fides::io::IsVector::No) },
-    { "phi_values", read(this->phi, fides::io::IsVector::No) },
-  };
-  conduit::Node scalars;
-  scalars["num_theta"] = static_cast<conduit::int64>(this->NumTheta);
-  scalars["num_zeta"] = static_cast<conduit::int64>(this->NumZeta);
-  scalars["full_torus"] = static_cast<conduit::uint8>(this->FullTorus ? 1 : 0);
-  scalars["theta_zero_mid"] = static_cast<conduit::uint8>(this->ThetaZeroMid ? 1 : 0);
-  scalars["zeta_zero_mid"] = static_cast<conduit::uint8>(this->ZetaZeroMid ? 1 : 0);
-  scalars["surface_min_idx"] = static_cast<conduit::int64>(this->SurfaceMinIdx);
-  scalars["surface_max_idx"] = static_cast<conduit::int64>(this->SurfaceMaxIdx);
-  EmitCustom(builder, blocks.append(), "fides/gx", scalars, arrays);
-}
 }
 }

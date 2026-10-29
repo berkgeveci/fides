@@ -63,24 +63,6 @@ void SetDoubleTriple(conduit::Node& node, const double v[3])
   node.set(v, 3);
 }
 
-void EmitCustom(fides::OutputBuilder& builder,
-                conduit::Node& node,
-                const std::string& type,
-                const conduit::Node& scalars,
-                const std::map<std::string, fides::Buffer>& arrays)
-{
-  for (conduit::index_t i = 0; i < scalars.number_of_children(); ++i)
-  {
-    const conduit::Node& child = scalars.child(i);
-    node[child.name()] = child;
-  }
-  node["type"] = type;
-  for (const auto& kv : arrays)
-  {
-    builder.BindBuffer(node, kv.first, kv.second);
-  }
-}
-
 DataModelBase::ReadCacheKey::ReadCacheKey(const fides::metadata::MetaData& selections,
                                           bool isStatic,
                                           fides::io::IsVector isItVector)

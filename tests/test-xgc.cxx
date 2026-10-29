@@ -376,18 +376,38 @@ static void CheckOptionsOnlyAtImport(const std::string& multiBlockDataModelFile)
     throw std::runtime_error("The XGC IR depends on the fusion options: " + info.to_yaml());
   }
 
-  // Both blocks hold three planes in the IR; the last one holds plane 0
-  // again, which a non-periodic import drops.
+  // Both partitions hold three planes in the IR (their units); the last
+  // one holds plane 0 again, which a non-periodic import drops.
   const conduit::Node& partitions = ir->GetOutputNode()["items"][0]["partitions"];
   for (conduit::index_t p = 0; p < 2; ++p)
   {
-    const conduit::Node& cs = partitions[p]["coordinate_system"];
-    if (cs["num_planes_owned"].to_int64() != 3 || cs["num_blocks"].to_int64() != 2 ||
-        cs["num_stored_planes"].to_int64() != 4 ||
-        partitions[p]["cell_set"].has_child("is_periodic"))
+    const conduit::Node& units = partitions[p]["units"];
+    if (units["start"].to_int64() != 2 * p || units["count"].to_int64() != 3 ||
+        units["total"].to_int64() != 4 || units["partitions"].to_int64() != 2 ||
+        partitions[p]["coordinate_system/type"].as_string() != "fides/xgc")
     {
-      throw std::runtime_error("Unexpected XGC IR: " + cs.to_yaml());
+      throw std::runtime_error("Unexpected XGC IR: " + partitions[p].to_yaml());
     }
+  }
+  // dpot holds the partition's planes and the next one (extra_units: 1).
+  const conduit::Node* dpotNode = nullptr;
+  const conduit::Node& fields = partitions[1]["fields"];
+  for (conduit::index_t k = 0; k < fields.number_of_children(); ++k)
+  {
+    if (fields[k]["name"].as_string() == "dpot")
+    {
+      dpotNode = &fields[k];
+    }
+  }
+  if (dpotNode == nullptr)
+  {
+    throw std::runtime_error("The XGC IR has no dpot field.");
+  }
+  const conduit::Node& dpot = *dpotNode;
+  if (dpot["values_units/start"].to_int64() != 2 || dpot["values_units/count"].to_int64() != 4 ||
+      dpot["custom/type"].as_string() != "fides/xgc_field_following")
+  {
+    throw std::runtime_error("Unexpected XGC dpot IR: " + dpot.to_yaml());
   }
 
   for (const bool periodic : { true, false })

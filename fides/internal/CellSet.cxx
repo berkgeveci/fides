@@ -9,6 +9,7 @@
 //============================================================================
 
 #include <fides/internal/CellSet.h>
+#include <fides/internal/Custom.h>
 
 namespace fides
 {
@@ -38,23 +39,35 @@ void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources
   {
     this->CellSetImpl.reset(new CellSetPolyData());
   }
-  else if (cellSetType == "xgc")
+  else if (cellSetType == "custom")
   {
-    this->CellSetImpl.reset(new CellSetXGC());
+    this->CellSetImpl.reset(new CellSetCustom());
   }
-  else if (cellSetType == "gtc")
+  else if (cellSetType == "xgc" || cellSetType == "gtc" || cellSetType == "gx")
   {
-    this->CellSetImpl.reset(new CellSetGTC());
-  }
-  else if (cellSetType == "gx")
-  {
-    this->CellSetImpl.reset(new CellSetGX());
+    throw std::runtime_error(
+      "cell_set_type '" + cellSetType +
+      "' was removed: describe XGC, GTC and GX data with custom types and a partitioning "
+      "(docs/dev/ir.md, \"Custom types\"; tests/test-xgc.json is an example).");
   }
   else
   {
     throw std::runtime_error(cellSetType + " is not a valid cell_set type.");
   }
   this->CellSetImpl->ProcessJSON(json, sources);
+  if (this->Partitioning)
+  {
+    this->CellSetImpl->SetPartitioning(this->Partitioning);
+  }
+}
+
+void CellSet::SetPartitioning(const std::shared_ptr<UnitPartitioning>& partitioning)
+{
+  this->DataModelBase::SetPartitioning(partitioning);
+  if (this->CellSetImpl)
+  {
+    this->CellSetImpl->SetPartitioning(partitioning);
+  }
 }
 
 void CellSet::Read(const std::unordered_map<std::string, std::string>& paths,
@@ -613,165 +626,5 @@ void CellSetStructured::Read(const std::unordered_map<std::string, std::string>&
   }
 }
 
-void CellSetXGC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
-{
-  if (!json.HasMember("cells") || !json["cells"].IsObject())
-  {
-    throw std::runtime_error("must provide a cells object for XGC CellSet.");
-  }
-  this->CellConnectivity.reset(new Array());
-  this->CellConnectivity->ProcessJSON(json["cells"], sources);
-  // Also set DataSourceName/VariableName on the Array wrapper for direct data source access
-  // (Array::ProcessJSON delegates to internal ArrayImpl and does not set these on itself)
-  if (json["cells"].HasMember("data_source"))
-    this->CellConnectivity->DataSourceName = json["cells"]["data_source"].GetString();
-  if (json["cells"].HasMember("variable"))
-    this->CellConnectivity->VariableName = json["cells"]["variable"].GetString();
-
-  bool isPeriodic = true;
-  if (json.HasMember("periodic") && json["periodic"].IsBool())
-  {
-    isPeriodic = json["periodic"].GetBool();
-  }
-  this->CommonImpl->SetIsPeriodic(isPeriodic);
-}
-
-void CellSetXGC::Read(const std::unordered_map<std::string, std::string>& paths,
-                      DataSourcesType& sources,
-                      const fides::metadata::MetaData& selections,
-                      OutputBuilder& builder,
-                      conduit::Node& blocks)
-{
-  if (this->NumberOfPlanes < 0)
-  {
-    this->NumberOfPlanes = this->CommonImpl->GetNumberOfPlanes(paths, sources);
-  }
-
-  fides::metadata::MetaData newSelections = selections;
-  newSelections.Remove(fides::keys::BLOCK_SELECTION());
-
-  // The per-plane triangle connectivity is static: read once, re-bound
-  // into every step's IR.
-  if (!this->ConnectivityRead)
-  {
-    const auto& ds = sources[this->CellConnectivity->DataSourceName];
-    ds->OpenSource(paths, this->CellConnectivity->DataSourceName);
-    auto connectivityRaw = ds->ReadVariable(
-      this->CellConnectivity->VariableName, newSelections, fides::io::IsVector::No);
-    if (connectivityRaw.size() != 1)
-    {
-      throw std::runtime_error("XGC CellConnectivity should have one Array");
-    }
-    if (connectivityRaw[0].Type != fides::DataType::Int32)
-    {
-      throw std::runtime_error("Only int arrays are supported for XGC cell connectivity.");
-    }
-    this->CellConnectivityArray = connectivityRaw[0];
-    this->ConnectivityRead = true;
-  }
-
-  std::vector<XGCBlockInfo> blocksInfo;
-  if (selections.Has(fides::keys::BLOCK_SELECTION()))
-  {
-    blocksInfo = this->CommonImpl->GetXGCBlockInfo(
-      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data);
-  }
-  else
-  {
-    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>());
-  }
-  if (blocksInfo.empty())
-  {
-    throw std::runtime_error(
-      "No XGC block info returned. May want to double check block selection.");
-  }
-
-  // The periodicity the data model declares, recorded as is: the Viskores
-  // importer decides whether the cells wrap around the torus.
-  for (const auto& block : blocksInfo)
-  {
-    conduit::Node scalars;
-    scalars["num_planes"] = static_cast<conduit::int64>(block.NumberOfPlanesOwned);
-    scalars["periodic"] = static_cast<conduit::uint8>(this->CommonImpl->GetIsPeriodic() ? 1 : 0);
-    EmitCustom(builder,
-               blocks.append(),
-               "fides/xgc",
-               scalars,
-               { { "connectivity", this->CellConnectivityArray } });
-  }
-}
-
-void CellSetGTC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
-{
-  if (!json.HasMember("igrid") || !json["igrid"].IsObject())
-  {
-    throw std::runtime_error("must provide a igrid object for GTC CellSet.");
-  }
-  this->IGrid.reset(new Array());
-  this->IGrid->ProcessJSON(json["igrid"], sources);
-  // Also set DataSourceName/VariableName on the Array wrapper for direct data source access
-  if (json["igrid"].HasMember("data_source"))
-    this->IGrid->DataSourceName = json["igrid"]["data_source"].GetString();
-  if (json["igrid"].HasMember("variable"))
-    this->IGrid->VariableName = json["igrid"]["variable"].GetString();
-
-  if (!json.HasMember("index_shift") || !json["index_shift"].IsObject())
-  {
-    throw std::runtime_error("must provide a index_shift object for GTC CellSet.");
-  }
-  this->IndexShift.reset(new Array());
-  this->IndexShift->ProcessJSON(json["index_shift"], sources);
-  if (json["index_shift"].HasMember("data_source"))
-    this->IndexShift->DataSourceName = json["index_shift"]["data_source"].GetString();
-  if (json["index_shift"].HasMember("variable"))
-    this->IndexShift->VariableName = json["index_shift"]["variable"].GetString();
-}
-
-void CellSetGTC::Read(const std::unordered_map<std::string, std::string>& paths,
-                      DataSourcesType& sources,
-                      const fides::metadata::MetaData& selections,
-                      OutputBuilder& builder,
-                      conduit::Node& blocks)
-{
-  if (!this->IsCached)
-  {
-    auto readOne = [&](const std::unique_ptr<Array>& var, const char* what) {
-      const auto& ds = sources[var->DataSourceName];
-      ds->OpenSource(paths, var->DataSourceName);
-      auto raw = ds->ReadVariable(var->VariableName, selections);
-      if (raw.size() != 1)
-      {
-        throw std::runtime_error(std::string(what) + " object not found for GTC CellSet.");
-      }
-      if (raw[0].Type != fides::DataType::Int32)
-      {
-        throw std::runtime_error(std::string("Only int arrays are supported for GTC ") + what +
-                                 ".");
-      }
-      return raw[0];
-    };
-    this->IGridArray = readOne(this->IGrid, "igrid");
-    this->IndexShiftArray = readOne(this->IndexShift, "index_shift");
-    this->IsCached = true;
-  }
-
-  // The Viskores importer computes the wedge connectivity from igrid /
-  // index_shift and the coordinates, periodic unless its
-  // FUSION_PERIODIC_CELLSET option says otherwise (see ViskoresBuilder).
-  std::map<std::string, fides::Buffer> arrays = { { "igrid", this->IGridArray },
-                                                  { "index_shift", this->IndexShiftArray } };
-  EmitCustom(builder, blocks.append(), "fides/gtc", conduit::Node(), arrays);
-}
-
-void CellSetGX::Read(const std::unordered_map<std::string, std::string>&,
-                     DataSourcesType&,
-                     const fides::metadata::MetaData&,
-                     OutputBuilder& builder,
-                     conduit::Node& blocks)
-{
-  // Everything GX needs lives on the "fides/gx" coordinate system; the
-  // Viskores backend synthesizes the quad cells (see ViskoresBuilder).
-  EmitCustom(builder, blocks.append(), "fides/gx", conduit::Node(), {});
-}
 }
 }

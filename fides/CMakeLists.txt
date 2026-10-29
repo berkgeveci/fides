@@ -13,14 +13,15 @@ set(fides_core_srcs
   internal/CellGridModel.cxx
   internal/CellSet.cxx
   internal/CoordinateSystem.cxx
+  internal/Custom.cxx
   internal/DataModel.cxx
   internal/DataSetModel.cxx
   internal/Field.cxx
   internal/FidesWriter.cxx
+  internal/Partitioning.cxx
   internal/ReadPlan.cxx
   internal/Value.cxx
   internal/WriterPartition.cxx
-  internal/XGCCommon.cxx
   internal/predefined/DataModelHelperFunctions.cxx
   internal/predefined/DataModelFactory.cxx
   internal/predefined/InternalMetadataSource.cxx
@@ -47,17 +48,18 @@ set(fides_core_private_headers
   internal/CellGridModel.h
   internal/CellSet.h
   internal/CoordinateSystem.h
+  internal/Custom.h
   internal/DataModel.h
   internal/DataObjectModel.h
   internal/DataSetModel.h
   internal/Field.h
   internal/FidesWriter.h
   internal/MpiHelper.h
+  internal/Partitioning.h
   internal/PartitionInfo.h
   internal/ReadPlan.h
   internal/Value.h
   internal/WriterPartition.h
-  internal/XGCCommon.h
   internal/predefined/DataModelHelperFunctions.h
   internal/predefined/DataModelFactory.h
   internal/predefined/InternalMetadataSource.h

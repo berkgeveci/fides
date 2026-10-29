@@ -155,7 +155,7 @@ used to be left out of the schema and lost.
 `fides/IRDecode.h` exports the helpers every consumer of the IR uses to read
 its leaves: `RequireChild`, `ReadInt64Triple`, `ReadFloat64Triple`,
 `ReadCellSetStart`, `RequireBuffer`, `FlatBufferFromNode` and
-`IsFusionType`. They read any Conduit layout (strided, offset, byte-swapped)
+`IsCustomType`. They read any Conduit layout (strided, offset, byte-swapped)
 and report errors with the Conduit path of the offending node. Consumers
 (the writer, the Viskores adapter, VTK's IO/Fides) use them instead of
 private copies. `docs/dev/ir.md` now states the ownership contract that

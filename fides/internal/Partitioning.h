@@ -1,0 +1,108 @@
+//============================================================================
+//  Copyright (c) Kitware, Inc.
+//  All rights reserved.
+//  See LICENSE.txt for details.
+//  This software is distributed WITHOUT ANY WARRANTY; without even
+//  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+//  PURPOSE.  See the above copyright notice for more information.
+//
+//============================================================================
+
+#ifndef fides_datamodel_Partitioning_H_
+#define fides_datamodel_Partitioning_H_
+
+#include <fides/internal/DataModel.h>
+
+#include <cstdint>
+#include <memory>
+#include <utility>
+#include <vector>
+
+namespace fides
+{
+namespace datamodel
+{
+
+struct Value;
+
+/// A run of consecutive units (ADIOS blocks of the partitioned arrays).
+struct UnitRange
+{
+  int64_t Start = 0;
+  int64_t Count = 0;
+};
+
+/// \brief The \c partitioning of a data model: partitions made of groups
+/// of units instead of one partition per ADIOS block.
+///
+/// A unit is one ADIOS block of every partitioned array (a plane, for a
+/// code that writes one block per plane). With \c count units and a
+/// \c group_size, there are count / group_size groups (at least one); the
+/// first count % groups of them hold one more unit. With more than one
+/// group, every group also holds the first \c overlap units of the next
+/// one, and with \c wrap the last group's overlap continues at unit 0.
+/// A single group holds every unit and no overlap.
+///
+/// \code
+///   "partitioning": {
+///     "type": "unit_groups",
+///     "count": { "source": "scalar", "data_source": "3d", "variable": "nphi" },
+///     "group_size": 2,
+///     "overlap": 1,
+///     "wrap": true
+///   }
+/// \endcode
+///
+/// \c count is an integer or a Value. The reader records each partition's
+/// units in the IR (\c units), and partitioned arrays record the units they
+/// hold (\c values_units), so consumers need no knowledge of this object.
+class UnitPartitioning
+{
+public:
+  UnitPartitioning();
+  ~UnitPartitioning();
+
+  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources);
+
+  /// The number of units (reads \c count when it is a Value).
+  int64_t NumberOfUnits(const std::unordered_map<std::string, std::string>& paths,
+                        DataSourcesType& sources);
+
+  /// Every group, for \c numberOfUnits units.
+  std::vector<UnitRange> Groups(int64_t numberOfUnits) const;
+
+  /// The groups \c BLOCK_SELECTION selects (all of them without it), with
+  /// their group ids.
+  std::vector<std::pair<size_t, UnitRange>> Selected(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const fides::metadata::MetaData& selections);
+
+  /// The units an array reads for \c group: the group's units and
+  /// \c extraUnits more, wrapped around or cut at the end.
+  std::vector<size_t> UnitsToRead(const UnitRange& group,
+                                  int64_t extraUnits,
+                                  int64_t numberOfUnits) const;
+
+  /// The number of partitions (groups).
+  size_t NumberOfPartitions(const std::unordered_map<std::string, std::string>& paths,
+                            DataSourcesType& sources);
+
+  /// Write \c units ({start, count, total, partitions}) for \c group.
+  static void RecordUnits(conduit::Node& node,
+                          const UnitRange& group,
+                          int64_t numberOfUnits,
+                          size_t numberOfPartitions);
+
+private:
+  std::unique_ptr<Value> Count;
+  int64_t ConstantCount = -1;
+  int64_t GroupSize = 1;
+  int64_t Overlap = 0;
+  bool Wrap = false;
+};
+
+}
+}
+
+#endif

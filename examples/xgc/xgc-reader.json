@@ -27,24 +27,56 @@
         "filename": "xgc.ff_hdp_rev.bp"
       }
     ],
+    "partitioning": {
+      "type": "unit_groups",
+      "count": {
+        "source": "scalar",
+        "data_source": "3d",
+        "variable": "nphi"
+      },
+      "group_size": 2,
+      "overlap": 1,
+      "wrap": true
+    },
     "coordinate_system": {
       "array": {
-        "array_type": "xgc_coordinates",
-        "data_source": "mesh",
-        "variable": "rz",
-        "static": true,
-        "is_cylindrical": false
+        "array_type": "custom",
+        "name": "fides/xgc",
+        "arrays": {
+          "rz_values": {
+            "array_type": "basic",
+            "data_source": "mesh",
+            "variable": "rz",
+            "static": true,
+            "distribution": "shared"
+          }
+        },
+        "values": {
+          "is_cylindrical": false,
+          "delta_phi": {
+            "source": "scalar",
+            "data_source": "mesh",
+            "variable": "delta_phi",
+            "optional": true
+          }
+        }
       }
     },
     "cell_set": {
-      "cell_set_type": "xgc",
-      "periodic": true,
-      "cells": {
-        "array_type": "basic",
-        "data_source": "mesh",
-        "variable": "nd_connect_list",
-        "static": true,
-        "is_vector": "false"
+      "cell_set_type": "custom",
+      "name": "fides/xgc",
+      "arrays": {
+        "connectivity": {
+          "array_type": "basic",
+          "data_source": "mesh",
+          "variable": "nd_connect_list",
+          "static": true,
+          "is_vector": "false",
+          "distribution": "shared"
+        }
+      },
+      "values": {
+        "periodic": true
       }
     },
     "fields": [
@@ -124,12 +156,46 @@
         "name": "dpot",
         "association": "points",
         "array": {
-          "array_type": "xgc_field",
+          "array_type": "basic",
           "data_source": "3d",
           "variable": "dpot",
-          "field_following": {
-            "forward_data_source": "ff_hdp_fwd",
-            "reverse_data_source": "ff_hdp_rev"
+          "extra_units": 1
+        },
+        "custom": {
+          "name": "fides/xgc_field_following",
+          "arrays": {
+            "forward_indices": {
+              "array_type": "basic",
+              "data_source": "ff_hdp_fwd",
+              "variable": "eindex",
+              "static": true,
+              "is_vector": "false",
+              "distribution": "shared"
+            },
+            "forward_weights": {
+              "array_type": "basic",
+              "data_source": "ff_hdp_fwd",
+              "variable": "value",
+              "static": true,
+              "is_vector": "false",
+              "distribution": "shared"
+            },
+            "reverse_indices": {
+              "array_type": "basic",
+              "data_source": "ff_hdp_rev",
+              "variable": "eindex",
+              "static": true,
+              "is_vector": "false",
+              "distribution": "shared"
+            },
+            "reverse_weights": {
+              "array_type": "basic",
+              "data_source": "ff_hdp_rev",
+              "variable": "value",
+              "static": true,
+              "is_vector": "false",
+              "distribution": "shared"
+            }
           }
         }
       },
@@ -152,15 +218,8 @@
         }
       }
     ],
-    "step_information" : {
-      "data_source" : "3d"
-    },
-    "number_of_planes":
-    {
-      "source": "scalar",
-      "data_source": "3d",
-      "variable": "nphi",
-      "planes_per_block": 2
+    "step_information": {
+      "data_source": "3d"
     }
   }
 }

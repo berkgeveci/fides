@@ -140,8 +140,8 @@ through `conduit::Node::data_ptr()` or the `as_*_ptr()` accessors:
   (see "Typed zero-length leaves").
 - `ReadInt64Triple` / `ReadFloat64Triple` for `dims`, `start`, `origin`
   and `spacing`; `ReadCellSetStart` for `cell_set/start`.
-- `RequireChild` for mandatory children; `IsFusionType` for the
-  `fides/...` types.
+- `RequireChild` for mandatory children; `IsCustomType` for custom types
+  (see "Custom types and partitioning").
 
 They accept any Conduit layout and report errors with the Conduit path of
 the offending node (`items/[0]/partitions/[1]/coordinate_system`):
@@ -169,6 +169,7 @@ than the one that defined a hint must ignore it.
                           cell_set/...
                           fields/[k]/...
                           cell_grid/...       (alternative to the three above)
+                          units/...           (with a partitioning, see "Custom types and partitioning")
 /assembly/                            optional, see "Assembly"
 ```
 
@@ -237,9 +238,9 @@ siblings. What each one means:
 | `rectilinear` | `x_values`, `y_values`, `z_values` (1-D buffers, per axis) |
 | `composite` | `x_values`, `y_values`, `z_values` (SOA point components, equal length) |
 | `array` | `values` (interleaved points, `values_num_components: 3`) |
-| `fides/xgc` | `rz_values` (flat interleaved R,Z of one plane, shared by every block), `num_planes_owned` (planes this block holds, see below), `num_stored_planes` (planes in the file), `num_total_planes` (planes in a full turn; more than stored for a wedge), `num_blocks`, `plane_start_id` (int64), `is_cylindrical` (uint8), `plane_offset` (float64, 0 or 0.5 for field-following meshes) |
-| `fides/gtc` | `x_values`, `y_values`, `z_values` |
-| `fides/gx` | `xm_values`, `xn_values`, `nfp_values`, `rmnc_values`, `zmns_values`, `lmns_values`, `phi_values`, `num_theta`, `num_zeta` (int64), `full_torus`, `theta_zero_mid`, `zeta_zero_mid` (uint8), `surface_min_idx`, `surface_max_idx` (int64, -1 = default) |
+
+A type containing a `/` (such as `fides/xgc`) is a custom type: see "Custom
+types and partitioning".
 
 ## Cell sets (`cell_set/type`)
 
@@ -256,22 +257,8 @@ curvilinear), so extents survive a write.
 | `single_type` | `shape` (string, see below), `verts_per_cell` (int32), `connectivity` |
 | `explicit` | `cell_types` (uint8 buffer, or the constant form below), `number_of_vertices` (int32 buffer), `connectivity` |
 | `polydata` | up to four children `verts`, `lines`, `polys`, `strips`, each `{offsets, connectivity}` in vtkCellArray layout; a child is absent when that role is empty |
-| `fides/xgc` | `connectivity` (int32 triangles of one plane), `num_planes` (int64, the coordinate system's `num_planes_owned`), `periodic` (uint8, as the data model declares it) |
-| `fides/gtc` | `igrid`, `index_shift` |
-| `fides/gx` | no children; the backend reads `num_theta`/`num_zeta`/`nfp` from the coordinate system |
 
-The fusion types (`fides/xgc`, `fides/gtc`, `fides/gx`) are consumed only
-by the Viskores importer (`fides::ToViskores`), and the IR carries their
-data as the file has it, with no decision made: the extrusion, plane
-insertion, periodicity, Fourier synthesis, field-following interpolation
-and the derived `R` / `Phi` / `Psi` fields all happen in the importer,
-driven by its `fides::keys::fusion` options. The IR does not depend on
-those options. An XGC block holds its planes as the reader decomposed
-them: with `num_blocks > 1` every block also holds the first plane of the
-next one, and the last block holds plane 0 again. The importer keeps that
-last plane only when the data is periodic (the `FUSION_PERIODIC_CELLSET`
-option, or by default `periodic` with `num_stored_planes ==
-num_total_planes`), and only a single block's cells wrap around the torus.
+A type containing a `/` is a custom type, as for coordinate systems.
 
 `shape` uses the Fides cell-shape strings accepted by
 `ConvertStringToCellShape` (`vertex`, `line`, `triangle`, `quad`,
@@ -296,16 +283,111 @@ fields/[k]/values            (bound buffer; values_num_components when > 1)
 SOA fields (`fields/[k]/components/[c]/values`) are reserved for a later
 additive change; consumers may reject them today.
 
-XGC fields carry raw inputs; the Viskores adapter (`fides::ToViskores`) completes them:
+A field read in a data model with a partitioning may carry `values_units:
+{start, count}`, the units its values hold, and a field with a custom block
+in the schema carries it as `custom/` (see below).
 
-- `xgc_2d: uint8(1)`: `values` hold one plane and are repeated for every
-  plane of the block.
-- `xgc_field_following: uint8(1)`: `values` hold the block's planes plus one
-  bounding plane, and `xgc_mapping/{forward_indices, forward_weights,
-  reverse_indices, reverse_weights}` (int32 1-based indices, float64
-  weights, `mapping_width` entries per mesh point) are the field-line
-  mapping tables. The interpolation onto the mesh points is a consumer-side
-  computation.
+## Custom types and partitioning
+
+Data that only one consumer understands (the XGC, GTC and GX fusion models,
+which only the Viskores importer reads) is described with two generic
+schema features, so that Fides itself knows nothing about it.
+
+**Custom types.** A coordinate system (`"array_type": "custom"`), a cell
+set (`"cell_set_type": "custom"`) or a field (a `"custom"` block next to its
+`array`) names a type and lists named arrays and values:
+
+```json
+"coordinate_system": { "array": {
+  "array_type": "custom",
+  "name": "fides/xgc",
+  "arrays": { "rz_values": { "array_type": "basic", "data_source": "mesh",
+                             "variable": "rz", "static": true } },
+  "values": { "is_cylindrical": false,
+              "delta_phi": { "source": "scalar", "data_source": "mesh",
+                             "variable": "delta_phi", "optional": true } } } }
+```
+
+The reader passes them into the IR unchanged: each partition gets a node
+whose `type` is the name, with every array bound under its key (and its
+`<key>_num_components` / `<key>_units` siblings) and every value under its
+key. A field's custom node is `fields/[k]/custom/`, with its `type`. An
+array with one block is bound in every partition. Values are JSON
+constants (a boolean becomes uint8, an integer int64, a number float64, a
+string a string) or value objects read from the data (int64 or float64; an
+array when there are several). Arrays and values marked `"optional": true`
+are left out when they cannot be read; an array that cannot be read
+otherwise is an error. Names are namespaced (`fides/xgc`); built-in types
+never contain a `/`, which is what `fides::IsCustomType` tests.
+
+A consumer that does not know a custom type must refuse it with an error
+naming the type, never ignore it. `DataSetReader::GetCustomTypes()` lists
+the custom types of a schema before anything is read, so a consumer can
+refuse the data model up front: VTK's IO/Fides refuses every custom type.
+The writer does not write custom types.
+
+**Partitioning.** By default a partition is an ADIOS block. A data model
+may instead group units, the ADIOS blocks of its partitioned arrays (one
+per plane for XGC), into partitions:
+
+```json
+"partitioning": { "type": "unit_groups",
+                  "count": { "source": "scalar", "data_source": "3d", "variable": "nphi" },
+                  "group_size": 2, "overlap": 1, "wrap": true }
+```
+
+With `count` units (an integer or a value object) there are `count /
+group_size` groups, at least one; the first `count % groups` hold one more
+unit. With more than one group, each also holds the first `overlap` units
+of the next, and with `wrap` the last group's overlap continues at unit 0
+(without it, the overlap is cut at the end). A single group holds every
+unit and no overlap. `BLOCK_SELECTION` selects groups, and
+`NUMBER_OF_BLOCKS` counts them. Every partition records its group:
+
+```
+units/start, units/count     the partition's units
+units/total                  the number of units
+units/partitions             the number of groups
+```
+
+A basic array of such a data model has a `distribution`: `partitioned` (one
+ADIOS block per unit; a partition reads the blocks of its units, plus
+`extra_units` more, as one buffer, and records `values_units: {start,
+count}`), `shared` (read whole once and bound in every partition) or `auto`
+(the default: partitioned when the array has as many blocks as there are
+units). Partitioned arrays need block selection, which the ADIOS2 inline
+engine does not offer.
+
+### The fusion types
+
+These are read only by the Viskores importer (`fides::ToViskores`), which
+does every transformation (extrusion, plane insertion, periodicity, Fourier
+synthesis, field-following interpolation, the `R` / `Phi` / `Psi` fields),
+driven by its `fides::keys::fusion` options. The reader ignores those
+options, and the IR does not depend on them. `tests/test-xgc*.json`,
+`tests/test-gtc.json` and `tests/test-gx.json` are complete data models.
+
+| type | where | arrays | values |
+|---|---|---|---|
+| `fides/xgc` | coordinate system | `rz_values` (interleaved R, Z of one plane), optional `psi_values` (one plane, for `Psi`) | `is_cylindrical`; optional `delta_phi` (the toroidal spacing; a full turn has more planes than stored for a wedge), `psi_x` (for `Psi`) |
+| `fides/xgc` | cell set | `connectivity` (triangles of one plane) | `periodic` (as the data model declares it; default true) |
+| `fides/xgc_field_following` | field | `forward_indices`, `reverse_indices` (int32, 1-based), `forward_weights`, `reverse_weights` (float64), `mapping_width` entries per mesh point | |
+| `fides/gtc` | coordinate system | `x_values`, `y_values`, `z_values` (every plane) | |
+| `fides/gtc` | cell set | `igrid`, `index_shift` | `num_planes`, `num_pts_per_plane` |
+| `fides/gx` | coordinate system | `xm_values`, `xn_values`, `nfp_values`, `rmnc_values`, `zmns_values`, `lmns_values`, `phi_values` | `num_theta`, `num_zeta` (default 10), `surface_min_index`, `surface_max_index` (default all), `full_torus` (default true), `theta_zero_mid`, `zeta_zero_mid` (default false) |
+| `fides/gx` | cell set | | |
+
+XGC needs a partitioning with one unit per plane (`units` on every
+partition). With several partitions, each also holds the next one's first
+plane and the last one holds plane 0 again. The data is periodic when the
+`FUSION_PERIODIC_CELLSET` option says so, or by default when `periodic` is
+set and the stored planes cover the whole torus; the last partition keeps
+plane 0 only then, and only a single partition's cells wrap around the
+torus. A point field without `values_units` holds one plane and is repeated
+for every plane. A `fides/xgc_field_following` field holds its partition's
+planes plus the next one (`extra_units: 1`) and is interpolated along the
+field lines; a mesh with such a field is rotated by half a plane. GTC data
+is periodic unless the option says otherwise.
 
 ## Cell grids (`cell_grid`)
 
@@ -476,7 +558,7 @@ Also:
   every rank to keep its partition count between steps, and every partition
   the cell types it had cells of in the first step (rule 8).
 - `composite` coordinates, the `cell_types/{constant, value}` form, SOA
-  fields and the fusion types are not written today and throw. A partition
+  fields and custom types are not written today and throw. A partition
   with points but no `cell_set` is refused.
 
 ## Reserved for later additive work

@@ -72,9 +72,11 @@ FIDES_EXPORT Buffer FlatBufferFromNode(const OutputBuilder& builder,
                                        const conduit::Node& parent,
                                        const std::string& key);
 
-/// Whether a coordinate_system or cell_set type is one of the fusion
-/// models' types ("fides/xgc", "fides/gtc", "fides/gx").
-FIDES_EXPORT bool IsFusionType(const std::string& type);
+/// Whether a coordinate_system or cell_set type is a custom type
+/// (docs/dev/ir.md, "Custom types"), such as "fides/xgc". Custom type names
+/// are namespaced and built-in ones never contain a '/'. Only consumers
+/// that know a custom type can read it; others should refuse it.
+FIDES_EXPORT bool IsCustomType(const std::string& type);
 
 } // namespace fides
 

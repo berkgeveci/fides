@@ -74,6 +74,8 @@ struct CoordinateSystem : public DataModelBase
                                          const fides::metadata::SpatialBounds& bounds,
                                          std::vector<size_t>& blocks);
 
+  void SetPartitioning(const std::shared_ptr<UnitPartitioning>& partitioning) override;
+
 private:
   /// Turn the underlying Array's per-block nodes into coordinate_system
   /// nodes (wrapping a plain array as type "array").

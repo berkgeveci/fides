@@ -163,9 +163,9 @@ bool TestChildrenAndBuffers()
   ok &= Check(Contains(noValue, "cell_set/novalue") && Contains(noValue, "numeric array"),
               "RequireBuffer of a node without a value: " + noValue);
 
-  ok &= Check(fides::IsFusionType("fides/xgc") && fides::IsFusionType("fides/gx") &&
-                !fides::IsFusionType("uniform") && !fides::IsFusionType("explicit"),
-              "IsFusionType");
+  ok &= Check(fides::IsCustomType("fides/xgc") && fides::IsCustomType("acme/thing") &&
+                !fides::IsCustomType("uniform") && !fides::IsCustomType("explicit"),
+              "IsCustomType");
   return ok;
 }
 

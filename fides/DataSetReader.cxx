@@ -601,6 +601,17 @@ public:
   /// queries like step/time that are shared across PDC peers).
   fides::datamodel::DataObjectModel& PrimaryModel() const { return *this->Datasets.front().Model; }
 
+  std::set<std::string> GetCustomTypes() const
+  {
+    std::set<std::string> types;
+    for (const auto& entry : this->Datasets)
+    {
+      const auto modelTypes = entry.Model->GetCustomTypes();
+      types.insert(modelTypes.begin(), modelTypes.end());
+    }
+    return types;
+  }
+
   /// Build a model for a schema body, dispatching on required members:
   /// `cell_attributes` → CellGridModel, `coordinate_system` → DataSetModel.
   /// Works for legacy bodies and `datasets[]` entry bodies alike.
@@ -624,7 +635,7 @@ public:
     throw std::runtime_error(
       "Schema body must contain either 'cell_attributes' (cell_grid model) or "
       "'coordinate_system' (dataset model). Predefined data models (uniform, "
-      "rectilinear, unstructured, unstructured_single, xgc, gtc) are activated by "
+      "rectilinear, unstructured, unstructured_single, xgc) are activated by "
       "the Fides_Data_Model ADIOS attribute on a .bp file, not by JSON, and are "
       "not currently supported inside a datasets[] collection; expand them into "
       "the full coordinate_system + cell_set + fields body or use a single-dataset "
@@ -1478,6 +1489,11 @@ std::shared_ptr<fides::OutputBuilder> DataSetReader::ReadDataSet(
 const conduit::Node& DataSetReader::GetSchemaAssembly() const
 {
   return this->Impl->SchemaAssembly;
+}
+
+std::set<std::string> DataSetReader::GetCustomTypes() const
+{
+  return this->Impl->GetCustomTypes();
 }
 
 void DataSetReader::SetDataSourceParameters(const std::string& source,

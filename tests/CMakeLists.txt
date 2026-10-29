@@ -193,6 +193,12 @@ add_executable(test-ir-decode test-ir-decode.cxx)
 target_link_libraries(test-ir-decode PRIVATE fides conduit::conduit ${MPI_LIBS})
 add_test(NAME test-ir-decode COMMAND test-ir-decode)
 
+# Custom types and partitioning on the IR alone, from the XGC and GTC files.
+add_executable(test-custom-types test-custom-types.cxx)
+target_compile_definitions(test-custom-types PRIVATE ${MPI_DEFS})
+target_link_libraries(test-custom-types PRIVATE fides conduit::conduit ${MPI_LIBS})
+add_test(NAME test-custom-types COMMAND test-custom-types ${CMAKE_CURRENT_SOURCE_DIR}/data)
+
 # Public IR container (fides::OutputBuilder) in isolation; no backend needed.
 add_executable(test-ir-builder test-ir-builder.cxx)
 target_compile_definitions(test-ir-builder PRIVATE ${MPI_DEFS})
@@ -319,6 +325,22 @@ add_test(NAME validate-xgc-multiblock
   COMMAND validate-schema
   ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
   ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc-multiblock.json)
+add_test(NAME validate-xgc-psi-points
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc-psi-points.json)
+add_test(NAME validate-gtc
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-gtc.json)
+add_test(NAME validate-gx
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-gx.json)
+add_test(NAME validate-gx-min-only
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-gx-min-only.json)
 
 add_executable(test-deprecated test-deprecated.cxx)
 target_link_libraries(test-deprecated PRIVATE fides ${MPI_LIBS})

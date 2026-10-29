@@ -38,6 +38,7 @@
 #include <viskores/filter/clean_grid/CleanGrid.h>
 
 #include <array>
+#include <cmath>
 #include <stdexcept>
 #include <string>
 
@@ -145,22 +146,34 @@ viskores::cont::UnknownArrayHandle MakeXYZCoordinates(const Buffer& xBuf,
   return viskores::cont::ArrayHandleSOA<viskores::Vec<T, 3>>{ x, y, z };
 }
 
-/// The planes of an XGC partition that this importer keeps, and whether its
-/// cells wrap around the torus. The IR carries the blocks as the reader cut
-/// them, with no decision made: with several blocks every block also holds
-/// the next block's first plane, and the last block holds plane 0 again.
-/// The data is periodic when the FUSION_PERIODIC_CELLSET option says so,
-/// or by default when the data model declares it (cell_set/periodic) and
-/// the stored planes cover the whole torus. The last block then keeps
-/// plane 0; otherwise it drops it. Only a partition that is the whole
-/// torus (a single block) has cells joining its last plane to its first.
+/// How this importer completes an XGC partition, from the IR's raw facts.
+///
+/// The partition's \c units are its planes as the reader grouped them:
+/// with several partitions every one also holds the next one's first
+/// plane, and the last one holds plane 0 again. The data is periodic when
+/// the FUSION_PERIODIC_CELLSET option says so, or by default when the data
+/// model declares it (cell_set/periodic) and the stored planes cover the
+/// whole torus. The last partition keeps plane 0 only then. Only a
+/// partition that is the whole torus (a single one) has cells joining its
+/// last plane to its first. The planes of a full turn come from the
+/// optional \c delta_phi (a simulation wedge stores fewer), and a mesh with
+/// field-following fields is rotated by half a plane.
 struct XGCPlanes
 {
-  viskores::Id Owned = 0; // planes the IR holds for the block
-  viskores::Id Kept = 0;  // planes this importer uses
+  viskores::Id Owned = 0;       // planes the IR holds for the partition
+  viskores::Id Kept = 0;        // planes this importer uses
+  viskores::Id Start = 0;       // the partition's first plane
+  viskores::Id TotalPlanes = 0; // planes in a full turn
   viskores::Id PointsPerPlane = 0;
+  double PlaneOffset = 0.0;
   bool PeriodicCells = false;
 };
+
+bool IsFieldFollowing(const conduit::Node& fieldNode)
+{
+  return fieldNode.has_path("custom/type") &&
+    fieldNode["custom/type"].as_string() == "fides/xgc_field_following";
+}
 
 XGCPlanes XGCPlanesOf(const conduit::Node& partition, const metadata::MetaData& selections)
 {
@@ -170,20 +183,55 @@ XGCPlanes XGCPlanesOf(const conduit::Node& partition, const metadata::MetaData& 
     throw std::runtime_error(
       "XGC PLANE_INSERTION requires field-following interpolation and is not supported yet.");
   }
+  if (!partition.has_child("units"))
+  {
+    throw std::runtime_error("Fides IR: " + partition.path() +
+                             " is of type fides/xgc but has no units: an XGC data model needs a "
+                             "partitioning (one unit per plane).");
+  }
+  const conduit::Node& units = partition["units"];
   const conduit::Node& cs = RequireChild(partition, "coordinate_system");
   XGCPlanes planes;
-  planes.Owned = static_cast<viskores::Id>(RequireChild(cs, "num_planes_owned").to_int64());
-  const auto stored = static_cast<viskores::Id>(RequireChild(cs, "num_stored_planes").to_int64());
-  const auto total = static_cast<viskores::Id>(RequireChild(cs, "num_total_planes").to_int64());
-  const auto start = static_cast<viskores::Id>(RequireChild(cs, "plane_start_id").to_int64());
-  const auto blocks = RequireChild(cs, "num_blocks").to_int64();
+  planes.Owned = static_cast<viskores::Id>(RequireChild(units, "count").to_int64());
+  planes.Start = static_cast<viskores::Id>(RequireChild(units, "start").to_int64());
+  const auto stored = static_cast<viskores::Id>(RequireChild(units, "total").to_int64());
+  const auto partitions = RequireChild(units, "partitions").to_int64();
   const auto rzValues = RequireChild(cs, "rz_values").dtype().number_of_elements();
   if (planes.Owned <= 0 || rzValues <= 0 || rzValues % 2 != 0)
   {
-    throw std::runtime_error("Fides IR: " + cs.path() +
-                             " needs a positive num_planes_owned and (r, z) pairs in rz_values.");
+    throw std::runtime_error("Fides IR: " + partition.path() +
+                             " needs a positive units/count and (r, z) pairs in rz_values.");
   }
   planes.PointsPerPlane = static_cast<viskores::Id>(rzValues / 2);
+
+  planes.TotalPlanes = stored;
+  if (cs.has_child("delta_phi"))
+  {
+    const double deltaPhi = cs["delta_phi"].to_float64();
+    if (!(deltaPhi > 0))
+    {
+      throw std::runtime_error("XGC delta_phi must be positive.");
+    }
+    const auto turn = static_cast<viskores::Id>(std::llround(viskores::TwoPi() / deltaPhi));
+    if (turn < stored || std::abs(static_cast<double>(turn) * deltaPhi - viskores::TwoPi()) > 1.e-6)
+    {
+      throw std::runtime_error(
+        "XGC delta_phi does not describe an integral number of planes in a full turn.");
+    }
+    planes.TotalPlanes = turn;
+  }
+
+  if (partition.has_child("fields"))
+  {
+    const conduit::Node& fields = partition["fields"];
+    for (conduit::index_t k = 0; k < fields.number_of_children(); ++k)
+    {
+      if (IsFieldFollowing(fields[k]))
+      {
+        planes.PlaneOffset = 0.5;
+      }
+    }
+  }
 
   bool periodic = false;
   if (selections.Has(fides::keys::fusion::FUSION_PERIODIC_CELLSET()))
@@ -194,11 +242,11 @@ XGCPlanes XGCPlanesOf(const conduit::Node& partition, const metadata::MetaData& 
   {
     const conduit::Node& cells = RequireChild(partition, "cell_set");
     const bool declared = !cells.has_child("periodic") || cells["periodic"].to_uint8() != 0;
-    periodic = declared && stored == total;
+    periodic = declared && stored == planes.TotalPlanes;
   }
-  const bool holdsPlaneZeroAgain = blocks > 1 && start + planes.Owned > stored;
+  const bool holdsPlaneZeroAgain = partitions > 1 && planes.Start + planes.Owned > stored;
   planes.Kept = holdsPlaneZeroAgain && !periodic ? planes.Owned - 1 : planes.Owned;
-  planes.PeriodicCells = periodic && blocks == 1;
+  planes.PeriodicCells = periodic && partitions == 1;
   return planes;
 }
 
@@ -280,13 +328,10 @@ void MaterializeCoordinateSystem(const OutputBuilder& ir,
     flat.NumValues *= static_cast<size_t>(flat.NumComponents);
     flat.NumComponents = 1;
     const viskores::Id planesOwned = xgc->Kept;
-    const auto totalPlanes =
-      static_cast<viskores::Id>(RequireChild(coordNode, "num_total_planes").to_int64());
-    const auto planeStartId =
-      static_cast<viskores::Id>(RequireChild(coordNode, "plane_start_id").to_int64());
+    const viskores::Id totalPlanes = xgc->TotalPlanes;
+    const viskores::Id planeStartId = xgc->Start;
     const bool isCylindrical = RequireChild(coordNode, "is_cylindrical").to_uint8() != 0;
-    const double planeOffset =
-      coordNode.has_child("plane_offset") ? coordNode["plane_offset"].to_float64() : 0.0;
+    const double planeOffset = xgc->PlaneOffset;
     viskores::cont::UnknownArrayHandle result;
     if (flat.Type == DataType::Float32)
     {
@@ -306,7 +351,7 @@ void MaterializeCoordinateSystem(const OutputBuilder& ir,
     dataSet.AddCoordinateSystem(viskores::cont::CoordinateSystem("coords", result));
     return;
   }
-  if (IsFusionType(type))
+  if (IsCustomType(type))
   {
     return; // completed later (GX: BuildGX)
   }
@@ -406,11 +451,6 @@ void MaterializeCellSet(const OutputBuilder& ir,
     {
       throw std::runtime_error("ViskoresBuilder: fides/xgc cell_set is missing connectivity");
     }
-    if (RequireChild(cellNode, "num_planes").to_int64() != xgc->Owned)
-    {
-      throw std::runtime_error("Fides IR: " + cellNode.path() +
-                               "/num_planes does not match the coordinate system's planes.");
-    }
     const viskores::Id numPlanes = xgc->Kept;
     const bool periodic = xgc->PeriodicCells;
     const viskores::Id numCoords = dataSet.GetNumberOfPoints();
@@ -435,7 +475,7 @@ void MaterializeCellSet(const OutputBuilder& ir,
                                                       periodic));
     return;
   }
-  if (IsFusionType(type))
+  if (IsCustomType(type))
   {
     return; // completed later (GTC: BuildGTC; GX: BuildGX)
   }
@@ -644,6 +684,10 @@ void MaterializeField(const OutputBuilder& ir,
                              "' has an unsupported component type or count");
   }
 
+  if (xgc != nullptr && IsFieldFollowing(fieldNode))
+  {
+    return; // interpolated onto the mesh points in BuildXGC
+  }
   Buffer buf = BufferFromNode(ir, fieldNode, "values");
   if (!buf.HasType())
   {
@@ -672,17 +716,6 @@ void MaterializeField(const OutputBuilder& ir,
 
 
 // --- Fusion post-processing -------------------------------------------------
-
-/// Read the first value of a one-element whole-dataset field as an Id.
-viskores::Id ReadFirstAsId(const viskores::cont::UnknownArrayHandle& uah)
-{
-  viskores::Id result = 0;
-  uah.CastAndCallForTypes<viskores::TypeListBaseC, viskores::cont::StorageListBasic>(
-    [&result](const auto& concrete) {
-      result = static_cast<viskores::Id>(concrete.ReadPortal().Get(0));
-    });
-  return result;
-}
 
 size_t NumInsertPlanes(const metadata::MetaData& selections)
 {
@@ -769,12 +802,9 @@ void BuildGTC(const OutputBuilder& ir,
   const bool addR = SelectionFlag(selections, fides::keys::fusion::ADD_R_FIELD());
   const bool addPhi = SelectionFlag(selections, fides::keys::fusion::ADD_PHI_FIELD());
 
-  if (!ds.HasField("num_planes") || !ds.HasField("num_pts_per_plane"))
-  {
-    throw std::runtime_error("num_planes and/or num_pts_per_plane not found.");
-  }
-  const viskores::Id origNumPlanes = ReadFirstAsId(ds.GetField("num_planes").GetData());
-  const viskores::Id numPtsPerPlane = ReadFirstAsId(ds.GetField("num_pts_per_plane").GetData());
+  const auto origNumPlanes = static_cast<viskores::Id>(RequireChild(cs, "num_planes").to_int64());
+  const auto numPtsPerPlane =
+    static_cast<viskores::Id>(RequireChild(cs, "num_pts_per_plane").to_int64());
   const viskores::Id numPlanes = origNumPlanes * static_cast<viskores::Id>(1 + numInsertPlanes);
 
   // igrid is 1-based in the file.
@@ -888,13 +918,17 @@ void BuildGX(const OutputBuilder& ir, const conduit::Node& partition, viskores::
     throw std::runtime_error(
       "ViskoresBuilder: fides/gx coordinate_system is missing amplitude/index buffers");
   }
-  const bool fullTorus = RequireChild(cs, "full_torus").to_uint8() != 0;
-  const bool thetaZeroMid = RequireChild(cs, "theta_zero_mid").to_uint8() != 0;
-  const bool zetaZeroMid = RequireChild(cs, "zeta_zero_mid").to_uint8() != 0;
-  const viskores::Id NumTheta = static_cast<viskores::Id>(RequireChild(cs, "num_theta").to_int64());
-  const viskores::Id NumZeta = static_cast<viskores::Id>(RequireChild(cs, "num_zeta").to_int64());
-  const int64_t surfMinIdxRaw = RequireChild(cs, "surface_min_idx").to_int64();
-  const int64_t surfMaxIdxRaw = RequireChild(cs, "surface_max_idx").to_int64();
+  // The schema's values, with the defaults for those it leaves out.
+  auto intValue = [&cs](const char* key, int64_t fallback) {
+    return cs.has_child(key) ? cs[key].to_int64() : fallback;
+  };
+  const bool fullTorus = intValue("full_torus", 1) != 0;
+  const bool thetaZeroMid = intValue("theta_zero_mid", 0) != 0;
+  const bool zetaZeroMid = intValue("zeta_zero_mid", 0) != 0;
+  const auto NumTheta = static_cast<viskores::Id>(intValue("num_theta", 10));
+  const auto NumZeta = static_cast<viskores::Id>(intValue("num_zeta", 10));
+  const int64_t surfMinIdxRaw = intValue("surface_min_index", -1);
+  const int64_t surfMaxIdxRaw = intValue("surface_max_index", -1);
 
   if (!fullTorus)
   {
@@ -1106,6 +1140,8 @@ struct AddXGCDerivedFields
                                 bool addR,
                                 bool addPhi,
                                 bool addPsi,
+                                const viskores::cont::ArrayHandle<viskores::Float64>& psi,
+                                viskores::Float64 psiX,
                                 viskores::Id numberOfCoordinatePlanes,
                                 viskores::Id numberOfPointsPerPlane,
                                 viskores::Id planeStartId,
@@ -1128,14 +1164,6 @@ struct AddXGCDerivedFields
     }
     if (addPsi)
     {
-      viskores::Float64 psiX = dataSet.GetField("psi_x")
-                                 .GetData()
-                                 .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
-                                 .ReadPortal()
-                                 .Get(0);
-      auto psi = dataSet.GetField("PSI")
-                   .GetData()
-                   .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>();
       viskores::cont::ArrayHandle<viskores::Float64> var;
       var.Allocate(coordinates.GetNumberOfValues());
       viskores_internal::CalcPsi calcPsi(psiX, numberOfPointsPerPlane);
@@ -1153,11 +1181,9 @@ void BuildXGC(const OutputBuilder& ir,
 {
   const conduit::Node& cs = partition["coordinate_system"];
   const viskores::Id planesOwned = xgc.Kept;
-  const auto totalPlanes =
-    static_cast<viskores::Id>(RequireChild(cs, "num_total_planes").to_int64());
-  const auto planeStartId =
-    static_cast<viskores::Id>(RequireChild(cs, "plane_start_id").to_int64());
-  const double planeOffset = cs.has_child("plane_offset") ? cs["plane_offset"].to_float64() : 0.0;
+  const viskores::Id totalPlanes = xgc.TotalPlanes;
+  const viskores::Id planeStartId = xgc.Start;
+  const double planeOffset = xgc.PlaneOffset;
   const viskores::Id numPoints = ds.GetNumberOfPoints();
   if (planesOwned <= 0 || numPoints % planesOwned != 0)
   {
@@ -1165,12 +1191,25 @@ void BuildXGC(const OutputBuilder& ir,
   }
   const viskores::Id ptsPerPlane = numPoints / planesOwned;
 
-  // The derived fields come first: Psi is computed from the one-plane PSI
-  // array, which the loop below replaces with its per-plane expansion when
-  // PSI is itself an xgc_field.
+  // Psi is the one-plane psi_values of the coordinate system, normalized
+  // by its psi_x value.
   const bool addR = SelectionFlag(selections, fides::keys::fusion::ADD_R_FIELD());
   const bool addPhi = SelectionFlag(selections, fides::keys::fusion::ADD_PHI_FIELD());
   const bool addPsi = SelectionFlag(selections, fides::keys::fusion::ADD_PSI_FIELD());
+  viskores::cont::ArrayHandle<viskores::Float64> psi;
+  viskores::Float64 psiX = 1.0;
+  if (addPsi)
+  {
+    Buffer psiBuf = BufferFromNode(ir, cs, "psi_values");
+    if (!psiBuf.IsValid() || !cs.has_child("psi_x"))
+    {
+      throw std::runtime_error("ADD_PSI_FIELD needs psi_values and psi_x in the fides/xgc "
+                               "coordinate system of " +
+                               partition.path() + ".");
+    }
+    viskores::cont::ArrayCopyShallowIfPossible(ViskoresBuilder::MakeHandle(psiBuf), psi);
+    psiX = cs["psi_x"].to_float64();
+  }
   if (addR || addPhi || addPsi)
   {
     using CoordinateTypes = viskores::List<viskores::Vec3f_32, viskores::Vec3f_64>;
@@ -1182,6 +1221,8 @@ void BuildXGC(const OutputBuilder& ir,
       addR,
       addPhi,
       addPsi,
+      psi,
+      psiX,
       totalPlanes,
       ptsPerPlane,
       planeStartId,
@@ -1195,12 +1236,12 @@ void BuildXGC(const OutputBuilder& ir,
     {
       const conduit::Node& fieldNode = fields[k];
       const std::string name = RequireChild(fieldNode, "name").as_string();
-      if (fieldNode.has_child("xgc_2d") && fieldNode["xgc_2d"].to_uint8() != 0)
+      // A point field without units holds one plane: repeat it per plane.
+      const bool onePlane = !fieldNode.has_child("values_units") && !IsFieldFollowing(fieldNode) &&
+        ds.HasPointField(name) && ds.GetField(name).GetNumberOfValues() == ptsPerPlane &&
+        numPoints != ptsPerPlane;
+      if (onePlane)
       {
-        if (!ds.HasPointField(name))
-        {
-          continue;
-        }
         auto arr = ds.GetField(name).GetData();
         const viskores::Id valuesPerPlane = arr.GetNumberOfValues();
         if (valuesPerPlane <= 0 || numPoints % valuesPerPlane != 0)
@@ -1210,13 +1251,12 @@ void BuildXGC(const OutputBuilder& ir,
         arr.CastAndCallForTypes<viskores::TypeListScalarAll, viskores::cont::StorageListBasic>(
           SetPlaneField{}, ds, name, numPoints / valuesPerPlane);
       }
-      else if (fieldNode.has_child("xgc_field_following") &&
-               fieldNode["xgc_field_following"].to_uint8() != 0)
+      else if (IsFieldFollowing(fieldNode))
       {
         // The block's planes plus the bounding plane after them.
         Buffer input =
           FirstTuples(BufferFromNode(ir, fieldNode, "values"), (planesOwned + 1) * ptsPerPlane);
-        const conduit::Node& mapping = RequireChild(fieldNode, "xgc_mapping");
+        const conduit::Node& mapping = fieldNode["custom"];
         Buffer fwdIdx = BufferFromNode(ir, mapping, "forward_indices");
         Buffer fwdW = BufferFromNode(ir, mapping, "forward_weights");
         Buffer revIdx = BufferFromNode(ir, mapping, "reverse_indices");
@@ -1320,8 +1360,8 @@ viskores::cont::DataSet MaterializePartition(const OutputBuilder& ir,
     }
   }
 
-  // Fusion completion (needs the fields above: GTC reads num_planes /
-  // num_pts_per_plane, GX's CleanGrid must see every field).
+  // Fusion completion (needs the fields above: GTC expands them for the
+  // inserted planes, GX's CleanGrid must see every field).
   const std::string cellType =
     partition.has_path("cell_set/type") ? partition["cell_set/type"].as_string() : std::string();
   if (coordType == "fides/gx")

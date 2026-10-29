@@ -28,8 +28,8 @@
             "type": "string"
           }
         },
-        "number_of_planes": {
-          "$ref": "#/definitions/value_scalar"
+        "partitioning": {
+          "$ref": "#/definitions/partitioning"
         }
       },
       "additionalProperties": false,
@@ -75,7 +75,9 @@
         }
       },
       "additionalProperties": false,
-      "required": ["array"]
+      "required": [
+        "array"
+      ]
     },
     "fields_item": {
       "description": "the fields",
@@ -109,6 +111,9 @@
         },
         "array": {
           "$ref": "#/definitions/array_field"
+        },
+        "custom": {
+          "$ref": "#/definitions/custom_object"
         }
       },
       "additionalProperties": false,
@@ -128,7 +133,7 @@
           "$ref": "#/definitions/cellset_explicit"
         },
         {
-          "$ref": "#/definitions/cellset_xgc"
+          "$ref": "#/definitions/cellset_custom"
         }
       ]
     },
@@ -217,33 +222,6 @@
         "connectivity"
       ]
     },
-    "cellset_xgc": {
-      "description": "The cell set in viskores",
-      "type": "object",
-      "properties": {
-        "cell_set_type": {
-          "type": "string",
-          "const": "xgc"
-        },
-        "periodic": {
-          "type": "boolean"
-        },
-        "cells": {
-          "$ref": "#/definitions/array_alltype"
-        },
-        "plane_connectivity": {
-          "$ref": "#/definitions/array_alltype"
-        },
-        "static": {
-          "type": "boolean"
-        }
-      },
-      "additionalProperties": false,
-      "required": [
-        "cell_set_type",
-        "cells"
-      ]
-    },
     "array_alltype": {
       "anyOf": [
         {
@@ -256,10 +234,7 @@
           "$ref": "#/definitions/array_cartesian_product"
         },
         {
-          "$ref": "#/definitions/array_xgc_coordinates"
-        },
-        {
-          "$ref": "#/definitions/array_xgc_field"
+          "$ref": "#/definitions/array_custom"
         }
       ]
     },
@@ -267,9 +242,6 @@
       "anyOf": [
         {
           "$ref": "#/definitions/array_basic"
-        },
-        {
-          "$ref": "#/definitions/array_xgc_field"
         }
       ]
     },
@@ -296,6 +268,24 @@
             "false",
             "auto"
           ]
+        },
+        "distribution": {
+          "description": "With a partitioning: how partitions read the array (default auto)",
+          "type": "string",
+          "enum": [
+            "auto",
+            "shared",
+            "partitioned"
+          ]
+        },
+        "extra_units": {
+          "description": "With a partitioning: units read after a partition's own",
+          "type": "integer",
+          "minimum": 0
+        },
+        "optional": {
+          "description": "In a custom object: leave the array out when it cannot be read",
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -354,79 +344,6 @@
         "x_array",
         "y_array",
         "z_array"
-      ]
-    },
-    "array_xgc_coordinates": {
-      "type": "object",
-      "properties": {
-        "array_type": {
-          "type": "string",
-          "enum": [
-            "xgc_coordinates"
-          ]
-        },
-        "data_source": {
-          "type": "string"
-        },
-        "variable": {
-          "type": "string"
-        },
-        "static": {
-          "type": "boolean"
-        },
-        "is_cylindrical": {
-          "type": "boolean"
-        }
-      },
-      "required": [
-        "data_source",
-        "variable"
-      ]
-    },
-    "array_xgc_field": {
-      "type": "object",
-      "properties": {
-        "array_type": {
-          "type": "string",
-          "enum": [
-            "xgc_field"
-          ]
-        },
-        "data_source": {
-          "type": "string"
-        },
-        "variable": {
-          "type": "string"
-        },
-        "static": {
-          "type": "boolean"
-        },
-        "field_following": {
-          "type": "object",
-          "properties": {
-            "forward_data_source": {
-              "type": "string"
-            },
-            "reverse_data_source": {
-              "type": "string"
-            },
-            "index_variable": {
-              "type": "string"
-            },
-            "weight_variable": {
-              "type": "string"
-            }
-          },
-          "additionalProperties": false,
-          "required": [
-            "forward_data_source",
-            "reverse_data_source"
-          ]
-        }
-      },
-      "required": [
-        "data_source",
-        "variable"
       ]
     },
     "value_alltype": {
@@ -491,6 +408,9 @@
         },
         "static": {
           "type": "boolean"
+        },
+        "optional": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -513,9 +433,8 @@
         "variable": {
           "type": "string"
         },
-        "planes_per_block": {
-          "type": "integer",
-          "minimum": 1
+        "optional": {
+          "type": "boolean"
         }
       },
       "additionalProperties": false,
@@ -545,9 +464,148 @@
         "source",
         "values"
       ]
+    },
+    "partitioning": {
+      "description": "Partitions made of groups of units (ADIOS blocks of the partitioned arrays)",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "unit_groups"
+          ]
+        },
+        "count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "$ref": "#/definitions/value_alltype"
+            }
+          ]
+        },
+        "group_size": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "overlap": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "wrap": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "count"
+      ]
+    },
+    "custom_name": {
+      "description": "A namespaced custom type name, such as fides/xgc",
+      "type": "string",
+      "pattern": "^[^/]+/.+$"
+    },
+    "custom_arrays": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/definitions/array_alltype"
+      }
+    },
+    "custom_values": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "string"
+          },
+          {
+            "$ref": "#/definitions/value_alltype"
+          }
+        ]
+      }
+    },
+    "custom_object": {
+      "description": "Named arrays and values passed into the IR under a custom type",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/definitions/custom_name"
+        },
+        "arrays": {
+          "$ref": "#/definitions/custom_arrays"
+        },
+        "values": {
+          "$ref": "#/definitions/custom_values"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "name"
+      ]
+    },
+    "array_custom": {
+      "description": "A coordinate system of a custom type",
+      "type": "object",
+      "properties": {
+        "array_type": {
+          "type": "string",
+          "enum": [
+            "custom"
+          ]
+        },
+        "name": {
+          "$ref": "#/definitions/custom_name"
+        },
+        "arrays": {
+          "$ref": "#/definitions/custom_arrays"
+        },
+        "values": {
+          "$ref": "#/definitions/custom_values"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "array_type",
+        "name"
+      ]
+    },
+    "cellset_custom": {
+      "description": "A cell set of a custom type",
+      "type": "object",
+      "properties": {
+        "cell_set_type": {
+          "type": "string",
+          "enum": [
+            "custom"
+          ]
+        },
+        "name": {
+          "$ref": "#/definitions/custom_name"
+        },
+        "arrays": {
+          "$ref": "#/definitions/custom_arrays"
+        },
+        "values": {
+          "$ref": "#/definitions/custom_values"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "cell_set_type",
+        "name"
+      ]
     }
   },
-
   "type": "object",
   "properties": {},
   "additionalProperties": {

@@ -15,7 +15,6 @@
 #include <fides/internal/DataModel.h>
 #include <fides/internal/Value.h>
 
-#include <fides/internal/XGCCommon.h>
 
 #include <cstdint>
 
@@ -110,6 +109,8 @@ struct CellSet : public DataModelBase
 
   /// Forwards to the underlying CellSetBase.
   void CreateCellSetWithoutCells(conduit::Node& partition);
+
+  void SetPartitioning(const std::shared_ptr<UnitPartitioning>& partitioning) override;
 
 private:
   std::unique_ptr<CellSetBase> CellSetImpl = nullptr;
@@ -275,89 +276,6 @@ private:
   std::unique_ptr<Value> Start = nullptr;
 };
 
-/// \brief Class to read XGC 2.5D cell set.
-///
-/// This class implements the \c CellSetBase API for reading
-/// \c CellSetXGC objects.
-struct CellSetXGC : public CellSetBase
-{
-  CellSetXGC()
-    : CommonImpl(new XGCCommon())
-  {
-  }
-
-  /// Overridden to handle CellSetXGC specific items.
-  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
-
-  /// Reads and appends one \c cell_set IR node per block.
-  /// The paths are passed to the \c DataSources to create
-  /// file paths. \c selections restrict the data that is loaded.
-  void Read(const std::unordered_map<std::string, std::string>& paths,
-            DataSourcesType& sources,
-            const fides::metadata::MetaData& selections,
-            OutputBuilder& builder,
-            conduit::Node& blocks) override;
-
-private:
-  std::unique_ptr<Array> CellConnectivity = nullptr;
-  /// Per-plane triangle connectivity (static across steps).
-  fides::RawArray CellConnectivityArray;
-  int64_t NumberOfPlanes = -1;
-  bool ConnectivityRead = false;
-  std::unique_ptr<XGCCommon> CommonImpl;
-};
-
-/// \brief Class to read GTC cell set.
-///
-/// This class implements the \c CellSetBase API for reading
-/// \c CellSetGTC objects.
-struct CellSetGTC : public CellSetBase
-{
-  /// Overridden to handle CellSetGTC specific items.
-  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
-
-  /// Reads and appends one \c cell_set IR node per block.
-  /// The paths are passed to the \c DataSources to create
-  /// file paths. \c selections restrict the data that is loaded.
-  void Read(const std::unordered_map<std::string, std::string>& paths,
-            DataSourcesType& sources,
-            const fides::metadata::MetaData& selections,
-            OutputBuilder& builder,
-            conduit::Node& blocks) override;
-
-private:
-  /// igrid / index_shift are static across steps: read once, re-bound
-  /// into every step's IR.
-  bool IsCached = false;
-  fides::RawArray IGridArray;
-  fides::RawArray IndexShiftArray;
-  std::unique_ptr<Array> IGrid = nullptr;
-  std::unique_ptr<Array> IndexShift = nullptr;
-};
-
-/// \brief Class to read GX cell set.
-///
-/// This class implements the \c CellSetBase API for reading
-/// \c CellSetBoutpp objects.
-struct CellSetGX : public CellSetBase
-{
-  CellSetGX()
-    : CellSetBase()
-  {
-  }
-
-  /// Overridden to handle CellSetGX specific items.
-  void ProcessJSON(const rapidjson::Value&, DataSourcesType&) override {}
-
-  /// Reads and appends one \c cell_set IR node per block.
-  /// The paths are passed to the \c DataSources to create
-  /// file paths. \c selections restrict the data that is loaded.
-  void Read(const std::unordered_map<std::string, std::string>& paths,
-            DataSourcesType& sources,
-            const fides::metadata::MetaData& selections,
-            OutputBuilder& builder,
-            conduit::Node& blocks) override;
-};
 }
 }
 #endif

@@ -94,10 +94,10 @@ void TranslateCoordinates(const OutputBuilder& ir,
 {
   const conduit::Node& cs = partition["coordinate_system"];
   const std::string type = RequireChild(cs, "type").as_string();
-  if (IsFusionType(type))
+  if (IsCustomType(type))
   {
-    throw std::runtime_error("DataSetWriter: fusion partitions (" + type +
-                             ") cannot be written; they are read-only data models.");
+    throw std::runtime_error("DataSetWriter: partitions of the custom type " + type +
+                             " cannot be written; only their consumer can read them.");
   }
   if (type == "uniform")
   {
@@ -160,10 +160,10 @@ void TranslateCells(const OutputBuilder& ir, const conduit::Node& partition, Par
 {
   const conduit::Node& cells = partition["cell_set"];
   const std::string type = RequireChild(cells, "type").as_string();
-  if (IsFusionType(type))
+  if (IsCustomType(type))
   {
-    throw std::runtime_error("DataSetWriter: fusion partitions (" + type +
-                             ") cannot be written; they are read-only data models.");
+    throw std::runtime_error("DataSetWriter: partitions of the custom type " + type +
+                             " cannot be written; only their consumer can read them.");
   }
   if (cells.has_child("start"))
   {
@@ -270,9 +270,10 @@ void TranslateFields(const OutputBuilder& ir, const conduit::Node& partition, Pa
       throw std::runtime_error("DataSetWriter: SOA field '" + info.Name +
                                "' is not supported by the writer yet.");
     }
-    if (f.has_child("xgc_2d") || f.has_child("xgc_field_following"))
+    if (f.has_child("custom"))
     {
-      throw std::runtime_error("DataSetWriter: XGC field '" + info.Name + "' cannot be written.");
+      throw std::runtime_error("DataSetWriter: field '" + info.Name +
+                               "' has a custom block, which cannot be written.");
     }
     info.Data = BufferFromNode(ir, f, "values");
     pi.Fields.push_back(std::move(info));

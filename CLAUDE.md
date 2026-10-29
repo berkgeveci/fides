@@ -95,13 +95,13 @@ The JSON data model is parsed into a hierarchy of C++ objects that each know how
 For common simulation codes, Fides can auto-generate data models from ADIOS2 file attributes instead of requiring a separate JSON file:
 
 - `DataModelFactory` — creates predefined models based on attribute strings
-- `SupportedDataModels` — registry of known models (uniform, rectilinear, unstructured, XGC, GEM, GTX, GX)
+- `SupportedDataModels` — registry of known models (uniform, rectilinear, unstructured, unstructured_single, XGC)
 - `PredefinedDataModel` — base for all predefined models
 - `InternalMetadataSource` — reads Fides-specific attributes from ADIOS2 files
 
 ### Fusion models (XGC, GTC, GX)
 
-The data model layer records the raw inputs of the XGC, GTC and GX fusion models on the IR (`fides/xgc`, `fides/gtc`, `fides/gx` coordinate-system and cell-set types; plane bookkeeping in `fides/internal/XGCCommon.*`). The geometry completion (extrusion, plane insertion, Fourier synthesis, field-following interpolation) is a Viskores-side computation in `fides/viskores/ViskoresBuilder.cxx` and `fides/viskores/internal/`.
+Fides core has no fusion-specific code. Data models describe XGC, GTC and GX with two generic schema features (`docs/dev/ir.md`, "Custom types and partitioning"): custom types (`"array_type": "custom"`, `"cell_set_type": "custom"`, a field's `"custom"` block; `fides/internal/Custom.*`) pass named arrays and values into the IR under a namespaced type such as `fides/xgc`, and a `partitioning` of `unit_groups` (`fides/internal/Partitioning.*`) groups ADIOS blocks (XGC planes) into partitions, recording `units` per partition and `values_units` per partitioned array. Everything else (extrusion, periodicity, plane insertion, Fourier synthesis, field-following interpolation, R/Phi/Psi) is in the Viskores importer, `fides/viskores/ViskoresBuilder.cxx` and `fides/viskores/internal/`, driven by the `fides::keys::fusion` options passed to `ToViskores`. VTK refuses custom types (`DataSetReader::GetCustomTypes()`). Fixtures: `tests/test-xgc*.json`, `test-gtc.json`, `test-gx*.json`; the IR-only test is `tests/test-custom-types.cxx`.
 
 ### Library layout
 

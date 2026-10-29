@@ -32,6 +32,36 @@ namespace predefined
 namespace
 {
 
+/// \c text with JSON string escapes, to put a variable name in a template.
+std::string JSONEscape(const std::string& text)
+{
+  std::string out;
+  for (char c : text)
+  {
+    if (c == '"' || c == '\\')
+    {
+      out += '\\';
+    }
+    out += c;
+  }
+  return out;
+}
+
+/// Parse a JSON template into a value owned by \c allocator.
+rapidjson::Value ParseJSON(rapidjson::Document::AllocatorType& allocator, const std::string& json)
+{
+  rapidjson::Document doc;
+  doc.Parse(json.c_str());
+  if (doc.HasParseError())
+  {
+    throw std::runtime_error("Internal error: a predefined data model template is not valid JSON.");
+  }
+  rapidjson::Value value;
+  value.CopyFrom(doc, allocator);
+  return value;
+}
+
+
 // Registration callbacks for DataModelFactory
 std::shared_ptr<PredefinedDataModel> CreateUniform(std::shared_ptr<InternalMetadataSource> source)
 {
@@ -510,8 +540,17 @@ rapidjson::Document& XGCDataModel::GetDOM(bool print /* = false*/)
     throw std::runtime_error("doc doesn't have xgc member");
   }
   auto& root = this->Doc["xgc"];
+  // XGC writes one ADIOS block per plane: a partition is a group of 8
+  // planes plus the next group's first plane, the last one wrapping around
+  // the torus to plane 0.
   auto nplanes = GetOptionalVariableName(this->MetadataSource, XGCNumPlanesAttrName, "nphi");
-  CreateValueScalar(this->Doc.GetAllocator(), root, "number_of_planes", "scalar", "3d", "nphi");
+  root.AddMember("partitioning",
+                 ParseJSON(this->Doc.GetAllocator(),
+                           R"({"type": "unit_groups",
+                               "count": {"source": "scalar", "data_source": "3d", "variable": ")" +
+                             JSONEscape(nplanes) + R"("},
+                               "group_size": 8, "overlap": 1, "wrap": true})"),
+                 this->Doc.GetAllocator());
 
   if (print)
   {
@@ -548,25 +587,30 @@ void XGCDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
   rapidjson::Value coordSys(rapidjson::kObjectType);
   rapidjson::Value arrObj(rapidjson::kObjectType);
   auto coords = GetOptionalVariableName(this->MetadataSource, CoordinatesAttrName, "rz");
-  CreateArrayXGCCoordinates(this->Doc.GetAllocator(), arrObj, "mesh", coords);
+  arrObj = ParseJSON(this->Doc.GetAllocator(),
+                     R"({"array_type": "custom", "name": "fides/xgc",
+                         "arrays": {"rz_values": {"array_type": "basic", "data_source": "mesh",
+                                                  "variable": ")" +
+                       JSONEscape(coords) + R"(", "static": true, "distribution": "shared"}},
+                         "values": {"is_cylindrical": false,
+                                    "delta_phi": {"source": "scalar", "data_source": "mesh",
+                                                  "variable": "delta_phi", "optional": true}}})");
   coordSys.AddMember("array", arrObj, this->Doc.GetAllocator());
   parent.AddMember("coordinate_system", coordSys, this->Doc.GetAllocator());
 }
 
 void XGCDataModel::CreateCellSet(rapidjson::Value& parent)
 {
-  rapidjson::Value cellSet(rapidjson::kObjectType);
-  cellSet.AddMember("cell_set_type", "xgc", this->Doc.GetAllocator());
-  cellSet.AddMember("periodic", true, this->Doc.GetAllocator());
-
   auto triConn =
     GetOptionalVariableName(this->MetadataSource, XGCTriConnAttrName, "nd_connect_list");
-  rapidjson::Value cells(rapidjson::kObjectType);
-  CreateArrayBasic(this->Doc.GetAllocator(), cells, "mesh", triConn);
-  cells.AddMember("static", true, this->Doc.GetAllocator());
-  cells.AddMember("is_vector", "false", this->Doc.GetAllocator());
-  cellSet.AddMember("cells", cells, this->Doc.GetAllocator());
-
+  rapidjson::Value cellSet = ParseJSON(this->Doc.GetAllocator(),
+                                       R"({"cell_set_type": "custom", "name": "fides/xgc",
+                                           "arrays": {"connectivity": {"array_type": "basic",
+                                                                       "data_source": "mesh",
+                                                                       "variable": ")" +
+                                         JSONEscape(triConn) + R"(", "static": true,
+                                             "is_vector": "false", "distribution": "shared"}},
+                                           "values": {"periodic": true}})");
   parent.AddMember("cell_set", cellSet, this->Doc.GetAllocator());
 }
 
