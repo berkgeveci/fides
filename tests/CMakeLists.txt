@@ -11,9 +11,6 @@ endif()
 
 if(FIDES_USE_CONDUIT)
   list(APPEND TEST_DEP_LIBS conduit::conduit)
-  if (FIDES_USE_MPI)
-    list(APPEND TEST_DEP_LIBS conduit::conduit_mpi)
-  endif()
 endif()
 
 # Helper: give a test its own output directory under the build tree. The test
@@ -176,6 +173,17 @@ if(FIDES_USE_CONDUIT)
 
   add_executable(test-adios-to-conduit test-adios-to-conduit.cxx)
   target_link_libraries(test-adios-to-conduit PRIVATE fides ${TEST_DEP_LIBS})
+  # This test includes <adios2.h>, and with it <mpi.h>, without first
+  # including a Fides header that would skip the MPI C++ bindings, so skip
+  # them on the target instead, as the user guide describes.
+  if(FIDES_USE_MPI)
+    target_compile_definitions(test-adios-to-conduit PRIVATE
+      OMPI_SKIP_MPICXX=1
+      MPICH_SKIP_MPICXX=1
+      MPI_NO_CPPBIND=1
+      _MPICC_H=1
+    )
+  endif()
 
   # Convert cartesian.bp to a Conduit node stored on disk as yaml
   add_test(NAME cartesian-to-conduit
