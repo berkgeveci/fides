@@ -24,11 +24,7 @@ include(cmake/FidesCoverage.cmake)
 
 include(FidesModule)
 
-find_package(ADIOS2 REQUIRED)
-
-if (ADIOS2_VERSION VERSION_GREATER_EQUAL "2.8.0")
-  set(ADIOS_DEFS FIDES_ADIOS_HAS_RANDOM_ACCESS)
-endif()
+find_package(ADIOS2 2.10 REQUIRED)
 
 option(FIDES_USE_VISKORES "Build with Viskores support" ON)
 option(FIDES_USE_VTK "Build with VTK support" OFF)

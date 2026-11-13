@@ -35,8 +35,9 @@
 #include <unordered_map>
 #include <vector>
 
-// This example has 3d data read using SST. This example will also work using BP4 streaming,
-// just comment out the lines setting SST engine (Fides will use BP4 if no other engine specified).
+// This example has 3d data read using SST. This example will also work using BP4 or BP5
+// streaming, just comment out the lines setting the SST engine (Fides reads with the BPFile engine,
+// which detects the file format, if no other engine is specified).
 int main(int argc, char** argv)
 {
   if (argc < 3)

@@ -39,7 +39,7 @@ endif()
 include(CMakeFindDependencyMacro)
 
 # Find core dependency
-find_dependency(ADIOS2)
+find_dependency(ADIOS2 2.10)
 
 set(Fides_VTK_FOUND @FIDES_USE_VTK@)
 set(Fides_Viskores_FOUND @FIDES_USE_VISKORES@)

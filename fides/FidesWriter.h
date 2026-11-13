@@ -46,11 +46,9 @@ namespace fides
 class FIDES_EXPORT FidesWriter
 {
 public:
-  FidesWriter(const std::string& outputFile, const std::string& outputMode = "BPFile");
+  FidesWriter(const std::string& outputFile, const std::string& outputMode = "BP5");
 #if FIDES_USE_MPI
-  FidesWriter(const std::string& outputFile,
-              MPI_Comm comm,
-              const std::string& outputMode = "BPFile");
+  FidesWriter(const std::string& outputFile, MPI_Comm comm, const std::string& outputMode = "BP5");
 #endif
   ~FidesWriter();
 
