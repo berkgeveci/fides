@@ -455,6 +455,20 @@ fides::RawArray ReadVariableInternal(std::shared_ptr<adios2::Engine> reader,
                                      bool createSharedPoints = false)
 {
   auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
+  // BP5 stores a local block with no elements, e.g. the cell-grid
+  // writer's block for a partition without cells of a cell type. Read it
+  // as an empty array instead of issuing a Get. (BP4 reports an empty 1-D
+  // block as having one element, so this cannot catch those.)
+  if (varADIOS2.ShapeID() == adios2::ShapeID::LocalArray && blockId < blocksInfo.size())
+  {
+    const auto& count = blocksInfo[blockId].Count;
+    if (std::find(count.begin(), count.end(), size_t{ 0 }) != count.end())
+    {
+      const bool isVector = isit == IsVector::Auto ? count.size() == 2 : isit == IsVector::Yes;
+      const int numComponents = isVector ? static_cast<int>(count.back()) : 1;
+      return fides::RawArray(nullptr, 0, numComponents, fides::GetDataType<VariableType>());
+    }
+  }
   auto memoryRequirements =
     GetVariableMemoryRequirements(blocksInfo, varADIOS2, blockId, createSharedPoints);
   const auto& shape = memoryRequirements.Count;

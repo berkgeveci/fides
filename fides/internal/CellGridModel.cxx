@@ -548,10 +548,35 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
   // Pass 2: emit one cellgrid token per block.
   for (size_t blockIndex = 0; blockIndex < nBlocks; ++blockIndex)
   {
+    // A partition without cells of a cell type has empty blocks for that
+    // type's variables (the writer puts one block per partition of every
+    // variable, on BP5). Leave such a type out of the partition, with its
+    // attribute info: a type registered with zero cells is written the
+    // same way, so the two cannot be told apart, and the data is the same.
+    // A variable shared with a type that has cells (e.g. the points) is
+    // not empty, so any empty role marks the type as absent.
+    std::set<std::string> absentCellTypes;
+    for (const auto& info : attrData)
+    {
+      for (const auto& [cellTypeName, perType] : info.PerCellType)
+      {
+        for (const auto& [role, roleInfo] : perType.Roles)
+        {
+          if (blockIndex < roleInfo.Blocks.size() && roleInfo.Blocks[blockIndex].NumValues == 0)
+          {
+            absentCellTypes.insert(cellTypeName);
+          }
+        }
+      }
+    }
+
     size_t cgToken = builder.CreateCellGrid();
     for (const auto& cellTypeName : cellTypes)
     {
-      builder.AddCellTypeToCellGrid(cgToken, cellTypeName, shapeByCellType[cellTypeName]);
+      if (absentCellTypes.count(cellTypeName) == 0)
+      {
+        builder.AddCellTypeToCellGrid(cgToken, cellTypeName, shapeByCellType[cellTypeName]);
+      }
     }
 
     for (const auto& info : attrData)
@@ -561,6 +586,10 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
 
       for (const auto& [cellTypeName, perType] : info.PerCellType)
       {
+        if (absentCellTypes.count(cellTypeName) > 0)
+        {
+          continue;
+        }
         builder.SetCellAttributeForType(attrToken,
                                         cellTypeName,
                                         perType.FunctionSpace,
