@@ -175,6 +175,9 @@ public:
   /// reports that it is NotReady, but the user should also check the return
   /// which could return fides::StepStatus::OK or fides::StepStatus::EndOfStream.
   /// If EndOfStream, all steps have been read.
+  /// If \c ReadDataSet() throws in streaming mode, the current step stays open:
+  /// \c ReadDataSet() can be retried on it, or this method can be called to
+  /// give up on that step and move to the next one.
   /// \param paths a map that provides
   /// the paths (filenames usually) corresponding to each data source.
   StepStatus PrepareNextStep(const std::unordered_map<std::string, std::string>& paths = {});

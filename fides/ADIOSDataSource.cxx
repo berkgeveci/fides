@@ -302,6 +302,7 @@ void ADIOSDataSource::Close()
   if (this->Reader)
   {
     this->Reader->Close();
+    this->PendingBuffers.clear();
   }
 }
 
@@ -532,6 +533,7 @@ fides::RawArray ReadVariableInternal(std::shared_ptr<adios2::Engine> reader,
                                      EngineType engineType,
                                      size_t step,
                                      adios2::Mode mode,
+                                     std::vector<std::shared_ptr<void>>& pendingBuffers,
                                      IsVector isit = IsVector::Auto,
                                      bool createSharedPoints = false)
 {
@@ -611,6 +613,13 @@ fides::RawArray ReadVariableInternal(std::shared_ptr<adios2::Engine> reader,
     // default, Sync only when the caller needs the data immediately).
     auto raw = fides::AllocateRawArray<VariableType>(numValues, numComponents);
     VariableType* buffer = raw.template GetWritePointer<VariableType>();
+    if (mode == adios2::Mode::Deferred)
+    {
+      // ADIOS2 only fills the buffer at the next PerformGets/EndStep/Close.
+      // Keep it alive until then, even if the caller drops the returned
+      // array (e.g., while unwinding from an error in a later read).
+      pendingBuffers.push_back(raw.Data);
+    }
     reader->Get(varADIOS2, buffer, mode);
     return raw;
   }
@@ -622,7 +631,8 @@ fides::RawArray ReadMultiBlockVariableInternal(std::shared_ptr<adios2::Engine> r
                                                adios2::Variable<VariableType>& varADIOS2,
                                                std::vector<size_t> blocks,
                                                size_t step,
-                                               adios2::Mode mode)
+                                               adios2::Mode mode,
+                                               std::vector<std::shared_ptr<void>>& pendingBuffers)
 {
   auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
   size_t bufSize = 0;
@@ -634,6 +644,11 @@ fides::RawArray ReadMultiBlockVariableInternal(std::shared_ptr<adios2::Engine> r
 
   auto raw = fides::AllocateRawArray<VariableType>(bufSize);
   VariableType* buffer = raw.template GetWritePointer<VariableType>();
+  if (mode == adios2::Mode::Deferred)
+  {
+    // See ReadVariableInternal: keep the buffer alive until the Gets run.
+    pendingBuffers.push_back(raw.Data);
+  }
 
   for (size_t i = 0; i < blocks.size(); ++i)
   {
@@ -682,16 +697,18 @@ size_t GetVariableStepsInternal(adios2::IO& adiosIO, const std::string& varName)
 }
 
 template <typename VariableType>
-std::vector<fides::RawArray> ReadVariableBlocksInternal(adios2::IO& adiosIO,
-                                                        std::shared_ptr<adios2::Engine> reader,
-                                                        const std::string& varName,
-                                                        const fides::metadata::MetaData& selections,
-                                                        bool streaming,
-                                                        EngineType engineType,
-                                                        adios2::Mode mode,
-                                                        IsVector isit = IsVector::Auto,
-                                                        bool isMultiBlock = false,
-                                                        bool createSharedPoints = false)
+std::vector<fides::RawArray> ReadVariableBlocksInternal(
+  adios2::IO& adiosIO,
+  std::shared_ptr<adios2::Engine> reader,
+  const std::string& varName,
+  const fides::metadata::MetaData& selections,
+  bool streaming,
+  EngineType engineType,
+  adios2::Mode mode,
+  std::vector<std::shared_ptr<void>>& pendingBuffers,
+  IsVector isit = IsVector::Auto,
+  bool isMultiBlock = false,
+  bool createSharedPoints = false)
 {
   std::vector<fides::RawArray> arrays;
   if (selections.Has(fides::keys::BLOCK_SELECTION()) &&
@@ -730,6 +747,18 @@ std::vector<fides::RawArray> ReadVariableBlocksInternal(adios2::IO& adiosIO,
     blocksToReallyRead = blocksToRead;
   }
 
+  // Validate the whole selection before queuing any Get, so an invalid block
+  // id does not leave a partially queued read behind.
+  for (auto blockId : blocksToReallyRead)
+  {
+    if (blockId >= blocksInfo.size())
+    {
+      throw std::invalid_argument("Cannot read block " + std::to_string(blockId) +
+                                  " for variable " + varName + "; there are only " +
+                                  std::to_string(blocksInfo.size()) + " blocks.");
+    }
+  }
+
   if (isMultiBlock)
   {
     if (engineType == EngineType::Inline)
@@ -740,15 +769,22 @@ std::vector<fides::RawArray> ReadVariableBlocksInternal(adios2::IO& adiosIO,
     }
     arrays.reserve(1);
     arrays.push_back(ReadMultiBlockVariableInternal<VariableType>(
-      reader, varADIOS2, blocksToReallyRead, step, mode));
+      reader, varADIOS2, blocksToReallyRead, step, mode, pendingBuffers));
   }
   else
   {
     arrays.reserve(blocksToReallyRead.size());
     for (auto blockId : blocksToReallyRead)
     {
-      arrays.push_back(ReadVariableInternal<VariableType>(
-        reader, varADIOS2, blockId, engineType, step, mode, isit, createSharedPoints));
+      arrays.push_back(ReadVariableInternal<VariableType>(reader,
+                                                          varADIOS2,
+                                                          blockId,
+                                                          engineType,
+                                                          step,
+                                                          mode,
+                                                          pendingBuffers,
+                                                          isit,
+                                                          createSharedPoints));
     }
   }
 
@@ -1217,6 +1253,7 @@ std::vector<fides::RawArray> ADIOSDataSource::ReadVariable(
                                                           this->StreamingMode,
                                                           this->AdiosEngineType,
                                                           adiosMode,
+                                                          this->PendingBuffers,
                                                           isit,
                                                           false,
                                                           this->CreateSharedPoints));
@@ -1255,6 +1292,7 @@ std::vector<fides::RawArray> ADIOSDataSource::ReadMultiBlockVariable(
                                                           this->StreamingMode,
                                                           this->AdiosEngineType,
                                                           adiosMode,
+                                                          this->PendingBuffers,
                                                           IsVector::No,
                                                           true));
 
@@ -1351,6 +1389,8 @@ void ADIOSDataSource::DoAllReads()
   if (this->Reader)
   {
     this->Reader->PerformGets();
+    // All deferred Gets have been served; their buffers are no longer ours to pin.
+    this->PendingBuffers.clear();
   }
 }
 
@@ -1418,6 +1458,7 @@ void ADIOSDataSource::EndStep()
   if (this->MostRecentStepStatus == StepStatus::OK)
   {
     this->Reader->EndStep();
+    this->PendingBuffers.clear();
   }
 }
 
