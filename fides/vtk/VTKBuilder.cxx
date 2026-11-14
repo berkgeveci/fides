@@ -55,28 +55,42 @@ namespace
 // We use a global map to tie the RawArray's shared_ptr lifetime to
 // the VTK array buffer pointer so the data stays alive until VTK
 // releases it.
-std::mutex g_rawArrayRefsMutex;
 // A single source pointer may back multiple VTK arrays: two fields that
 // share one deduplicated read buffer each wrap the same pointer, and SOA
 // composite coordinates can share a base address across components. Using a
 // multimap (rather than a keyed map) means each wrapping registers its own
 // reference, and freeing one array erases only that one reference instead of
 // dropping the buffer out from under the still-living siblings.
-std::unordered_multimap<void*, std::shared_ptr<void>> g_rawArrayRefs;
+struct RawArrayRefs
+{
+  std::mutex Mutex;
+  std::unordered_multimap<void*, std::shared_ptr<void>> Refs;
+};
+
+// Intentionally leaked: VTK arrays can outlive this file's static objects
+// (e.g. ParaView frees a reader's output during exit, after static
+// destructors ran), and locking a destroyed mutex then aborts the process.
+RawArrayRefs& GetRawArrayRefs()
+{
+  static auto* refs = new RawArrayRefs;
+  return *refs;
+}
 
 void KeepRawArrayAlive(void* ptr, std::shared_ptr<void> ref)
 {
-  std::lock_guard<std::mutex> lock(g_rawArrayRefsMutex);
-  g_rawArrayRefs.emplace(ptr, std::move(ref));
+  auto& refs = GetRawArrayRefs();
+  std::lock_guard<std::mutex> lock(refs.Mutex);
+  refs.Refs.emplace(ptr, std::move(ref));
 }
 
 void ReleaseRawArrayRef(void* ptr)
 {
-  std::lock_guard<std::mutex> lock(g_rawArrayRefsMutex);
-  auto it = g_rawArrayRefs.find(ptr);
-  if (it != g_rawArrayRefs.end())
+  auto& refs = GetRawArrayRefs();
+  std::lock_guard<std::mutex> lock(refs.Mutex);
+  auto it = refs.Refs.find(ptr);
+  if (it != refs.Refs.end())
   {
-    g_rawArrayRefs.erase(it);
+    refs.Refs.erase(it);
   }
 }
 
