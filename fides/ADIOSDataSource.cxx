@@ -455,11 +455,12 @@ fides::RawArray ReadVariableInternal(std::shared_ptr<adios2::Engine> reader,
                                      bool createSharedPoints = false)
 {
   auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
-  // BP5 stores a local block with no elements, e.g. the cell-grid
-  // writer's block for a partition without cells of a cell type. Read it
-  // as an empty array instead of issuing a Get. (BP4 reports an empty 1-D
-  // block as having one element, so this cannot catch those.)
-  if (varADIOS2.ShapeID() == adios2::ShapeID::LocalArray && blockId < blocksInfo.size())
+  // BP5 stores a block with no elements, e.g. the cell-grid writer's block
+  // for a partition without cells of a cell type, or the data-set writer's
+  // cell blocks for a partition with points but no cells. Read it as an
+  // empty array instead of issuing a Get. (BP4 reports an empty 1-D block
+  // as having one element, so this cannot catch those.)
+  if (blockId < blocksInfo.size())
   {
     const auto& count = blocksInfo[blockId].Count;
     if (std::find(count.begin(), count.end(), size_t{ 0 }) != count.end())
