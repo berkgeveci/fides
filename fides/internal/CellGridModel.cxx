@@ -266,14 +266,15 @@ namespace
 /// GROUP selections so dedup is safe against block subsetting etc.
 ReadRequest MakeCellGridRequest(const std::string& dataSourceName,
                                 const std::string& variableName,
-                                const fides::metadata::MetaData& selections)
+                                const fides::metadata::MetaData& selections,
+                                bool isStatic)
 {
   ReadRequest req;
   req.DataSourceName = dataSourceName;
   req.VariableName = variableName;
   req.IsVector = fides::io::IsVector::Auto;
   req.MultiBlock = false;
-  req.Selection = SelectionKey::From(selections);
+  req.Selection = SelectionKey::From(selections, isStatic);
   return req;
 }
 
@@ -446,7 +447,8 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
         }
         else
         {
-          requests.push_back(MakeCellGridRequest(attribute->DataSourceName, variable, selections));
+          requests.push_back(MakeCellGridRequest(
+            attribute->DataSourceName, variable, selections, attribute->IsRoleStatic(role)));
         }
         perType.Roles.emplace(role, std::move(roleInfo));
       }
@@ -492,7 +494,8 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
         {
           continue;
         }
-        auto req = MakeCellGridRequest(perType.SourceForReads, roleInfo.Variable, selections);
+        auto req = MakeCellGridRequest(
+          perType.SourceForReads, roleInfo.Variable, selections, attribute->IsRoleStatic(role));
         auto it = results.find(req);
         if (it != results.end())
         {

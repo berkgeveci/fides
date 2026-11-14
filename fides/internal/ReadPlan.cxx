@@ -81,7 +81,7 @@ fides::metadata::MetaData BuildSelections(const ReadRequest& req,
 
 }
 
-SelectionKey SelectionKey::From(const fides::metadata::MetaData& selections)
+SelectionKey SelectionKey::From(const fides::metadata::MetaData& selections, bool isStatic)
 {
   SelectionKey k;
   if (selections.Has(fides::keys::BLOCK_SELECTION()))
@@ -90,7 +90,7 @@ SelectionKey SelectionKey::From(const fides::metadata::MetaData& selections)
       selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data;
     k.HasBlockSelection = true;
   }
-  if (selections.Has(fides::keys::STEP_SELECTION()))
+  if (!isStatic && selections.Has(fides::keys::STEP_SELECTION()))
   {
     k.StepSelection = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
     k.HasStepSelection = true;

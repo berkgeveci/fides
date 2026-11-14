@@ -72,6 +72,13 @@ std::vector<fides::RawArray> DataModelBase::ReadSelf(
 
   const auto& ds = sources[this->DataSourceName];
   ds->OpenSource(paths, this->DataSourceName);
+  // A static variable is read from the first step that holds it, which need
+  // not be the selected step: it may have been written only once.
+  fides::metadata::MetaData stepSelections = selections;
+  if (this->IsStatic)
+  {
+    stepSelections.Remove(fides::keys::STEP_SELECTION());
+  }
   std::vector<fides::RawArray> var;
   bool readAsMultiBlock = false;
   if (selections.Has(fides::keys::READ_AS_MULTIBLOCK()))
@@ -82,11 +89,11 @@ std::vector<fides::RawArray> DataModelBase::ReadSelf(
 
   if (readAsMultiBlock)
   {
-    var = ds->ReadMultiBlockVariable(this->VariableName, selections);
+    var = ds->ReadMultiBlockVariable(this->VariableName, stepSelections);
   }
   else
   {
-    var = ds->ReadVariable(this->VariableName, selections, isItVector);
+    var = ds->ReadVariable(this->VariableName, stepSelections, isItVector);
   }
   if (this->IsStatic)
   {

@@ -54,6 +54,11 @@ public:
   /// Gets the type of the attribute specified by attrName
   std::string GetAttributeType(const std::string& attrName);
 
+  /// Whether variable \c varName is written in only one step of several.
+  /// A predefined data model marks such mesh arrays static, so that they
+  /// are read in every step.
+  bool IsWrittenOnce(const std::string& varName) { return this->Source->IsWrittenOnce(varName); }
+
 private:
   std::shared_ptr<fides::io::ADIOSDataSource> Source = nullptr;
 };

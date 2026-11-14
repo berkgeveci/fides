@@ -304,7 +304,8 @@ namespace
 {
 ReadRequest MakeCellSetSingleTypeRequest(const std::string& dataSourceName,
                                          const std::string& variableName,
-                                         const fides::metadata::MetaData& selections)
+                                         const fides::metadata::MetaData& selections,
+                                         bool isStatic)
 {
   ReadRequest req;
   req.DataSourceName = dataSourceName;
@@ -312,7 +313,7 @@ ReadRequest MakeCellSetSingleTypeRequest(const std::string& dataSourceName,
   req.IsVector = fides::io::IsVector::Auto;
   req.MultiBlock = selections.Has(fides::keys::READ_AS_MULTIBLOCK()) &&
     selections.Get<fides::metadata::Bool>(fides::keys::READ_AS_MULTIBLOCK()).Value;
-  req.Selection = SelectionKey::From(selections);
+  req.Selection = SelectionKey::From(selections, isStatic);
   return req;
 }
 }
@@ -346,7 +347,8 @@ void CellSetSingleType::CollectReadRequests(
   {
     return;
   }
-  out.push_back(MakeCellSetSingleTypeRequest(this->DataSourceName, this->VariableName, selections));
+  out.push_back(MakeCellSetSingleTypeRequest(
+    this->DataSourceName, this->VariableName, selections, this->IsStatic));
 }
 
 std::vector<size_t> CellSetSingleType::EmitTokens(
@@ -362,7 +364,8 @@ std::vector<size_t> CellSetSingleType::EmitTokens(
   // this->ConnectivityArrays; otherwise pull fresh ones from `results`.
   if (!(this->IsStatic && !this->ConnectivityArrays.empty() && (this->CacheKey == cacheKey)))
   {
-    auto req = MakeCellSetSingleTypeRequest(this->DataSourceName, this->VariableName, selections);
+    auto req = MakeCellSetSingleTypeRequest(
+      this->DataSourceName, this->VariableName, selections, this->IsStatic);
     auto it = results.find(req);
     if (it == results.end())
     {
@@ -478,7 +481,8 @@ namespace
 {
 ReadRequest MakeCellSetExplicitRequest(const std::string& dataSourceName,
                                        const std::string& variableName,
-                                       const fides::metadata::MetaData& selections)
+                                       const fides::metadata::MetaData& selections,
+                                       bool isStatic)
 {
   ReadRequest req;
   req.DataSourceName = dataSourceName;
@@ -486,7 +490,7 @@ ReadRequest MakeCellSetExplicitRequest(const std::string& dataSourceName,
   req.IsVector = fides::io::IsVector::Auto;
   req.MultiBlock = selections.Has(fides::keys::READ_AS_MULTIBLOCK()) &&
     selections.Get<fides::metadata::Bool>(fides::keys::READ_AS_MULTIBLOCK()).Value;
-  req.Selection = SelectionKey::From(selections);
+  req.Selection = SelectionKey::From(selections, isStatic);
   return req;
 }
 }
@@ -515,12 +519,16 @@ void CellSetExplicit::CollectReadRequests(
   {
     return;
   }
+  out.push_back(MakeCellSetExplicitRequest(this->Connectivity->DataSourceName,
+                                           this->Connectivity->VariableName,
+                                           selections,
+                                           this->IsStatic));
+  out.push_back(MakeCellSetExplicitRequest(this->NumberOfVertices->DataSourceName,
+                                           this->NumberOfVertices->VariableName,
+                                           selections,
+                                           this->IsStatic));
   out.push_back(MakeCellSetExplicitRequest(
-    this->Connectivity->DataSourceName, this->Connectivity->VariableName, selections));
-  out.push_back(MakeCellSetExplicitRequest(
-    this->NumberOfVertices->DataSourceName, this->NumberOfVertices->VariableName, selections));
-  out.push_back(MakeCellSetExplicitRequest(
-    this->CellTypes->DataSourceName, this->CellTypes->VariableName, selections));
+    this->CellTypes->DataSourceName, this->CellTypes->VariableName, selections, this->IsStatic));
 }
 
 std::vector<size_t> CellSetExplicit::EmitTokens(
@@ -537,7 +545,7 @@ std::vector<size_t> CellSetExplicit::EmitTokens(
   if (!(this->IsStatic && !this->ConnectivityArrays.empty() && (this->CacheKey == cacheKey)))
   {
     auto lookup = [&](const std::string& src, const std::string& var) {
-      auto req = MakeCellSetExplicitRequest(src, var, selections);
+      auto req = MakeCellSetExplicitRequest(src, var, selections, this->IsStatic);
       auto it = results.find(req);
       if (it == results.end())
       {

@@ -444,6 +444,68 @@ void PrepareVariableSelection(adios2::Variable<VariableType>& varADIOS2,
   }
 }
 
+/// Select the step of \c varADIOS2 to read and set \c step to the step
+/// argument BlocksInfo expects for it. Returns false when the variable has no
+/// data in the selected step: it is absent from that step, as when reading
+/// step by step.
+///
+/// In random-access mode ADIOS2 numbers a variable's steps among the steps
+/// that hold it: SetStepSelection takes that relative step, and so does
+/// BlocksInfo for BP5 (BP4's takes the absolute step). Passing the file's
+/// step reads a variable missing from some steps from the wrong one. Without
+/// a step selection (a static variable), the first step that holds the
+/// variable is read. A source with a single step (e.g. a mesh file read with
+/// a multi-step data file) is read at that step whatever step is selected.
+template <typename VariableType>
+bool SelectVariableStep(adios2::Engine& reader,
+                        adios2::Variable<VariableType>& varADIOS2,
+                        const fides::metadata::MetaData& selections,
+                        bool streaming,
+                        size_t& step)
+{
+  step = reader.CurrentStep();
+  // Not OpenMode(): BP3 reports Read for a file opened for random access.
+  if (streaming || reader.Steps() <= 1)
+  {
+    return true;
+  }
+  std::vector<size_t> absolute;
+  try
+  {
+    absolute = reader.GetAbsoluteSteps(varADIOS2);
+  }
+  catch (const std::exception&)
+  {
+    // An engine that cannot map steps: take the selected step as the
+    // variable's own, which holds when the variable is in every step.
+    if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
+    {
+      step = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
+      varADIOS2.SetStepSelection({ step, 1 });
+    }
+    return true;
+  }
+  if (absolute.empty())
+  {
+    return false;
+  }
+  size_t relative = 0;
+  if (selections.Has(fides::keys::STEP_SELECTION()))
+  {
+    const size_t selected =
+      selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
+    auto it = std::find(absolute.begin(), absolute.end(), selected);
+    if (it == absolute.end())
+    {
+      return false;
+    }
+    relative = static_cast<size_t>(std::distance(absolute.begin(), it));
+  }
+  varADIOS2.SetStepSelection({ relative, 1 });
+  step = reader.Type().find("BP5") != std::string::npos ? relative : absolute[relative];
+  return true;
+}
+
 template <typename VariableType>
 fides::RawArray ReadVariableInternal(std::shared_ptr<adios2::Engine> reader,
                                      adios2::Variable<VariableType>& varADIOS2,
@@ -598,6 +660,7 @@ std::vector<fides::RawArray> ReadVariableBlocksInternal(adios2::IO& adiosIO,
                                                         std::shared_ptr<adios2::Engine> reader,
                                                         const std::string& varName,
                                                         const fides::metadata::MetaData& selections,
+                                                        bool streaming,
                                                         EngineType engineType,
                                                         adios2::Mode mode,
                                                         IsVector isit = IsVector::Auto,
@@ -617,13 +680,11 @@ std::vector<fides::RawArray> ReadVariableBlocksInternal(adios2::IO& adiosIO,
     throw std::runtime_error("adiosIO.InquireVariable() failed on variable " + varName);
   }
 
-  auto step = reader->CurrentStep();
-  if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
+  size_t step = 0;
+  if (!SelectVariableStep(*reader, varADIOS2, selections, streaming, step))
   {
-    step = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
-    varADIOS2.SetStepSelection({ step, 1 });
+    return arrays;
   }
-
   auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
   if (blocksInfo.empty())
   {
@@ -673,13 +734,14 @@ std::vector<fides::RawArray> GetDimensionsInternal(adios2::IO& adiosIO,
                                                    std::shared_ptr<adios2::Engine> reader,
                                                    const std::string& varName,
                                                    const fides::metadata::MetaData& selections,
+                                                   bool streaming,
                                                    bool createSharedPoints = false)
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
-  size_t step = reader->CurrentStep();
-  if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
+  size_t step = 0;
+  if (!SelectVariableStep(*reader, varADIOS2, selections, streaming, step))
   {
-    step = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
+    throw std::runtime_error("Variable " + varName + " has no data in the selected step.");
   }
 
   auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
@@ -730,6 +792,7 @@ bool GetVariableBlockMinMaxInternal(adios2::IO& adiosIO,
                                     std::shared_ptr<adios2::Engine> reader,
                                     const std::string& varName,
                                     const fides::metadata::MetaData& selections,
+                                    bool streaming,
                                     std::vector<std::pair<double, double>>& ranges)
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
@@ -738,12 +801,12 @@ bool GetVariableBlockMinMaxInternal(adios2::IO& adiosIO,
     return false;
   }
 
-  size_t step = reader->CurrentStep();
-  if (selections.Has(fides::keys::STEP_SELECTION()) && varADIOS2.Steps() > 1)
+  size_t step = 0;
+  if (!SelectVariableStep(*reader, varADIOS2, selections, streaming, step))
   {
-    step = selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()).Data;
+    ranges.clear();
+    return true;
   }
-
   auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
   if (blocksInfo.empty())
   {
@@ -992,7 +1055,7 @@ std::vector<fides::RawArray> ADIOSDataSource::GetVariableDimensions(
     this->CreateSharedPoints && association != fides::FieldAssociation::Cells;
 
   fidesTemplateMacro(GetDimensionsInternal<fides_TT>(
-    this->AdiosIO, this->Reader, itr->first, selections, createSharedPoints));
+    this->AdiosIO, this->Reader, itr->first, selections, this->StreamingMode, createSharedPoints));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }
@@ -1026,7 +1089,7 @@ bool ADIOSDataSource::GetVariableBlockMinMax(const std::string& varName,
   }
 
   fidesTemplateMacro(GetVariableBlockMinMaxInternal<fides_TT>(
-    this->AdiosIO, this->Reader, itr->first, selections, ranges));
+    this->AdiosIO, this->Reader, itr->first, selections, this->StreamingMode, ranges));
 
   return false;
 }
@@ -1130,6 +1193,7 @@ std::vector<fides::RawArray> ADIOSDataSource::ReadVariable(
                                                           this->Reader,
                                                           itr->first,
                                                           selections,
+                                                          this->StreamingMode,
                                                           this->AdiosEngineType,
                                                           adiosMode,
                                                           isit,
@@ -1167,6 +1231,7 @@ std::vector<fides::RawArray> ADIOSDataSource::ReadMultiBlockVariable(
                                                           this->Reader,
                                                           itr->first,
                                                           selections,
+                                                          this->StreamingMode,
                                                           this->AdiosEngineType,
                                                           adiosMode,
                                                           IsVector::No,
@@ -1235,6 +1300,21 @@ size_t ADIOSDataSource::GetNumberOfSteps()
     nSteps = 0;
   }
   return nSteps;
+}
+
+bool ADIOSDataSource::IsWrittenOnce(const std::string& varName)
+{
+  if (this->StreamingMode || !this->Reader || this->GetNumberOfSteps() <= 1)
+  {
+    return false;
+  }
+  auto var = this->AvailVars.find(varName);
+  if (var == this->AvailVars.end())
+  {
+    return false;
+  }
+  auto steps = var->second.find("AvailableStepsCount");
+  return steps != var->second.end() && steps->second == "1";
 }
 
 void ADIOSDataSource::DoAllReads()

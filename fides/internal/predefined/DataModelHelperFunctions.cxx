@@ -98,7 +98,7 @@ void CreateArrayCartesianProduct(rapidjson::Document::AllocatorType& allocator,
     xName = vec[0];
   }
   rapidjson::Value xArr(rapidjson::kObjectType);
-  CreateArrayBasic(allocator, xArr, dataSource, xName, false);
+  CreateArrayBasic(allocator, xArr, dataSource, xName, source->IsWrittenOnce(xName));
   parent.AddMember("x_array", xArr, allocator);
 
   std::string yName = "y";
@@ -108,7 +108,7 @@ void CreateArrayCartesianProduct(rapidjson::Document::AllocatorType& allocator,
     yName = vec[0];
   }
   rapidjson::Value yArr(rapidjson::kObjectType);
-  CreateArrayBasic(allocator, yArr, dataSource, yName, false);
+  CreateArrayBasic(allocator, yArr, dataSource, yName, source->IsWrittenOnce(yName));
   parent.AddMember("y_array", yArr, allocator);
 
   std::string zName = "z";
@@ -118,7 +118,7 @@ void CreateArrayCartesianProduct(rapidjson::Document::AllocatorType& allocator,
     zName = vec[0];
   }
   rapidjson::Value zArr(rapidjson::kObjectType);
-  CreateArrayBasic(allocator, zArr, dataSource, zName, false);
+  CreateArrayBasic(allocator, zArr, dataSource, zName, source->IsWrittenOnce(zName));
   parent.AddMember("z_array", zArr, allocator);
 }
 

@@ -99,6 +99,11 @@ public:
 
   size_t GetNumberOfSteps() override;
 
+  /// Whether \c varName has data in only one step of a file with several,
+  /// read in random-access mode: such a variable is absent from the other
+  /// steps unless the data model marks it static.
+  bool IsWrittenOnce(const std::string& varName);
+
   std::vector<size_t> GetVariableShape(std::string& varName) override;
 
   std::vector<size_t> GetVariableShape(std::string& varName, const std::string& group) override;
