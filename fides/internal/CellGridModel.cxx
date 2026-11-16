@@ -485,6 +485,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
   {
     auto* attribute = info.OwningAttribute;
     std::set<std::string> rolesPopulatedThisCall;
+    std::set<std::string> rolesWithoutBlocks;
     for (auto& [cellTypeName, perType] : info.PerCellType)
     {
       for (auto& [role, roleInfo] : perType.Roles)
@@ -505,14 +506,23 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
         {
           attribute->CachedArraysByRole[role][cellTypeName] = roleInfo.Blocks;
           rolesPopulatedThisCall.insert(role);
+          if (roleInfo.Blocks.empty())
+          {
+            rolesWithoutBlocks.insert(role);
+          }
         }
       }
     }
     // Mark each static role valid only after all of its cell types have
-    // been cached, so the next call's useCached check is consistent.
+    // been cached, so the next call's useCached check is consistent. A role
+    // without blocks in this step (read step by step before the step that
+    // holds it) is read again in the next one.
     for (const auto& role : rolesPopulatedThisCall)
     {
-      attribute->SetRoleCached(role, cacheKey);
+      if (rolesWithoutBlocks.count(role) == 0)
+      {
+        attribute->SetRoleCached(role, cacheKey);
+      }
     }
   }
 
@@ -542,10 +552,13 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
       break;
     }
   }
+  // A writer leaves out every variable of a cell grid (or collection item)
+  // without data in a step, so a step without blocks for any of them has no
+  // partitions. Blocks of static roles cached from another step count: a
+  // static role does not change between steps, so its data persists.
   if (nBlocks == 0)
   {
-    throw std::runtime_error(
-      "cell_grid file has no readable variable blocks for the schema-listed attributes.");
+    return;
   }
 
   // Pass 2: emit one cellgrid token per block.

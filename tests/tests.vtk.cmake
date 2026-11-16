@@ -96,6 +96,15 @@ add_test(NAME test-random-access-steps
 )
 fides_test_workdir(test-random-access-steps)
 
+add_executable(test-empty-steps test-empty-steps.cxx)
+target_compile_definitions(test-empty-steps PRIVATE ${MPI_DEFS})
+target_link_libraries(test-empty-steps PRIVATE fides adios2::adios2 VTK::CommonCore
+  VTK::CommonDataModel ${MPI_LIBS})
+add_test(NAME test-empty-steps
+  COMMAND test-empty-steps
+)
+fides_test_workdir(test-empty-steps)
+
 add_executable(test-vtk-cellgrid-write test-vtk-cellgrid-write.cxx)
 target_compile_definitions(test-vtk-cellgrid-write PRIVATE ${MPI_DEFS})
 target_link_libraries(test-vtk-cellgrid-write PRIVATE fides VTK::CommonCore
