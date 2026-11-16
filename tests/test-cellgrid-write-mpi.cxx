@@ -20,11 +20,16 @@
 #include <fides/DataSetReader.h>
 #include <fides/FidesDataSetWriter.h>
 
+#include <vtkCompositeDataSet.h>
 #include <vtkDoubleArray.h>
 #include <vtkImageData.h>
+#include <vtkInformation.h>
 #include <vtkNew.h>
 #include <vtkPartitionedDataSet.h>
+#include <vtkPartitionedDataSetCollection.h>
 #include <vtkPointData.h>
+#include <vtkPoints.h>
+#include <vtkPolyData.h>
 
 #include <mpi.h>
 
@@ -232,7 +237,7 @@ bool TestErrors(const std::string& engine)
   ok = AllRanksThrow(writeWith(Rank() == 1 ? order2 : Options(0.0)),
                      1,
                      "differs between MPI rank 0 and rank 1",
-                     "differs across MPI ranks",
+                     "MPI rank 1 failed: Cell grid differs between MPI rank 0 and rank 1",
                      "errors: structure differs on rank 1") &&
     ok;
 
@@ -241,7 +246,7 @@ bool TestErrors(const std::string& engine)
   ok = AllRanksThrow(writeWith(Rank() == 2 ? floats : Options(0.0)),
                      2,
                      "variable 'scalar0/vtkDGHex'",
-                     "differs across MPI ranks",
+                     "MPI rank 2 failed: Cell grid differs between MPI rank 0 and rank 2",
                      "errors: element type differs on rank 2") &&
     ok;
 
@@ -251,7 +256,7 @@ bool TestErrors(const std::string& engine)
   ok = AllRanksThrow(writeWith(Rank() == 1 ? noTets : Options(0.0)),
                      1,
                      "must have cells of every cell type",
-                     "invalid partitions on another MPI rank",
+                     "MPI rank 1 failed: Cell grid, partition 0",
                      "errors: invalid partition on rank 1") &&
     ok;
 
@@ -268,7 +273,8 @@ bool TestErrors(const std::string& engine)
          },
          -1,
          "",
-         "has static cell attributes but 3 partitions in this step and 1 in the first",
+         "cannot change or disappear between steps, but it has 3 partitions in this step and 1 in "
+         "the first",
          "errors: static shape with a changing partition count") &&
     ok;
 
@@ -305,6 +311,130 @@ bool TestErrors(const std::string& engine)
   return ok;
 }
 
+vtkSmartPointer<vtkPartitionedDataSet> ImagePDS(double base)
+{
+  vtkNew<vtkImageData> image;
+  image->SetDimensions(3, 3, 3);
+  vtkNew<vtkDoubleArray> density;
+  density->SetName("density");
+  density->SetNumberOfTuples(27);
+  for (vtkIdType i = 0; i < 27; ++i)
+  {
+    density->SetValue(i, base + i);
+  }
+  image->GetPointData()->AddArray(density);
+  auto pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
+  pds->SetPartition(0, image);
+  return pds;
+}
+
+vtkSmartPointer<vtkPartitionedDataSet> GridPDS(const std::vector<cgtest::CellGridOptions>& opts)
+{
+  std::vector<vtkSmartPointer<vtkCellGrid>> grids;
+  grids.reserve(opts.size());
+  for (const auto& o : opts)
+  {
+    grids.push_back(cgtest::BuildCellGrid(o));
+  }
+  return cgtest::MakePDS(grids);
+}
+
+vtkSmartPointer<vtkPartitionedDataSetCollection> MakePDC(
+  const std::vector<std::pair<std::string, vtkSmartPointer<vtkPartitionedDataSet>>>& items)
+{
+  auto pdc = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
+  for (unsigned int i = 0; i < items.size(); ++i)
+  {
+    pdc->SetPartitionedDataSet(i, items[i].second);
+    pdc->GetMetaData(i)->Set(vtkCompositeDataSet::NAME(), items[i].first.c_str());
+  }
+  return pdc;
+}
+
+/// Failures that only one rank can see, found before the writer's first
+/// collective call, must still reach every rank. Rank 1 mixes a data set
+/// and a cell grid, which the VTK extraction rejects; rank 2 mixes two
+/// data set types, which the writer rejects; rank 1 puts a cell grid in a
+/// collection, which is not supported yet.
+bool TestLocalErrors(const std::string& engine)
+{
+  const std::string filename = "test-cellgrid-write-mpi-local-" + engine + ".bp";
+  const int rank = Rank();
+  bool ok = true;
+
+  auto mixedKinds = []() {
+    auto pds = GridPDS({ Options(0.0) });
+    pds->SetPartition(1, ImagePDS(0.0)->GetPartition(0));
+    return pds;
+  };
+  auto mixedTypes = []() {
+    vtkNew<vtkPoints> points;
+    points->InsertNextPoint(0.0, 0.0, 0.0);
+    vtkNew<vtkPolyData> poly;
+    poly->SetPoints(points);
+    auto pds = ImagePDS(0.0);
+    pds->SetPartition(1, poly);
+    return pds;
+  };
+  auto writePDS = [&](vtkSmartPointer<vtkPartitionedDataSet> pds) {
+    return [&, pds]() {
+      RemoveOnRankZero(filename);
+      fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+      writer.BeginStep();
+      writer.Write(pds);
+      writer.EndStep();
+    };
+  };
+  auto writePDC = [&](vtkSmartPointer<vtkPartitionedDataSet> pds) {
+    return [&, pds]() {
+      RemoveOnRankZero(filename);
+      fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+      writer.BeginStep();
+      writer.WriteCollection(MakePDC({ { "x", pds } }));
+      writer.EndStep();
+    };
+  };
+
+  const std::string mixesKinds = "input vtkPartitionedDataSet mixes vtkDataSet and vtkCellGrid";
+  ok = AllRanksThrow(writePDS(rank == 1 ? mixedKinds() : GridPDS({ Options(0.0) })),
+                     1,
+                     mixesKinds,
+                     "MPI rank 1 failed: FidesDataSetWriter: " + mixesKinds,
+                     "local errors: Write, extraction fails on rank 1") &&
+    ok;
+  ok = AllRanksThrow(writePDC(rank == 1 ? mixedKinds() : ImagePDS(0.0)),
+                     1,
+                     mixesKinds,
+                     "MPI rank 1 failed: FidesDataSetWriter: " + mixesKinds,
+                     "local errors: WriteCollection, extraction fails on rank 1") &&
+    ok;
+  ok = AllRanksThrow(writePDS(rank == 2 ? mixedTypes() : ImagePDS(0.0)),
+                     2,
+                     "All partitions must have the same CoordType and CellType",
+                     "MPI rank 2 failed: All partitions must have the same CoordType",
+                     "local errors: Write, data set types differ on rank 2") &&
+    ok;
+  ok = AllRanksThrow(writePDC(rank == 2 ? mixedTypes() : ImagePDS(0.0)),
+                     2,
+                     "All partitions of dataset 'x' must share CoordType and CellType",
+                     "MPI rank 2 failed: All partitions of dataset 'x'",
+                     "local errors: WriteCollection, data set types differ on rank 2") &&
+    ok;
+  const std::string noCellGridItems = "multi-item PDCs containing cellgrids are not yet supported";
+  ok = AllRanksThrow(writePDC(rank == 1 ? GridPDS({ Options(0.0) }) : ImagePDS(0.0)),
+                     1,
+                     noCellGridItems,
+                     "MPI rank 1 failed: WriteCollection: dataset 'x' contains vtkCellGrid",
+                     "local errors: WriteCollection, cell grid item on rank 1") &&
+    ok;
+
+  if (rank == 0 && ok)
+  {
+    std::cout << "TestLocalErrors (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -327,6 +457,7 @@ int main(int argc, char** argv)
   {
     ok = TestPDS(engine) && ok;
     ok = TestErrors(engine) && ok;
+    ok = TestLocalErrors(engine) && ok;
   }
 
   ok = AllRanks(ok);

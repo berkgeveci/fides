@@ -1,0 +1,49 @@
+## State and enforce the writer's step rules
+
+`FidesWriter` (and `FidesDataSetWriter`) now follow one set of rules about
+steps without data, stated under "Write rules" in `FidesWriter.h`, and check
+them all at the top of each write, before anything is defined or put. A
+*target* is the partitioned dataset of `Write`, or an item of
+`WriteCollection`.
+
+- A target may have no data on any MPI rank in a step after the first. The
+  writer then puts none of its variables in that step, and the reader returns
+  it with no partitions, by streaming and by random access. Before, such a
+  step failed in various ways depending on the write path (for example "All
+  ranks must have the same CoordType and CellType", or a cell-grid step of
+  an empty rank sent down the data-set path). With engines other than BP5
+  and SST, a step that would hold no variable at all is refused (ADIOS2
+  cannot read such a BP4 step back; a step with a time value or another
+  item's data is fine).
+- A cell grid with any static attribute keeps the partition count of its
+  first step, over all ranks: the reader reuses static attributes by block
+  index. It therefore cannot be empty in a later step either.
+- A partition has data when it has a point (data sets) or a cell (cell
+  grids); partitions without data are dropped.
+- A first step without data is refused, since the schema is written from it.
+  A collection item without data in the first step is left out of the schema
+  and refused if it gets data later; the assembly's references to it are
+  dropped (with a note on `std::cerr`), since the reader refuses an assembly
+  that names an item missing from the schema.
+- The first step fixes the kind of the file, the names and order of the
+  collection items, and their structure (coordinate and cell types of a data
+  set, the structure of a cell grid). A later step without data on any rank
+  follows the file's write path.
+- A collection item name must not be empty (the reader accepts any other
+  name). Such writes used to fail in ADIOS2 after the step had
+  started, or to write a file the reader refuses. So did a cell grid with
+  an array written to the variable `time` (an array `time` without a group)
+  in a step with a time, which is now refused too.
+- A refused write throws on every MPI rank, with the message of the lowest
+  rank that failed. This includes failures that only one rank can see, such
+  as a VTK or Viskores extraction error, which used to leave the other ranks
+  waiting in a collective call. `FidesWriter::ThrowIfAnyRankFailed` reports
+  such a failure, and `FidesWriter::NegotiateWriteKind` takes one too.
+- The same rules apply without MPI; no check depends on an MPI build any
+  more.
+
+Known limitation, not changed here: a rank without data in a data-set
+target's first step defines that target's variables without knowing its
+fields or element types, so if it gets data in a later step, its fields (and
+coordinates or cell arrays of a type other than the default) are silently not
+written. Cell grids are not affected.

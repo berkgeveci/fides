@@ -14,6 +14,7 @@
 #include <fides/fides_mpi.h>
 #endif
 
+#include <fides/internal/AssemblyNodeName.h>
 #include <fides/internal/MpiHelper.h>
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
 
@@ -31,6 +32,7 @@
 #include <array>
 #include <climits>
 #include <cstdint>
+#include <iostream>
 #include <map>
 #include <numeric>
 #include <set>
@@ -390,6 +392,104 @@ void ValidatePartitionInfo(const PartitionInfo& info)
   }
 }
 
+// --- What "has data" means ---
+//
+// A partition without data is dropped before anything else looks at it, and
+// a target (the partitioned dataset of Write, or a collection item) has data
+// in a step when one of its partitions on some rank has. These two functions
+// are the only definition of it.
+
+/// A data set partition has data when it has at least one point. (The VTK
+/// and Viskores extraction already drop partitions without points.)
+bool HasData(const PartitionInfo& p)
+{
+  return p.NumberOfPoints() > 0;
+}
+
+/// A cell-grid partition has data when it has cells: when the connectivity
+/// of its shape attribute is not empty for one of its cell types. A cell
+/// type whose shape attribute has no connectivity role counts when any of
+/// its shape roles has data.
+bool HasData(const CellGridPartitionInfo& p)
+{
+  for (const auto& attr : p.Attributes)
+  {
+    if (!attr.IsShape)
+    {
+      continue;
+    }
+    for (const auto& perType : attr.PerCellType)
+    {
+      auto conn = perType.Roles.find("connectivity");
+      if (conn != perType.Roles.end())
+      {
+        if (conn->second.Data.NumValues > 0)
+        {
+          return true;
+        }
+        continue;
+      }
+      for (const auto& role : perType.Roles)
+      {
+        if (role.second.Data.NumValues > 0)
+        {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/// The partitions of \c partitions that have data.
+template <typename T>
+std::vector<T> WithData(const std::vector<T>& partitions)
+{
+  std::vector<T> out;
+  for (const auto& p : partitions)
+  {
+    if (HasData(p))
+    {
+      out.push_back(p);
+    }
+  }
+  return out;
+}
+
+/// Check data set partitions (with data) before any collective call: each
+/// must be valid, and all must share one coordinate type and cell type.
+/// \c itemName names the collection item they belong to, if any. Returns
+/// the error, or an empty string when the partitions can be written.
+std::string CheckDataSetPartitions(const std::vector<PartitionInfo>& partitions,
+                                   const std::string& itemName)
+{
+  try
+  {
+    for (const auto& p : partitions)
+    {
+      ValidatePartitionInfo(p);
+    }
+  }
+  catch (const std::exception& e)
+  {
+    return e.what();
+  }
+  for (size_t i = 1; i < partitions.size(); ++i)
+  {
+    if (partitions[i].Coordinates != partitions[0].Coordinates ||
+        partitions[i].Cells != partitions[0].Cells)
+    {
+      const std::string which = itemName.empty()
+        ? "All partitions must have the same CoordType and CellType"
+        : "All partitions of dataset '" + itemName + "' must share CoordType and CellType";
+      return which + ". Partition 0 has " + partitions[0].GetDataModelTypeString() +
+        " but partition " + std::to_string(i) + " has " + partitions[i].GetDataModelTypeString() +
+        ".";
+    }
+  }
+  return {};
+}
+
 /// Fill a schema body object with coordinate_system + cell_set + fields
 /// (+ step_variable when hasTime). The variable references are bare; on
 /// read they are prefixed by the dataset/group name. Shared by the
@@ -581,6 +681,34 @@ void AppendAssemblyJSON(const fides::AssemblyNode& node,
     }
     out.AddMember("children", childArr, alloc);
   }
+}
+
+/// A copy of \c node without its references to the items of \c leftOut
+/// (rule 2: items left out of the schema), which the reader would refuse.
+/// The references dropped are added to \c dropped. Nodes left without
+/// datasets are kept: the reader accepts them.
+fides::AssemblyNode PruneAssembly(const fides::AssemblyNode& node,
+                                  const std::set<std::string>& leftOut,
+                                  std::set<std::string>& dropped)
+{
+  fides::AssemblyNode out;
+  out.Name = node.Name;
+  for (const auto& d : node.Datasets)
+  {
+    if (leftOut.count(d) > 0)
+    {
+      dropped.insert(d);
+    }
+    else
+    {
+      out.Datasets.push_back(d);
+    }
+  }
+  for (const auto& c : node.Children)
+  {
+    out.Children.push_back(PruneAssembly(c, leftOut, dropped));
+  }
+  return out;
 }
 
 /// Serialize a schema fragment (a datasets[] entry body) so it can be
@@ -927,15 +1055,14 @@ std::string DescribeCellGridDifference(const CellGridStructure& a, const CellGri
   return {};
 }
 
-/// Read the structure of \c part into \c out, leaving out the attributes
-/// \c keep rejects (the shape attribute is always kept). Returns false for
-/// an empty partition, one without data in any role; it is not written.
-/// Throws when the partition cannot be written: a role with data but no
-/// array name, or data in some roles but not others. Every variable needs
-/// a block from every partition written, and ADIOS2 cannot read an empty
-/// block back.
+/// Read the structure of \c part, a partition with data (see HasData),
+/// into \c out, leaving out the attributes \c keep rejects (the shape
+/// attribute is always kept). Throws when the partition cannot be written:
+/// a role with data but no array name, or data in some roles but not
+/// others. Every variable needs a block from every partition written, and
+/// ADIOS2 cannot read an empty block back.
 template <typename KeepAttribute>
-bool BuildCellGridStructure(const CellGridPartitionInfo& part,
+void BuildCellGridStructure(const CellGridPartitionInfo& part,
                             const KeepAttribute& keep,
                             CellGridStructure& out)
 {
@@ -947,7 +1074,6 @@ bool BuildCellGridStructure(const CellGridPartitionInfo& part,
       CellGridAttributeValue::FromString(ct.ShapeName);
   }
 
-  bool anyData = false;
   std::string emptyRole;
   for (const auto& attr : part.Attributes)
   {
@@ -1005,10 +1131,6 @@ bool BuildCellGridStructure(const CellGridPartitionInfo& part,
             emptyRole = where + " (variable '" + varName + "')";
           }
         }
-        else
-        {
-          anyData = true;
-        }
         set(role, CellGridAttributeValue::FromString(varName));
 
         CellGridVariableType type;
@@ -1031,10 +1153,6 @@ bool BuildCellGridStructure(const CellGridPartitionInfo& part,
   std::sort(out.CellTypes.begin(), out.CellTypes.end());
   std::sort(out.Attributes.begin(), out.Attributes.end());
 
-  if (!anyData)
-  {
-    return false;
-  }
   if (!emptyRole.empty())
   {
     throw std::runtime_error(
@@ -1043,7 +1161,6 @@ bool BuildCellGridStructure(const CellGridPartitionInfo& part,
       "block per partition and empty blocks cannot be read back, so a partition must have "
       "cells of every cell type it registers.");
   }
-  return true;
 }
 
 /// Fill a cell_grid schema body with its cell_attributes. Attributes are
@@ -1235,7 +1352,9 @@ struct FidesWriter::Impl
   }
   std::string ItemPrefix;
 
-  void ComputeGlobalBlockInfo(const std::vector<PartitionInfo>& partitions)
+  void ComputeGlobalBlockInfo(const std::vector<PartitionInfo>& partitions,
+                              PartitionInfo::CoordType coordType,
+                              PartitionInfo::CellType cellType)
   {
     this->NumberOfDataSets = partitions.size();
 
@@ -1290,53 +1409,10 @@ struct FidesWriter::Impl
       this->DataSetCellsOffset += numCells[i];
     }
 
-    // Type-specific global info
-    if (!partitions.empty())
-    {
-      this->GlobalCoordType = partitions[0].Coordinates;
-      this->GlobalCellType = partitions[0].Cells;
-    }
-
-#if FIDES_USE_MPI
-    // Validate that all ranks agree on coord/cell types.
-    // Empty ranks (no partitions) use sentinel values so they don't
-    // affect the MIN/MAX comparison, then adopt the consensus type.
-    {
-      bool hasData = !partitions.empty();
-      // Empty ranks use INT_MAX for MIN and INT_MIN for MAX so they
-      // don't affect either reduction among non-empty ranks.
-      int localCoordForMin = hasData ? static_cast<int>(this->GlobalCoordType) : INT_MAX;
-      int localCellForMin = hasData ? static_cast<int>(this->GlobalCellType) : INT_MAX;
-      int localCoordForMax = hasData ? static_cast<int>(this->GlobalCoordType) : INT_MIN;
-      int localCellForMax = hasData ? static_cast<int>(this->GlobalCellType) : INT_MIN;
-
-      int minCoord = localCoordForMin;
-      int maxCoord = localCoordForMax;
-      int minCell = localCellForMin;
-      int maxCell = localCellForMax;
-
-      FIDES_SAFE_MPI(this->Comm,
-                     MPI_Allreduce(&localCoordForMin, &minCoord, 1, MPI_INT, MPI_MIN, this->Comm));
-      FIDES_SAFE_MPI(this->Comm,
-                     MPI_Allreduce(&localCoordForMax, &maxCoord, 1, MPI_INT, MPI_MAX, this->Comm));
-      FIDES_SAFE_MPI(this->Comm,
-                     MPI_Allreduce(&localCellForMin, &minCell, 1, MPI_INT, MPI_MIN, this->Comm));
-      FIDES_SAFE_MPI(this->Comm,
-                     MPI_Allreduce(&localCellForMax, &maxCell, 1, MPI_INT, MPI_MAX, this->Comm));
-
-      if (minCoord != maxCoord || minCell != maxCell)
-      {
-        throw std::runtime_error("All ranks must have the same CoordType and CellType.");
-      }
-
-      // Empty ranks adopt the consensus type from ranks that have data
-      if (!hasData && minCoord != INT_MAX)
-      {
-        this->GlobalCoordType = static_cast<PartitionInfo::CoordType>(minCoord);
-        this->GlobalCellType = static_cast<PartitionInfo::CellType>(minCell);
-      }
-    }
-#endif
+    // The types the ranks agreed on (see PlanDataSet); a rank without
+    // partitions writes nothing but must define the same variables.
+    this->GlobalCoordType = coordType;
+    this->GlobalCellType = cellType;
 
     // For rectilinear: compute per-axis coordinate totals
     if (this->GlobalCoordType == PartitionInfo::CoordType::Rectilinear)
@@ -2284,160 +2360,158 @@ struct FidesWriter::Impl
     return this->FieldsToWrite.find(name) != this->FieldsToWrite.end();
   }
 
-  void DoWrite(const std::vector<PartitionInfo>& partitions)
+  // --- Planning: agreement across ranks and the write rules ---
+  //
+  // Each write (DoWrite, DoWriteCellGrid, DoWriteCollection) plans before it
+  // defines or puts anything: (a) it drops the partitions without data,
+  // classifies its targets and runs the local checks, keeping an error
+  // message instead of throwing; (b) the ranks exchange what they found in
+  // one collective call (GatherRows), and a local failure is thrown on every
+  // rank with the message of the lowest rank that failed; (c) the agreed
+  // result is checked against what the first step fixed. Every rank sees the
+  // same inputs in (c), so all of them throw or none does. Only then (d) are
+  // the ADIOS2 variables and attributes defined and the data put. The rules
+  // themselves are listed in FidesWriter.h.
+
+  using Kind = FidesWriter::WriteKind;
+
+  static std::string KindName(Kind kind)
   {
-    if (!this->InStep)
+    switch (kind)
     {
-      throw std::logic_error("BeginStep() must be called before Write().");
+      case Kind::DataSet:
+        return "data sets";
+      case Kind::CellGrid:
+        return "cell grids";
+      case Kind::Collection:
+        return "a collection";
+      default:
+        return "nothing";
     }
-    if (this->CurrentWriteMode == WriteMode::CellGrid ||
-        this->CurrentWriteMode == WriteMode::Collection)
-    {
-      throw std::runtime_error("FidesWriter: cannot mix vtkDataSet writes with "
-                               "vtkCellGrid or WriteCollection on the same engine.");
-    }
-    // Validate each partition before doing any ADIOS operations
-    for (const auto& p : partitions)
-    {
-      ValidatePartitionInfo(p);
-    }
-
-    // Validate all local partitions share the same coord/cell types
-    if (!partitions.empty())
-    {
-      auto coordType = partitions[0].Coordinates;
-      auto cellType = partitions[0].Cells;
-      for (size_t i = 1; i < partitions.size(); ++i)
-      {
-        if (partitions[i].Coordinates != coordType || partitions[i].Cells != cellType)
-        {
-          throw std::runtime_error("All partitions must have the same CoordType and CellType. "
-                                   "Partition 0 has " +
-                                   partitions[0].GetDataModelTypeString() + " but partition " +
-                                   std::to_string(i) + " has " +
-                                   partitions[i].GetDataModelTypeString() + ".");
-        }
-      }
-    }
-
-    this->CurrentWriteMode = WriteMode::DataSet;
-
-    this->ComputeGlobalBlockInfo(partitions);
-
-    // Store local counts for variable definition
-    this->LocalPoints = 0;
-    this->LocalCells = 0;
-    this->LocalConns = 0;
-    for (const auto& p : partitions)
-    {
-      this->LocalPoints += p.NumberOfPoints();
-      this->LocalCells += p.NumberOfCells();
-      if (this->GlobalCellType == PartitionInfo::CellType::SingleType)
-      {
-        this->LocalConns += p.SingleTypeConnectivity.NumValues;
-      }
-      else if (this->GlobalCellType == PartitionInfo::CellType::Explicit)
-      {
-        this->LocalConns += p.ExplicitConnectivity.NumValues;
-      }
-    }
-
-    bool firstTime = false;
-    if (!this->VariablesDefined)
-    {
-      this->DefineVariables(partitions);
-      this->VariablesDefined = true;
-      firstTime = true;
-    }
-
-    if (firstTime)
-    {
-      this->WriteSchema(partitions);
-    }
-
-    this->WriteCoordinates(partitions);
-    this->WriteCells(partitions);
-    this->WriteFields(partitions);
-    this->PutTime();
-
-    this->Engine.PerformPuts();
   }
 
-  // --- MPI agreement helpers ---
-
-  /// See FidesWriter::NegotiateWriteKind.
-  FidesWriter::WriteKind NegotiateWriteKind(FidesWriter::WriteKind local) const
+  /// One collective call: the rows of all ranks (\c mine has the same length
+  /// on every rank), concatenated in rank order. Without a communicator it
+  /// is \c mine. Column 0 of every row is the rank's failure flag.
+  std::vector<long long> GatherRows(const std::vector<long long>& mine) const
   {
+    std::vector<long long> all = mine;
 #if FIDES_USE_MPI
-    if (this->Comm == MPI_COMM_NULL || this->NumRanks < 2)
+    if (this->Comm != MPI_COMM_NULL && this->NumRanks > 1)
     {
-      return local;
+      const int width = static_cast<int>(mine.size());
+      all.resize(mine.size() * static_cast<size_t>(this->NumRanks));
+      MPI_Allgather(
+        mine.data(), width, MPI_LONG_LONG, all.data(), width, MPI_LONG_LONG, this->Comm);
     }
-    using Kind = FidesWriter::WriteKind;
-    const int mine = static_cast<int>(local);
-    // One MIN reduction: the smallest kind over all ranks, the smallest
-    // over the ranks that write something, and (negated) the largest.
-    int send[3] = { mine, local == Kind::None ? INT_MAX : mine, -mine };
-    int recv[3] = { send[0], send[1], send[2] };
-    FIDES_SAFE_MPI(this->Comm, MPI_Allreduce(send, recv, 3, MPI_INT, MPI_MIN, this->Comm));
-    const int smallest = recv[0];
-    const int smallestWriting = recv[1];
-    const int largest = -recv[2];
-    if (largest == static_cast<int>(Kind::None))
+#endif
+    return all;
+  }
+
+  /// The number of ranks whose rows \c rows holds.
+  static size_t NumberOfRows(const std::vector<long long>& rows, size_t width)
+  {
+    return width == 0 ? 0 : rows.size() / width;
+  }
+
+  /// Throw on every rank when a row of \c rows says its rank failed. The
+  /// lowest such rank throws \c localError, and broadcasts it so that the
+  /// others throw "MPI rank <r> failed: <its message>". All ranks see the
+  /// same rows, so all enter the broadcast or none does.
+  void ThrowIfRowsFailed(const std::vector<long long>& rows,
+                         size_t width,
+                         const std::string& localError) const
+  {
+    const size_t n = NumberOfRows(rows, width);
+    for (size_t r = 0; r < n; ++r)
     {
-      return Kind::None;
+      if (rows[r * width] == 0)
+      {
+        continue;
+      }
+      const int root = static_cast<int>(r);
+      std::string message = localError;
+      this->BroadcastString(message, root);
+      if (this->Rank == root)
+      {
+        throw std::runtime_error(localError);
+      }
+      throw std::runtime_error("MPI rank " + std::to_string(root) + " failed: " + message);
     }
-    if (smallestWriting != largest)
+  }
+
+  /// See FidesWriter::ThrowIfAnyRankFailed. One collective call.
+  void ThrowIfAnyRankFailed(const std::string& localError) const
+  {
+    this->ThrowIfRowsFailed(this->GatherRows({ localError.empty() ? 0 : 1 }), 1, localError);
+  }
+
+  /// See FidesWriter::NegotiateWriteKind. One collective call. When no
+  /// rank writes anything, the kind fixed by the file's first step is
+  /// returned, so that a step without data takes the file's write path.
+  Kind NegotiateWriteKind(Kind local, const std::string& localError) const
+  {
+    const auto rows =
+      this->GatherRows({ localError.empty() ? 0 : 1, static_cast<long long>(local) });
+    this->ThrowIfRowsFailed(rows, 2, localError);
+    std::set<Kind> writing;
+    bool anyNone = false;
+    for (size_t r = 0; r < NumberOfRows(rows, 2); ++r)
+    {
+      const auto kind = static_cast<Kind>(rows[r * 2 + 1]);
+      if (kind == Kind::None)
+      {
+        anyNone = true;
+      }
+      else
+      {
+        writing.insert(kind);
+      }
+    }
+    if (writing.size() > 1)
     {
       throw std::runtime_error(
         "The MPI ranks disagree on what this step writes (data sets, cell grids or a "
         "collection). Every rank must write the same kind of data.");
     }
-    if (largest == static_cast<int>(Kind::Collection) && smallest == static_cast<int>(Kind::None))
+    if (writing.empty())
+    {
+      return this->FileKind;
+    }
+    if (*writing.begin() == Kind::Collection && anyNone)
     {
       throw std::runtime_error(
         "Some MPI ranks write a collection and others carry no items. Every rank must list "
         "the same named items, without partitions where it has none.");
     }
-    return static_cast<Kind>(largest);
-#else
-    return local;
-#endif
+    return *writing.begin();
   }
 
-  /// Throw on every rank when any rank failed a local check, so that no
-  /// rank is left waiting in a later collective call. \c localError is
-  /// this rank's message (empty when its check passed); the ranks that
-  /// passed throw \c remoteError.
-  void ThrowIfAnyRankFailed(const std::string& localError, const std::string& remoteError) const
+  /// Throw on every rank when an entry of \c errors (one per rank, the
+  /// same on every rank, as gathered) is not empty, as ThrowIfRowsFailed
+  /// does: the lowest such rank throws its message, and the others throw
+  /// "MPI rank <r> failed: <its message>".
+  void ThrowGatheredError(const std::vector<std::string>& errors) const
   {
-    int ok = localError.empty() ? 1 : 0;
-    int allOk = ok;
-    FIDES_SAFE_MPI(this->Comm, MPI_Allreduce(&ok, &allOk, 1, MPI_INT, MPI_MIN, this->Comm));
-    if (!localError.empty())
+    for (size_t r = 0; r < errors.size(); ++r)
     {
-      throw std::runtime_error(localError);
+      if (errors[r].empty())
+      {
+        continue;
+      }
+      if (static_cast<size_t>(this->Rank) == r || errors.size() == 1)
+      {
+        throw std::runtime_error(errors[r]);
+      }
+      throw std::runtime_error("MPI rank " + std::to_string(r) + " failed: " + errors[r]);
     }
-    if (!allOk)
-    {
-      throw std::runtime_error(remoteError);
-    }
-  }
-
-  /// The lowest rank for which \c has is true, or INT_MAX when there is none.
-  int LowestRankWith(bool has) const
-  {
-    int mine = has ? this->Rank : INT_MAX;
-    int lowest = mine;
-    FIDES_SAFE_MPI(this->Comm, MPI_Allreduce(&mine, &lowest, 1, MPI_INT, MPI_MIN, this->Comm));
-    return lowest;
   }
 
   /// Broadcast \c s from rank \c root to every rank.
   void BroadcastString(std::string& s, int root) const
   {
 #if FIDES_USE_MPI
-    if (this->Comm == MPI_COMM_NULL)
+    if (this->Comm == MPI_COMM_NULL || this->NumRanks < 2)
     {
       return;
     }
@@ -2454,10 +2528,258 @@ struct FidesWriter::Impl
 #endif
   }
 
-  // --- CellGrid write path ---
+  /// Every rank's \c mine, in rank order. Two collective calls.
+  std::vector<std::string> GatherStrings(const std::string& mine) const
+  {
+#if FIDES_USE_MPI
+    if (this->Comm != MPI_COMM_NULL && this->NumRanks > 1)
+    {
+      const size_t n = static_cast<size_t>(this->NumRanks);
+      int length = static_cast<int>(mine.size());
+      std::vector<int> lengths(n, 0);
+      MPI_Allgather(&length, 1, MPI_INT, lengths.data(), 1, MPI_INT, this->Comm);
+      std::vector<int> displacements(n, 0);
+      for (size_t r = 1; r < n; ++r)
+      {
+        displacements[r] = displacements[r - 1] + lengths[r - 1];
+      }
+      std::string all(static_cast<size_t>(displacements[n - 1] + lengths[n - 1]), '\0');
+      MPI_Allgatherv(mine.data(),
+                     length,
+                     MPI_CHAR,
+                     all.data(),
+                     lengths.data(),
+                     displacements.data(),
+                     MPI_CHAR,
+                     this->Comm);
+      std::vector<std::string> out;
+      out.reserve(n);
+      for (size_t r = 0; r < n; ++r)
+      {
+        out.push_back(
+          all.substr(static_cast<size_t>(displacements[r]), static_cast<size_t>(lengths[r])));
+      }
+      return out;
+    }
+#endif
+    return { mine };
+  }
 
-  /// The partitions of one cell-grid write (a partitioned dataset, or one
-  /// collection item) that have data, and the structure they share.
+  /// The checks every write makes first, on what all ranks share: a step
+  /// is open, and the write has the kind the file's first step fixed (rule
+  /// 5). Identical on every rank, so all throw or none.
+  void CheckWriteKind(Kind kind) const
+  {
+    if (!this->InStep)
+    {
+      throw std::logic_error("BeginStep() must be called before Write().");
+    }
+    if (this->FileKind != Kind::None && this->FileKind != kind)
+    {
+      throw std::runtime_error("FidesWriter: cannot mix writes of " + KindName(kind) +
+                               " with writes of " + KindName(this->FileKind) +
+                               " on the same engine. The file's first step wrote " +
+                               KindName(this->FileKind) + ".");
+    }
+  }
+
+  /// Rule 4: the first step of the file must have data, since the schema
+  /// is written once, from it.
+  [[noreturn]] static void ThrowFirstStepWithoutData(const std::string& label)
+  {
+    throw std::runtime_error(
+      label +
+      " has no data on any MPI rank in the first step written. The schema is written "
+      "once, from the first step, so the first step must have data.");
+  }
+
+  /// Rule 1, engines: a step in which the writer puts no variable at all
+  /// cannot be read back from a BP4 file (ADIOS2 crashes opening it), nor,
+  /// as far as we know, from engines other than BP5 and SST. \c label names
+  /// the target without data.
+  void CheckStepWithoutVariables(const std::string& label) const
+  {
+    if (this->TimeSet)
+    {
+      return; // the "time" variable is put
+    }
+    const std::string type = this->Engine.Type();
+    if (type == "BP5Writer" || type == "SstWriter")
+    {
+      return;
+    }
+    throw std::runtime_error(
+      label +
+      " has no data on any MPI rank in this step, so the step would hold no variable. "
+      "The " +
+      type +
+      " engine cannot read such a step back; use the BP5 engine to write steps without data "
+      "(or set a time for the step).");
+  }
+
+  // --- Data sets ---
+
+  /// The coordinate and cell types of a data set target, fixed by its
+  /// first step (rule 7).
+  struct DataSetTypes
+  {
+    PartitionInfo::CoordType Coordinates = PartitionInfo::CoordType::Uniform;
+    PartitionInfo::CellType Cells = PartitionInfo::CellType::Structured;
+
+    std::string ToString() const
+    {
+      PartitionInfo p;
+      p.Coordinates = this->Coordinates;
+      p.Cells = this->Cells;
+      return "'" + p.GetDataModelTypeString() + "'";
+    }
+    bool operator==(const DataSetTypes& other) const
+    {
+      return this->Coordinates == other.Coordinates && this->Cells == other.Cells;
+    }
+  };
+
+  /// What the ranks agreed on for one data set target.
+  struct DataSetPlan
+  {
+    bool HasData = false;
+    DataSetTypes Types;
+  };
+
+  /// This rank's row entries for a data set target: has data, coordinate
+  /// type, cell type.
+  static void AppendDataSetRow(const std::vector<PartitionInfo>& partitions,
+                               std::vector<long long>& row)
+  {
+    const bool has = !partitions.empty();
+    row.push_back(has ? 1 : 0);
+    row.push_back(has ? static_cast<long long>(partitions[0].Coordinates) : 0);
+    row.push_back(has ? static_cast<long long>(partitions[0].Cells) : 0);
+  }
+
+  /// Read a data set target's agreement off the gathered rows (its three
+  /// entries start at column \c column), and check the ranks with data
+  /// agree on the types. Identical on every rank.
+  static DataSetPlan ReadDataSetRows(const std::vector<long long>& rows,
+                                     size_t width,
+                                     size_t column,
+                                     const std::string& label)
+  {
+    DataSetPlan plan;
+    for (size_t r = 0; r < NumberOfRows(rows, width); ++r)
+    {
+      const long long* entry = &rows[r * width + column];
+      if (entry[0] == 0)
+      {
+        continue;
+      }
+      DataSetTypes types;
+      types.Coordinates = static_cast<PartitionInfo::CoordType>(entry[1]);
+      types.Cells = static_cast<PartitionInfo::CellType>(entry[2]);
+      if (plan.HasData && !(plan.Types == types))
+      {
+        throw std::runtime_error(label + ": all ranks must have the same CoordType and CellType (" +
+                                 plan.Types.ToString() + " vs " + types.ToString() + " on rank " +
+                                 std::to_string(r) + ").");
+      }
+      plan.HasData = true;
+      plan.Types = types;
+    }
+    return plan;
+  }
+
+  /// Rule 7: a data set target keeps the coordinate and cell types of its
+  /// first step. \c key is "" for Write, the item name for a collection.
+  void CheckDataSetTypes(const std::string& key, const DataSetPlan& plan, const std::string& label)
+  {
+    auto it = this->DataSetTargets.find(key);
+    if (!plan.HasData || it == this->DataSetTargets.end() || it->second == plan.Types)
+    {
+      return;
+    }
+    throw std::runtime_error(label + " has " + plan.Types.ToString() +
+                             " partitions in this step but had " + it->second.ToString() +
+                             " partitions in the first step written. The schema is written once, "
+                             "so the coordinate and cell types cannot change between steps.");
+  }
+
+  /// Compute the global block layout of a data set's partitions and this
+  /// rank's counts, for defining and putting its variables. Collective.
+  void ComputeBlocks(const std::vector<PartitionInfo>& partitions, const DataSetTypes& types)
+  {
+    this->ComputeGlobalBlockInfo(partitions, types.Coordinates, types.Cells);
+    this->LocalPoints = 0;
+    this->LocalCells = 0;
+    this->LocalConns = 0;
+    for (const auto& p : partitions)
+    {
+      this->LocalPoints += p.NumberOfPoints();
+      this->LocalCells += p.NumberOfCells();
+      if (this->GlobalCellType == PartitionInfo::CellType::SingleType)
+      {
+        this->LocalConns += p.SingleTypeConnectivity.NumValues;
+      }
+      else if (this->GlobalCellType == PartitionInfo::CellType::Explicit)
+      {
+        this->LocalConns += p.ExplicitConnectivity.NumValues;
+      }
+    }
+  }
+
+  void DoWrite(const std::vector<PartitionInfo>& input)
+  {
+    const std::string label = "The partitioned dataset";
+    this->CheckWriteKind(Kind::DataSet);
+
+    // (a) Local: drop partitions without data, check the rest.
+    const std::vector<PartitionInfo> partitions = WithData(input);
+    std::string error = CheckDataSetPartitions(partitions, "");
+
+    // (b) One collective call.
+    std::vector<long long> row{ error.empty() ? 0 : 1 };
+    AppendDataSetRow(partitions, row);
+    const auto rows = this->GatherRows(row);
+    this->ThrowIfRowsFailed(rows, row.size(), error);
+    const DataSetPlan plan = ReadDataSetRows(rows, row.size(), 1, label);
+
+    // (c) Against the first step.
+    const bool first = this->FileKind == Kind::None;
+    if (!plan.HasData)
+    {
+      if (first)
+      {
+        ThrowFirstStepWithoutData(label);
+      }
+      this->CheckStepWithoutVariables(label);
+    }
+    this->CheckDataSetTypes("", plan, label);
+
+    // (d) Define and put.
+    this->FileKind = Kind::DataSet;
+    if (plan.HasData)
+    {
+      if (first)
+      {
+        this->DataSetTargets[""] = plan.Types;
+      }
+      this->ComputeBlocks(partitions, plan.Types);
+      if (first)
+      {
+        this->DefineVariables(partitions);
+        this->WriteSchema(partitions);
+      }
+      this->WriteCoordinates(partitions);
+      this->WriteCells(partitions);
+      this->WriteFields(partitions);
+    }
+    this->PutTime();
+    this->Engine.PerformPuts();
+  }
+
+  // --- Cell grids ---
+
+  /// The partitions of one cell-grid write that have data, and the
+  /// structure they share.
   struct CellGridPartitions
   {
     std::vector<const CellGridPartitionInfo*> Written;
@@ -2475,19 +2797,18 @@ struct FidesWriter::Impl
     size_t first = 0;
     for (size_t i = 0; i < partitions.size(); ++i)
     {
+      if (!HasData(partitions[i]))
+      {
+        continue;
+      }
       CellGridStructure structure;
-      bool hasData = false;
       try
       {
-        hasData = BuildCellGridStructure(partitions[i], keep, structure);
+        BuildCellGridStructure(partitions[i], keep, structure);
       }
       catch (const std::exception& e)
       {
         return label + ", partition " + std::to_string(i) + ": " + e.what();
-      }
-      if (!hasData)
-      {
-        continue;
       }
       if (out.Written.empty())
       {
@@ -2510,90 +2831,147 @@ struct FidesWriter::Impl
     return {};
   }
 
-  /// Agree with the other ranks on the structure of a cell-grid write. The
-  /// lowest rank with data broadcasts its structure and every other rank
-  /// with data checks its own against it; ranks without data learn what
-  /// to define. Returns false, on every rank, when no rank has data.
-  bool AgreeOnCellGridStructure(const CellGridPartitions& local,
-                                const std::string& label,
-                                CellGridStructure& agreed) const
+  /// Whether the schema marks some attribute of \c structure static.
+  bool AnyStatic(const CellGridStructure& structure) const
   {
-    const bool hasData = !local.Written.empty();
-    const int root = this->LowestRankWith(hasData);
-    if (root == INT_MAX)
-    {
-      return false;
-    }
-    std::string message = this->Rank == root ? local.Structure.Serialize() : std::string();
-    this->BroadcastString(message, root);
-    agreed = CellGridStructure::Deserialize(message);
-
-    std::string error;
-    if (hasData && this->Rank != root)
-    {
-      const std::string diff = DescribeCellGridDifference(agreed, local.Structure);
-      if (!diff.empty())
-      {
-        error = label + " differs between MPI rank " + std::to_string(root) + " and rank " +
-          std::to_string(this->Rank) + ": " + diff + ".";
-      }
-    }
-    this->ThrowIfAnyRankFailed(
-      error, label + " differs across MPI ranks; see the error on the rank that reported it.");
-    return true;
+    return std::any_of(structure.Attributes.begin(),
+                       structure.Attributes.end(),
+                       [this](const std::pair<std::string, bool>& attr) {
+                         return this->StaticCellAttributes.count(attr.first) > 0;
+                       });
   }
 
-  /// Check a later step's partitions against the structure agreed on when
-  /// the variables were defined, failing on every rank together.
-  void CheckCellGridStructure(const CellGridPartitions& local,
-                              const CellGridStructure& agreed,
-                              const std::string& label) const
+  /// Rule 8: static attributes are read once and reused for every later
+  /// step, by block index, which only holds while the partitions stay the
+  /// same: check that the number of partitions over all ranks (\c total)
+  /// matches the first step. This covers a step without data on any rank
+  /// (a count of 0): a cell grid with a static attribute cannot be empty in
+  /// a later step, since the reader would read the static arrays anyway.
+  void CheckStaticPartitionCount(size_t total, const std::string& label) const
   {
-    std::string error;
-    if (!local.Written.empty())
+    if (!this->AnyStatic(this->CellGridAgreed) || total == this->CellGridPartitionCount)
     {
-      const std::string diff = DescribeCellGridDifference(agreed, local.Structure);
+      return;
+    }
+    throw std::runtime_error(label +
+                             " has static cell attributes, so its partitions cannot change or "
+                             "disappear between steps, but it has " +
+                             std::to_string(total) + " partitions in this step and " +
+                             std::to_string(this->CellGridPartitionCount) +
+                             " in the first. The reader reuses static attributes from the "
+                             "first step.");
+  }
+
+  /// The variable "time" holds the step's time (SetCurrentTime), so no
+  /// variable of the target may have that name in a step with a time.
+  /// \c hasTimeVariable is agreed among the ranks. The variables of a cell
+  /// grid are named after its arrays (see CellGridVariableName), so an array
+  /// "time" without a group would be that variable.
+  void CheckTimeName(bool hasTimeVariable, const std::string& what) const
+  {
+    if (!this->TimeSet || !hasTimeVariable)
+    {
+      return;
+    }
+    throw std::runtime_error(what +
+                             " named 'time', the variable the writer puts the step's time "
+                             "in (SetCurrentTime). Rename it, or do not set a time.");
+  }
+
+  void DoWriteCellGrid(const std::vector<CellGridPartitionInfo>& partitions)
+  {
+    const std::string label = "Cell grid";
+    this->CheckWriteKind(Kind::CellGrid);
+    const bool first = this->FileKind == Kind::None;
+
+    // (a) Local: drop partitions without data, build and compare the
+    // structure of the rest, and after the first step compare it with the
+    // structure the first step fixed (rule 7).
+    CellGridPartitions local;
+    std::string error = this->PrepareCellGridPartitions(partitions, label, local);
+    if (error.empty() && !first && !local.Written.empty())
+    {
+      const std::string diff = DescribeCellGridDifference(this->CellGridAgreed, local.Structure);
       if (!diff.empty())
       {
         error = label + " differs from the first step written: " + diff +
           ". The structure cannot change between steps.";
       }
     }
-    this->ThrowIfAnyRankFailed(error, label + " changed between steps on another MPI rank.");
-  }
 
-  /// Static attributes are read once and reused for every later step,
-  /// which only holds while the partitions stay the same: check that the
-  /// number of partitions over all ranks matches the step that defined the
-  /// variables (\c count, set when \c first).
-  void CheckStaticPartitionCount(const CellGridPartitions& local,
-                                 const CellGridStructure& agreed,
-                                 bool first,
-                                 size_t& count,
-                                 const std::string& label) const
-  {
-    auto isStatic = [this](const std::pair<std::string, bool>& attr) {
-      return this->StaticCellAttributes.count(attr.first) > 0;
-    };
-    if (std::none_of(agreed.Attributes.begin(), agreed.Attributes.end(), isStatic))
+    // (b) One collective call: failures, who has data, partition counts.
+    const auto rows =
+      this->GatherRows({ error.empty() ? 0 : 1, static_cast<long long>(local.Written.size()) });
+    this->ThrowIfRowsFailed(rows, 2, error);
+    int root = -1;
+    size_t total = 0;
+    for (size_t r = 0; r < NumberOfRows(rows, 2); ++r)
     {
-      return;
+      const auto count = static_cast<size_t>(rows[r * 2 + 1]);
+      if (count > 0 && root < 0)
+      {
+        root = static_cast<int>(r);
+      }
+      total += count;
     }
-    size_t mine = local.Written.size();
-    size_t total = mine;
-    FIDES_SAFE_MPI(this->Comm,
-                   MPI_Allreduce(&mine, &total, 1, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm));
+
+    // (c) Against the first step.
+    if (root < 0)
+    {
+      if (first)
+      {
+        ThrowFirstStepWithoutData(label);
+      }
+      this->CheckStepWithoutVariables(label);
+    }
+    else if (first)
+    {
+      // The lowest rank with data gives its structure to the others, which
+      // compare theirs with it: two more collective calls (a broadcast and
+      // the error agreement), in the first step only.
+      std::string message = this->Rank == root ? local.Structure.Serialize() : std::string();
+      this->BroadcastString(message, root);
+      CellGridStructure agreed = CellGridStructure::Deserialize(message);
+      std::string differs;
+      if (!local.Written.empty() && this->Rank != root)
+      {
+        const std::string diff = DescribeCellGridDifference(agreed, local.Structure);
+        if (!diff.empty())
+        {
+          differs = label + " differs between MPI rank " + std::to_string(root) + " and rank " +
+            std::to_string(this->Rank) + ": " + diff + ".";
+        }
+      }
+      this->ThrowIfAnyRankFailed(differs);
+      local.Structure = std::move(agreed);
+    }
+    if (!first)
+    {
+      // Also on a step without data on any rank (a count of 0).
+      this->CheckStaticPartitionCount(total, label);
+    }
+    this->CheckTimeName((first ? local.Structure : this->CellGridAgreed).Variables.count("time") >
+                          0,
+                        label + " has an array");
+
+    // (d) Define and put.
+    this->FileKind = Kind::CellGrid;
     if (first)
     {
-      count = total;
+      this->CellGridAgreed = std::move(local.Structure);
+      this->CellGridPartitionCount = total;
+      this->IO.DefineAttribute<std::string>("fides/schema",
+                                            GenerateCellGridSchemaJSON(this->CellGridAgreed,
+                                                                       this->StaticCellAttributes,
+                                                                       this->TimeEverSet));
+      this->IO.DefineAttribute<std::string>("Fides_Data_Model", "cell_grid");
+      this->DefineCellGridAttributes(this->CellGridAgreed.CellTypes,
+                                     this->CellGridAgreed.AdiosAttributes);
+      this->DefineCellGridVariables(this->CellGridAgreed);
     }
-    else if (total != count)
-    {
-      throw std::runtime_error(label + " has static cell attributes but " + std::to_string(total) +
-                               " partitions in this step and " + std::to_string(count) +
-                               " in the first. The reader reuses static attributes from the "
-                               "first step, so the partitions cannot change.");
-    }
+    this->PutCellGridVariables(local);
+    this->PutTime();
+    this->Engine.PerformPuts();
   }
 
   /// Define the file-scope ADIOS2 attributes of a cell-grid layout. Every
@@ -2699,60 +3077,19 @@ struct FidesWriter::Impl
     }
   }
 
-  /// The datasets[] entries of the collection schema, identical on every
-  /// rank: an item's body comes from the lowest rank with a partition of
-  /// it. Items without data on any rank are left out.
-  std::vector<CollectionSchemaEntry> BuildCollectionSchemaEntries(
-    const std::vector<CollectionItem>& items) const
-  {
-    std::vector<CollectionSchemaEntry> entries;
-    for (const auto& item : items)
-    {
-      const int root = this->LowestRankWith(!item.Partitions.empty());
-      if (root == INT_MAX)
-      {
-        continue;
-      }
-      std::string bodyJSON;
-      if (this->Rank == root)
-      {
-        rapidjson::Document body;
-        body.SetObject();
-        FillDataSetBody(item.Partitions.front(),
-                        this->FieldsToWrite,
-                        this->TimeEverSet,
-                        this->WriteAll,
-                        body.GetAllocator(),
-                        body);
-        bodyJSON = ToJSON(body);
-      }
-      this->BroadcastString(bodyJSON, root);
-      entries.push_back({ item.Name, "data_set", bodyJSON });
-    }
-    return entries;
-  }
 
-  /// Write a multi-dataset (PDC) collection: each item's partitions are
-  /// written under the item name as a variable group prefix, and a single
-  /// datasets[] schema (with optional assembly) is emitted once.
+  // --- Collections ---
+
   void DoWriteCollection(const std::vector<CollectionItem>& items, const AssemblyNode* assembly)
   {
-    if (!this->InStep)
-    {
-      throw std::logic_error("BeginStep() must be called before Write().");
-    }
-    if (this->CurrentWriteMode == WriteMode::DataSet ||
-        this->CurrentWriteMode == WriteMode::CellGrid)
-    {
-      throw std::runtime_error("FidesWriter: cannot mix WriteCollection with vtkDataSet "
-                               "or vtkCellGrid writes on the same engine.");
-    }
+    this->CheckWriteKind(Kind::Collection);
+    const bool first = this->FileKind == Kind::None;
 
+    // (a) Local: duplicate names, and each item's partitions with data.
     // Each item's name becomes its ADIOS variable group prefix; duplicates
-    // would silently overwrite the first item's variables. Reject early
-    // with a clear error.
+    // would silently overwrite the first item's variables.
+    std::string error;
     {
-      std::string error;
       std::set<std::string> seenNames;
       for (const auto& item : items)
       {
@@ -2762,44 +3099,53 @@ struct FidesWriter::Impl
             "'. Each item in a collection must have a unique name.";
           break;
         }
+        // The name is the item's variable group prefix and its datasets[]
+        // name, which the reader requires to be non-empty.
+        if (item.Name.empty())
+        {
+          error = "WriteCollection: an item has an empty name. Each item in a collection must "
+                  "have a name.";
+          break;
+        }
       }
-      this->ThrowIfAnyRankFailed(error,
-                                 "WriteCollection: duplicate item name on another MPI rank.");
+    }
+    std::vector<std::vector<PartitionInfo>> partitions(items.size());
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+      partitions[i] = WithData(items[i].Partitions);
+      if (error.empty())
+      {
+        error = CheckDataSetPartitions(partitions[i], items[i].Name);
+      }
     }
 
-    // Cross-rank consensus on the collection structure. The per-item loop
-    // below makes collective calls (ComputeGlobalBlockInfo and the Puts
-    // inside Write*), so any disagreement on item count would deadlock.
-    // Disagreement on names or order is silent corruption: each rank
-    // would route Puts under a different ADIOS variable group prefix at
-    // the same loop index. VTK's PDC contract is that the outer
-    // structure (count, names, order) is identical across ranks, but
-    // VTK doesn't enforce this and the lower-level WriteCollection API
-    // accepts arbitrary item vectors; verify it here. Both values are
-    // packed into one Allreduce(MIN)/(MAX) pair to keep this two
-    // collectives total.
+    // (b) Two collective calls. The first agrees on failures and on the
+    // item names and order: VTK's PDC contract is that they are the same on
+    // all ranks, but VTK does not enforce it, and the per-item rows of the
+    // second call (has data, coordinate and cell types) only line up when
+    // they are. Disagreement on names or order would otherwise be silent
+    // corruption: each rank would put under a different variable prefix.
+    std::string names;
+    for (const auto& item : items)
     {
-      std::string concat;
-      for (const auto& item : items)
-      {
-        concat += item.Name;
-        concat += '\0'; // separator makes the hash sensitive to order
-      }
-      size_t local[2] = { items.size(), std::hash<std::string>{}(concat) };
-      size_t mins[2] = { local[0], local[1] };
-      size_t maxs[2] = { local[0], local[1] };
-      FIDES_SAFE_MPI(this->Comm,
-                     MPI_Allreduce(local, mins, 2, FIDES_MPI_SIZE_T, MPI_MIN, this->Comm));
-      FIDES_SAFE_MPI(this->Comm,
-                     MPI_Allreduce(local, maxs, 2, FIDES_MPI_SIZE_T, MPI_MAX, this->Comm));
-      if (mins[0] != maxs[0])
+      names += item.Name;
+      names += '\0'; // separator makes the hash sensitive to order
+    }
+    const auto header =
+      this->GatherRows({ error.empty() ? 0 : 1,
+                         static_cast<long long>(items.size()),
+                         static_cast<long long>(std::hash<std::string>{}(names)) });
+    this->ThrowIfRowsFailed(header, 3, error);
+    for (size_t r = 1; r < NumberOfRows(header, 3); ++r)
+    {
+      if (header[r * 3 + 1] != header[1])
       {
         throw std::runtime_error(
-          "WriteCollection: item count differs across ranks (min=" + std::to_string(mins[0]) +
-          ", max=" + std::to_string(maxs[0]) +
+          "WriteCollection: item count differs across ranks (" + std::to_string(header[1]) +
+          " on rank 0, " + std::to_string(header[r * 3 + 1]) + " on rank " + std::to_string(r) +
           "). vtkPartitionedDataSetCollection structure must be identical on all ranks.");
       }
-      if (mins[1] != maxs[1])
+      if (header[r * 3 + 2] != header[2])
       {
         throw std::runtime_error(
           "WriteCollection: item names or order differ across ranks. "
@@ -2807,123 +3153,208 @@ struct FidesWriter::Impl
           "ordered on all ranks.");
       }
     }
-
-    this->CurrentWriteMode = WriteMode::Collection;
-
-    for (size_t idx = 0; idx < items.size(); ++idx)
+    std::vector<long long> row{ 0 };
+    for (const auto& p : partitions)
     {
-      const auto& item = items[idx];
-      const auto& partitions = item.Partitions;
-      this->ItemPrefix = item.Name;
-
-      for (const auto& p : partitions)
-      {
-        ValidatePartitionInfo(p);
-      }
-      if (!partitions.empty())
-      {
-        auto coordType = partitions[0].Coordinates;
-        auto cellType = partitions[0].Cells;
-        for (size_t i = 1; i < partitions.size(); ++i)
-        {
-          if (partitions[i].Coordinates != coordType || partitions[i].Cells != cellType)
-          {
-            throw std::runtime_error("All partitions of dataset '" + item.Name +
-                                     "' must share CoordType and CellType.");
-          }
-        }
-      }
-
-      this->ComputeGlobalBlockInfo(partitions);
-
-      this->LocalPoints = 0;
-      this->LocalCells = 0;
-      this->LocalConns = 0;
-      for (const auto& p : partitions)
-      {
-        this->LocalPoints += p.NumberOfPoints();
-        this->LocalCells += p.NumberOfCells();
-        if (this->GlobalCellType == PartitionInfo::CellType::SingleType)
-        {
-          this->LocalConns += p.SingleTypeConnectivity.NumValues;
-        }
-        else if (this->GlobalCellType == PartitionInfo::CellType::Explicit)
-        {
-          this->LocalConns += p.ExplicitConnectivity.NumValues;
-        }
-      }
-
-      if (this->DefinedItemPrefixes.insert(item.Name).second)
-      {
-        this->DefineVariables(partitions);
-      }
-      this->WriteCoordinates(partitions);
-      this->WriteCells(partitions);
-      this->WriteFields(partitions);
+      AppendDataSetRow(p, row);
     }
-    this->ItemPrefix.clear();
-
-    // Emit the datasets[] schema once (attributes are write-once). Every
-    // rank defines the same schema, built from what the ranks agreed on.
-    if (!this->CollectionSchemaWritten)
+    const auto rows = this->GatherRows(row);
+    std::vector<DataSetPlan> plans(items.size());
+    bool anyData = false;
+    for (size_t i = 0; i < items.size(); ++i)
     {
-      std::string schema = GenerateCollectionSchemaJSON(
-        this->BuildCollectionSchemaEntries(items), this->TimeEverSet, assembly);
-      this->IO.DefineAttribute<std::string>("fides/schema", schema);
-      this->IO.DefineAttribute<std::string>("Fides_Data_Model", "collection");
-      this->CollectionSchemaWritten = true;
+      plans[i] =
+        ReadDataSetRows(rows, row.size(), 1 + 3 * i, "Collection item '" + items[i].Name + "'");
+      anyData = anyData || plans[i].HasData;
     }
 
-    this->PutTime();
-    this->Engine.PerformPuts();
-  }
-
-  void DoWriteCellGrid(const std::vector<CellGridPartitionInfo>& partitions)
-  {
-    if (!this->InStep)
+    // (c) Against the first step.
+    std::vector<std::string> itemNames;
+    itemNames.reserve(items.size());
+    for (const auto& item : items)
     {
-      throw std::logic_error("BeginStep() must be called before Write().");
+      itemNames.push_back(item.Name);
     }
-    if (this->CurrentWriteMode == WriteMode::DataSet ||
-        this->CurrentWriteMode == WriteMode::Collection)
+    if (first)
     {
-      throw std::runtime_error("FidesWriter: cannot mix vtkCellGrid writes with "
-                               "vtkDataSet or WriteCollection on the same engine.");
-    }
-
-    CellGridPartitions local;
-    this->ThrowIfAnyRankFailed(this->PrepareCellGridPartitions(partitions, "Cell grid", local),
-                               "Cell grid: invalid partitions on another MPI rank.");
-    this->CurrentWriteMode = WriteMode::CellGrid;
-
-    // The first step with data on any rank defines the schema, the ADIOS2
-    // attributes and the variables. Attributes are file-scope so they only
-    // get written once.
-    if (!this->VariablesDefined)
-    {
-      if (this->AgreeOnCellGridStructure(local, "Cell grid", this->CellGridAgreed))
+      if (!anyData)
       {
-        this->IO.DefineAttribute<std::string>("fides/schema",
-                                              GenerateCellGridSchemaJSON(this->CellGridAgreed,
-                                                                         this->StaticCellAttributes,
-                                                                         this->TimeEverSet));
-        this->IO.DefineAttribute<std::string>("Fides_Data_Model", "cell_grid");
-        this->DefineCellGridAttributes(this->CellGridAgreed.CellTypes,
-                                       this->CellGridAgreed.AdiosAttributes);
-        this->DefineCellGridVariables(this->CellGridAgreed);
-        this->VariablesDefined = true;
-        this->CheckStaticPartitionCount(
-          local, this->CellGridAgreed, true, this->CellGridPartitionCount, "Cell grid");
+        ThrowFirstStepWithoutData("The collection (no item)");
       }
     }
     else
     {
-      this->CheckCellGridStructure(local, this->CellGridAgreed, "Cell grid");
-      this->CheckStaticPartitionCount(
-        local, this->CellGridAgreed, false, this->CellGridPartitionCount, "Cell grid");
+      // Rule 6: the schema lists the items of the first step, in order.
+      if (itemNames != this->CollectionItemNames)
+      {
+        auto list = [](const std::vector<std::string>& v) {
+          std::string out;
+          for (const auto& n : v)
+          {
+            out += (out.empty() ? "'" : ", '") + n + "'";
+          }
+          return "[" + out + "]";
+        };
+        throw std::runtime_error("WriteCollection: the items " + list(itemNames) +
+                                 " differ from the items of the first step written " +
+                                 list(this->CollectionItemNames) +
+                                 ". The schema is written once, so the item names and their "
+                                 "order cannot change between steps.");
+      }
+      for (size_t i = 0; i < items.size(); ++i)
+      {
+        const std::string label = "Collection item '" + items[i].Name + "'";
+        // Rule 2: an item without data in the first step is not in the
+        // schema, so data it gets later would never be read.
+        if (plans[i].HasData && this->DataSetTargets.count(items[i].Name) == 0)
+        {
+          throw std::runtime_error(label +
+                                   " has data, but had none in the first step written. The "
+                                   "collection schema is written once and lists only the items "
+                                   "with data in the first step, so this item must stay empty.");
+        }
+        this->CheckDataSetTypes(items[i].Name, plans[i], label);
+      }
+      if (!anyData)
+      {
+        this->CheckStepWithoutVariables("The collection (no item)");
+      }
     }
 
-    this->PutCellGridVariables(local);
+    // The schema's datasets[] entries: an item's body comes from the lowest
+    // rank with data for it. Two more collective calls, in the first step.
+    std::vector<CollectionSchemaEntry> entries;
+    fides::AssemblyNode prunedAssembly;
+    if (first)
+    {
+      std::vector<int> roots(items.size(), -1);
+      std::set<std::string> leftOut;
+      for (size_t i = 0; i < items.size(); ++i)
+      {
+        for (size_t r = 0; r < NumberOfRows(rows, row.size()); ++r)
+        {
+          if (rows[r * row.size() + 1 + 3 * i] != 0)
+          {
+            roots[i] = static_cast<int>(r);
+            break;
+          }
+        }
+        if (roots[i] < 0)
+        {
+          leftOut.insert(items[i].Name); // rule 2: left out of the schema
+        }
+      }
+      // Building a body can fail on its rank alone (an unknown cell shape,
+      // say). The error goes first in what the rank sends, so that the
+      // ranks agree on it in the same collective call, before anything is
+      // written, instead of leaving the others waiting in it.
+      std::string bodies;
+      std::string bodyError;
+      try
+      {
+        for (size_t i = 0; i < items.size(); ++i)
+        {
+          if (roots[i] == this->Rank)
+          {
+            rapidjson::Document body;
+            body.SetObject();
+            FillDataSetBody(partitions[i].front(),
+                            this->FieldsToWrite,
+                            this->TimeEverSet,
+                            this->WriteAll,
+                            body.GetAllocator(),
+                            body);
+            AppendToken(bodies, ToJSON(body));
+          }
+        }
+      }
+      catch (const std::exception& e)
+      {
+        bodyError =
+          std::string("WriteCollection: cannot describe an item in the schema: ") + e.what();
+        bodies.clear();
+      }
+      std::string mine;
+      AppendToken(mine, bodyError);
+      mine += bodies;
+      const auto gathered = this->GatherStrings(mine);
+      std::vector<size_t> positions(gathered.size(), 0);
+      std::vector<std::string> errors;
+      errors.reserve(gathered.size());
+      for (size_t r = 0; r < gathered.size(); ++r)
+      {
+        errors.push_back(NextToken(gathered[r], positions[r]));
+      }
+      this->ThrowGatheredError(errors);
+      for (size_t i = 0; i < items.size(); ++i)
+      {
+        if (roots[i] < 0)
+        {
+          continue;
+        }
+        const auto r = static_cast<size_t>(roots[i]);
+        entries.push_back({ items[i].Name, "data_set", NextToken(gathered[r], positions[r]) });
+      }
+      // The reader refuses an assembly that references an item missing
+      // from the schema, so the references to the items left out go.
+      if (assembly)
+      {
+        std::set<std::string> dropped;
+        prunedAssembly = PruneAssembly(*assembly, leftOut, dropped);
+        assembly = &prunedAssembly;
+        if (!dropped.empty() && this->Rank == 0)
+        {
+          std::string list;
+          for (const auto& d : dropped)
+          {
+            list += (list.empty() ? "'" : ", '") + d + "'";
+          }
+          std::cerr << "FidesWriter: dropped the assembly's references to collection item(s) "
+                    << list
+                    << ", which have no data in the first step and are left out of the schema."
+                    << std::endl;
+        }
+      }
+    }
+
+    // (d) Define and put.
+    this->FileKind = Kind::Collection;
+    if (first)
+    {
+      this->CollectionItemNames = itemNames;
+      for (size_t i = 0; i < items.size(); ++i)
+      {
+        if (plans[i].HasData)
+        {
+          this->DataSetTargets[items[i].Name] = plans[i].Types;
+        }
+      }
+    }
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+      // An item without data on any rank puts nothing, and reads back with
+      // no partitions in this step (rule 1).
+      if (!plans[i].HasData)
+      {
+        continue;
+      }
+      this->ItemPrefix = items[i].Name;
+      this->ComputeBlocks(partitions[i], plans[i].Types);
+      if (first)
+      {
+        this->DefineVariables(partitions[i]);
+      }
+      this->WriteCoordinates(partitions[i]);
+      this->WriteCells(partitions[i]);
+      this->WriteFields(partitions[i]);
+    }
+    this->ItemPrefix.clear();
+    if (first)
+    {
+      this->IO.DefineAttribute<std::string>(
+        "fides/schema", GenerateCollectionSchemaJSON(entries, this->TimeEverSet, assembly));
+      this->IO.DefineAttribute<std::string>("Fides_Data_Model", "collection");
+    }
     this->PutTime();
     this->Engine.PerformPuts();
   }
@@ -2942,11 +3373,14 @@ struct FidesWriter::Impl
   adios2::Engine Engine;
   bool AdiosCreated = false;
   bool EngineOpen = false;
-  bool VariablesDefined = false;
-  // Multi-dataset (PDC) write state: which item prefixes have had their
-  // variables defined, and whether the collection schema was emitted.
-  std::set<std::string> DefinedItemPrefixes;
-  bool CollectionSchemaWritten = false;
+  // --- What the file's first step fixed (see the planning phase) ---
+  // The kind of the file: None until a write has passed its checks.
+  FidesWriter::WriteKind FileKind = FidesWriter::WriteKind::None;
+  // Coordinate and cell types of each data set target: "" for Write, the
+  // item name for a collection item in the schema.
+  std::map<std::string, DataSetTypes> DataSetTargets;
+  // The items of a collection, in order.
+  std::vector<std::string> CollectionItemNames;
   // Cell-grid structure agreed on when the variables were defined.
   CellGridStructure CellGridAgreed;
   // Cell attributes the schema marks static, and the partition counts
@@ -2956,17 +3390,6 @@ struct FidesWriter::Impl
   bool CloseCalled = false;
   bool InStep = false;
 
-  /// Once one Write overload has been called the engine is locked into
-  /// that kind for its lifetime; the schema and variable definitions
-  /// would otherwise diverge across steps.
-  enum class WriteMode
-  {
-    Unset,
-    DataSet,
-    CellGrid,
-    Collection
-  };
-  WriteMode CurrentWriteMode = WriteMode::Unset;
 
   // Field filtering
   std::set<std::string> FieldsToWrite;
@@ -3088,9 +3511,15 @@ void FidesWriter::BeginStep()
   this->PImpl->InStep = true;
 }
 
-FidesWriter::WriteKind FidesWriter::NegotiateWriteKind(WriteKind local)
+FidesWriter::WriteKind FidesWriter::NegotiateWriteKind(WriteKind local,
+                                                       const std::string& localError)
 {
-  return this->PImpl->NegotiateWriteKind(local);
+  return this->PImpl->NegotiateWriteKind(local, localError);
+}
+
+void FidesWriter::ThrowIfAnyRankFailed(const std::string& localError)
+{
+  this->PImpl->ThrowIfAnyRankFailed(localError);
 }
 
 void FidesWriter::Write(const std::vector<PartitionInfo>& partitions)

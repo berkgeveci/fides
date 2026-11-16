@@ -46,6 +46,10 @@ namespace io
 ///   writer.Write(dataSets);
 ///   writer.EndStep();
 ///   writer.Close();
+///
+/// Which steps may be empty, which are refused, and what the first step
+/// fixes are listed once, under "Write rules" in FidesWriter.h. Partitions
+/// without points (data sets) or without cells (cell grids) are dropped.
 class FIDES_EXPORT FidesDataSetWriter
 {
 public:

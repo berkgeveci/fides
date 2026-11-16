@@ -1,0 +1,909 @@
+//============================================================================
+//  Copyright (c) Kitware, Inc.
+//  All rights reserved.
+//  See LICENSE.txt for details.
+//  This software is distributed WITHOUT ANY WARRANTY; without even
+//  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+//  PURPOSE.  See the above copyright notice for more information.
+//
+//============================================================================
+
+// The writer's step rules (see FidesWriter.h): which steps without data a
+// target may have, which steps are refused, and what reads back. Each
+// scenario writes a few steps through FidesDataSetWriter, with a pattern per
+// MPI rank and step saying what the rank has, and reads the file back on
+// rank 0, by streaming and by random access (STEP_SELECTION).
+//
+// Run on 1 rank, the writer is created without a communicator, as in a
+// build without MPI, where this test runs too. Run on 3 ranks, it uses
+// MPI_COMM_WORLD, and the scenarios with per-rank patterns run too.
+
+#include "CellGridTestUtils.h"
+
+#include <fides/DataContainer.h>
+#include <fides/DataSetReader.h>
+#include <fides/FidesDataSetWriter.h>
+#include <fides/FidesWriter.h>
+
+#include <vtkCellGrid.h>
+#include <vtkCompositeDataSet.h>
+#include <vtkDataAssembly.h>
+#include <vtkDoubleArray.h>
+#include <vtkImageData.h>
+#include <vtkInformation.h>
+#include <vtkNew.h>
+#include <vtkPartitionedDataSet.h>
+#include <vtkPartitionedDataSetCollection.h>
+#include <vtkPointData.h>
+#include <vtkPoints.h>
+#include <vtkUnstructuredGrid.h>
+
+#if FIDES_USE_MPI
+#include <mpi.h>
+#endif
+
+#include <algorithm>
+#include <iostream>
+#include <memory>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace
+{
+
+int Rank = 0;
+int Size = 1;
+
+/// Whether a refused write leaves the writer usable and nothing in the
+/// file. Until it does, a scenario stops at its first refused step, and
+/// its file is not read back.
+constexpr bool UsableAfterRefusal = false;
+
+bool Check(bool condition, const std::string& msg)
+{
+  if (!condition)
+  {
+    std::cerr << "FAIL (rank " << Rank << "): " << msg << std::endl;
+  }
+  return condition;
+}
+
+bool AllRanks(bool ok)
+{
+#if FIDES_USE_MPI
+  int mine = ok ? 1 : 0;
+  int all = 0;
+  MPI_Allreduce(&mine, &all, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+  return all == 1;
+#else
+  return ok;
+#endif
+}
+
+void Barrier()
+{
+#if FIDES_USE_MPI
+  MPI_Barrier(MPI_COMM_WORLD);
+#endif
+}
+
+/// Rank 0's \c ok, on every rank.
+bool FromRank0(bool ok)
+{
+#if FIDES_USE_MPI
+  int value = ok ? 1 : 0;
+  MPI_Bcast(&value, 1, MPI_INT, 0, MPI_COMM_WORLD);
+  return value == 1;
+#else
+  return ok;
+#endif
+}
+
+/// One target (the partitioned dataset of Write, or a collection item).
+/// \c Kind is "img" (vtkImageData), "ug" (vtkUnstructuredGrid) or "cg"
+/// (vtkCellGrid). \c Patterns has one string per rank (the last one is
+/// reused for higher ranks) and one character per step: 'S' data, 'E' no
+/// partitions, 'Z' a partition without data (a zero-cell cell grid, or a
+/// data set without points), 'I' an image where the kind says otherwise.
+struct Target
+{
+  std::string Name;
+  std::string Kind;
+  std::vector<std::string> Patterns;
+
+  char At(int rank, size_t step) const
+  {
+    const auto& p =
+      this->Patterns[std::min<size_t>(static_cast<size_t>(rank), this->Patterns.size() - 1)];
+    return p[step];
+  }
+};
+
+struct Scenario
+{
+  std::string Label;
+  std::string Engine = "BP5";
+  bool Collection = false;
+  std::vector<Target> Targets;
+  size_t Steps = 3;
+  /// Per step, the order of the collection items written (indices into
+  /// Targets), when it is not the default order; empty for the default.
+  std::vector<std::vector<size_t>> ItemOrder;
+  /// Per step, the message a refused step must throw on every rank (empty
+  /// for a step that must be written).
+  std::vector<std::string> Refused;
+  bool WithTime = false;
+  std::vector<std::string> StaticAttributes;
+  /// The cell grids keep the same number of cells in every step (needed
+  /// with static attributes).
+  bool ConstantCells = false;
+  /// Run only on more than one rank.
+  bool MPIOnly = false;
+};
+
+double Marker(size_t step, int rank)
+{
+  return 100.0 * static_cast<double>(step) + 10.0 * rank + 1.0;
+}
+
+int Cells(const Scenario& s, size_t step, int rank)
+{
+  return s.ConstantCells ? 2 + rank : 1 + static_cast<int>(step) + 3 * rank;
+}
+
+void AddDensity(vtkDataSet* ds, double v)
+{
+  vtkNew<vtkDoubleArray> a;
+  a->SetName("density");
+  a->SetNumberOfTuples(ds->GetNumberOfPoints());
+  a->FillValue(v);
+  ds->GetPointData()->AddArray(a);
+}
+
+vtkSmartPointer<vtkPartitionedDataSet> Build(const Scenario& s, const Target& t, size_t step)
+{
+  auto pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
+  const char c = t.At(Rank, step);
+  if (c == 'E')
+  {
+    return pds;
+  }
+  if (t.Kind == "cg" && c != 'I')
+  {
+    cgtest::CellGridOptions o;
+    o.CellsPerType = c == 'Z' ? 0 : Cells(s, step, Rank);
+    pds->SetPartition(0, cgtest::BuildCellGrid(o));
+    return pds;
+  }
+  if (c == 'Z')
+  {
+    pds->SetPartition(0, vtkSmartPointer<vtkUnstructuredGrid>::New());
+    return pds;
+  }
+  if (t.Kind == "img" || c == 'I')
+  {
+    vtkNew<vtkImageData> img;
+    img->SetDimensions(2, 2, 2);
+    AddDensity(img, Marker(step, Rank));
+    pds->SetPartition(0, img);
+    return pds;
+  }
+  vtkNew<vtkPoints> pts;
+  pts->SetDataTypeToDouble();
+  pts->InsertNextPoint(0, 0, 0);
+  pts->InsertNextPoint(1, 0, 0);
+  pts->InsertNextPoint(0, 1, 0);
+  pts->InsertNextPoint(0, 0, 1);
+  vtkNew<vtkUnstructuredGrid> ug;
+  ug->SetPoints(pts);
+  vtkIdType ids[4] = { 0, 1, 2, 3 };
+  ug->InsertNextCell(VTK_TETRA, 4, ids);
+  AddDensity(ug, Marker(step, Rank));
+  pds->SetPartition(0, ug);
+  return pds;
+}
+
+/// A FidesWriter on MPI_COMM_WORLD, or without a communicator on one rank.
+std::unique_ptr<fides::FidesWriter> MakeFidesWriter(const std::string& filename,
+                                                    const std::string& engine = "BP5")
+{
+#if FIDES_USE_MPI
+  if (Size > 1)
+  {
+    return std::unique_ptr<fides::FidesWriter>(
+      new fides::FidesWriter(filename, MPI_COMM_WORLD, engine));
+  }
+#endif
+  return std::unique_ptr<fides::FidesWriter>(new fides::FidesWriter(filename, engine));
+}
+
+std::string Join(std::vector<std::string> m)
+{
+  std::sort(m.begin(), m.end());
+  std::string out;
+  for (const auto& s : m)
+  {
+    out += (out.empty() ? "" : ",") + s;
+  }
+  return "[" + out + "]";
+}
+
+/// The partitions a target must read back with in \c step.
+std::string Expected(const Scenario& s, const Target& t, size_t step)
+{
+  std::vector<std::string> m;
+  for (int r = 0; r < Size; ++r)
+  {
+    const char c = t.At(r, step);
+    if (c == 'S' && t.Kind == "cg")
+    {
+      m.push_back("c" + std::to_string(Cells(s, step, r)));
+    }
+    else if (c == 'S' || c == 'I')
+    {
+      std::ostringstream os;
+      os << "d" << Marker(step, r);
+      m.push_back(os.str());
+    }
+  }
+  return Join(m);
+}
+
+std::string Describe(vtkPartitionedDataSet* pds)
+{
+  std::vector<std::string> m;
+  for (unsigned int i = 0; pds && i < pds->GetNumberOfPartitions(); ++i)
+  {
+    auto* obj = pds->GetPartitionAsDataObject(i);
+    std::ostringstream os;
+    if (auto* cg = vtkCellGrid::SafeDownCast(obj))
+    {
+      os << "c" << cg->GetNumberOfCells();
+    }
+    else if (auto* ds = vtkDataSet::SafeDownCast(obj))
+    {
+      auto* a = ds->GetPointData()->GetArray("density");
+      if (a && a->GetNumberOfTuples() > 0)
+      {
+        os << "d" << a->GetComponent(0, 0);
+      }
+      else
+      {
+        os << "d?";
+      }
+    }
+    else
+    {
+      os << "null";
+    }
+    m.push_back(os.str());
+  }
+  return Join(m);
+}
+
+std::vector<size_t> ItemOrder(const Scenario& s, size_t step)
+{
+  if (step < s.ItemOrder.size() && !s.ItemOrder[step].empty())
+  {
+    return s.ItemOrder[step];
+  }
+  std::vector<size_t> order(s.Targets.size());
+  for (size_t i = 0; i < order.size(); ++i)
+  {
+    order[i] = i;
+  }
+  return order;
+}
+
+std::string RefusedAt(const Scenario& s, size_t step)
+{
+  return step < s.Refused.size() ? s.Refused[step] : std::string();
+}
+
+std::string FileName(const Scenario& s)
+{
+  std::string name = "test-write-step-rules-" + std::to_string(Size) + "-" + s.Label + ".bp";
+  std::replace(name.begin(), name.end(), ' ', '-');
+  return name;
+}
+
+/// Write the scenario's steps. A refused step must throw on every rank with
+/// its message; the writer then goes on with the next step.
+bool WriteScenario(const Scenario& s)
+{
+  const std::string filename = FileName(s);
+  if (Rank == 0)
+  {
+    cgtest::RemoveBP(filename);
+  }
+  Barrier();
+
+  std::unique_ptr<fides::io::FidesDataSetWriter> writer;
+#if FIDES_USE_MPI
+  if (Size > 1)
+  {
+    writer.reset(new fides::io::FidesDataSetWriter(filename, MPI_COMM_WORLD, s.Engine));
+  }
+#endif
+  if (!writer)
+  {
+    writer.reset(new fides::io::FidesDataSetWriter(filename, s.Engine));
+  }
+  writer->SetStaticCellAttributes(s.StaticAttributes);
+
+  bool ok = true;
+  bool stopped = false;
+  for (size_t step = 0; step < s.Steps; ++step)
+  {
+    const std::string where = s.Label + ": step " + std::to_string(step);
+    const std::string refused = RefusedAt(s, step);
+    std::string error;
+    try
+    {
+      writer->BeginStep();
+      if (s.WithTime)
+      {
+        writer->SetCurrentTime(static_cast<double>(step));
+      }
+      if (s.Collection)
+      {
+        auto coll = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
+        const auto order = ItemOrder(s, step);
+        for (unsigned int i = 0; i < order.size(); ++i)
+        {
+          const Target& t = s.Targets[order[i]];
+          coll->SetPartitionedDataSet(i, Build(s, t, step));
+          coll->GetMetaData(i)->Set(vtkCompositeDataSet::NAME(), t.Name.c_str());
+        }
+        writer->WriteCollection(fides::VTKPDC(coll));
+      }
+      else
+      {
+        writer->Write(fides::VTKCollection(Build(s, s.Targets[0], step)));
+      }
+      writer->EndStep();
+    }
+    catch (const std::exception& e)
+    {
+      error = e.what();
+    }
+    if (refused.empty())
+    {
+      ok = Check(error.empty(), where + ": write threw: " + error) && ok;
+    }
+    else
+    {
+      ok = Check(!error.empty(), where + ": expected the write to be refused") && ok;
+      ok = Check(error.empty() || error.find(refused) != std::string::npos,
+                 where + ": error does not mention '" + refused + "': " + error) &&
+        ok;
+      if (!UsableAfterRefusal)
+      {
+        stopped = true;
+        break;
+      }
+      ok = Check(!writer->IsStepOpen(), where + ": the refused step is still open") && ok;
+    }
+  }
+  try
+  {
+    if (!stopped)
+    {
+      writer->Close();
+    }
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false, s.Label + ": Close threw: " + e.what()) && ok;
+  }
+  writer.reset();
+  Barrier();
+  return ok;
+}
+
+/// Compare what \c container holds with what the targets must read back
+/// with in the scenario's step \c step.
+bool CheckStep(const Scenario& s,
+               size_t step,
+               fides::DataContainer& container,
+               const std::string& where)
+{
+  bool ok = true;
+  for (const auto& t : s.Targets)
+  {
+    vtkPartitionedDataSet* pds = nullptr;
+    bool inSchema = true;
+    if (s.Collection)
+    {
+      auto coll = fides::GetAsVTKPDC(container);
+      inSchema = false;
+      for (unsigned int i = 0; coll && i < coll->GetNumberOfPartitionedDataSets(); ++i)
+      {
+        const char* n = coll->GetMetaData(i)->Get(vtkCompositeDataSet::NAME());
+        if (n && t.Name == n)
+        {
+          pds = coll->GetPartitionedDataSet(i);
+          inSchema = true;
+        }
+      }
+    }
+    else
+    {
+      pds = fides::GetAsVTKPDS(container);
+    }
+    const std::string label = where + (t.Name.empty() ? "" : " item '" + t.Name + "'");
+    const std::string expected = Expected(s, t, step);
+    if (!inSchema)
+    {
+      // An item without data in the first step is left out of the schema
+      // (rule 2), and must stay empty.
+      ok = Check(expected == "[]", label + ": item missing, expected " + expected) && ok;
+      continue;
+    }
+    const std::string got = Describe(pds);
+    ok = Check(got == expected, label + ": expected " + expected + ", got " + got) && ok;
+  }
+  return ok;
+}
+
+/// Read the file back on rank 0: it must have exactly the steps written,
+/// by streaming and by random access.
+bool ReadScenario(const Scenario& s)
+{
+  bool ok = true;
+  if (Rank == 0)
+  {
+    const std::string filename = FileName(s);
+    std::vector<size_t> written;
+    for (size_t step = 0; step < s.Steps; ++step)
+    {
+      if (RefusedAt(s, step).empty())
+      {
+        written.push_back(step);
+      }
+    }
+    bool good = true;
+    try
+    {
+      fides::io::DataSetReader reader(
+        filename, fides::io::DataSetReader::DataModelInput::BPFile, /*streamSteps=*/true);
+      fides::metadata::MetaData selections;
+      for (size_t i = 0; i <= written.size(); ++i)
+      {
+        const auto status = reader.PrepareNextStep(cgtest::Paths(filename));
+        if (i == written.size())
+        {
+          good = Check(status == fides::StepStatus::EndOfStream,
+                       s.Label + ": stream: more steps than the " + std::to_string(written.size()) +
+                         " written") &&
+            good;
+          break;
+        }
+        if (!Check(status == fides::StepStatus::OK,
+                   s.Label + ": stream: step " + std::to_string(i) + " missing"))
+        {
+          good = false;
+          break;
+        }
+        auto c = reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
+        good = CheckStep(s, written[i], *c, s.Label + ": stream step " + std::to_string(i)) && good;
+      }
+    }
+    catch (const std::exception& e)
+    {
+      good = Check(false, s.Label + ": stream: threw " + e.what());
+    }
+    try
+    {
+      fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+      auto md = reader.ReadMetaData(cgtest::Paths(filename));
+      const size_t n = md.Has(fides::keys::NUMBER_OF_STEPS())
+        ? md.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS()).NumberOfItems
+        : 0;
+      good = Check(n == written.size(),
+                   s.Label + ": random: " + std::to_string(n) + " steps, expected " +
+                     std::to_string(written.size())) &&
+        good;
+      for (size_t i = 0; i < written.size() && i < n; ++i)
+      {
+        fides::io::DataSetReader r(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+        auto m = r.ReadMetaData(cgtest::Paths(filename));
+        m.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(i));
+        auto c = r.ReadDataSet(cgtest::Paths(filename), m, fides::DataSetType::VTK);
+        good = CheckStep(s, written[i], *c, s.Label + ": random step " + std::to_string(i)) && good;
+      }
+    }
+    catch (const std::exception& e)
+    {
+      good = Check(false, s.Label + ": random: threw " + e.what());
+    }
+    ok = good;
+  }
+  return FromRank0(ok);
+}
+
+bool Run(const Scenario& s)
+{
+  if (s.MPIOnly && Size == 1)
+  {
+    return true;
+  }
+  bool ok = AllRanks(WriteScenario(s));
+  bool refused = false;
+  for (const auto& r : s.Refused)
+  {
+    refused = refused || !r.empty();
+  }
+  if (UsableAfterRefusal || !refused)
+  {
+    ok = ReadScenario(s) && ok;
+  }
+  if (Rank == 0)
+  {
+    std::cout << (ok ? "passed: " : "FAILED: ") << s.Label << std::endl;
+  }
+  return ok;
+}
+
+Scenario Single(const std::string& label,
+                const std::string& kind,
+                const std::vector<std::string>& patterns,
+                const std::vector<std::string>& refused = {})
+{
+  Scenario s;
+  s.Label = label;
+  s.Targets = { { "", kind, patterns } };
+  s.Steps = patterns[0].size();
+  s.Refused = refused;
+  s.MPIOnly = patterns.size() > 1;
+  return s;
+}
+
+Scenario Collection(const std::string& label,
+                    const std::vector<Target>& items,
+                    const std::vector<std::string>& refused = {})
+{
+  Scenario s;
+  s.Label = label;
+  s.Collection = true;
+  s.Targets = items;
+  s.Steps = items[0].Patterns[0].size();
+  s.Refused = refused;
+  for (const auto& t : items)
+  {
+    s.MPIOnly = s.MPIOnly || t.Patterns.size() > 1;
+  }
+  return s;
+}
+
+const std::string FirstStepEmpty = "in the first step written";
+const std::string NoVariable = "engine cannot read such a step back";
+
+bool TestSingle()
+{
+  bool ok = true;
+  for (const std::string kind : { "img", "ug", "cg" })
+  {
+    // Rule 1: a target may be empty in any step after the first.
+    ok = Run(Single(kind + " empty middle step", kind, { "SES" })) && ok;
+    ok = Run(Single(kind + " empty last step", kind, { "SSE" })) && ok;
+    // Rule 4: the first step must have data. The refused step leaves
+    // nothing, and the next step becomes the file's first.
+    ok = Run(Single(kind + " empty first step", kind, { "ESS" }, { FirstStepEmpty })) && ok;
+    // Individual ranks may always be empty, rank 0 included.
+    ok = Run(Single(kind + " one rank always empty", kind, { "SSS", "EEE", "SSS" })) && ok;
+    ok = Run(Single(kind + " rank 0 always empty", kind, { "EEE", "SSS" })) && ok;
+    ok = Run(Single(kind + " all ranks empty in a step", kind, { "SES", "SES", "SES" })) && ok;
+    // Rule 3: a partition without data (no points, or no cells) is
+    // dropped, so a step with only such partitions has no data.
+    ok = Run(Single(kind + " partitions without data", kind, { "SZS" })) && ok;
+    ok = Run(Single(kind + " first step without data", kind, { "ZSS" }, { FirstStepEmpty })) && ok;
+  }
+  // Rule 7: the coordinate and cell types are fixed by the first step.
+  ok =
+    Run(Single("data set type change", "ug", { "SIS" }, { "", "cannot change between steps" })) &&
+    ok;
+  // Rule 5: the file's kind is fixed by the first step; an all-empty step
+  // of a cell-grid file still takes the cell-grid path.
+  ok = Run(Single("cell grid then data set", "cg", { "SIS" }, { "", "cannot mix" })) && ok;
+  return ok;
+}
+
+bool TestCellGridStatic()
+{
+  bool ok = true;
+  const std::string staticRefused = "partitions cannot change or disappear between steps";
+  // Rule 8: a cell grid with static attributes keeps its partition count,
+  // so it cannot be empty in a later step, whether all its attributes are
+  // static or only some.
+  {
+    auto s = Single("cg all static empty step", "cg", { "SES" }, { "", staticRefused });
+    s.StaticAttributes = { "shape", "scalar0" };
+    s.ConstantCells = true;
+    ok = Run(s) && ok;
+  }
+  {
+    auto s = Single("cg static shape empty step", "cg", { "SES" }, { "", staticRefused });
+    s.StaticAttributes = { "shape" };
+    s.ConstantCells = true;
+    ok = Run(s) && ok;
+  }
+  // Nor can a rank's partitions disappear.
+  {
+    auto s =
+      Single("cg static shape rank empty", "cg", { "SSS", "SES", "SSS" }, { "", staticRefused });
+    s.StaticAttributes = { "shape" };
+    s.ConstantCells = true;
+    ok = Run(s) && ok;
+  }
+  // Partitions that stay put are fine.
+  {
+    auto s = Single("cg static shape", "cg", { "SSS" });
+    s.StaticAttributes = { "shape" };
+    s.ConstantCells = true;
+    ok = Run(s) && ok;
+  }
+  return ok;
+}
+
+bool TestCollections()
+{
+  bool ok = true;
+  for (const std::string kind : { "img", "ug" })
+  {
+    ok = Run(Collection(kind + " item empty middle step",
+                        { { "a", "img", { "SSS" } }, { "b", kind, { "SES" } } })) &&
+      ok;
+    ok = Run(Collection(kind + " item empty last step",
+                        { { "a", "img", { "SSS" } }, { "b", kind, { "SSE" } } })) &&
+      ok;
+    // Rule 2: an item without data in the first step is left out of the
+    // schema, and refused when it gets data later.
+    ok = Run(Collection(kind + " item appearing after the first step",
+                        { { "a", "img", { "SSS" } }, { "b", kind, { "EES" } } },
+                        { "", "", "had none in the first step written" })) &&
+      ok;
+    ok = Run(Collection(kind + " item one rank always empty",
+                        { { "a", "img", { "SSS" } }, { "b", kind, { "SSS", "EEE", "SSS" } } })) &&
+      ok;
+    ok = Run(Collection(kind + " item rank 0 always empty",
+                        { { "a", "img", { "SSS" } }, { "b", kind, { "EEE", "SSS" } } })) &&
+      ok;
+    ok = Run(Collection(kind + " item all ranks empty in a step",
+                        { { "a", "img", { "SSS" } }, { "b", kind, { "SES", "SES", "SES" } } })) &&
+      ok;
+    ok = Run(Collection(kind + " item partitions without data",
+                        { { "a", "img", { "SSS" } }, { "b", kind, { "SZS" } } })) &&
+      ok;
+  }
+  // Every item empty in a later step.
+  ok = Run(Collection("all items empty in a step",
+                      { { "a", "img", { "SES" } }, { "b", "ug", { "SES" } } })) &&
+    ok;
+  // Rule 4: some item must have data in the first step.
+  ok = Run(Collection("no item with data in the first step",
+                      { { "a", "img", { "ESS" } }, { "b", "ug", { "ESS" } } },
+                      { "The collection (no item) has no data" })) &&
+    ok;
+  // Rule 6: item names and order are fixed by the first step.
+  {
+    auto s = Collection("item order change",
+                        { { "a", "img", { "SSS" } }, { "b", "ug", { "SSS" } } },
+                        { "", "cannot change between steps" });
+    s.ItemOrder = { {}, { 1, 0 } };
+    ok = Run(s) && ok;
+  }
+  {
+    auto s = Collection("item missing",
+                        { { "a", "img", { "SSS" } }, { "b", "ug", { "SSS" } } },
+                        { "", "cannot change between steps" });
+    s.ItemOrder = { {}, { 0 } };
+    ok = Run(s) && ok;
+  }
+  // Rule 7, per item.
+  ok = Run(Collection("item type change",
+                      { { "a", "img", { "SSS" } }, { "b", "ug", { "SIS" } } },
+                      { "", "Collection item 'b' has 'uniform' partitions" })) &&
+    ok;
+  return ok;
+}
+
+/// A collection item name must not be empty: it is refused before anything
+/// is written (rule 9), so the same step can be written again with a fixed
+/// input.
+bool TestReservedNames()
+{
+  bool ok = true;
+  const std::string itemName = "an item has an empty name";
+  {
+    auto s = Collection(
+      "item name empty", { { "", "img", { "SE" } }, { "a", "img", { "ES" } } }, { itemName });
+    s.ItemOrder = { { 0 }, { 1 } };
+    ok = Run(s) && ok;
+  }
+  return ok;
+}
+
+/// Rule 1, engines: BP4 cannot read a step without any variable (ADIOS2
+/// 2.13 crashes opening the file), so such a step is refused. A step in
+/// which another variable is written (another item, or the time) reads
+/// back fine.
+bool TestBP4()
+{
+  bool ok = true;
+  for (const std::string kind : { "img", "cg" })
+  {
+    auto s = Single("BP4 " + kind + " empty step", kind, { "SES" }, { "", NoVariable });
+    s.Engine = "BP4";
+    ok = Run(s) && ok;
+    s = Single("BP4 " + kind + " empty step with time", kind, { "SES" });
+    s.Engine = "BP4";
+    s.WithTime = true;
+    ok = Run(s) && ok;
+  }
+  {
+    auto s =
+      Collection("BP4 item empty step", { { "a", "img", { "SSS" } }, { "b", "ug", { "SES" } } });
+    s.Engine = "BP4";
+    ok = Run(s) && ok;
+  }
+  {
+    auto s = Collection("BP4 all items empty step",
+                        { { "a", "img", { "SES" } }, { "b", "ug", { "SES" } } },
+                        { "", NoVariable });
+    s.Engine = "BP4";
+    ok = Run(s) && ok;
+  }
+  return ok;
+}
+
+/// Rule 3 at the FidesWriter level: partitions without points are dropped
+/// before they are checked, so a partition with zero dimensions (which
+/// would fail validation) is not an error.
+bool TestDropPartitionsWithoutData()
+{
+  const std::string filename = "test-write-step-rules-" + std::to_string(Size) + "-drop.bp";
+  if (Rank == 0)
+  {
+    cgtest::RemoveBP(filename);
+  }
+  Barrier();
+  bool ok = true;
+  try
+  {
+    std::unique_ptr<fides::FidesWriter> writer = MakeFidesWriter(filename);
+    fides::PartitionInfo data;
+    data.Dims[0] = data.Dims[1] = data.Dims[2] = 2;
+    fides::PartitionInfo empty;
+    writer->BeginStep();
+    writer->Write(std::vector<fides::PartitionInfo>{ empty, data, empty });
+    writer->EndStep();
+    writer->Close();
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false, std::string("drop partitions without data: write threw: ") + e.what());
+  }
+  Barrier();
+  if (Rank == 0 && ok)
+  {
+    auto c = cgtest::ReadVTK(filename);
+    auto pds = fides::GetAsVTKPDS(*c);
+    ok = Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
+               "drop partitions without data: expected one partition per rank");
+  }
+  ok = AllRanks(ok);
+  if (Rank == 0)
+  {
+    std::cout << (ok ? "passed: " : "FAILED: ") << "drop partitions without data" << std::endl;
+  }
+  return ok;
+}
+
+/// Rule 2 and the assembly: an assembly that references an item left out
+/// of the schema loses that reference (the reader would refuse it), and
+/// keeps its nodes, so the file reads back with the rest of the assembly.
+bool TestAssemblyWithItemLeftOut()
+{
+  const std::string label = "assembly with an item left out";
+  const std::string filename = "test-write-step-rules-" + std::to_string(Size) + "-assembly.bp";
+  if (Rank == 0)
+  {
+    cgtest::RemoveBP(filename);
+  }
+  Barrier();
+  bool ok = true;
+  try
+  {
+    auto writer = MakeFidesWriter(filename);
+    fides::PartitionInfo data;
+    data.Dims[0] = data.Dims[1] = data.Dims[2] = 2;
+    fides::AssemblyNode assembly;
+    assembly.Name = "top";
+    assembly.Children.resize(2);
+    assembly.Children[0].Name = "both";
+    assembly.Children[0].Datasets = { "a", "b" };
+    assembly.Children[1].Name = "onlyB";
+    assembly.Children[1].Datasets = { "b" };
+    for (int step = 0; step < 2; ++step)
+    {
+      writer->BeginStep();
+      writer->WriteCollection({ { "a", { data } }, { "b", {} } }, &assembly);
+      writer->EndStep();
+    }
+    writer->Close();
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false, label + ": write threw: " + e.what());
+  }
+  Barrier();
+  if (Rank == 0 && ok)
+  {
+    try
+    {
+      auto c = cgtest::ReadVTK(filename);
+      auto coll = fides::GetAsVTKPDC(*c);
+      auto* a = coll ? coll->GetDataAssembly() : nullptr;
+      ok = Check(coll && coll->GetNumberOfPartitionedDataSets() == 1,
+                 label + ": expected item 'a' alone") &&
+        ok;
+      ok = Check(a != nullptr, label + ": no assembly") && ok;
+      if (a)
+      {
+        const int both = a->FindFirstNodeWithName("both");
+        const int onlyB = a->FindFirstNodeWithName("onlyB");
+        ok = Check(both >= 0 && onlyB >= 0, label + ": assembly nodes missing") && ok;
+        if (both >= 0 && onlyB >= 0)
+        {
+          ok = Check(a->GetDataSetIndices(both, false) == std::vector<unsigned int>{ 0 },
+                     label + ": node 'both' must hold item 'a' alone") &&
+            ok;
+          ok = Check(a->GetDataSetIndices(onlyB, false).empty(),
+                     label + ": node 'onlyB' must be empty") &&
+            ok;
+        }
+      }
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": read threw: " + e.what());
+    }
+  }
+  ok = AllRanks(FromRank0(ok) && ok);
+  if (Rank == 0)
+  {
+    std::cout << (ok ? "passed: " : "FAILED: ") << label << std::endl;
+  }
+  return ok;
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+#if FIDES_USE_MPI
+  MPI_Init(&argc, &argv);
+  MPI_Comm_rank(MPI_COMM_WORLD, &Rank);
+  MPI_Comm_size(MPI_COMM_WORLD, &Size);
+#else
+  (void)argc;
+  (void)argv;
+#endif
+  cgtest::EnsureCellGridRegistration();
+
+  bool ok = TestSingle();
+  ok = TestCellGridStatic() && ok;
+  ok = TestCollections() && ok;
+  ok = TestBP4() && ok;
+  ok = TestReservedNames() && ok;
+  ok = TestDropPartitionsWithoutData() && ok;
+  ok = TestAssemblyWithItemLeftOut() && ok;
+
+  ok = AllRanks(ok);
+#if FIDES_USE_MPI
+  MPI_Finalize();
+#endif
+  return ok ? 0 : 1;
+}

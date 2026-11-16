@@ -43,6 +43,64 @@ namespace fides
 ///   writer.Close();
 ///
 /// This is the core writer that VTK and Viskores wrappers delegate to.
+///
+/// \section fides_writer_rules Write rules
+///
+/// A \e target is what gets an entry in the schema: the partitioned dataset
+/// of a Write(), or each item of a WriteCollection(). The schema is an
+/// ADIOS2 attribute, written once, with the first step, so the first step
+/// fixes what every later step can hold.
+///
+/// 1. A target may have no data on any rank in any step after the first;
+///    the writer then puts none of its variables in that step, and it reads
+///    back with no partitions. Individual ranks may always be empty. With
+///    engines other than BP5 and SST, a step in which the writer would put
+///    no variable at all (no target has data and no time is set) is refused:
+///    ADIOS2 cannot read such a BP4 step back. Use BP5. (A cell grid with
+///    static attributes cannot be empty either, see rule 8.)
+/// 2. A collection item without data on any rank in the first step is left
+///    out of the schema, and refused if it gets data in a later step. The
+///    assembly of WriteCollection loses its references to such items (rank
+///    0 names them on std::cerr); its nodes are kept.
+/// 3. A data set partition has data when it has at least one point, a cell
+///    grid partition when it has cells. Partitions without data are dropped.
+/// 4. A first step in which no target has data is refused.
+/// 5. The kind of the file (data sets, cell grid, collection) is fixed by
+///    the first step; a step without data takes the file's write path.
+/// 6. The names and order of collection items are fixed by the first step.
+///    An item name may be any non-empty string, as the reader
+///    requires. In a step with a time (SetCurrentTime), a
+///    cell grid may not have an array written to the variable "time" (an
+///    array "time" without a group), which holds the step's time.
+/// 7. The structure is fixed by the first step: the coordinate and cell
+///    types of a data set (or of each collection item), the structure of a
+///    cell grid (cell types, attributes, function spaces, array names and
+///    element types).
+/// 8. The number of partitions (over all ranks) may change between steps,
+///    except for a cell grid with any static attribute
+///    (SetStaticCellAttributes): the reader reads static attributes once and
+///    reuses them by block index, so their partitions cannot change or
+///    disappear. Such a cell grid can therefore not be empty in a later step
+///    either, whether all or only some of its attributes are static.
+/// 9. A refused write throws on every MPI rank, with the message of the
+///    lowest rank that failed (the other ranks prefix it with
+///    "MPI rank <r> failed: ").
+/// 10. Without MPI, or without a communicator, the same rules apply.
+///
+/// Every write checks these rules before it defines or puts anything, and
+/// agrees on them among the MPI ranks. Every write therefore makes
+/// collective MPI calls, refused or not: all ranks of the communicator must
+/// call it, a rank without partitions included.
+///
+/// Known limitation: for a data-set target (a Write of data sets, or an
+/// item of WriteCollection; cell grids are not affected, their structure is
+/// agreed among the ranks), each rank defines the target's ADIOS2 variables
+/// in the first step from its own partitions. A rank without partitions
+/// with data in that step defines no field variables, and assumes Float64
+/// coordinates and the default element types of the cell arrays. When it
+/// gets data in a later step, its fields are not written, and neither are
+/// coordinates (its partitions then read back without points) or cell
+/// arrays of another element type. Nothing reports this.
 class FIDES_EXPORT FidesWriter
 {
 public:
@@ -65,13 +123,29 @@ public:
   };
 
   /// Agree with the other MPI ranks on what the current step writes
-  /// (collective; returns \c local without MPI). The three write paths
-  /// make different collective calls, so a rank that has nothing to write
-  /// cannot pick one on its own: it gets the kind the other ranks write
-  /// and must call the matching overload with no partitions. Throws, on
-  /// every rank, when ranks with data disagree, or when some ranks write a
-  /// collection and others carry no items.
-  WriteKind NegotiateWriteKind(WriteKind local);
+  /// (collective). The three write paths make different collective calls,
+  /// so a rank that has nothing to write cannot pick one on its own: it
+  /// gets the kind the other ranks write and must call the matching
+  /// overload with no partitions. When no rank writes anything, it returns
+  /// the kind fixed by the file's first step (None before it), so that a
+  /// step without data takes the file's write path. Throws, on every rank,
+  /// when ranks with data disagree, or when some ranks write a collection
+  /// and others carry no items. A non-empty \c localError is reported as by
+  /// ThrowIfAnyRankFailed, in the same collective call.
+  /// Without MPI, or without a communicator, this rank is the only one and
+  /// no collective call is made: it returns \c local, or the kind fixed by
+  /// the file's first step when \c local is None, and throws a non-empty
+  /// \c localError.
+  WriteKind NegotiateWriteKind(WriteKind local, const std::string& localError = std::string());
+
+  /// Throw on every MPI rank when any rank passes a non-empty
+  /// \c localError (collective; without MPI, throws \c localError when it
+  /// is not empty). Code that prepares partitions for a write can fail on
+  /// one rank only; it reports the failure here, so that the other ranks
+  /// throw too instead of waiting in a collective call. The lowest rank
+  /// that failed throws its own message, and the others throw
+  /// "MPI rank <r> failed: " followed by that message.
+  void ThrowIfAnyRankFailed(const std::string& localError);
 
   /// Write partition data for the current step.
   /// BeginStep() must have been called first.
@@ -86,11 +160,11 @@ public:
   /// Each partition with data becomes one block of every cell-grid
   /// variable, so all partitions, on all MPI ranks and in all steps, must
   /// share one structure: cell types, cell attributes, function spaces,
-  /// array names and element types. Partitions without data in any role
-  /// are skipped; a partition with data in some roles but not others
-  /// (e.g. no cells of one of its cell types) is rejected, since empty
-  /// blocks cannot be read back. Under MPI this call is collective, and a
-  /// rank without partitions must still call it.
+  /// array names and element types. Partitions without cells are skipped;
+  /// a partition with data in some roles but not others (e.g. no cells of
+  /// one of its cell types) is rejected, since empty blocks cannot be read
+  /// back. Under MPI this call is collective, and a rank without partitions
+  /// must still call it. See "Write rules" above.
   void Write(const std::vector<CellGridPartitionInfo>& partitions);
 
   /// Write a multi-dataset (PDC) collection for the current step. Each

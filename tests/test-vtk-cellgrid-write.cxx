@@ -626,7 +626,8 @@ bool TestStructureErrors()
                     false,
                     { "shape" });
          },
-         "has static cell attributes but 2 partitions in this step and 1 in the first",
+         "cannot change or disappear between steps, but it has 2 partitions in this step and 1 in "
+         "the first",
          "errors: partition count changed with a static shape") &&
     ok;
 

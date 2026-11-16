@@ -32,6 +32,7 @@ set(fides_srcs
 # These headers are private and will not be installed
 set(private_headers
   internal/Array.h
+  internal/AssemblyNodeName.h
   internal/CellGridAttribute.h
   internal/CellGridModel.h
   internal/CellSet.h
