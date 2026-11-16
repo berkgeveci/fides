@@ -29,3 +29,9 @@ step on.
 
 This is tested with BP5 files only: ADIOS2 2.13 crashes when opening a BP4
 file that has a step without any variables.
+
+`ReadMetaData` now reports `NUMBER_OF_STEPS` for a cell-grid schema without
+`step_information` (the writer's cell-grid schema has none unless the file has
+time values), taking the steps of the cell grid's data source. Before, the
+number of steps was missing, so a random-access reader could not tell how many
+steps to offer.

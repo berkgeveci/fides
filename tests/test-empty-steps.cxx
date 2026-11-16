@@ -320,11 +320,13 @@ std::string DataSetSchema(const Layout& layout)
     DataSetBody(layout) + "\n  }\n}";
 }
 
+/// Like the writer's cell-grid schema for a file without time values, this
+/// has no step_information: the reader takes the steps of the cell grid's
+/// data source.
 std::string CellGridSchema(const Layout& layout)
 {
   return std::string(R"({ "cell_grid": {
-      "data_sources": [ { "name": "source", "filename_mode": "input" } ],
-      "step_information": { "data_source": "source" },)") +
+      "data_sources": [ { "name": "source", "filename_mode": "input" } ],)") +
     CellGridBody(layout) + "\n  }\n}";
 }
 
