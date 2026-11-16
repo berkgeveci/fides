@@ -1880,8 +1880,11 @@ struct FidesWriter::Impl
       localCells += p.NumberOfCells();
     }
 
-    this->PointFieldNames.clear();
-    this->CellFieldNames.clear();
+    // Each collection item has its own fields.
+    auto& pointFieldNames = this->PointFieldNames[this->ItemPrefix];
+    auto& cellFieldNames = this->CellFieldNames[this->ItemPrefix];
+    pointFieldNames.clear();
+    cellFieldNames.clear();
 
     for (const auto& field : rep.Fields)
     {
@@ -1909,7 +1912,7 @@ struct FidesWriter::Impl
         }
         DefineVariable(
           this->IO, this->PrefixedName(field.Name), field.Data.Type, shape, offset, count);
-        this->PointFieldNames.push_back(field.Name);
+        pointFieldNames.push_back(field.Name);
       }
       else if (field.Association == FieldAssociation::Cells)
       {
@@ -1927,7 +1930,7 @@ struct FidesWriter::Impl
         }
         DefineVariable(
           this->IO, this->PrefixedName(field.Name), field.Data.Type, shape, offset, count);
-        this->CellFieldNames.push_back(field.Name);
+        cellFieldNames.push_back(field.Name);
       }
     }
   }
@@ -2264,7 +2267,7 @@ struct FidesWriter::Impl
 
   void WriteFields(const std::vector<PartitionInfo>& partitions)
   {
-    for (const auto& varName : this->PointFieldNames)
+    for (const auto& varName : this->PointFieldNames[this->ItemPrefix])
     {
       size_t ptsOff = this->DataSetPointsOffset;
       for (const auto& p : partitions)
@@ -2307,7 +2310,7 @@ struct FidesWriter::Impl
       }
     }
 
-    for (const auto& varName : this->CellFieldNames)
+    for (const auto& varName : this->CellFieldNames[this->ItemPrefix])
     {
       size_t cellsOff = this->DataSetCellsOffset;
       for (const auto& p : partitions)
@@ -3470,8 +3473,9 @@ struct FidesWriter::Impl
   std::vector<int64_t> StartBuffer;
 
   // Field variable names
-  std::vector<std::string> PointFieldNames;
-  std::vector<std::string> CellFieldNames;
+  // Field variable names, per collection item ("" for Write).
+  std::map<std::string, std::vector<std::string>> PointFieldNames;
+  std::map<std::string, std::vector<std::string>> CellFieldNames;
 };
 
 // --- FidesWriter public API ---

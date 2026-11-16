@@ -102,7 +102,8 @@ bool FromRank0(bool ok)
 
 /// One target (the partitioned dataset of Write, or a collection item).
 /// \c Kind is "img" (vtkImageData), "ug" (vtkUnstructuredGrid) or "cg"
-/// (vtkCellGrid). \c Patterns has one string per rank (the last one is
+/// (vtkCellGrid), or "ugt" (a vtkUnstructuredGrid whose field is named
+/// "temp" instead of "density"). \c Patterns has one string per rank (the last one is
 /// reused for higher ranks) and one character per step: 'S' data, 'E' no
 /// partitions, 'Z' a partition without data (a zero-cell cell grid, or a
 /// data set without points), 'I' an image where the kind says otherwise.
@@ -152,10 +153,10 @@ int Cells(const Scenario& s, size_t step, int rank)
   return s.ConstantCells ? 2 + rank : 1 + static_cast<int>(step) + 3 * rank;
 }
 
-void AddDensity(vtkDataSet* ds, double v)
+void AddDensity(vtkDataSet* ds, double v, const char* name = "density")
 {
   vtkNew<vtkDoubleArray> a;
-  a->SetName("density");
+  a->SetName(name);
   a->SetNumberOfTuples(ds->GetNumberOfPoints());
   a->FillValue(v);
   ds->GetPointData()->AddArray(a);
@@ -181,11 +182,12 @@ vtkSmartPointer<vtkPartitionedDataSet> Build(const Scenario& s, const Target& t,
     pds->SetPartition(0, vtkSmartPointer<vtkUnstructuredGrid>::New());
     return pds;
   }
+  const char* field = t.Kind == "ugt" ? "temp" : "density";
   if (t.Kind == "img" || c == 'I')
   {
     vtkNew<vtkImageData> img;
     img->SetDimensions(2, 2, 2);
-    AddDensity(img, Marker(step, Rank));
+    AddDensity(img, Marker(step, Rank), field);
     pds->SetPartition(0, img);
     return pds;
   }
@@ -199,7 +201,7 @@ vtkSmartPointer<vtkPartitionedDataSet> Build(const Scenario& s, const Target& t,
   ug->SetPoints(pts);
   vtkIdType ids[4] = { 0, 1, 2, 3 };
   ug->InsertNextCell(VTK_TETRA, 4, ids);
-  AddDensity(ug, Marker(step, Rank));
+  AddDensity(ug, Marker(step, Rank), field);
   pds->SetPartition(0, ug);
   return pds;
 }
@@ -264,6 +266,10 @@ std::string Describe(vtkPartitionedDataSet* pds)
     else if (auto* ds = vtkDataSet::SafeDownCast(obj))
     {
       auto* a = ds->GetPointData()->GetArray("density");
+      if (!a)
+      {
+        a = ds->GetPointData()->GetArray("temp");
+      }
       if (a && a->GetNumberOfTuples() > 0)
       {
         os << "d" << a->GetComponent(0, 0);
@@ -677,6 +683,11 @@ bool TestCollections()
                         { { "a", "img", { "SSS" } }, { "b", kind, { "SZS" } } })) &&
       ok;
   }
+  // Items with different fields keep them in every step.
+  ok = Run(Collection(
+         "items with different fields",
+         { { "a", "img", { "SSS" } }, { "b", "ugt", { "SSS" } }, { "c", "img", { "SSS" } } })) &&
+    ok;
   // Every item empty in a later step.
   ok = Run(Collection("all items empty in a step",
                       { { "a", "img", { "SES" } }, { "b", "ug", { "SES" } } })) &&
