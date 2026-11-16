@@ -24,6 +24,7 @@
 #include <fides/DataSetReader.h>
 #include <fides/FidesDataSetWriter.h>
 #include <fides/FidesWriter.h>
+#include <fides/vtk/FidesDataSetWriterVTK.h>
 
 #include <vtkCellGrid.h>
 #include <vtkCompositeDataSet.h>
@@ -54,11 +55,6 @@ namespace
 
 int Rank = 0;
 int Size = 1;
-
-/// Whether a refused write leaves the writer usable and nothing in the
-/// file. Until it does, a scenario stops at its first refused step, and
-/// its file is not read back.
-constexpr bool UsableAfterRefusal = false;
 
 bool Check(bool condition, const std::string& msg)
 {
@@ -315,7 +311,9 @@ std::string FileName(const Scenario& s)
 }
 
 /// Write the scenario's steps. A refused step must throw on every rank with
-/// its message; the writer then goes on with the next step.
+/// its message, and end the step; the writer then goes on with the next
+/// step (without calling EndStep, like vtkFidesWriter), and the refused
+/// step must leave nothing in the file.
 bool WriteScenario(const Scenario& s)
 {
   const std::string filename = FileName(s);
@@ -339,7 +337,6 @@ bool WriteScenario(const Scenario& s)
   writer->SetStaticCellAttributes(s.StaticAttributes);
 
   bool ok = true;
-  bool stopped = false;
   for (size_t step = 0; step < s.Steps; ++step)
   {
     const std::string where = s.Label + ": step " + std::to_string(step);
@@ -384,20 +381,12 @@ bool WriteScenario(const Scenario& s)
       ok = Check(error.empty() || error.find(refused) != std::string::npos,
                  where + ": error does not mention '" + refused + "': " + error) &&
         ok;
-      if (!UsableAfterRefusal)
-      {
-        stopped = true;
-        break;
-      }
       ok = Check(!writer->IsStepOpen(), where + ": the refused step is still open") && ok;
     }
   }
   try
   {
-    if (!stopped)
-    {
-      writer->Close();
-    }
+    writer->Close();
   }
   catch (const std::exception& e)
   {
@@ -536,15 +525,7 @@ bool Run(const Scenario& s)
     return true;
   }
   bool ok = AllRanks(WriteScenario(s));
-  bool refused = false;
-  for (const auto& r : s.Refused)
-  {
-    refused = refused || !r.empty();
-  }
-  if (UsableAfterRefusal || !refused)
-  {
-    ok = ReadScenario(s) && ok;
-  }
+  ok = ReadScenario(s) && ok;
   if (Rank == 0)
   {
     std::cout << (ok ? "passed: " : "FAILED: ") << s.Label << std::endl;
@@ -717,6 +698,177 @@ bool TestCollections()
                       { { "a", "img", { "SSS" } }, { "b", "ug", { "SIS" } } },
                       { "", "Collection item 'b' has 'uniform' partitions" })) &&
     ok;
+  return ok;
+}
+
+/// A cell grid whose scalar array is the variable "time" (an array "time"
+/// without a group), written through FidesWriter: the variable "time" holds
+/// the step's time, so a step with a time is refused before anything is
+/// written (rule 9), in the first step and after a first step without a
+/// time; the steps without a time read back. Written again with the array
+/// in a group (the variable "g/time"), the refused first step is written
+/// with a time, and so are the later steps; the values and the times read
+/// back.
+bool TestCellGridArrayNamedTime(const std::string& engine)
+{
+  const std::string label = engine + " cell-grid array named time";
+  const std::string refused = "has an array named 'time'";
+  auto filename = [&](const std::string& which) {
+    return "test-write-step-rules-" + std::to_string(Size) + "-cg-time-" + which + "-" + engine +
+      ".bp";
+  };
+  auto options = [](size_t step, int rank) {
+    cgtest::CellGridOptions o;
+    o.Offset = 10.0 * static_cast<double>(step) + 1000.0 * rank;
+    return o;
+  };
+  // The grids own the arrays the partitions point to.
+  std::vector<vtkSmartPointer<vtkPartitionedDataSet>> grids;
+  auto partitions = [&](size_t step, const std::string& group) {
+    grids.push_back(cgtest::MakePDS({ cgtest::BuildCellGrid(options(step, Rank)) }));
+    auto cellGrids = fides::ExtractVTKPartitions(grids.back(), {}).CellGrids;
+    for (auto& p : cellGrids)
+    {
+      for (auto& attr : p.Attributes)
+      {
+        if (attr.Name != "scalar0")
+        {
+          continue;
+        }
+        for (auto& perType : attr.PerCellType)
+        {
+          perType.Roles["values"].Group = group;
+          perType.Roles["values"].ArrayName = "time";
+        }
+      }
+    }
+    return cellGrids;
+  };
+  // Per step: the array's group, whether the step sets a time, and
+  // whether the write must be refused.
+  struct Case
+  {
+    std::string Which;
+    std::vector<std::string> Groups;
+    std::vector<bool> WithTime;
+    std::vector<bool> Refused;
+  };
+  const std::vector<Case> cases{
+    { "later", { "", "", "" }, { false, true, false }, { false, true, false } },
+    { "first", { "", "g", "g", "g" }, { true, true, true, true }, { true, false, false, false } },
+  };
+  bool ok = true;
+  for (const auto& c : cases)
+  {
+    const std::string where = label + " (" + c.Which + ")";
+    const std::string name = filename(c.Which);
+    if (Rank == 0)
+    {
+      cgtest::RemoveBP(name);
+    }
+    Barrier();
+    std::vector<size_t> written;
+    try
+    {
+      auto writer = MakeFidesWriter(name, engine);
+      for (size_t step = 0; step < c.WithTime.size(); ++step)
+      {
+        writer->BeginStep();
+        if (c.WithTime[step])
+        {
+          writer->SetCurrentTime(0.5 * static_cast<double>(step));
+        }
+        std::string error;
+        try
+        {
+          writer->Write(partitions(step, c.Groups[step]));
+          writer->EndStep();
+        }
+        catch (const std::exception& e)
+        {
+          error = e.what();
+        }
+        const std::string at = where + ": step " + std::to_string(step);
+        if (c.Refused[step])
+        {
+          ok = Check(error.find(refused) != std::string::npos,
+                     at + ": not refused as expected: " + error) &&
+            ok;
+          ok = Check(!writer->IsStepOpen(), at + ": the refused step is still open") && ok;
+        }
+        else
+        {
+          ok = Check(error.empty(), at + ": write threw: " + error) && ok;
+          written.push_back(step);
+        }
+      }
+      writer->Close();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, where + ": write threw: " + e.what());
+    }
+    Barrier();
+    if (Rank == 0 && ok)
+    {
+      try
+      {
+        fides::io::DataSetReader reader(
+          name, fides::io::DataSetReader::DataModelInput::BPFile, /*streamSteps=*/true);
+        fides::metadata::MetaData selections;
+        for (size_t i = 0; i <= written.size(); ++i)
+        {
+          const auto status = reader.PrepareNextStep(cgtest::Paths(name));
+          if (i == written.size())
+          {
+            ok = Check(status == fides::StepStatus::EndOfStream, where + ": more steps") && ok;
+            break;
+          }
+          const size_t step = written[i];
+          const std::string at = where + ": step " + std::to_string(step);
+          if (!Check(status == fides::StepStatus::OK, at + ": missing"))
+          {
+            ok = false;
+            break;
+          }
+          if (c.WithTime[step])
+          {
+            auto md = reader.ReadMetaData(cgtest::Paths(name));
+            ok = Check(md.Has(fides::keys::TIME_VALUE()) &&
+                         md.Get<fides::metadata::Time>(fides::keys::TIME_VALUE()).Data ==
+                           0.5 * static_cast<double>(step),
+                       at + ": wrong or no time") &&
+              ok;
+          }
+          auto container =
+            reader.ReadDataSet(cgtest::Paths(name), selections, fides::DataSetType::VTK);
+          auto pds = fides::GetAsVTKPDS(*container);
+          if (!Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
+                     at + ": expected one partition per rank"))
+          {
+            ok = false;
+            continue;
+          }
+          for (int r = 0; r < Size; ++r)
+          {
+            ok = cgtest::CheckCellGrid(pds->GetPartitionAsDataObject(static_cast<unsigned int>(r)),
+                                       options(step, r),
+                                       at + " partition " + std::to_string(r)) &&
+              ok;
+          }
+        }
+      }
+      catch (const std::exception& e)
+      {
+        ok = Check(false, where + ": read threw: " + e.what());
+      }
+    }
+    ok = AllRanks(FromRank0(ok) && ok);
+  }
+  if (Rank == 0)
+  {
+    std::cout << (ok ? "passed: " : "FAILED: ") << label << std::endl;
+  }
   return ok;
 }
 
@@ -909,6 +1061,8 @@ int main(int argc, char** argv)
   ok = TestCollections() && ok;
   ok = TestBP4() && ok;
   ok = TestReservedNames() && ok;
+  ok = TestCellGridArrayNamedTime("BP4") && ok;
+  ok = TestCellGridArrayNamedTime("BP5") && ok;
   ok = TestDropPartitionsWithoutData() && ok;
   ok = TestAssemblyWithItemLeftOut() && ok;
 

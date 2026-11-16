@@ -50,6 +50,9 @@ namespace io
 /// Which steps may be empty, which are refused, and what the first step
 /// fixes are listed once, under "Write rules" in FidesWriter.h. Partitions
 /// without points (data sets) or without cells (cell grids) are dropped.
+/// A write that throws ends the current step on every MPI rank, and a write
+/// refused by the checks leaves no step in the file; the next BeginStep()
+/// and Close() work as usual (see FidesWriter).
 class FIDES_EXPORT FidesDataSetWriter
 {
 public:

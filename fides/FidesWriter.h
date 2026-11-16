@@ -84,7 +84,9 @@ namespace fides
 ///    either, whether all or only some of its attributes are static.
 /// 9. A refused write throws on every MPI rank, with the message of the
 ///    lowest rank that failed (the other ranks prefix it with
-///    "MPI rank <r> failed: ").
+///    "MPI rank <r> failed: "). It leaves nothing in the file, and the
+///    writer stays usable: the step is ended, and later steps can be
+///    written (see below).
 /// 10. Without MPI, or without a communicator, the same rules apply.
 ///
 /// Every write checks these rules before it defines or puts anything, and
@@ -101,6 +103,24 @@ namespace fides
 /// gets data in a later step, its fields are not written, and neither are
 /// coordinates (its partitions then read back without points) or cell
 /// arrays of another element type. Nothing reports this.
+///
+/// When a write (or ThrowIfAnyRankFailed / NegotiateWriteKind) throws, the
+/// writer ends the current step itself, on every MPI rank: IsStepOpen()
+/// returns false, EndStep() does nothing, and BeginStep() and Close() work
+/// as usual. A write refused by the checks above leaves nothing in the
+/// file, so its step is dropped (the file's steps are those written, and a
+/// refused first step does not fix the schema). ADIOS2 cannot drop a step
+/// once data has been put to it, so what earlier writes of the same step
+/// put is kept, and so is a step that fails after the checks (on an ADIOS2
+/// error, say), with whatever was put before the failure. When that step
+/// is the file's first, the schema was not written with it, so the file
+/// cannot be continued: every later BeginStep() and write throws, on every
+/// MPI rank, while Close() and the destructor still work. When the ADIOS2
+/// engine cannot begin the step on some rank, the write throws on every
+/// rank before anything is put, but the ranks' engines no longer agree on
+/// the step, so the file cannot be continued either, and Close() and the
+/// destructor do not close the engine (a collective close could wait
+/// forever); ADIOS2 releases it, and the steps written before stay.
 class FIDES_EXPORT FidesWriter
 {
 public:
@@ -110,7 +130,10 @@ public:
 #endif
   ~FidesWriter();
 
-  /// Open a new step. Must be called before Write().
+  /// Open a new step. Must be called before Write(), and not while a step
+  /// is open. The engine's step is opened by the first write of the step
+  /// that passes its checks, so a step without a write is not a step of the
+  /// file.
   void BeginStep();
 
   /// What a rank is about to write in a step.
@@ -189,11 +212,14 @@ public:
                        const AssemblyNode* assembly = nullptr);
 
   /// Close the current step. Must be called after Write() and before the next
-  /// BeginStep() or Close().
+  /// BeginStep() or Close(). Does nothing when a failed write already ended
+  /// the step, and leaves no step in the file when nothing was written in
+  /// it (to write a step without data, call a write with no partitions).
   void EndStep();
 
   /// Close the engine. EndStep() must have been called before Close() if a
-  /// step is still open.
+  /// step is still open. The destructor closes the engine too, committing
+  /// a step left open after a successful write; it never throws.
   void Close();
 
   /// Returns true if a step is currently open (BeginStep has been called but

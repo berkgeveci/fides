@@ -1,0 +1,946 @@
+//============================================================================
+//  Copyright (c) Kitware, Inc.
+//  All rights reserved.
+//  See LICENSE.txt for details.
+//  This software is distributed WITHOUT ANY WARRANTY; without even
+//  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+//  PURPOSE.  See the above copyright notice for more information.
+//
+//============================================================================
+
+// A write the writer refuses must leave it usable, and leave nothing in the
+// file: the next BeginStep, Close and the destructor work, and the file has
+// only the steps written. Covers the data-set, cell-grid and collection
+// paths, refusals in the first step (which must not fix the schema or the
+// variables) and in later steps (which must not leave the blocks of the
+// items checked before the refused one), and refusals that only one MPI
+// rank sees. The step rules themselves are covered by test-write-step-rules. Like vtkFidesWriter, the writes here do not call EndStep after
+// a refused write. Runs serially and on 3 MPI ranks.
+
+#include "CellGridTestUtils.h"
+
+#include <fides/DataContainer.h>
+#include <fides/DataSetReader.h>
+#include <fides/FidesDataSetWriter.h>
+#include <fides/FidesWriter.h>
+
+#include <vtkCellType.h>
+#include <vtkCompositeDataSet.h>
+#include <vtkDoubleArray.h>
+#include <vtkFloatArray.h>
+#include <vtkImageData.h>
+#include <vtkInformation.h>
+#include <vtkNew.h>
+#include <vtkPartitionedDataSet.h>
+#include <vtkPartitionedDataSetCollection.h>
+#include <vtkPointData.h>
+#include <vtkPoints.h>
+#include <vtkUnstructuredGrid.h>
+
+#include <adios2.h>
+
+#if FIDES_USE_MPI
+#include <mpi.h>
+#endif
+
+#include <cmath>
+#include <functional>
+#include <iostream>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace
+{
+
+using cgtest::Check;
+
+int Rank = 0;
+int Size = 1;
+
+bool AllRanks(bool ok)
+{
+#if FIDES_USE_MPI
+  int mine = ok ? 1 : 0;
+  int all = mine;
+  MPI_Allreduce(&mine, &all, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
+  return all != 0;
+#else
+  return ok;
+#endif
+}
+
+void Barrier()
+{
+#if FIDES_USE_MPI
+  MPI_Barrier(MPI_COMM_WORLD);
+#endif
+}
+
+void RemoveBP(const std::string& filename)
+{
+  Barrier();
+  if (Rank == 0)
+  {
+    cgtest::RemoveBP(filename);
+  }
+  Barrier();
+}
+
+std::unique_ptr<fides::io::FidesDataSetWriter> MakeWriter(const std::string& filename,
+                                                          const std::string& engine)
+{
+#if FIDES_USE_MPI
+  return std::make_unique<fides::io::FidesDataSetWriter>(filename, MPI_COMM_WORLD, engine);
+#else
+  return std::make_unique<fides::io::FidesDataSetWriter>(filename, engine);
+#endif
+}
+
+/// The last rank, or the second partition when serial, is the odd one out
+/// in a refused step: in parallel only that rank sees the problem.
+bool OddOneOut()
+{
+  return Rank == Size - 1;
+}
+
+/// A tetrahedron whose points have \c floatPoints or double coordinates,
+/// with point field "temp" = base + 10 * rank + point index.
+vtkSmartPointer<vtkUnstructuredGrid> Tet(double base, bool floatPoints)
+{
+  vtkNew<vtkPoints> points;
+  points->SetDataTypeToDouble();
+  if (floatPoints)
+  {
+    points->SetDataTypeToFloat();
+  }
+  points->InsertNextPoint(0.0, 0.0, 0.0);
+  points->InsertNextPoint(1.0, 0.0, 0.0);
+  points->InsertNextPoint(0.0, 1.0, 0.0);
+  points->InsertNextPoint(0.0, 0.0, 1.0);
+  auto grid = vtkSmartPointer<vtkUnstructuredGrid>::New();
+  grid->SetPoints(points);
+  vtkIdType ids[4] = { 0, 1, 2, 3 };
+  grid->InsertNextCell(VTK_TETRA, 4, ids);
+  vtkNew<vtkDoubleArray> temp;
+  temp->SetName("temp");
+  temp->SetNumberOfTuples(4);
+  for (vtkIdType i = 0; i < 4; ++i)
+  {
+    temp->SetValue(i, base + 10.0 * Rank + static_cast<double>(i));
+  }
+  grid->GetPointData()->AddArray(temp);
+  return grid;
+}
+
+/// A 3x3x3 image with point field "density" = base + 10 * rank + index,
+/// stored as float when \c floatField.
+vtkSmartPointer<vtkImageData> Image(double base, bool floatField = false)
+{
+  auto image = vtkSmartPointer<vtkImageData>::New();
+  image->SetDimensions(3, 3, 3);
+  vtkSmartPointer<vtkDataArray> density;
+  if (floatField)
+  {
+    density = vtkSmartPointer<vtkFloatArray>::New();
+  }
+  else
+  {
+    density = vtkSmartPointer<vtkDoubleArray>::New();
+  }
+  density->SetName("density");
+  density->SetNumberOfTuples(27);
+  for (vtkIdType i = 0; i < 27; ++i)
+  {
+    density->SetComponent(i, 0, base + 10.0 * Rank + static_cast<double>(i));
+  }
+  image->GetPointData()->AddArray(density);
+  return image;
+}
+
+vtkSmartPointer<vtkPartitionedDataSet> PDS(const std::vector<vtkSmartPointer<vtkDataObject>>& parts)
+{
+  auto pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
+  pds->SetNumberOfPartitions(static_cast<unsigned int>(parts.size()));
+  for (unsigned int i = 0; i < parts.size(); ++i)
+  {
+    pds->SetPartition(i, parts[i]);
+  }
+  return pds;
+}
+
+/// \c good on this rank, and serially \c good plus \c bad; in parallel,
+/// \c bad replaces \c good on the last rank.
+vtkSmartPointer<vtkPartitionedDataSet> WithOddOneOut(vtkSmartPointer<vtkDataObject> good,
+                                                     vtkSmartPointer<vtkDataObject> bad)
+{
+  if (Size == 1)
+  {
+    return PDS({ good, bad });
+  }
+  return PDS({ OddOneOut() ? bad : good });
+}
+
+vtkSmartPointer<vtkPartitionedDataSetCollection> PDC(
+  const std::vector<std::pair<std::string, vtkSmartPointer<vtkPartitionedDataSet>>>& items)
+{
+  auto pdc = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
+  for (unsigned int i = 0; i < items.size(); ++i)
+  {
+    pdc->SetPartitionedDataSet(i, items[i].second);
+    pdc->GetMetaData(i)->Set(vtkCompositeDataSet::NAME(), items[i].first.c_str());
+  }
+  return pdc;
+}
+
+/// A step of a test: what to write, and whether the writer must refuse it
+/// with an error mentioning \c refusal (on every rank).
+struct Step
+{
+  std::function<void(fides::io::FidesDataSetWriter&)> Write;
+  std::string Refusal;
+};
+
+/// Write \c steps, checking that refused ones throw on every rank and
+/// leave no step open; refused writes are not followed by EndStep.
+bool WriteSteps(const std::string& filename,
+                const std::string& engine,
+                const std::vector<Step>& steps,
+                const std::string& label)
+{
+  RemoveBP(filename);
+  bool ok = true;
+  auto writer = MakeWriter(filename, engine);
+  for (size_t s = 0; s < steps.size(); ++s)
+  {
+    const std::string where = label + " step " + std::to_string(s);
+    try
+    {
+      writer->BeginStep();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, where + ": BeginStep threw: " + e.what()) && ok;
+      break;
+    }
+    if (steps[s].Refusal.empty())
+    {
+      try
+      {
+        steps[s].Write(*writer);
+        writer->EndStep();
+      }
+      catch (const std::exception& e)
+      {
+        ok = Check(false, where + ": write threw: " + e.what()) && ok;
+      }
+      continue;
+    }
+    ok = cgtest::Throws([&]() { steps[s].Write(*writer); }, steps[s].Refusal, where) && ok;
+    ok = Check(!writer->IsStepOpen(), where + ": the step is still open after the refusal") && ok;
+  }
+  try
+  {
+    writer->Close();
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false, label + ": Close threw: " + e.what()) && ok;
+  }
+  writer.reset();
+  return AllRanks(ok);
+}
+
+/// The steps in \c filename (0 when it cannot be opened), and its
+/// Fides_Data_Model attribute. Rank 0 only.
+size_t StepsInFile(const std::string& filename, std::string& model)
+{
+  try
+  {
+    adios2::ADIOS adios;
+    adios2::IO io = adios.DeclareIO("check");
+    adios2::Engine engine = io.Open(filename, adios2::Mode::ReadRandomAccess);
+    const size_t steps = engine.Steps();
+    auto attr = io.InquireAttribute<std::string>("Fides_Data_Model");
+    model = attr ? attr.Data().front() : std::string();
+    engine.Close();
+    return steps;
+  }
+  catch (const std::exception& e)
+  {
+    std::cerr << filename << ": " << e.what() << std::endl;
+    return 0;
+  }
+}
+
+/// On rank 0, check that \c filename has \c expected.size() steps and data
+/// model \c model, and pass each step's data to \c expected[step].
+bool CheckFile(const std::string& filename,
+               const std::string& model,
+               const std::vector<std::function<bool(fides::DataContainer&)>>& expected,
+               const std::string& label)
+{
+  Barrier();
+  bool ok = true;
+  if (Rank == 0)
+  {
+    std::string written;
+    const size_t steps = StepsInFile(filename, written);
+    ok = Check(steps == expected.size(),
+               label + ": expected " + std::to_string(expected.size()) + " steps, got " +
+                 std::to_string(steps)) &&
+      ok;
+    ok = Check(written == model,
+               label + ": data model is '" + written + "', expected '" + model + "'") &&
+      ok;
+    try
+    {
+#if FIDES_USE_MPI
+      fides::io::DataSetReader reader(
+        filename, fides::io::DataSetReader::DataModelInput::BPFile, true, MPI_COMM_SELF);
+#else
+      fides::io::DataSetReader reader(
+        filename, fides::io::DataSetReader::DataModelInput::BPFile, true);
+#endif
+      fides::metadata::MetaData selections;
+      for (size_t s = 0; ok && s < expected.size(); ++s)
+      {
+        const std::string where = label + " step " + std::to_string(s);
+        if (!Check(reader.PrepareNextStep(cgtest::Paths(filename)) == fides::StepStatus::OK,
+                   where + ": PrepareNextStep failed"))
+        {
+          ok = false;
+          break;
+        }
+        auto container =
+          reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
+        ok = Check(expected[s](*container), where + ": data mismatch") && ok;
+      }
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": read threw: " + e.what());
+    }
+  }
+  return AllRanks(ok);
+}
+
+/// Partition \c p of \c pds is a vtkUnstructuredGrid with "temp" written by
+/// rank \c p with \c base.
+bool CheckTets(vtkPartitionedDataSet* pds, double base, const std::string& label)
+{
+  if (!Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
+             label + ": expected " + std::to_string(Size) + " partitions"))
+  {
+    return false;
+  }
+  bool ok = true;
+  for (unsigned int p = 0; p < pds->GetNumberOfPartitions(); ++p)
+  {
+    auto* grid = vtkUnstructuredGrid::SafeDownCast(pds->GetPartition(p));
+    auto* temp = grid ? grid->GetPointData()->GetArray("temp") : nullptr;
+    ok = Check(temp && grid->GetNumberOfCells() == 1 && temp->GetNumberOfTuples() == 4 &&
+                 std::abs(temp->GetComponent(3, 0) - (base + 10.0 * p + 3.0)) < 1e-12,
+               label + ": partition " + std::to_string(p) + " mismatch" +
+                 (grid ? " (" + std::to_string(grid->GetNumberOfCells()) + " cells, " +
+                      std::to_string(grid->GetNumberOfPoints()) + " points, temp " +
+                      (temp ? std::to_string(temp->GetComponent(3, 0)) : "missing") + ")"
+                       : " (not an unstructured grid)")) &&
+      ok;
+  }
+  return ok;
+}
+
+bool CheckImages(vtkPartitionedDataSet* pds, double base, const std::string& label)
+{
+  if (!Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
+             label + ": expected " + std::to_string(Size) + " partitions"))
+  {
+    return false;
+  }
+  bool ok = true;
+  for (unsigned int p = 0; p < pds->GetNumberOfPartitions(); ++p)
+  {
+    auto* image = vtkImageData::SafeDownCast(pds->GetPartition(p));
+    auto* density = image ? image->GetPointData()->GetArray("density") : nullptr;
+    ok = Check(density && std::abs(density->GetComponent(26, 0) - (base + 10.0 * p + 26.0)) < 1e-12,
+               label + ": partition " + std::to_string(p) + " mismatch") &&
+      ok;
+  }
+  return ok;
+}
+
+bool CheckGrids(vtkPartitionedDataSet* pds,
+                const cgtest::CellGridOptions& o,
+                const std::string& label)
+{
+  if (!Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
+             label + ": expected " + std::to_string(Size) + " partitions"))
+  {
+    return false;
+  }
+  bool ok = true;
+  for (unsigned int p = 0; p < pds->GetNumberOfPartitions(); ++p)
+  {
+    ok = cgtest::CheckCellGrid(
+           pds->GetPartitionAsDataObject(p), o, label + " partition " + std::to_string(p)) &&
+      ok;
+  }
+  return ok;
+}
+
+cgtest::CellGridOptions GridOptions(double offset)
+{
+  cgtest::CellGridOptions o;
+  o.CellTypes = { "vtkDGHex", "vtkDGTet" };
+  o.Scalars = { "scalar0" };
+  o.Offset = offset;
+  return o;
+}
+
+bool TestDataSet(const std::string& engine)
+{
+  const std::string label = "data set (" + engine + ")";
+  const std::string filename = "test-write-step-error-dataset-" + engine + ".bp";
+  auto tets = [](double base) {
+    return [=](fides::io::FidesDataSetWriter& w) {
+      w.Write(fides::VTKCollection(PDS({ Tet(base, false) })));
+    };
+  };
+  const std::vector<Step> steps = {
+    // Refused in the first step, on one rank: the next step must be free to
+    // choose another layout.
+    { [](fides::io::FidesDataSetWriter& w) {
+       w.Write(fides::VTKCollection(WithOddOneOut(Image(0.0), Tet(0.0, false))));
+     },
+      "CoordType and CellType" },
+    { tets(100.0), "" },
+    // Refused in a later step: the types are fixed by the first step.
+    { [](fides::io::FidesDataSetWriter& w) {
+       w.Write(fides::VTKCollection(PDS({ Image(200.0) })));
+     },
+      "cannot change between steps" },
+    // A cell grid on one rank: refused by the extraction serially (one
+    // partitioned dataset mixing both), by the agreement on what the step
+    // writes in parallel.
+    { [](fides::io::FidesDataSetWriter& w) {
+       w.Write(fides::VTKCollection(
+         WithOddOneOut(Tet(250.0, false), cgtest::BuildCellGrid(GridOptions(250.0)))));
+     },
+      Size == 1 ? "mixes vtkDataSet and vtkCellGrid" : "disagree on what this step writes" },
+    { tets(300.0), "" },
+  };
+  bool ok = WriteSteps(filename, engine, steps, label);
+  auto expect = [&](double base) {
+    return [=](fides::DataContainer& c) {
+      return CheckTets(fides::GetAsVTKPDS(c).Get(), base, label + " tets");
+    };
+  };
+  ok = CheckFile(filename, "unstructured_single", { expect(100.0), expect(300.0) }, label) && ok;
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestDataSet (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
+bool TestCellGrid(const std::string& engine)
+{
+  const std::string label = "cell grid (" + engine + ")";
+  const std::string filename = "test-write-step-error-cellgrid-" + engine + ".bp";
+  auto grids = [](const cgtest::CellGridOptions& good, const cgtest::CellGridOptions& bad) {
+    return [=](fides::io::FidesDataSetWriter& w) {
+      w.Write(fides::VTKCollection(
+        WithOddOneOut(cgtest::BuildCellGrid(good), cgtest::BuildCellGrid(bad))));
+    };
+  };
+  auto valid = [](const cgtest::CellGridOptions& o) {
+    return [=](fides::io::FidesDataSetWriter& w) {
+      w.Write(fides::VTKCollection(PDS({ cgtest::BuildCellGrid(o) })));
+    };
+  };
+  cgtest::CellGridOptions order2 = GridOptions(0.0);
+  order2.ShapeOrder = 2;
+  cgtest::CellGridOptions extraScalar = GridOptions(200.0);
+  extraScalar.Scalars = { "scalar0", "scalar1" };
+  const std::vector<Step> steps = {
+    { grids(GridOptions(0.0), order2), "'shape/vtkDGHex/order' is 1 vs 2" },
+    { valid(GridOptions(100.0)), "" },
+    { grids(GridOptions(200.0), extraScalar), "scalar1" },
+    { valid(GridOptions(300.0)), "" },
+  };
+  bool ok = WriteSteps(filename, engine, steps, label);
+  auto expect = [&](double offset) {
+    return [=](fides::DataContainer& c) {
+      return CheckGrids(fides::GetAsVTKPDS(c).Get(), GridOptions(offset), label);
+    };
+  };
+  ok = CheckFile(filename, "cell_grid", { expect(100.0), expect(300.0) }, label) && ok;
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestCellGrid (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
+/// Items "image" and "image2" pass their checks, and "tets" is refused
+/// between them: none of them may be written in that step.
+bool TestCollection(const std::string& engine)
+{
+  const std::string label = "collection (" + engine + ")";
+  const std::string filename = "test-write-step-error-pdc-" + engine + ".bp";
+  auto write = [](double base, vtkSmartPointer<vtkPartitionedDataSet> tets) {
+    return [=](fides::io::FidesDataSetWriter& w) {
+      w.WriteCollection(fides::VTKPDC(PDC({ { "image", PDS({ Image(base) }) },
+                                            { "tets", tets },
+                                            { "image2", PDS({ Image(base + 1.0) }) } })));
+    };
+  };
+  auto good = [](double base) { return PDS({ Tet(base, false) }); };
+  auto bad = [](double base) { return WithOddOneOut(Tet(base, false), Image(base)); };
+  const std::vector<Step> steps = {
+    { write(0.0, bad(0.0)), "CoordType and CellType" },
+    { write(100.0, good(100.0)), "" },
+    { write(200.0, bad(200.0)), "CoordType and CellType" },
+    { write(300.0, good(300.0)), "" },
+  };
+  bool ok = WriteSteps(filename, engine, steps, label);
+  auto expect = [&](double base) {
+    return [=](fides::DataContainer& c) {
+      auto pdc = fides::GetAsVTKPDC(c);
+      if (!Check(pdc && pdc->GetNumberOfPartitionedDataSets() == 3, label + ": expected 3 items"))
+      {
+        return false;
+      }
+      bool result = CheckImages(pdc->GetPartitionedDataSet(0), base, label + " 'image'");
+      result = CheckTets(pdc->GetPartitionedDataSet(1), base, label + " 'tets'") && result;
+      result =
+        CheckImages(pdc->GetPartitionedDataSet(2), base + 1.0, label + " 'image2'") && result;
+      return result;
+    };
+  };
+  ok = CheckFile(filename, "collection", { expect(100.0), expect(300.0) }, label) && ok;
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestCollection (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
+/// A file whose only write is refused: Close, a later EndStep and the
+/// destructor must not throw (or abort), and nothing is written.
+bool TestOnlyRefused(const std::string& engine)
+{
+  const std::string filename = "test-write-step-error-only-" + engine + ".bp";
+  bool ok = true;
+  auto refuse = [](fides::io::FidesDataSetWriter& w) {
+    w.Write(fides::VTKCollection(WithOddOneOut(Tet(0.0, false), Image(0.0))));
+  };
+
+  // Close without EndStep, as vtkFidesWriter does after a failed write.
+  RemoveBP(filename);
+  {
+    auto writer = MakeWriter(filename, engine);
+    writer->BeginStep();
+    ok = cgtest::Throws([&]() { refuse(*writer); }, "CoordType", "only refused") && ok;
+    try
+    {
+      writer->Close();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, std::string("only refused: Close threw: ") + e.what()) && ok;
+    }
+  }
+  // EndStep after the refusal does nothing; the destructor closes.
+  RemoveBP(filename);
+  {
+    auto writer = MakeWriter(filename, engine);
+    writer->BeginStep();
+    ok = cgtest::Throws([&]() { refuse(*writer); }, "CoordType", "only refused") && ok;
+    try
+    {
+      writer->EndStep();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, std::string("only refused: EndStep threw: ") + e.what()) && ok;
+    }
+    ok = cgtest::Throws([&]() { writer->EndStep(); },
+                        "BeginStep() must be called before EndStep()",
+                        "only refused: second EndStep") &&
+      ok;
+  }
+  // Neither Close nor EndStep: the destructor alone.
+  RemoveBP(filename);
+  {
+    auto writer = MakeWriter(filename, engine);
+    writer->BeginStep();
+    ok = cgtest::Throws([&]() { refuse(*writer); }, "CoordType", "only refused") && ok;
+  }
+  Barrier();
+  if (Rank == 0)
+  {
+    // ADIOS2 writes one empty step into a file closed without any, so the
+    // file has no data and no schema.
+    std::string model;
+    StepsInFile(filename, model);
+    ok = Check(model.empty(), "only refused: a data model was written") && ok;
+  }
+  ok = AllRanks(ok);
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestOnlyRefused (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
+/// A first step that fails after its checks leaves a file without a usable
+/// schema. Every later BeginStep and write must then throw, on every rank,
+/// and Close and the destructor must still work. The failure here is
+/// ADIOS2's: a point field whose number of components differs between two
+/// partitions of a rank (in parallel the last rank only) is defined from the
+/// first partition, and ADIOS2 refuses the shape of the second when it is
+/// put.
+bool TestFirstStepFailed(const std::string& engine)
+{
+  const std::string label = "first step failed (" + engine + ")";
+  const std::string filename = "test-write-step-error-first-failed-" + engine + ".bp";
+  const std::string cannotContinue = "this file cannot be continued";
+  auto tets = []() {
+    if (!OddOneOut())
+    {
+      return PDS({ Tet(0.0, false) });
+    }
+    auto vectors = Tet(0.0, false);
+    vtkNew<vtkDoubleArray> temp;
+    temp->SetName("temp");
+    temp->SetNumberOfComponents(3);
+    temp->SetNumberOfTuples(4);
+    temp->FillValue(1.0);
+    vectors->GetPointData()->AddArray(temp);
+    return PDS({ Tet(0.0, false), vectors });
+  };
+  bool ok = true;
+  for (const bool close : { true, false })
+  {
+    RemoveBP(filename);
+    auto writer = MakeWriter(filename, engine);
+    writer->BeginStep();
+    std::string failure;
+    try
+    {
+      writer->Write(fides::VTKCollection(tets()));
+    }
+    catch (const std::exception& e)
+    {
+      failure = e.what();
+    }
+    if (failure.empty())
+    {
+      // Older ADIOS2 versions accept the second shape, so there is nothing
+      // to test with them. (Every rank gets here together: the failure of
+      // a write is thrown on all ranks or on none.)
+      writer->EndStep();
+      writer->Close();
+      if (Rank == 0)
+      {
+        std::cout << "TestFirstStepFailed (" << engine
+                  << ") skipped: this ADIOS2 accepts a field whose number of components differs "
+                     "between partitions"
+                  << std::endl;
+      }
+      return AllRanks(ok);
+    }
+    ok = Check(failure.find("temp") != std::string::npos,
+               label + ": first step: error does not mention 'temp': " + failure) &&
+      ok;
+    ok = Check(!writer->IsStepOpen(), label + ": the step is still open") && ok;
+    for (int attempt = 0; attempt < 2; ++attempt)
+    {
+      ok =
+        cgtest::Throws([&]() { writer->BeginStep(); }, cannotContinue, label + ": BeginStep") && ok;
+      ok = Check(!writer->IsStepOpen(), label + ": BeginStep opened a step") && ok;
+      ok =
+        cgtest::Throws([&]() { writer->Write(fides::VTKCollection(PDS({ Tet(100.0, false) }))); },
+                       cannotContinue,
+                       label + ": Write") &&
+        ok;
+    }
+    if (close)
+    {
+      try
+      {
+        writer->Close();
+      }
+      catch (const std::exception& e)
+      {
+        ok = Check(false, label + ": Close threw: " + e.what()) && ok;
+      }
+    }
+    writer.reset(); // the destructor must not throw
+  }
+  ok = AllRanks(ok);
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestFirstStepFailed (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
+/// A step with no write (BeginStep then EndStep) leaves no step in the
+/// file, before, between and after written steps. BP4 matters most: it
+/// cannot read a step without variables back. A file with no written step
+/// has no schema (rule 4: the first step written fixes it).
+bool TestNoWriteStep(const std::string& engine)
+{
+  const std::string label = "no-write steps (" + engine + ")";
+  const std::string filename = "test-write-step-error-no-write-" + engine + ".bp";
+  const Step none{ [](fides::io::FidesDataSetWriter&) {}, "" };
+  auto tets = [](double base) {
+    return Step{ [=](fides::io::FidesDataSetWriter& w) {
+                  w.Write(fides::VTKCollection(PDS({ Tet(base, false) })));
+                },
+                 "" };
+  };
+  bool ok = WriteSteps(filename, engine, { none, tets(100.0), none, tets(300.0), none }, label);
+  auto expect = [&](double base) {
+    return [=](fides::DataContainer& c) {
+      return CheckTets(fides::GetAsVTKPDS(c).Get(), base, label + " tets");
+    };
+  };
+  ok = CheckFile(filename, "unstructured_single", { expect(100.0), expect(300.0) }, label) && ok;
+
+  const std::string onlyLabel = "only no-write steps (" + engine + ")";
+  const std::string onlyFile = "test-write-step-error-no-write-only-" + engine + ".bp";
+  ok = WriteSteps(onlyFile, engine, { none, none }, onlyLabel) && ok;
+  Barrier();
+  if (Rank == 0)
+  {
+    std::string model;
+    StepsInFile(onlyFile, model);
+    ok = Check(model.empty(), onlyLabel + ": a data model was written") && ok;
+  }
+  ok = AllRanks(ok);
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestNoWriteStep (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
+/// A time set in a step that is refused, or in a step without a write,
+/// belongs to no step: when no written step sets a time, the schema names
+/// no time variable and the file has none.
+bool TestTimeOfDroppedStep(const std::string& engine)
+{
+  const std::string label = "time of a dropped step (" + engine + ")";
+  const std::string filename = "test-write-step-error-droppedtime-" + engine + ".bp";
+  RemoveBP(filename);
+  bool ok = true;
+  auto tets = [](fides::io::FidesDataSetWriter& w, double base) {
+    w.Write(fides::VTKCollection(PDS({ Tet(base, false) })));
+  };
+  try
+  {
+    auto writer = MakeWriter(filename, engine);
+    // Refused first step, with a time.
+    writer->BeginStep();
+    writer->SetCurrentTime(1.0);
+    ok =
+      cgtest::Throws(
+        [&]() { writer->Write(fides::VTKCollection(WithOddOneOut(Image(0.0), Tet(0.0, false)))); },
+        "CoordType and CellType",
+        label) &&
+      ok;
+    // The file's first step, without a time.
+    writer->BeginStep();
+    tets(*writer, 100.0);
+    writer->EndStep();
+    // A step without a write, with a time: dropped, and so is its time.
+    writer->BeginStep();
+    writer->SetCurrentTime(2.0);
+    writer->EndStep();
+    writer->BeginStep();
+    tets(*writer, 300.0);
+    writer->EndStep();
+    writer->Close();
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false, label + ": write threw: " + e.what());
+  }
+  ok = AllRanks(ok);
+  auto expect = [&](double base) {
+    return [=](fides::DataContainer& c) {
+      return CheckTets(fides::GetAsVTKPDS(c).Get(), base, label + " tets");
+    };
+  };
+  ok = CheckFile(filename, "unstructured_single", { expect(100.0), expect(300.0) }, label) && ok;
+  if (Rank == 0)
+  {
+    try
+    {
+      adios2::ADIOS adios;
+      adios2::IO io = adios.DeclareIO("check-time");
+      adios2::Engine reader = io.Open(filename, adios2::Mode::ReadRandomAccess);
+      ok =
+        Check(!io.InquireVariable<double>("time"), label + ": the file has a time variable") && ok;
+      auto schema = io.InquireAttribute<std::string>("fides/schema");
+      ok = Check(static_cast<bool>(schema), label + ": no fides/schema attribute") && ok;
+      if (schema)
+      {
+        // step_information names a "variable" only when the file has times.
+        const std::string text = schema.Data().front();
+        const auto info = text.find("\"step_information\"");
+        const auto end = info == std::string::npos ? info : text.find('}', info);
+        ok = Check(info != std::string::npos &&
+                     text.substr(info, end - info).find("\"variable\"") == std::string::npos,
+                   label + ": the schema names a time variable: " + text) &&
+          ok;
+      }
+      reader.Close();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": inspecting the file threw: " + e.what());
+    }
+  }
+  ok = AllRanks(ok);
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestTimeOfDroppedStep (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
+/// A triangle of explicit coordinates, x shifted by \c base + rank, with
+/// cell shape \c shape.
+fides::PartitionInfo Triangle(double base, fides::CellShape shape)
+{
+  fides::PartitionInfo p;
+  p.Coordinates = fides::PartitionInfo::CoordType::Explicit;
+  p.Cells = fides::PartitionInfo::CellType::SingleType;
+  p.ExplicitCoords = fides::AllocateRawArray<double>(3, 3);
+  double* c = p.ExplicitCoords.GetWritePointer<double>();
+  const double xyz[9] = { 0, 0, 0, 1, 0, 0, 0, 1, 0 };
+  for (int i = 0; i < 9; ++i)
+  {
+    c[i] = xyz[i] + (i % 3 == 0 ? base + Rank : 0.0);
+  }
+  p.SingleTypeConnectivity = fides::AllocateRawArray<int64_t>(3);
+  int64_t* conn = p.SingleTypeConnectivity.GetWritePointer<int64_t>();
+  conn[0] = 0;
+  conn[1] = 1;
+  conn[2] = 2;
+  p.SingleCellShape = shape;
+  p.VertsPerCell = 3;
+  return p;
+}
+
+/// The schema body of a collection item is built on the lowest rank with
+/// data for it, between two collective calls. When that fails there (rank
+/// 0's partition has an unknown cell shape, which only the schema cannot
+/// describe), every rank must refuse the write, and nothing is written:
+/// the other ranks used to wait in the next collective call forever while
+/// rank 0 unwound. Through FidesWriter, which takes any cell shape.
+bool TestSchemaBodyFails(const std::string& engine)
+{
+  const std::string label = "schema body fails (" + engine + ")";
+  const std::string filename = "test-write-step-error-schema-body-" + engine + ".bp";
+  RemoveBP(filename);
+  bool ok = true;
+  {
+#if FIDES_USE_MPI
+    fides::FidesWriter writer(filename, MPI_COMM_WORLD, engine);
+#else
+    fides::FidesWriter writer(filename, engine);
+#endif
+    // A cell shape that does not exist, on purpose: the schema body fails.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    const auto bad = Rank == 0 ? static_cast<fides::CellShape>(42) : fides::CellShape::Triangle;
+    writer.BeginStep();
+    ok = cgtest::Throws(
+           [&]() {
+             writer.WriteCollection({ { "a", { Triangle(0.0, bad) } } });
+           },
+           "Unknown CellShape",
+           label + ": refused step") &&
+      ok;
+    ok = Check(!writer.IsStepOpen(), label + ": the refused step is still open") && ok;
+    try
+    {
+      writer.BeginStep();
+      writer.WriteCollection({ { "a", { Triangle(100.0, fides::CellShape::Triangle) } } });
+      writer.EndStep();
+      writer.Close();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": write threw: " + e.what()) && ok;
+    }
+  }
+  ok = AllRanks(ok);
+  auto expect = [&](fides::DataContainer& c) {
+    auto pdc = fides::GetAsVTKPDC(c);
+    if (!Check(pdc && pdc->GetNumberOfPartitionedDataSets() == 1, label + ": expected 1 item"))
+    {
+      return false;
+    }
+    auto* pds = pdc->GetPartitionedDataSet(0);
+    bool result = Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
+                        label + ": expected one partition per rank");
+    for (unsigned int p = 0; result && p < pds->GetNumberOfPartitions(); ++p)
+    {
+      auto* grid = vtkDataSet::SafeDownCast(pds->GetPartition(p));
+      double x[3] = { 0, 0, 0 };
+      if (grid && grid->GetNumberOfPoints() == 3)
+      {
+        grid->GetPoint(0, x);
+      }
+      result = Check(grid && grid->GetNumberOfCells() == 1 && x[0] == 100.0 + p,
+                     label + ": partition " + std::to_string(p) + " mismatch") &&
+        result;
+    }
+    return result;
+  };
+  ok = CheckFile(filename, "collection", { expect }, label) && ok;
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestSchemaBodyFails (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+#if FIDES_USE_MPI
+  MPI_Init(&argc, &argv);
+  MPI_Comm_rank(MPI_COMM_WORLD, &Rank);
+  MPI_Comm_size(MPI_COMM_WORLD, &Size);
+#else
+  (void)argc;
+  (void)argv;
+#endif
+  cgtest::EnsureCellGridRegistration();
+
+  bool ok = true;
+  for (const std::string engine : { "BP4", "BP5" })
+  {
+    ok = TestDataSet(engine) && ok;
+    ok = TestCellGrid(engine) && ok;
+    ok = TestCollection(engine) && ok;
+    ok = TestOnlyRefused(engine) && ok;
+    ok = TestFirstStepFailed(engine) && ok;
+    ok = TestNoWriteStep(engine) && ok;
+    ok = TestTimeOfDroppedStep(engine) && ok;
+    ok = TestSchemaBodyFails(engine) && ok;
+  }
+
+#if FIDES_USE_MPI
+  MPI_Finalize();
+#endif
+  return ok ? 0 : 1;
+}

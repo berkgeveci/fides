@@ -1950,8 +1950,8 @@ struct FidesWriter::Impl
 
     if (this->Rank == rankWithDS && !partitions.empty())
     {
-      std::string schema =
-        GenerateSchemaJSON(partitions[0], this->FieldsToWrite, this->TimeEverSet, this->WriteAll);
+      std::string schema = GenerateSchemaJSON(
+        partitions[0], this->FieldsToWrite, this->SchemaHasTime(), this->WriteAll);
       this->IO.DefineAttribute<std::string>("fides/schema", schema);
 
       // Also write the data model type as an attribute
@@ -2573,6 +2573,7 @@ struct FidesWriter::Impl
   /// 5). Identical on every rank, so all throw or none.
   void CheckWriteKind(Kind kind) const
   {
+    this->ThrowIfFirstStepFailed();
     if (!this->InStep)
     {
       throw std::logic_error("BeginStep() must be called before Write().");
@@ -2583,6 +2584,25 @@ struct FidesWriter::Impl
                                " with writes of " + KindName(this->FileKind) +
                                " on the same engine. The file's first step wrote " +
                                KindName(this->FileKind) + ".");
+    }
+  }
+
+  /// After the first step failed past its checks (see RunPutPhase), the
+  /// file has no usable schema, and nothing more can be written to it.
+  /// Identical on every rank.
+  void ThrowIfFirstStepFailed() const
+  {
+    if (this->EngineFailed)
+    {
+      throw std::runtime_error(
+        "FidesWriter: the ADIOS2 engine could not begin a step on some MPI rank; this file "
+        "cannot be continued. Close the writer and write a new file.");
+    }
+    if (this->FirstStepFailed)
+    {
+      throw std::runtime_error(
+        "FidesWriter: the first step failed before the schema was written; this file cannot be "
+        "continued. Close the writer and write a new file.");
     }
   }
 
@@ -2757,26 +2777,35 @@ struct FidesWriter::Impl
     }
     this->CheckDataSetTypes("", plan, label);
 
-    // (d) Define and put.
-    this->FileKind = Kind::DataSet;
+    // (d) Define and put. Laying out the blocks is collective but leaves
+    // nothing in the file, so it comes before the step is committed.
     if (plan.HasData)
     {
-      if (first)
-      {
-        this->DataSetTargets[""] = plan.Types;
-      }
       this->ComputeBlocks(partitions, plan.Types);
-      if (first)
-      {
-        this->DefineVariables(partitions);
-        this->WriteSchema(partitions);
-      }
-      this->WriteCoordinates(partitions);
-      this->WriteCells(partitions);
-      this->WriteFields(partitions);
     }
-    this->PutTime();
-    this->Engine.PerformPuts();
+    this->CommitStep();
+    this->FileKind = Kind::DataSet;
+    if (first)
+    {
+      this->DataSetTargets[""] = plan.Types;
+    }
+    this->RunPutPhase([&](std::string& putError) {
+      Attempt(putError, [&]() {
+        if (plan.HasData)
+        {
+          if (first)
+          {
+            this->DefineVariables(partitions);
+            this->WriteSchema(partitions);
+          }
+          this->WriteCoordinates(partitions);
+          this->WriteCells(partitions);
+          this->WriteFields(partitions);
+        }
+        this->PutTime();
+        this->Engine.PerformPuts();
+      });
+    });
   }
 
   // --- Cell grids ---
@@ -2958,23 +2987,31 @@ struct FidesWriter::Impl
                         label + " has an array");
 
     // (d) Define and put.
+    this->CommitStep();
     this->FileKind = Kind::CellGrid;
     if (first)
     {
       this->CellGridAgreed = std::move(local.Structure);
       this->CellGridPartitionCount = total;
-      this->IO.DefineAttribute<std::string>("fides/schema",
-                                            GenerateCellGridSchemaJSON(this->CellGridAgreed,
-                                                                       this->StaticCellAttributes,
-                                                                       this->TimeEverSet));
-      this->IO.DefineAttribute<std::string>("Fides_Data_Model", "cell_grid");
-      this->DefineCellGridAttributes(this->CellGridAgreed.CellTypes,
-                                     this->CellGridAgreed.AdiosAttributes);
-      this->DefineCellGridVariables(this->CellGridAgreed);
     }
-    this->PutCellGridVariables(local);
-    this->PutTime();
-    this->Engine.PerformPuts();
+    this->RunPutPhase([&](std::string& putError) {
+      Attempt(putError, [&]() {
+        if (first)
+        {
+          this->IO.DefineAttribute<std::string>(
+            "fides/schema",
+            GenerateCellGridSchemaJSON(
+              this->CellGridAgreed, this->StaticCellAttributes, this->SchemaHasTime()));
+          this->IO.DefineAttribute<std::string>("Fides_Data_Model", "cell_grid");
+          this->DefineCellGridAttributes(this->CellGridAgreed.CellTypes,
+                                         this->CellGridAgreed.AdiosAttributes);
+          this->DefineCellGridVariables(this->CellGridAgreed);
+        }
+        this->PutCellGridVariables(local);
+        this->PutTime();
+        this->Engine.PerformPuts();
+      });
+    });
   }
 
   /// Define the file-scope ADIOS2 attributes of a cell-grid layout. Every
@@ -3065,6 +3102,13 @@ struct FidesWriter::Impl
       }
     }
   }
+
+  /// Whether the schema names a step-time variable: a written step had a
+  /// time, or the write being planned has one. A time set in a step that
+  /// is then refused or left without a write does not count (see
+  /// CommitStep, AbandonStep and EndStep), so that such a step leaves
+  /// nothing behind.
+  bool SchemaHasTime() const { return this->TimeEverSet || this->TimeSet; }
 
   void PutTime()
   {
@@ -3263,7 +3307,7 @@ struct FidesWriter::Impl
             body.SetObject();
             FillDataSetBody(partitions[i].front(),
                             this->FieldsToWrite,
-                            this->TimeEverSet,
+                            this->SchemaHasTime(),
                             this->WriteAll,
                             body.GetAllocator(),
                             body);
@@ -3321,6 +3365,7 @@ struct FidesWriter::Impl
     }
 
     // (d) Define and put.
+    this->CommitStep();
     this->FileKind = Kind::Collection;
     if (first)
     {
@@ -3333,33 +3378,208 @@ struct FidesWriter::Impl
         }
       }
     }
-    for (size_t i = 0; i < items.size(); ++i)
+    // Laying out an item's blocks is collective, so every rank does it for
+    // every item with data, even after a failure on this rank.
+    this->RunPutPhase([&](std::string& putError) {
+      for (size_t i = 0; i < items.size(); ++i)
+      {
+        // An item without data on any rank puts nothing, and reads back
+        // with no partitions in this step (rule 1).
+        if (!plans[i].HasData)
+        {
+          continue;
+        }
+        this->ItemPrefix = items[i].Name;
+        this->ComputeBlocks(partitions[i], plans[i].Types);
+        Attempt(putError, [&]() {
+          if (first)
+          {
+            this->DefineVariables(partitions[i]);
+          }
+          this->WriteCoordinates(partitions[i]);
+          this->WriteCells(partitions[i]);
+          this->WriteFields(partitions[i]);
+        });
+      }
+      this->ItemPrefix.clear();
+      Attempt(putError, [&]() {
+        if (first)
+        {
+          this->IO.DefineAttribute<std::string>(
+            "fides/schema", GenerateCollectionSchemaJSON(entries, this->SchemaHasTime(), assembly));
+          this->IO.DefineAttribute<std::string>("Fides_Data_Model", "collection");
+        }
+        this->PutTime();
+        this->Engine.PerformPuts();
+      });
+    });
+  }
+
+  // --- Step lifecycle ---
+  //
+  // ADIOS2 cannot drop a step: once the engine's BeginStep has been called,
+  // EndStep and Close both commit whatever was put. So BeginStep only opens
+  // the step in Fides, and a write opens the engine's step (CommitStep)
+  // once its planning phase has passed, before it defines attributes or
+  // puts anything. The planning phase changes none of the writer's state,
+  // so a write refused there leaves nothing behind, in the file or in the
+  // writer: the step is dropped, and the file's steps are those written.
+
+  /// Open the engine's step: from here on, what the write defines and puts
+  /// goes into the file. Every rank gets here together, since each check
+  /// before it fails on every rank or on none. Attributes are defined only
+  /// after this: with BP5 they are marshaled as soon as they are defined.
+  ///
+  /// The engine's BeginStep can fail on some ranks only, so the ranks agree
+  /// on it (one more collective call) before any of them goes on. Nothing
+  /// has been put then, but the ranks' engines no longer agree on whether
+  /// a step is open, and any collective ADIOS2 call could wait forever
+  /// (EndStep, and Close, which ends an open step). The writer therefore
+  /// leaves the engine alone from then on: the step is not ended, every
+  /// later BeginStep and write throws, and Close and the destructor do not
+  /// close the engine (ADIOS2 releases it without a collective call when
+  /// the writer is destroyed; the steps written before stay readable).
+  void CommitStep()
+  {
+    // The write passed its checks, so its time becomes part of the file.
+    this->TimeEverSet = this->TimeEverSet || this->TimeSet;
+    if (this->EngineInStep)
     {
-      // An item without data on any rank puts nothing, and reads back with
-      // no partitions in this step (rule 1).
-      if (!plans[i].HasData)
-      {
-        continue;
-      }
-      this->ItemPrefix = items[i].Name;
-      this->ComputeBlocks(partitions[i], plans[i].Types);
-      if (first)
-      {
-        this->DefineVariables(partitions[i]);
-      }
-      this->WriteCoordinates(partitions[i]);
-      this->WriteCells(partitions[i]);
-      this->WriteFields(partitions[i]);
+      return;
     }
+    std::string error;
+    try
+    {
+      this->Engine.BeginStep();
+      this->EngineInStep = true;
+    }
+    catch (const std::exception& e)
+    {
+      error = std::string("FidesWriter: the ADIOS2 engine could not begin a step: ") + e.what();
+    }
+    catch (...)
+    {
+      error = "FidesWriter: the ADIOS2 engine could not begin a step";
+    }
+    try
+    {
+      this->ThrowIfAnyRankFailed(error);
+    }
+    catch (...)
+    {
+      this->EngineInStep = false;
+      this->EngineFailed = true;
+      throw;
+    }
+  }
+
+  /// Run \c putPhase, the part of a write after CommitStep, then fail on
+  /// every rank if it failed on any. The planning phase leaves nothing
+  /// here that should fail, so this guards against ADIOS2 errors, which can
+  /// fail on one rank only; the ranks must then still end the step
+  /// together. \c putPhase gets the error to record into (see Attempt), and
+  /// must make its collective calls whether or not something failed before
+  /// them.
+  ///
+  /// The first step defines the schema and the variables. When it fails
+  /// here, the file is left without a usable schema and its step cannot be
+  /// dropped, so the writer refuses every later step (FirstStepFailed). The
+  /// failure is thrown on every rank, so all of them get there.
+  template <typename F>
+  void RunPutPhase(F&& putPhase)
+  {
+    std::string error;
+    putPhase(error);
+    try
+    {
+      this->ThrowIfAnyRankFailed(error);
+    }
+    catch (...)
+    {
+      if (!this->FirstStepWritten)
+      {
+        this->FirstStepFailed = true;
+      }
+      throw;
+    }
+    this->FirstStepWritten = true;
+  }
+
+  /// Run \c f unless an earlier part of the put phase failed, and record a
+  /// failure in \c error instead of throwing.
+  template <typename F>
+  static void Attempt(std::string& error, F&& f)
+  {
+    if (!error.empty())
+    {
+      return;
+    }
+    try
+    {
+      f();
+    }
+    catch (const std::exception& e)
+    {
+      error = e.what();
+      if (error.empty())
+      {
+        error = "FidesWriter: write failed";
+      }
+    }
+    catch (...)
+    {
+      error = "FidesWriter: write failed with an unknown exception";
+    }
+  }
+
+  /// Run a call that is part of the current step (a write, or a collective
+  /// check made for one), and end the step if it throws: the caller cannot
+  /// tell what was written, and would otherwise be left inside the step.
+  template <typename F>
+  auto RunInStep(F&& f) -> decltype(f())
+  {
+    if (!this->InStep)
+    {
+      return f();
+    }
+    try
+    {
+      return f();
+    }
+    catch (...)
+    {
+      this->AbandonStep();
+      throw;
+    }
+  }
+
+  /// End the current step after a failed call. It runs while an exception
+  /// is in flight, so it must not throw. Every rank gets here together
+  /// (failures are agreed before they are thrown), so the collective
+  /// EndStep below cannot leave a rank waiting.
+  void AbandonStep() noexcept
+  {
     this->ItemPrefix.clear();
-    if (first)
+    this->TimeSet = false;
+    this->InStep = false;
+    this->StepAbandoned = true;
+    if (this->EngineInStep)
     {
-      this->IO.DefineAttribute<std::string>(
-        "fides/schema", GenerateCollectionSchemaJSON(entries, this->TimeEverSet, assembly));
-      this->IO.DefineAttribute<std::string>("Fides_Data_Model", "collection");
+      // What an earlier write of this step put, or what this one put
+      // before failing after CommitStep, cannot be taken back: ADIOS2 has
+      // no way to drop a step, and closing the engine commits it too.
+      // Ending it now keeps the writer usable.
+      this->EngineInStep = false;
+      try
+      {
+        this->Engine.EndStep();
+      }
+      // An exception is already in flight; this one cannot be reported.
+      // NOLINTNEXTLINE(bugprone-empty-catch)
+      catch (...)
+      {
+      }
     }
-    this->PutTime();
-    this->Engine.PerformPuts();
   }
 
   // --- Member data ---
@@ -3391,7 +3611,19 @@ struct FidesWriter::Impl
   std::set<std::string> StaticCellAttributes;
   size_t CellGridPartitionCount = 0;
   bool CloseCalled = false;
+  // A step is open in Fides (BeginStep, not yet ended or abandoned).
   bool InStep = false;
+  // The engine's step is open (see CommitStep).
+  bool EngineInStep = false;
+  // A failed write ended the step; EndStep is then a no-op.
+  bool StepAbandoned = false;
+  // The put phase of a write succeeded, so the schema is in the file.
+  bool FirstStepWritten = false;
+  // The first step failed after its checks: nothing more can be written.
+  bool FirstStepFailed = false;
+  // The engine could not begin a step on some rank (see CommitStep): it is
+  // left alone, neither stepped nor closed.
+  bool EngineFailed = false;
 
 
   // Field filtering
@@ -3496,56 +3728,96 @@ FidesWriter::FidesWriter(const std::string& outputFile,
 
 FidesWriter::~FidesWriter()
 {
-  if (this->PImpl && this->PImpl->EngineOpen && !this->PImpl->CloseCalled)
+  if (!this->PImpl || !this->PImpl->EngineOpen || this->PImpl->CloseCalled ||
+      this->PImpl->EngineFailed)
   {
-    if (this->PImpl->InStep)
-    {
-      this->PImpl->Engine.EndStep();
-      this->PImpl->InStep = false;
-    }
-    this->PImpl->Engine.Close();
+    return;
+  }
+  // A destructor must not throw, and may run while an exception unwinds.
+  try
+  {
     this->PImpl->CloseCalled = true;
+    // Commit a step left open after a successful write, as Close would; a
+    // step with nothing written is dropped.
+    if (this->PImpl->EngineInStep)
+    {
+      this->PImpl->EngineInStep = false;
+      this->PImpl->Engine.EndStep();
+    }
+    this->PImpl->InStep = false;
+    this->PImpl->Engine.Close();
+  }
+  // A destructor must not throw.
+  // NOLINTNEXTLINE(bugprone-empty-catch)
+  catch (...)
+  {
   }
 }
 
 void FidesWriter::BeginStep()
 {
+  if (this->PImpl->InStep)
+  {
+    throw std::logic_error("EndStep() must be called before the next BeginStep().");
+  }
+  this->PImpl->ThrowIfFirstStepFailed();
   this->PImpl->EnsureEngineOpen();
-  this->PImpl->Engine.BeginStep();
+  // The engine's step is opened by the first write that passes its checks
+  // (see Impl::CommitStep), so that a refused write leaves no step behind.
   this->PImpl->InStep = true;
+  this->PImpl->StepAbandoned = false;
 }
 
 FidesWriter::WriteKind FidesWriter::NegotiateWriteKind(WriteKind local,
                                                        const std::string& localError)
 {
-  return this->PImpl->NegotiateWriteKind(local, localError);
+  return this->PImpl->RunInStep(
+    [&]() { return this->PImpl->NegotiateWriteKind(local, localError); });
 }
 
 void FidesWriter::ThrowIfAnyRankFailed(const std::string& localError)
 {
-  this->PImpl->ThrowIfAnyRankFailed(localError);
+  this->PImpl->RunInStep([&]() { this->PImpl->ThrowIfAnyRankFailed(localError); });
 }
 
 void FidesWriter::Write(const std::vector<PartitionInfo>& partitions)
 {
-  this->PImpl->DoWrite(partitions);
+  this->PImpl->RunInStep([&]() { this->PImpl->DoWrite(partitions); });
 }
 
 void FidesWriter::Write(const std::vector<CellGridPartitionInfo>& partitions)
 {
-  this->PImpl->DoWriteCellGrid(partitions);
+  this->PImpl->RunInStep([&]() { this->PImpl->DoWriteCellGrid(partitions); });
 }
 
 void FidesWriter::WriteCollection(const std::vector<CollectionItem>& items,
                                   const AssemblyNode* assembly)
 {
-  this->PImpl->DoWriteCollection(items, assembly);
+  this->PImpl->RunInStep([&]() { this->PImpl->DoWriteCollection(items, assembly); });
 }
 
 void FidesWriter::EndStep()
 {
-  this->PImpl->Engine.EndStep();
+  if (!this->PImpl->InStep)
+  {
+    // The step was ended when a write failed; ending it again is harmless.
+    if (this->PImpl->StepAbandoned)
+    {
+      this->PImpl->StepAbandoned = false;
+      return;
+    }
+    throw std::logic_error("BeginStep() must be called before EndStep().");
+  }
   this->PImpl->InStep = false;
+  // The file's steps are those written: a step in which nothing was written
+  // never opened the engine's step, and is dropped.
+  if (this->PImpl->EngineInStep)
+  {
+    this->PImpl->EngineInStep = false;
+    this->PImpl->Engine.EndStep();
+  }
+  // A time no write of this step put belongs to no step.
+  this->PImpl->TimeSet = false;
 }
 
 void FidesWriter::Close()
@@ -3554,10 +3826,12 @@ void FidesWriter::Close()
   {
     throw std::logic_error("EndStep() must be called before Close().");
   }
-  if (this->PImpl->EngineOpen && !this->PImpl->CloseCalled)
+  // After the engine failed to begin a step (see Impl::CommitStep), it is
+  // not closed: the ranks no longer agree on its state.
+  if (this->PImpl->EngineOpen && !this->PImpl->CloseCalled && !this->PImpl->EngineFailed)
   {
-    this->PImpl->Engine.Close();
     this->PImpl->CloseCalled = true;
+    this->PImpl->Engine.Close();
   }
 }
 
@@ -3588,7 +3862,6 @@ void FidesWriter::SetCurrentTime(double t)
 {
   this->PImpl->CurrentTime = t;
   this->PImpl->TimeSet = true;
-  this->PImpl->TimeEverSet = true;
 }
 
 void FidesWriter::SetWriteFields(const std::set<std::string>& fields)
