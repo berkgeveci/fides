@@ -112,6 +112,12 @@ void FidesDataSetWriter::SetWriteAllFields(bool writeAll)
   this->Writer->SetWriteAllFields(writeAll);
 }
 
+void FidesDataSetWriter::SetStaticCellAttributes(const std::vector<std::string>& attributeNames)
+{
+  this->Writer->SetStaticCellAttributes(
+    std::set<std::string>(attributeNames.begin(), attributeNames.end()));
+}
+
 void FidesDataSetWriter::BeginStep()
 {
   this->Writer->BeginStep();
@@ -128,9 +134,21 @@ void FidesDataSetWriter::Write(const fides::VTKCollection& dataSets)
   auto extraction = fides::ExtractVTKPartitions(
     dataSets.Get(), this->WriteAll ? std::set<std::string>() : this->FieldsToWrite);
   // ExtractVTKPartitions throws if both kinds are present in one step,
-  // so exactly one of these vectors is non-empty here (or both are
-  // empty, which also means "nothing to do").
+  // so at most one of these vectors is non-empty here. A rank with
+  // neither cannot tell which collective write path the others take, so
+  // the ranks agree on it.
+  using Kind = FidesWriter::WriteKind;
+  Kind kind = Kind::None;
   if (!extraction.CellGrids.empty())
+  {
+    kind = Kind::CellGrid;
+  }
+  else if (!extraction.DataSets.empty())
+  {
+    kind = Kind::DataSet;
+  }
+  kind = this->Writer->NegotiateWriteKind(kind);
+  if (kind == Kind::CellGrid)
   {
     this->Writer->Write(extraction.CellGrids);
   }

@@ -55,6 +55,24 @@ public:
   /// Open a new step. Must be called before Write().
   void BeginStep();
 
+  /// What a rank is about to write in a step.
+  enum class WriteKind
+  {
+    None,      ///< nothing: the rank has no partitions
+    DataSet,   ///< Write(std::vector<PartitionInfo>)
+    CellGrid,  ///< Write(std::vector<CellGridPartitionInfo>)
+    Collection ///< WriteCollection
+  };
+
+  /// Agree with the other MPI ranks on what the current step writes
+  /// (collective; returns \c local without MPI). The three write paths
+  /// make different collective calls, so a rank that has nothing to write
+  /// cannot pick one on its own: it gets the kind the other ranks write
+  /// and must call the matching overload with no partitions. Throws, on
+  /// every rank, when ranks with data disagree, or when some ranks write a
+  /// collection and others carry no items.
+  WriteKind NegotiateWriteKind(WriteKind local);
+
   /// Write partition data for the current step.
   /// BeginStep() must have been called first.
   void Write(const std::vector<PartitionInfo>& partitions);
@@ -64,6 +82,15 @@ public:
   /// called, the other will throw to keep the schema consistent across
   /// steps. WriteCollection (below) further extends this to a third
   /// "collection" mode that cannot be mixed with either Write overload.
+  ///
+  /// Each partition with data becomes one block of every cell-grid
+  /// variable, so all partitions, on all MPI ranks and in all steps, must
+  /// share one structure: cell types, cell attributes, function spaces,
+  /// array names and element types. Partitions without data in any role
+  /// are skipped; a partition with data in some roles but not others
+  /// (e.g. no cells of one of its cell types) is rejected, since empty
+  /// blocks cannot be read back. Under MPI this call is collective, and a
+  /// rank without partitions must still call it.
   void Write(const std::vector<CellGridPartitionInfo>& partitions);
 
   /// Write a multi-dataset (PDC) collection for the current step. Each
@@ -72,6 +99,9 @@ public:
   /// optional assembly tree) is emitted. \c assembly may be null. The
   /// collection path is single-kind: it cannot be mixed with either of
   /// the Write overloads on the same engine.
+  ///
+  /// Items hold data-set partitions; vtkCellGrid items are not supported
+  /// yet (FidesDataSetWriter refuses them).
   ///
   /// File-size note: write-side array deduplication is not implemented.
   /// Each item's coordinates and cells are serialized to their own
@@ -118,6 +148,13 @@ public:
   /// no fields are written (geometry only).
   /// Must be called before the first BeginStep().
   void SetWriteAllFields(bool writeAll);
+
+  /// Mark cell-grid attributes as static in the schema: the reader reads
+  /// them once and reuses them for every later step. Only correct when the
+  /// attributes and the partitions do not change between steps; the writer
+  /// throws when the number of partitions changes. By default no attribute
+  /// is static. Must be called before the first BeginStep().
+  void SetStaticCellAttributes(const std::set<std::string>& attributeNames);
 
   /// Generate a Fides JSON schema string from PartitionInfo metadata,
   /// without writing any file. Useful for inspecting the data layout.

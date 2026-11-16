@@ -8,10 +8,13 @@
 //
 //============================================================================
 
-// Round-trip smoke test for the vtkCellGrid write path: build a minimal
-// one-cell vtkDGHex vtkCellGrid in memory, write it via the new
-// FidesDataSetWriter cellgrid path, read it back through DataSetReader,
-// and verify the structural metadata and array data survive.
+// Round-trip tests for the vtkCellGrid write path (partitioned datasets of
+// cell grids): a minimal one-cell vtkDGHex grid with source-spec extras,
+// several partitions with mixed cell types, empty partitions, several steps,
+// field selection, and the structure checks that reject partitions which
+// cannot be written as one block per partition.
+
+#include "CellGridTestUtils.h"
 
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
@@ -27,6 +30,7 @@
 #include <vtkDoubleArray.h>
 #include <vtkFiltersCellGrid.h>
 #include <vtkIOCellGrid.h>
+#include <vtkImageData.h>
 #include <vtkNew.h>
 #include <vtkPartitionedDataSet.h>
 #include <vtkSmartPointer.h>
@@ -325,6 +329,334 @@ bool TestCellGridRoundTrip()
   return ok;
 }
 
+/// Write \c grids as one partitioned dataset per step.
+void WritePDS(const std::string& filename,
+              const std::vector<std::vector<vtkSmartPointer<vtkCellGrid>>>& steps,
+              const std::vector<std::string>* fields = nullptr,
+              bool withTime = false,
+              const std::vector<std::string>& staticAttributes = {})
+{
+  fides::io::FidesDataSetWriter writer(filename);
+  if (fields)
+  {
+    writer.SetWriteFields(*fields);
+  }
+  writer.SetStaticCellAttributes(staticAttributes);
+  for (size_t step = 0; step < steps.size(); ++step)
+  {
+    writer.BeginStep();
+    if (withTime)
+    {
+      writer.SetCurrentTime(0.5 * static_cast<double>(step));
+    }
+    writer.Write(cgtest::MakePDS(steps[step]));
+    writer.EndStep();
+  }
+  writer.Close();
+}
+
+/// Three partitions with two cell types each, distinct values per
+/// partition, and an empty (zero-cell) partition in the middle that the
+/// writer skips.
+bool TestMultiPartition()
+{
+  const std::string filename = "test-vtk-cellgrid-write-multi.bp";
+  cgtest::RemoveBP(filename);
+
+  std::vector<cgtest::CellGridOptions> opts(3);
+  for (size_t i = 0; i < opts.size(); ++i)
+  {
+    opts[i].CellTypes = { "vtkDGHex", "vtkDGTet" };
+    opts[i].CellsPerType = static_cast<int>(i) + 1;
+    opts[i].Offset = 10.0 * static_cast<double>(i);
+    opts[i].Scalars = { "scalar0", "scalar1" };
+  }
+  cgtest::CellGridOptions empty = opts[0];
+  empty.CellsPerType = 0;
+
+  WritePDS(filename,
+           { { cgtest::BuildCellGrid(opts[0]),
+               cgtest::BuildCellGrid(empty),
+               cgtest::BuildCellGrid(opts[1]),
+               cgtest::BuildCellGrid(opts[2]) } });
+
+  bool ok = cgtest::Check(cgtest::NumberOfBlocks(filename) == 3,
+                          "multi-partition: expected 3 blocks, got " +
+                            std::to_string(cgtest::NumberOfBlocks(filename)));
+  auto container = cgtest::ReadVTK(filename);
+  auto output = fides::GetAsVTKPDS(*container);
+  if (!cgtest::Check(output->GetNumberOfPartitions() == 3,
+                     "multi-partition: expected 3 partitions, got " +
+                       std::to_string(output->GetNumberOfPartitions())))
+  {
+    return false;
+  }
+  for (unsigned int i = 0; i < 3; ++i)
+  {
+    ok = cgtest::CheckCellGrid(
+           output->GetPartitionAsDataObject(i), opts[i], "multi-partition " + std::to_string(i)) &&
+      ok;
+  }
+  if (ok)
+  {
+    std::cout << "TestMultiPartition passed" << std::endl;
+  }
+  return ok;
+}
+
+/// A grid written next to its own ShallowCopy and DeepCopy. vtkCellGrid
+/// keeps its cell types in an unordered map, and a copy adds them to the
+/// new grid in the order it iterates the source, which can leave the copy
+/// reporting a different GetCellTypes() order than the original. VTK
+/// filters copy their inputs routinely, so partitions with the same
+/// content but different copy histories must not be treated as having
+/// different structures.
+bool TestPartitionOrder()
+{
+  const std::string filename = "test-vtk-cellgrid-write-order.bp";
+  cgtest::RemoveBP(filename);
+
+  cgtest::CellGridOptions opts;
+  opts.CellTypes = { "vtkDGHex", "vtkDGTet" };
+  opts.Scalars = { "scalar0", "scalar1" };
+
+  auto original = cgtest::BuildCellGrid(opts);
+  auto shallow = vtkSmartPointer<vtkCellGrid>::New();
+  shallow->ShallowCopy(original);
+  auto deep = vtkSmartPointer<vtkCellGrid>::New();
+  deep->DeepCopy(original);
+  const std::vector<vtkSmartPointer<vtkCellGrid>> grids{ original, shallow, deep };
+
+  if (original->GetCellTypes() == shallow->GetCellTypes() &&
+      original->GetCellTypes() == deep->GetCellTypes())
+  {
+    // Not a failure: the writer is fine either way, but this case is then
+    // not exercised by this VTK and standard library.
+    std::cout << "TestPartitionOrder: note: the copies report the same cell type order as "
+                 "the original"
+              << std::endl;
+  }
+
+  bool ok = true;
+  try
+  {
+    WritePDS(filename, { grids });
+  }
+  catch (const std::exception& e)
+  {
+    return Check(false, std::string("partition order: write failed: ") + e.what());
+  }
+
+  auto container = cgtest::ReadVTK(filename);
+  auto output = fides::GetAsVTKPDS(*container);
+  if (!cgtest::Check(output && output->GetNumberOfPartitions() == grids.size(),
+                     "partition order: expected " + std::to_string(grids.size()) + " partitions"))
+  {
+    return false;
+  }
+  for (unsigned int i = 0; i < grids.size(); ++i)
+  {
+    ok = cgtest::CheckCellGrid(
+           output->GetPartitionAsDataObject(i), opts, "partition order " + std::to_string(i)) &&
+      ok;
+  }
+  if (ok)
+  {
+    std::cout << "TestPartitionOrder passed" << std::endl;
+  }
+  return ok;
+}
+
+/// Three steps with time values, read back by streaming. By default every
+/// attribute is dynamic; with the shape marked static the reader keeps the
+/// first step's points while the scalars change every step.
+bool TestSteps(bool staticShape)
+{
+  const std::string filename =
+    std::string("test-vtk-cellgrid-write-steps") + (staticShape ? "-static" : "") + ".bp";
+  const std::string label = staticShape ? "static steps" : "steps";
+  cgtest::RemoveBP(filename);
+
+  std::vector<cgtest::CellGridOptions> opts(3);
+  std::vector<std::vector<vtkSmartPointer<vtkCellGrid>>> steps;
+  for (size_t step = 0; step < opts.size(); ++step)
+  {
+    opts[step].Offset = 10.0 * static_cast<double>(step);
+    steps.push_back({ cgtest::BuildCellGrid(opts[step]), cgtest::BuildCellGrid(opts[step]) });
+  }
+  WritePDS(filename,
+           steps,
+           nullptr,
+           /*withTime=*/true,
+           staticShape ? std::vector<std::string>{ "shape" } : std::vector<std::string>{});
+
+  bool ok = true;
+  {
+    fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+    auto md = reader.ReadMetaData(cgtest::Paths(filename));
+    ok = cgtest::Check(md.Has(fides::keys::TIME_ARRAY()), "steps: missing time array") && ok;
+    if (md.Has(fides::keys::TIME_ARRAY()))
+    {
+      const auto& times = md.Get<fides::metadata::Vector<double>>(fides::keys::TIME_ARRAY()).Data;
+      ok = cgtest::Check(times == std::vector<double>{ 0.0, 0.5, 1.0 },
+                         "steps: unexpected time values") &&
+        ok;
+    }
+  }
+
+  fides::io::DataSetReader reader(
+    filename, fides::io::DataSetReader::DataModelInput::BPFile, /*streamSteps=*/true);
+  fides::metadata::MetaData selections;
+  for (size_t step = 0; step < opts.size(); ++step)
+  {
+    if (!cgtest::Check(reader.PrepareNextStep(cgtest::Paths(filename)) == fides::StepStatus::OK,
+                       "steps: PrepareNextStep failed at step " + std::to_string(step)))
+    {
+      return false;
+    }
+    auto container =
+      reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
+    auto output = fides::GetAsVTKPDS(*container);
+    ok = cgtest::Check(output->GetNumberOfPartitions() == 2,
+                       "steps: expected 2 partitions at step " + std::to_string(step)) &&
+      ok;
+    for (unsigned int i = 0; i < output->GetNumberOfPartitions(); ++i)
+    {
+      ok = cgtest::CheckCellGrid(output->GetPartitionAsDataObject(i),
+                                 opts[step],
+                                 label + ": step " + std::to_string(step) + " partition " +
+                                   std::to_string(i),
+                                 staticShape ? std::optional<double>(0.0) : std::nullopt) &&
+        ok;
+    }
+  }
+  ok =
+    cgtest::Check(reader.PrepareNextStep(cgtest::Paths(filename)) == fides::StepStatus::EndOfStream,
+                  "steps: expected end of stream after 3 steps") &&
+    ok;
+  if (ok)
+  {
+    std::cout << "TestSteps(" << label << ") passed" << std::endl;
+  }
+  return ok;
+}
+
+/// SetWriteFields applies to cell attributes; the shape is always kept.
+bool TestFieldSelection()
+{
+  const std::string filename = "test-vtk-cellgrid-write-fields.bp";
+  cgtest::RemoveBP(filename);
+
+  cgtest::CellGridOptions o;
+  o.Scalars = { "scalar0", "scalar1" };
+  const std::vector<std::string> fields{ "scalar1" };
+  WritePDS(filename, { { cgtest::BuildCellGrid(o) } }, &fields);
+
+  auto container = cgtest::ReadVTK(filename);
+  auto output = fides::GetAsVTKPDS(*container);
+  auto* cg = vtkCellGrid::SafeDownCast(output->GetPartitionAsDataObject(0));
+  if (!cgtest::Check(cg != nullptr, "fields: expected a vtkCellGrid partition"))
+  {
+    return false;
+  }
+  bool ok = cgtest::Check(cg->GetCellAttributeIds().size() == 2,
+                          "fields: expected shape + scalar1, got " +
+                            std::to_string(cg->GetCellAttributeIds().size()) + " attributes");
+  ok = cgtest::Check(cg->GetShapeAttribute() != nullptr, "fields: shape dropped") && ok;
+  ok = cgtest::Check(cg->GetCellAttributeByName("scalar1") != nullptr, "fields: scalar1 missing") &&
+    ok;
+  ok = cgtest::Check(cg->GetCellAttributeByName("scalar0") == nullptr,
+                     "fields: scalar0 written although not selected") &&
+    ok;
+  if (ok)
+  {
+    std::cout << "TestFieldSelection passed" << std::endl;
+  }
+  return ok;
+}
+
+/// Partitions that cannot be written as one block per partition are
+/// rejected with a message naming the problem.
+bool TestStructureErrors()
+{
+  const std::string filename = "test-vtk-cellgrid-write-errors.bp";
+  bool ok = true;
+
+  auto expectThrow = [&](const std::vector<std::vector<vtkSmartPointer<vtkCellGrid>>>& steps,
+                         const std::string& expected,
+                         const std::string& label) {
+    cgtest::RemoveBP(filename);
+    ok = cgtest::Throws([&]() { WritePDS(filename, steps); }, expected, label) && ok;
+  };
+
+  cgtest::CellGridOptions base;
+  cgtest::CellGridOptions order2 = base;
+  order2.ShapeOrder = 2;
+  expectThrow({ { cgtest::BuildCellGrid(base), cgtest::BuildCellGrid(order2) } },
+              "shape/vtkDGHex/order",
+              "errors: partitions with different shape order");
+
+  cgtest::CellGridOptions floats = base;
+  floats.FloatScalars = true;
+  expectThrow({ { cgtest::BuildCellGrid(base), cgtest::BuildCellGrid(floats) } },
+              "variable 'scalar0/vtkDGHex'",
+              "errors: partitions with different element types");
+
+  cgtest::CellGridOptions twoTypes;
+  twoTypes.CellTypes = { "vtkDGHex", "vtkDGTet" };
+  cgtest::CellGridOptions noTets = twoTypes;
+  noTets.CellCounts = { 2, 0 };
+  expectThrow({ { cgtest::BuildCellGrid(twoTypes), cgtest::BuildCellGrid(noTets) } },
+              "must have cells of every cell type",
+              "errors: partition without cells of a registered cell type");
+
+  cgtest::CellGridOptions more = base;
+  more.Scalars = { "scalar0", "scalar1" };
+  expectThrow({ { cgtest::BuildCellGrid(base) }, { cgtest::BuildCellGrid(more) } },
+              "cannot change between steps",
+              "errors: structure changed between steps");
+
+  cgtest::RemoveBP(filename);
+  ok = cgtest::Throws(
+         [&]() {
+           WritePDS(filename,
+                    { { cgtest::BuildCellGrid(base) },
+                      { cgtest::BuildCellGrid(base), cgtest::BuildCellGrid(base) } },
+                    nullptr,
+                    false,
+                    { "shape" });
+         },
+         "has static cell attributes but 2 partitions in this step and 1 in the first",
+         "errors: partition count changed with a static shape") &&
+    ok;
+
+  {
+    cgtest::RemoveBP(filename);
+    vtkNew<vtkImageData> image;
+    image->SetDimensions(2, 2, 2);
+    vtkNew<vtkPartitionedDataSet> pds;
+    pds->SetNumberOfPartitions(2);
+    pds->SetPartition(0, cgtest::BuildCellGrid(base));
+    pds->SetPartition(1, image);
+    ok = cgtest::Throws(
+           [&]() {
+             fides::io::FidesDataSetWriter writer(filename);
+             writer.BeginStep();
+             writer.Write(pds);
+             writer.EndStep();
+           },
+           "vtkCellGrid",
+           "errors: partitioned dataset mixing vtkCellGrid and vtkDataSet") &&
+      ok;
+  }
+
+  if (ok)
+  {
+    std::cout << "TestStructureErrors passed" << std::endl;
+  }
+  return ok;
+}
+
 } // namespace
 
 int main(int /*argc*/, char** /*argv*/)
@@ -340,6 +672,12 @@ int main(int /*argc*/, char** /*argv*/)
 #endif
 
   bool ok = TestCellGridRoundTrip();
+  ok = TestMultiPartition() && ok;
+  ok = TestPartitionOrder() && ok;
+  ok = TestSteps(/*staticShape=*/false) && ok;
+  ok = TestSteps(/*staticShape=*/true) && ok;
+  ok = TestFieldSelection() && ok;
+  ok = TestStructureErrors() && ok;
 
 #if FIDES_USE_MPI
   MPI_Finalize();

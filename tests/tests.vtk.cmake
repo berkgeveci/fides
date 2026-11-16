@@ -143,4 +143,15 @@ if(FIDES_USE_MPI)
       ${MPIEXEC_NUMPROC_FLAG} 2 $<TARGET_FILE:test-vtk-write-mpi>
   )
   fides_test_workdir(test-vtk-write-mpi)
+
+  add_executable(test-cellgrid-write-mpi test-cellgrid-write-mpi.cxx)
+  target_link_libraries(test-cellgrid-write-mpi PRIVATE fides VTK::CommonCore
+    VTK::CommonDataModel VTK::FiltersCellGrid VTK::IOCellGrid ${MPI_LIBS})
+  add_test(NAME test-cellgrid-write-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-cellgrid-write-mpi>
+  )
+  # A collective mismatch shows up as a hang, not a failure.
+  set_tests_properties(test-cellgrid-write-mpi PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-cellgrid-write-mpi)
 endif()
