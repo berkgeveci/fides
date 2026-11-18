@@ -678,6 +678,168 @@ std::vector<Target> Targets()
   return targets;
 }
 
+
+/// Check that \c container holds only partition 1 of the data set or cell
+/// grid of \c step, or no partitions when the layout has no data in the step.
+bool CheckSelectedBlock(fides::DataContainer& container,
+                        bool cellGrid,
+                        size_t step,
+                        const Layout& layout,
+                        const std::string& label)
+{
+  auto pds = fides::GetAsVTKPDS(container);
+  if (!Check(pds != nullptr, label + ": no partitioned data set"))
+  {
+    return false;
+  }
+  const unsigned int want = Has(layout.DataSteps, step) ? 1 : 0;
+  if (!Check(pds->GetNumberOfPartitions() == want,
+             label + ": " + std::to_string(pds->GetNumberOfPartitions()) +
+               " partitions, expected " + std::to_string(want)))
+  {
+    return false;
+  }
+  if (want == 0)
+  {
+    return true;
+  }
+  const bool hasField = Has(layout.FieldSteps, step);
+  if (cellGrid)
+  {
+    auto* cg = vtkCellGrid::SafeDownCast(pds->GetPartitionAsDataObject(0));
+    if (!Check(cg != nullptr, label + ": not a vtkCellGrid") ||
+        !Check(cg->GetNumberOfCells() == 1, label + ": wrong number of cells"))
+    {
+      return false;
+    }
+    auto* temp = cg->GetCellAttributeByName("temp");
+    vtkDataArray* values = nullptr;
+    if (temp)
+    {
+      auto info = temp->GetCellTypeInfo(vtkStringToken("vtkDGTri"));
+      values = info.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("values"));
+    }
+    return hasField ? CheckValues(values, step, 1, label + " attribute temp")
+                    : Check(values == nullptr || values->GetNumberOfValues() == 0,
+                            label + ": attribute temp should have no values");
+  }
+  auto* ug = vtkUnstructuredGrid::SafeDownCast(pds->GetPartition(0));
+  if (!Check(ug != nullptr, label + ": not a vtkUnstructuredGrid") ||
+      !Check(ug->GetNumberOfPoints() == static_cast<vtkIdType>(NumPoints) &&
+               ug->GetNumberOfCells() == 1,
+             label + ": wrong number of points or cells"))
+  {
+    return false;
+  }
+  double point[3];
+  ug->GetPoint(0, point);
+  bool ok = Check(point[0] == Points(1)[0], label + ": not the points of partition 1");
+  vtkDataArray* f = ug->GetPointData()->GetArray("f");
+  return (hasField ? CheckValues(f, step, 1, label + " field f")
+                   : Check(f == nullptr, label + ": field f should be absent")) &&
+    ok;
+}
+
+/// Reads with a block selection of steps in which the target has no data:
+/// the selected partition is read in the steps that have data, with the
+/// rules of the unselected reads for the other steps.
+bool TestBlockSelection(const std::string& engine)
+{
+  const std::set<size_t> allSteps{ 0, 1, 2, 3 };
+  const std::vector<std::pair<std::string, Layout>> layouts{
+    { "dynamic-mesh", { false, { 0, 2 }, { 0, 2 }, { 0, 2 } } },
+    { "static-mesh", { true, { 0, 2 }, { 0, 2 }, allSteps } },
+  };
+  bool ok = true;
+  for (const auto& [name, layout] : layouts)
+  {
+    for (bool cellGrid : { false, true })
+    {
+      const std::string label =
+        std::string("block-selection ") + (cellGrid ? "cell-grid " : "data-set ") + name;
+      const std::string filename = std::string("test-empty-steps-block-selection-") +
+        (cellGrid ? "cell-grid-" : "data-set-") + name + "-" + engine + ".bp";
+      Write(
+        filename,
+        engine,
+        [cellGrid](adios2::IO& io) {
+          if (cellGrid)
+          {
+            DefineCellGridAttributes(io);
+            DefineCellGrid(io, "");
+          }
+          else
+          {
+            DefineDataSet(io, "");
+          }
+        },
+        [cellGrid, layout = layout](adios2::IO& io, adios2::Engine& writer, size_t step) {
+          if (cellGrid)
+          {
+            PutCellGrid(io, writer, "", layout, step);
+          }
+          else
+          {
+            PutDataSet(io, writer, "", layout, step);
+          }
+        });
+      const std::string schema = cellGrid ? CellGridSchema(layout) : DataSetSchema(layout);
+      std::unordered_map<std::string, std::string> paths{ { "source", filename } };
+      fides::metadata::Vector<size_t> blocks;
+      blocks.Data.push_back(1);
+
+      {
+        fides::io::DataSetReader reader(schema,
+                                        fides::io::DataSetReader::DataModelInput::JSONString);
+        reader.ReadMetaData(paths);
+        for (size_t step : { 3, 1, 2, 0, 3, 2 })
+        {
+          const std::string slabel = label + " random-access step " + std::to_string(step);
+          try
+          {
+            fides::metadata::MetaData selections;
+            selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
+            selections.Set(fides::keys::BLOCK_SELECTION(), blocks);
+            auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+            ok = CheckSelectedBlock(*container, cellGrid, step, layout, slabel) && ok;
+          }
+          catch (const std::exception& e)
+          {
+            ok = Check(false, slabel + ": " + e.what());
+          }
+        }
+      }
+
+      fides::io::DataSetReader reader(schema, fides::io::DataSetReader::DataModelInput::JSONString);
+      size_t step = 0;
+      for (; step < NumSteps + 1; ++step)
+      {
+        if (reader.PrepareNextStep(paths) != fides::StepStatus::OK)
+        {
+          break;
+        }
+        const std::string slabel = label + " streaming step " + std::to_string(step);
+        try
+        {
+          fides::metadata::MetaData selections;
+          selections.Set(fides::keys::BLOCK_SELECTION(), blocks);
+          auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+          ok = CheckSelectedBlock(*container, cellGrid, step, layout, slabel) && ok;
+        }
+        catch (const std::exception& e)
+        {
+          // The step was left open, so no further step can be read.
+          ok = Check(false, slabel + ": " + e.what());
+          break;
+        }
+      }
+      ok = Check(step == NumSteps, label + " streaming: read " + std::to_string(step) + " steps") &&
+        ok;
+    }
+  }
+  return ok;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -700,6 +862,7 @@ int main(int argc, char** argv)
     ok = ReadStepByStep(target, filename, label) && ok;
     ok = ReadRandomAccess(target, filename, label) && ok;
   }
+  ok = TestBlockSelection(engine) && ok;
 
 #if FIDES_USE_MPI
   MPI_Finalize();

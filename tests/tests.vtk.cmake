@@ -105,6 +105,19 @@ add_test(NAME test-empty-steps
 )
 fides_test_workdir(test-empty-steps)
 
+add_executable(test-empty-blocks test-empty-blocks.cxx)
+target_compile_definitions(test-empty-blocks PRIVATE ${MPI_DEFS})
+target_link_libraries(test-empty-blocks PRIVATE fides adios2::adios2 VTK::CommonCore
+  VTK::CommonDataModel ${MPI_LIBS})
+if(FIDES_USE_VISKORES)
+  # Also reads the data sets with the Viskores backend.
+  target_link_libraries(test-empty-blocks PRIVATE viskores::cont)
+endif()
+add_test(NAME test-empty-blocks
+  COMMAND test-empty-blocks
+)
+fides_test_workdir(test-empty-blocks)
+
 add_executable(test-vtk-cellgrid-write test-vtk-cellgrid-write.cxx)
 target_compile_definitions(test-vtk-cellgrid-write PRIVATE ${MPI_DEFS})
 target_link_libraries(test-vtk-cellgrid-write PRIVATE fides VTK::CommonCore
