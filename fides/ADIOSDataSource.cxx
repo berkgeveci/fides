@@ -741,7 +741,9 @@ std::vector<fides::RawArray> GetDimensionsInternal(adios2::IO& adiosIO,
   size_t step = 0;
   if (!SelectVariableStep(*reader, varADIOS2, selections, streaming, step))
   {
-    throw std::runtime_error("Variable " + varName + " has no data in the selected step.");
+    // The variable is absent from the selected step, as when reading step
+    // by step: there are no dimensions to report.
+    return {};
   }
 
   auto blocksInfo = reader->BlocksInfo(varADIOS2, step);

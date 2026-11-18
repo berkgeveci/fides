@@ -194,6 +194,13 @@ void createDimensionsJSON(std::shared_ptr<InternalMetadataSource> mdSource,
     dimVarName = retVal.second;
     CreateValueVariableDimensions(
       allocator, arrObj, "variable_dimensions", dataSourceName, dimVarName);
+    // The Fides_* attributes have no way to mark a variable static, so infer
+    // it: a dimensions variable written in only one step of several is marked
+    // static, to be read in every step.
+    if (mdSource && mdSource->IsWrittenOnce(dimVarName))
+    {
+      arrObj["dimensions"].AddMember("static", true, allocator);
+    }
   }
   else
   {
