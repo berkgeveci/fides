@@ -560,7 +560,8 @@ public:
 
   /// A cell-grid schema has no step_information unless the file has time
   /// values; its steps are those of the cell grid's data source. Returns 0
-  /// when there is no cell grid or its source cannot be opened.
+  /// when there is no cell grid or it has no data source. A source that
+  /// cannot be opened throws, as it does when the cell grid is read.
   size_t GetCellGridNumberOfSteps(const std::unordered_map<std::string, std::string>& paths)
   {
     for (const auto& ds : this->Datasets)
@@ -576,15 +577,8 @@ public:
       {
         return 0;
       }
-      try
-      {
-        sourceIter->second->OpenSource(paths, sourceName);
-        return sourceIter->second->GetNumberOfSteps();
-      }
-      catch (const std::exception&)
-      {
-        return 0;
-      }
+      sourceIter->second->OpenSource(paths, sourceName);
+      return sourceIter->second->GetNumberOfSteps();
     }
     return 0;
   }
