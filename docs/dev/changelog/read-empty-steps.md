@@ -17,6 +17,11 @@ and when selecting a step with `STEP_SELECTION`:
   blocks for them. For example, a static mesh written once with a field
   written in steps 0 and 2 is read in steps 1 and 3 without the field.
 
+A data set needs its coordinates: when they are not static and not in a step,
+the data set has no partitions in that step, even if its cell set is static
+(a mesh with fixed topology and moving points). Before, such a step was read
+as partitions with cells but no points.
+
 A file has no marker for a target being empty in a step, so a step without a
 target's non-static arrays could mean either that the target is empty or that
 these arrays were not written in that step. Static arrays settle it: the

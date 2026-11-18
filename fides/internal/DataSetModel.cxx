@@ -209,6 +209,9 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
   // fall back to the legacy single-pass Read, ignoring the result map.
   std::vector<ReadRequest> requests;
   this->Coordinates->CollectReadRequests(paths, sources, selections, requests);
+  // Coordinates that plan no reads either are cached or build their points
+  // some other way (e.g. in PostRead), and may emit no tokens.
+  const bool coordinatesPlanned = !requests.empty();
   this->Cells->CollectReadRequests(paths, sources, selections, requests);
   for (auto& field : activeFields)
   {
@@ -227,6 +230,16 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
     this->Cells->EmitTokens(paths, sources, selections, results, builder);
 
   size_t nPartitions = std::max(coordTokens.size(), cellSetTokens.size());
+  // A data set whose coordinates were requested but are not in this step has
+  // no data in it, whatever its other arrays hold: a static cell set cached
+  // from another step (a mesh with fixed topology and moving points) must not
+  // become a partition with cells but no points. The fields are still
+  // emitted below, so that the builder keeps the buffers of their deferred
+  // reads until the reads are performed.
+  if (coordinatesPlanned && coordTokens.empty())
+  {
+    nPartitions = 0;
+  }
 
   std::vector<size_t> dsTokens(nPartitions);
   for (size_t i = 0; i < nPartitions; i++)

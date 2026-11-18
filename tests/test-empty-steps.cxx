@@ -39,6 +39,8 @@
 //   - a static mesh and a field written only in step 2: by random access the
 //     mesh is read in every step (from step 2); step by step it cannot be
 //     read before step 2, and is read from then on.
+//   - a data set whose cell set is static and whose points are not, both
+//     written in steps 0 and 2: without points it is empty in steps 1 and 3.
 // The collections have a data-set item "mesh" and a cell-grid item "dg"
 // whose data is in different steps, with every combination of static and
 // non-static meshes, so each item follows its own rule.
@@ -139,6 +141,10 @@ struct Layout
     return streaming && !this->StreamingDataSteps.empty() ? this->StreamingDataSteps
                                                           : this->DataSteps;
   }
+
+  /// Whether the data model marks only the cell set of a data set static,
+  /// with points that are not: a mesh with fixed topology and moving points.
+  bool StaticCellsOnly = false;
 
   bool HasField() const { return !this->FieldSteps.empty(); }
 };
@@ -276,6 +282,7 @@ std::string StaticMember(bool isStatic)
 std::string DataSetBody(const Layout& layout)
 {
   const std::string isStatic = StaticMember(layout.StaticMesh);
+  const std::string cellsStatic = StaticMember(layout.StaticMesh || layout.StaticCellsOnly);
   std::string body = R"(
       "coordinate_system": {
         "array": { "array_type": "basic", "data_source": "source", "variable": "points",
@@ -285,7 +292,7 @@ std::string DataSetBody(const Layout& layout)
       "cell_set": {
         "cell_set_type": "single_type", "cell_type": "triangle",
         "data_source": "source", "variable": "connectivity")" +
-    isStatic + R"(
+    cellsStatic + R"(
       })";
   if (layout.HasField())
   {
@@ -587,6 +594,11 @@ std::vector<Target> Targets()
   // mesh is read from step 2 in every step; step by step, from step 2 on.
   const Layout meshLate{ true, { 2 }, { 2 }, allSteps, { 2, 3 } };
 
+  // A static cell set with points that are not static, both in steps 0 and
+  // 2: without points the data set has no data in steps 1 and 3, although its
+  // cells are cached.
+  const Layout staticCells{ false, { 0, 2 }, { 0, 2 }, { 0, 2 }, {}, true };
+
   const std::vector<std::pair<std::string, Layout>> layouts{
     { "", middleAndLastStatic }, { "-dynamic-mesh", middleAndLast },
     { "-mesh-once", meshOnce },  { "-all-static-once", allStaticOnce },
@@ -625,6 +637,19 @@ std::vector<Target> Targets()
           return CheckCellGrid(pds.GetPointer(), step, streaming, layout, label);
         } });
   }
+
+  targets.push_back(
+    { "data-set-static-cells",
+      [](adios2::IO& io) { DefineDataSet(io, ""); },
+      [staticCells](adios2::IO& io, adios2::Engine& engine, size_t step) {
+        PutDataSet(io, engine, "", staticCells, step);
+      },
+      DataSetSchema(staticCells),
+      [staticCells](
+        fides::DataContainer& container, size_t step, bool streaming, const std::string& label) {
+        auto pds = fides::GetAsVTKPDS(container);
+        return CheckDataSet(pds.GetPointer(), step, streaming, staticCells, label);
+      } });
 
   // A collection whose items have data in different middle steps and none in
   // the last step. An item with a static mesh is read in every step; one
