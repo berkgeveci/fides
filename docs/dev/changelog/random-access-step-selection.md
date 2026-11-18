@@ -1,5 +1,13 @@
 ## Read variables missing from some steps at the right step
 
+**Breaking change for JSON data models:** an array or dimensions variable
+that is written in only one step of a file with several, such as a mesh
+written once, must now be marked `"static": true` to be read in every step
+by random access. Without it the variable is read only in the step that holds
+it, so a data set whose mesh is not marked static has no partitions in the
+other steps. Predefined data models mark these variables static themselves
+(see below).
+
 A random-access read (`STEP_SELECTION`) of a variable that is not in every
 step of the file read the wrong step. ADIOS2 numbers a variable's steps among
 the steps that hold it, but the reader passed the file's step, and only when
