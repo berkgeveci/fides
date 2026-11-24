@@ -73,10 +73,19 @@ namespace fides
 ///    the first step; a step without data takes the file's write path.
 /// 6. The names and order of collection items are fixed by the first step.
 ///    An item name may be any non-empty string, as the reader requires.
-///    Two fields of one association in a partition may not share a name.
-///    In a step with a time (SetCurrentTime), a cell grid may not have an
-///    array written to the variable "time" (an array "time" without a
-///    group), which holds the step's time.
+///    A data-set field is written to the variable "points/<name>" or
+///    "cells/<name>" (under "<item>/" in a collection), so a point field and
+///    a cell field may share a name, and a field may be named like a
+///    variable the writer defines itself ("dims", "coordinates", "time",
+///    ...). Two fields of one association in a partition may not share a
+///    name. The reader finds the groups of a file by variables with a
+///    prefix ("<group>/coordinates"); it does not take a variable under
+///    "points/" or "cells/" for one when the file has the variable without
+///    the prefix too, so such a field ("points/coordinates") does not make
+///    the file one of groups. Cell-grid arrays are written to variables
+///    named after them, so in a step with a time (SetCurrentTime) a cell
+///    grid may not have an array written to the variable "time" (an array
+///    "time" without a group), which holds the step's time.
 /// 7. The structure is fixed by the first step: the coordinate and cell
 ///    types of a data set (or of each collection item), the structure of a
 ///    cell grid (cell types, attributes, function spaces, array names and
@@ -240,7 +249,9 @@ public:
   void SetEngineParameters(const std::map<std::string, std::string>& params);
 
   /// Set the current time value. If called before Write(), the time is written
-  /// as a step-scoped ADIOS2 scalar variable named "time".
+  /// as a step-scoped ADIOS2 scalar variable named "time". A data-set field
+  /// may be named "time" (its variable is "points/time" or "cells/time"); a
+  /// cell-grid array written to the variable "time" is refused (see rule 6).
   void SetCurrentTime(double t);
 
   /// Set the field filter. Only fields whose names are in this set will be

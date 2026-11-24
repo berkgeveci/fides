@@ -133,6 +133,10 @@ add_executable(test-write-step-rules test-write-step-rules.cxx)
 target_compile_definitions(test-write-step-rules PRIVATE ${MPI_DEFS})
 target_link_libraries(test-write-step-rules PRIVATE fides VTK::CommonCore VTK::CommonDataModel
   VTK::FiltersCellGrid VTK::IOCellGrid ${MPI_LIBS})
+if(FIDES_USE_VISKORES)
+  # Reads some files back as Viskores data sets too.
+  target_link_libraries(test-write-step-rules PRIVATE viskores::cont)
+endif()
 add_test(NAME test-write-step-rules
   COMMAND test-write-step-rules
 )

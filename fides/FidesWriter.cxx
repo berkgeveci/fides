@@ -490,6 +490,18 @@ std::string CheckDataSetPartitions(const std::vector<PartitionInfo>& partitions,
   return {};
 }
 
+/// The ADIOS2 variable of a data-set field (without the collection item
+/// prefix): "points/<name>" for a point field, "cells/<name>" for a cell
+/// field. The prefix keeps the fields out of the names of the variables the
+/// writer defines itself (none of which has a '/') and out of each other's
+/// way, so a field may have any name, and a point field and a cell field
+/// may share one. The schema names this variable in the field's "array";
+/// the field's name stays its own.
+std::string FieldVariableName(const FieldInfo& field)
+{
+  return (field.Association == FieldAssociation::Points ? "points/" : "cells/") + field.Name;
+}
+
 /// Fill a schema body object with coordinate_system + cell_set + fields
 /// (+ step_variable when hasTime). The variable references are bare; on
 /// read they are prefixed by the dataset/group name. Shared by the
@@ -580,7 +592,10 @@ void FillDataSetBody(const PartitionInfo& info,
   rapidjson::Value fieldsArr(rapidjson::kArrayType);
   for (const auto& field : info.Fields)
   {
-    if (!writeAll && fieldsToWrite.find(field.Name) == fieldsToWrite.end())
+    // Only point and cell fields are written (see DefineFieldVariables).
+    if ((field.Association != FieldAssociation::Points &&
+         field.Association != FieldAssociation::Cells) ||
+        (!writeAll && fieldsToWrite.find(field.Name) == fieldsToWrite.end()))
     {
       continue;
     }
@@ -592,7 +607,7 @@ void FillDataSetBody(const PartitionInfo& info,
     fides::predefined::CreateArrayBasic(alloc,
                                         arrObj,
                                         "source",
-                                        field.Name,
+                                        FieldVariableName(field),
                                         false,
                                         "basic",
                                         (field.Data.NumComponents > 1) ? "true" : "");
@@ -1958,8 +1973,12 @@ struct FidesWriter::Impl
           offset = { this->DataSetPointsOffset, 0 };
           count = { localPoints, numComp };
         }
-        DefineVariable(
-          this->IO, this->PrefixedName(field.Name), field.Data.Type, shape, offset, count);
+        DefineVariable(this->IO,
+                       this->PrefixedName(FieldVariableName(field)),
+                       field.Data.Type,
+                       shape,
+                       offset,
+                       count);
         pointFieldNames.push_back(field.Name);
       }
       else if (field.Association == FieldAssociation::Cells)
@@ -1976,8 +1995,12 @@ struct FidesWriter::Impl
           offset = { this->DataSetCellsOffset, 0 };
           count = { localCells, numComp };
         }
-        DefineVariable(
-          this->IO, this->PrefixedName(field.Name), field.Data.Type, shape, offset, count);
+        DefineVariable(this->IO,
+                       this->PrefixedName(FieldVariableName(field)),
+                       field.Data.Type,
+                       shape,
+                       offset,
+                       count);
         cellFieldNames.push_back(field.Name);
       }
     }
@@ -2328,14 +2351,14 @@ struct FidesWriter::Impl
 
         for (const auto& f : p.Fields)
         {
-          if (f.Name == varName && f.Data.IsValid())
+          if (f.Name == varName && f.Association == FieldAssociation::Points && f.Data.IsValid())
           {
             size_t nComp = static_cast<size_t>(f.Data.NumComponents);
             if (nComp == 1)
             {
               PutRawArray(this->IO,
                           this->Engine,
-                          this->PrefixedName(varName),
+                          this->PrefixedName(FieldVariableName(f)),
                           f.Data,
                           { this->TotalNumberOfPoints },
                           { ptsOff },
@@ -2345,7 +2368,7 @@ struct FidesWriter::Impl
             {
               PutRawArray(this->IO,
                           this->Engine,
-                          this->PrefixedName(varName),
+                          this->PrefixedName(FieldVariableName(f)),
                           f.Data,
                           { this->TotalNumberOfPoints, nComp },
                           { ptsOff, 0 },
@@ -2371,14 +2394,14 @@ struct FidesWriter::Impl
 
         for (const auto& f : p.Fields)
         {
-          if (f.Name == varName && f.Data.IsValid())
+          if (f.Name == varName && f.Association == FieldAssociation::Cells && f.Data.IsValid())
           {
             size_t nComp = static_cast<size_t>(f.Data.NumComponents);
             if (nComp == 1)
             {
               PutRawArray(this->IO,
                           this->Engine,
-                          this->PrefixedName(varName),
+                          this->PrefixedName(FieldVariableName(f)),
                           f.Data,
                           { this->TotalNumberOfCells },
                           { cellsOff },
@@ -2388,7 +2411,7 @@ struct FidesWriter::Impl
             {
               PutRawArray(this->IO,
                           this->Engine,
-                          this->PrefixedName(varName),
+                          this->PrefixedName(FieldVariableName(f)),
                           f.Data,
                           { this->TotalNumberOfCells, nComp },
                           { cellsOff, 0 },

@@ -26,6 +26,8 @@
 #include <fides/FidesWriter.h>
 #include <fides/vtk/FidesDataSetWriterVTK.h>
 
+#include <vtkCellArray.h>
+#include <vtkCellData.h>
 #include <vtkCellGrid.h>
 #include <vtkCompositeDataSet.h>
 #include <vtkDataAssembly.h>
@@ -38,10 +40,18 @@
 #include <vtkPartitionedDataSetCollection.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
+#include <vtkPolyData.h>
+#include <vtkRectilinearGrid.h>
 #include <vtkUnstructuredGrid.h>
 
 #if FIDES_USE_MPI
 #include <mpi.h>
+#endif
+
+#if FIDES_USE_VISKORES
+#include <viskores/cont/ArrayHandle.h>
+#include <viskores/cont/DataSet.h>
+#include <viskores/cont/PartitionedDataSet.h>
 #endif
 
 #include <algorithm>
@@ -98,12 +108,19 @@ bool FromRank0(bool ok)
 }
 
 /// One target (the partitioned dataset of Write, or a collection item).
-/// \c Kind is "img" (vtkImageData), "ug" (vtkUnstructuredGrid) or "cg"
-/// (vtkCellGrid), or "ugt" (a vtkUnstructuredGrid whose field is named
-/// "temp" instead of "density"). \c Patterns has one string per rank (the last one is
-/// reused for higher ranks) and one character per step: 'S' data, 'E' no
-/// partitions, 'Z' a partition without data (a zero-cell cell grid, or a
-/// data set without points), 'I' an image where the kind says otherwise.
+/// \c Kind is "img" (vtkImageData), "rg" (vtkRectilinearGrid), "ug"
+/// (vtkUnstructuredGrid), "pd" (vtkPolyData) or "cg" (vtkCellGrid), or "ugt"
+/// (a vtkUnstructuredGrid whose field is named "temp" instead of
+/// "density"). \c Patterns has one
+/// string per rank (the last one is reused for higher ranks) and one
+/// character per step: 'S' data, 'E' no partitions, 'Z' a partition without
+/// data (a zero-cell cell grid, or a data set without points), 'I' an image
+/// where the kind says otherwise, 'T' data whose field is named "time", 'P'
+/// data with a cell field of the same name as its point field, 'N' data
+/// with point and cell fields named like the variables the writer defines
+/// (see WriterNames), 'D' data
+/// with a point field named like the coordinate variable, 'C' with a cell
+/// field named so, 'Q' with both.
 struct Target
 {
   std::string Name;
@@ -138,6 +155,9 @@ struct Scenario
   bool ConstantCells = false;
   /// Run only on more than one rank.
   bool MPIOnly = false;
+  /// Also read the steps back as Viskores data sets (data sets only, when
+  /// Fides is built with Viskores).
+  bool Viskores = false;
 };
 
 double Marker(size_t step, int rank)
@@ -150,13 +170,42 @@ int Cells(const Scenario& s, size_t step, int rank)
   return s.ConstantCells ? 2 + rank : 1 + static_cast<int>(step) + 3 * rank;
 }
 
-void AddDensity(vtkDataSet* ds, double v, const char* name = "density")
+/// A point field (or a cell field) of value \c v. A cell field gets
+/// v + 0.5, so that it cannot be taken for the point field.
+void AddDensity(vtkDataSet* ds, double v, const char* name = "density", bool cells = false)
 {
   vtkNew<vtkDoubleArray> a;
   a->SetName(name);
-  a->SetNumberOfTuples(ds->GetNumberOfPoints());
-  a->FillValue(v);
-  ds->GetPointData()->AddArray(a);
+  a->SetNumberOfTuples(cells ? ds->GetNumberOfCells() : ds->GetNumberOfPoints());
+  a->FillValue(cells ? v + 0.5 : v);
+  if (cells)
+  {
+    ds->GetCellData()->AddArray(a);
+  }
+  else
+  {
+    ds->GetPointData()->AddArray(a);
+  }
+}
+
+/// Names of variables the writer defines itself for some data set (and of
+/// the step's time), which fields may have too: their variables are
+/// "points/<name>" and "cells/<name>".
+const std::vector<std::string>& WriterNames()
+{
+  static const std::vector<std::string> names{ "dims", "coordinates", "connectivity", "time" };
+  return names;
+}
+
+/// The coordinate variable the reader looks for in groups of a data set of
+/// this kind.
+std::string Probe(const std::string& kind)
+{
+  if (kind == "img")
+  {
+    return "dims";
+  }
+  return kind == "rg" ? "x_array" : "coordinates";
 }
 
 vtkSmartPointer<vtkPartitionedDataSet> Build(const Scenario& s, const Target& t, size_t step)
@@ -180,26 +229,78 @@ vtkSmartPointer<vtkPartitionedDataSet> Build(const Scenario& s, const Target& t,
     return pds;
   }
   const char* field = t.Kind == "ugt" ? "temp" : "density";
+  if (c == 'T')
+  {
+    field = "time";
+  }
+  vtkSmartPointer<vtkDataSet> ds;
   if (t.Kind == "img" || c == 'I')
   {
-    vtkNew<vtkImageData> img;
+    auto img = vtkSmartPointer<vtkImageData>::New();
     img->SetDimensions(2, 2, 2);
-    AddDensity(img, Marker(step, Rank), field);
-    pds->SetPartition(0, img);
-    return pds;
+    ds = img;
   }
-  vtkNew<vtkPoints> pts;
-  pts->SetDataTypeToDouble();
-  pts->InsertNextPoint(0, 0, 0);
-  pts->InsertNextPoint(1, 0, 0);
-  pts->InsertNextPoint(0, 1, 0);
-  pts->InsertNextPoint(0, 0, 1);
-  vtkNew<vtkUnstructuredGrid> ug;
-  ug->SetPoints(pts);
-  vtkIdType ids[4] = { 0, 1, 2, 3 };
-  ug->InsertNextCell(VTK_TETRA, 4, ids);
-  AddDensity(ug, Marker(step, Rank), field);
-  pds->SetPartition(0, ug);
+  else if (t.Kind == "rg")
+  {
+    auto rg = vtkSmartPointer<vtkRectilinearGrid>::New();
+    rg->SetDimensions(2, 2, 2);
+    vtkNew<vtkDoubleArray> axis;
+    axis->InsertNextValue(0.0);
+    axis->InsertNextValue(1.5);
+    rg->SetXCoordinates(axis);
+    rg->SetYCoordinates(axis);
+    rg->SetZCoordinates(axis);
+    ds = rg;
+  }
+  else
+  {
+    vtkNew<vtkPoints> pts;
+    pts->SetDataTypeToDouble();
+    pts->InsertNextPoint(0, 0, 0);
+    pts->InsertNextPoint(1, 0, 0);
+    pts->InsertNextPoint(0, 1, 0);
+    pts->InsertNextPoint(0, 0, 1);
+    vtkIdType ids[4] = { 0, 1, 2, 3 };
+    if (t.Kind == "pd")
+    {
+      auto pd = vtkSmartPointer<vtkPolyData>::New();
+      pd->SetPoints(pts);
+      vtkNew<vtkCellArray> polys;
+      polys->InsertNextCell(3, ids);
+      pd->SetPolys(polys);
+      ds = pd;
+    }
+    else
+    {
+      auto ug = vtkSmartPointer<vtkUnstructuredGrid>::New();
+      ug->SetPoints(pts);
+      ug->InsertNextCell(VTK_TETRA, 4, ids);
+      ds = ug;
+    }
+  }
+  AddDensity(ds, Marker(step, Rank), field);
+  if (c == 'P')
+  {
+    AddDensity(ds, Marker(step, Rank), field, /*cells=*/true);
+  }
+  const std::string probe = Probe(c == 'I' ? "img" : t.Kind);
+  if (c == 'N')
+  {
+    for (const auto& name : WriterNames())
+    {
+      AddDensity(ds, Marker(step, Rank), name.c_str());
+      AddDensity(ds, Marker(step, Rank), name.c_str(), /*cells=*/true);
+    }
+  }
+  if (c == 'D' || c == 'Q')
+  {
+    AddDensity(ds, Marker(step, Rank), probe.c_str());
+  }
+  if (c == 'C' || c == 'Q')
+  {
+    AddDensity(ds, Marker(step, Rank), probe.c_str(), /*cells=*/true);
+  }
+  pds->SetPartition(0, ds);
   return pds;
 }
 
@@ -239,14 +340,54 @@ std::string Expected(const Scenario& s, const Target& t, size_t step)
     {
       m.push_back("c" + std::to_string(Cells(s, step, r)));
     }
-    else if (c == 'S' || c == 'I')
+    else if (std::string("SITPNDCQ").find(c) != std::string::npos)
     {
       std::ostringstream os;
       os << "d" << Marker(step, r);
+      if (c == 'P' || c == 'C')
+      {
+        os << "/p1c1";
+      }
+      else if (c == 'N')
+      {
+        os << "/p" << 1 + WriterNames().size() << "c" << WriterNames().size();
+      }
+      else if (c == 'D')
+      {
+        os << "/p2c0";
+      }
+      else if (c == 'Q')
+      {
+        os << "/p2c1";
+      }
       m.push_back(os.str());
     }
   }
   return Join(m);
+}
+
+/// Whether every array of \c fd has \c n tuples, all of value \c v.
+bool AllValues(vtkFieldData* fd, vtkIdType n, double v)
+{
+  for (int i = 0; i < fd->GetNumberOfArrays(); ++i)
+  {
+    auto* a = fd->GetArray(i);
+    if (!a || a->GetNumberOfTuples() != n)
+    {
+      return false;
+    }
+    for (vtkIdType t = 0; t < n; ++t)
+    {
+      for (int c = 0; c < a->GetNumberOfComponents(); ++c)
+      {
+        if (a->GetComponent(t, c) != v)
+        {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
 }
 
 std::string Describe(vtkPartitionedDataSet* pds)
@@ -262,14 +403,29 @@ std::string Describe(vtkPartitionedDataSet* pds)
     }
     else if (auto* ds = vtkDataSet::SafeDownCast(obj))
     {
-      auto* a = ds->GetPointData()->GetArray("density");
-      if (!a)
+      vtkDataArray* a = nullptr;
+      for (const char* name : { "density", "temp", "time" })
       {
-        a = ds->GetPointData()->GetArray("temp");
+        a = a ? a : ds->GetPointData()->GetArray(name);
       }
       if (a && a->GetNumberOfTuples() > 0)
       {
-        os << "d" << a->GetComponent(0, 0);
+        // Every point field holds the value v of the first, every cell
+        // field v + 0.5 (see AddDensity); the counts are given when they
+        // are not one point field and no cell field.
+        const double v = a->GetComponent(0, 0);
+        os << "d" << v;
+        const int np = ds->GetPointData()->GetNumberOfArrays();
+        const int nc = ds->GetCellData()->GetNumberOfArrays();
+        if (np != 1 || nc != 0)
+        {
+          os << "/p" << np << "c" << nc;
+        }
+        if (!AllValues(ds->GetPointData(), ds->GetNumberOfPoints(), v) ||
+            !AllValues(ds->GetCellData(), ds->GetNumberOfCells(), v + 0.5))
+        {
+          os << "!";
+        }
       }
       else
       {
@@ -284,6 +440,88 @@ std::string Describe(vtkPartitionedDataSet* pds)
   }
   return Join(m);
 }
+
+#if FIDES_USE_VISKORES
+/// Describe() for a Viskores partitioned data set; the coordinate system
+/// is not counted as a point field.
+std::string DescribeViskores(const viskores::cont::PartitionedDataSet& pds)
+{
+  using Doubles = viskores::cont::ArrayHandle<viskores::Float64>;
+  auto values = [](const viskores::cont::Field& f, viskores::Id n, double v) {
+    if (!f.GetData().CanConvert<Doubles>())
+    {
+      return false;
+    }
+    const auto a = f.GetData().AsArrayHandle<Doubles>();
+    if (a.GetNumberOfValues() != n)
+    {
+      return false;
+    }
+    auto portal = a.ReadPortal();
+    for (viskores::Id i = 0; i < n; ++i)
+    {
+      if (portal.Get(i) != v)
+      {
+        return false;
+      }
+    }
+    return true;
+  };
+  std::vector<std::string> m;
+  for (viskores::Id i = 0; i < pds.GetNumberOfPartitions(); ++i)
+  {
+    const auto& ds = pds.GetPartition(i);
+    std::ostringstream os;
+    const char* first = nullptr;
+    for (const char* name : { "density", "temp", "time" })
+    {
+      if (!first && ds.HasPointField(name))
+      {
+        first = name;
+      }
+    }
+    if (!first || !ds.GetPointField(first).GetData().CanConvert<Doubles>() ||
+        ds.GetNumberOfPoints() == 0)
+    {
+      m.push_back("d?");
+      continue;
+    }
+    const double v = ds.GetPointField(first).GetData().AsArrayHandle<Doubles>().ReadPortal().Get(0);
+    os << "d" << v;
+    int np = 0;
+    int nc = 0;
+    bool same = true;
+    for (viskores::IdComponent f = 0; f < ds.GetNumberOfFields(); ++f)
+    {
+      const auto& field = ds.GetField(f);
+      if (field.IsPointField() && ds.HasCoordinateSystem(field.GetName()))
+      {
+        continue;
+      }
+      if (field.IsPointField())
+      {
+        ++np;
+        same = same && values(field, ds.GetNumberOfPoints(), v);
+      }
+      else if (field.IsCellField())
+      {
+        ++nc;
+        same = same && values(field, ds.GetNumberOfCells(), v + 0.5);
+      }
+    }
+    if (np != 1 || nc != 0)
+    {
+      os << "/p" << np << "c" << nc;
+    }
+    if (!same)
+    {
+      os << "!";
+    }
+    m.push_back(os.str());
+  }
+  return Join(m);
+}
+#endif
 
 std::vector<size_t> ItemOrder(const Scenario& s, size_t step)
 {
@@ -443,6 +681,45 @@ bool CheckStep(const Scenario& s,
   return ok;
 }
 
+#if FIDES_USE_VISKORES
+/// CheckStep for the \c index-th step of the file (the scenario's step
+/// \c step), read as Viskores data sets. Every target must be in the
+/// schema.
+bool CheckViskoresStep(const Scenario& s, const std::string& filename, size_t index, size_t step)
+{
+  const std::string where = s.Label + ": Viskores step " + std::to_string(index);
+  fides::io::DataSetReader r(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  auto m = r.ReadMetaData(cgtest::Paths(filename));
+  m.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(index));
+  auto c = r.ReadDataSet(cgtest::Paths(filename), m, fides::DataSetType::Viskores);
+  std::vector<viskores::cont::PartitionedDataSet> items;
+  if (s.Collection)
+  {
+    items = fides::GetAsViskoresCollection(*c);
+  }
+  else
+  {
+    items.push_back(fides::GetAsViskoresPDS(*c));
+  }
+  if (!Check(items.size() == s.Targets.size(), where + ": wrong number of items"))
+  {
+    return false;
+  }
+  bool ok = true;
+  for (size_t i = 0; i < items.size(); ++i)
+  {
+    const auto& t = s.Targets[i];
+    const std::string expected = Expected(s, t, step);
+    const std::string got = DescribeViskores(items[i]);
+    ok = Check(got == expected,
+               where + (t.Name.empty() ? "" : " item '" + t.Name + "'") + ": expected " + expected +
+                 ", got " + got) &&
+      ok;
+  }
+  return ok;
+}
+#endif
+
 /// Read the file back on rank 0: it must have exactly the steps written,
 /// by streaming and by random access.
 bool ReadScenario(const Scenario& s)
@@ -482,6 +759,15 @@ bool ReadScenario(const Scenario& s)
           good = false;
           break;
         }
+        if (s.WithTime)
+        {
+          auto md = reader.ReadMetaData(cgtest::Paths(filename));
+          good = Check(md.Has(fides::keys::TIME_VALUE()) &&
+                         md.Get<fides::metadata::Time>(fides::keys::TIME_VALUE()).Data ==
+                           static_cast<double>(written[i]),
+                       s.Label + ": stream step " + std::to_string(i) + ": wrong or no time") &&
+            good;
+        }
         auto c = reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
         good = CheckStep(s, written[i], *c, s.Label + ": stream step " + std::to_string(i)) && good;
       }
@@ -501,6 +787,16 @@ bool ReadScenario(const Scenario& s)
                    s.Label + ": random: " + std::to_string(n) + " steps, expected " +
                      std::to_string(written.size())) &&
         good;
+      if (s.WithTime)
+      {
+        // The time of each step written is its index in the scenario.
+        const std::vector<double> times(written.begin(), written.end());
+        good =
+          Check(md.Has(fides::keys::TIME_ARRAY()) &&
+                  md.Get<fides::metadata::Vector<double>>(fides::keys::TIME_ARRAY()).Data == times,
+                s.Label + ": random: wrong or no time array") &&
+          good;
+      }
       for (size_t i = 0; i < written.size() && i < n; ++i)
       {
         fides::io::DataSetReader r(filename, fides::io::DataSetReader::DataModelInput::BPFile);
@@ -508,11 +804,37 @@ bool ReadScenario(const Scenario& s)
         m.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(i));
         auto c = r.ReadDataSet(cgtest::Paths(filename), m, fides::DataSetType::VTK);
         good = CheckStep(s, written[i], *c, s.Label + ": random step " + std::to_string(i)) && good;
+#if FIDES_USE_VISKORES
+        if (s.Viskores)
+        {
+          good = CheckViskoresStep(s, filename, i, written[i]) && good;
+        }
+#endif
       }
     }
     catch (const std::exception& e)
     {
       good = Check(false, s.Label + ": random: threw " + e.what());
+    }
+    // vtkFidesReader reads a file by group as soon as the reader finds one,
+    // so a single data set must read back without groups, whatever its
+    // fields are named.
+    if (!s.Collection && s.Targets[0].Kind != "cg" && !written.empty())
+    {
+      try
+      {
+        fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+        const auto groups = reader.GetGroupNames(cgtest::Paths(filename));
+        good = Check(groups.empty(),
+                     s.Label + ": the reader finds " + std::to_string(groups.size()) +
+                       " group(s) in a file of one data set" +
+                       (groups.empty() ? "" : ", such as '" + *groups.begin() + "'")) &&
+          good;
+      }
+      catch (const std::exception& e)
+      {
+        good = Check(false, s.Label + ": groups: threw " + e.what());
+      }
     }
     ok = good;
   }
@@ -873,13 +1195,15 @@ bool TestCellGridArrayNamedTime(const std::string& engine)
   return ok;
 }
 
-/// Through FidesWriter, which takes any list of fields: two point fields
-/// with one name in a partition (in parallel on the last rank only) would be
-/// written to one variable, so they are refused before anything is written
-/// (rule 9), on every rank; the step written afterwards reads back alone.
+/// Through FidesWriter, which takes any list of fields: two point fields, or
+/// two cell fields, with one name in a partition (in parallel on the last
+/// rank only) would be written to one variable, so they are refused before
+/// anything is written (rule 9), on every rank; the step written
+/// afterwards, with a point field and a cell field of that name, reads back
+/// alone.
 bool TestFieldNameClash()
 {
-  const std::string label = "field name clash across partitions";
+  const std::string label = "two fields of one association with one name";
   const std::string filename = "test-write-step-rules-" + std::to_string(Size) + "-clash.bp";
   if (Rank == 0)
   {
@@ -900,16 +1224,19 @@ bool TestFieldNameClash()
   };
   const bool odd = Rank == Size - 1;
   const auto points = fides::FieldAssociation::Points;
+  const auto cells = fides::FieldAssociation::Cells;
   std::vector<std::pair<std::vector<fides::PartitionInfo>, std::string>> refused;
+  for (const auto association : { points, cells })
   {
-    // Two point fields "f" in one partition.
-    auto twice = image(points, 1.0);
+    // Two point (or cell) fields "f" in one partition.
+    auto twice = image(association, 1.0);
     if (odd)
     {
       twice.Fields.push_back(twice.Fields.front());
     }
     refused.emplace_back(std::vector<fides::PartitionInfo>{ twice },
-                         "has two point fields named 'f'");
+                         std::string("has two ") + (association == points ? "point" : "cell") +
+                           " fields named 'f'");
   }
   bool ok = true;
   try
@@ -931,8 +1258,10 @@ bool TestFieldNameClash()
       }
       ok = Check(!writer->IsStepOpen(), label + ": the refused step is still open") && ok;
     }
+    auto both = image(points, 3.0);
+    both.Fields.push_back(image(cells, 4.0).Fields.front());
     writer->BeginStep();
-    writer->Write(std::vector<fides::PartitionInfo>{ image(points, 3.0) });
+    writer->Write(std::vector<fides::PartitionInfo>{ both });
     writer->EndStep();
     writer->Close();
   }
@@ -963,6 +1292,10 @@ bool TestFieldNameClash()
         ok = Check(f && f->GetNumberOfTuples() == 8 && f->GetComponent(7, 0) == 3.0,
                    label + ": partition " + std::to_string(i) + " has no point field 'f' of 3") &&
           ok;
+        auto* g = ds ? ds->GetCellData()->GetArray("f") : nullptr;
+        ok = Check(g && g->GetNumberOfTuples() == 1 && g->GetComponent(0, 0) == 4.0,
+                   label + ": partition " + std::to_string(i) + " has no cell field 'f' of 4") &&
+          ok;
       }
     }
     catch (const std::exception& e)
@@ -990,6 +1323,74 @@ bool TestReservedNames()
       "item name empty", { { "", "img", { "SE" } }, { "a", "img", { "ES" } } }, { itemName });
     s.ItemOrder = { { 0 }, { 1 } };
     ok = Run(s) && ok;
+  }
+  return ok;
+}
+
+/// A field is written to "points/<name>" or "cells/<name>", so a point
+/// field and a cell field may share a name, and a field may have the name
+/// of a variable the writer defines itself, or of the step's time: with a
+/// time in every step, the fields and the times read back (ReadScenario
+/// checks both), as VTK data sets, and as Viskores data sets but for
+/// polydata, which the Viskores backend does not read.
+bool TestFieldNames()
+{
+  bool ok = true;
+  for (const std::string engine : { "BP4", "BP5" })
+  {
+    std::vector<Scenario> scenarios;
+    for (const std::string kind : { "img", "ug", "pd" })
+    {
+      const std::string label = engine + " " + kind;
+      scenarios.push_back(Single(label + " point and cell field share a name", kind, { "PPP" }));
+      scenarios.push_back(Single(label + " fields named like writer variables", kind, { "NNN" }));
+      scenarios.push_back(Single(label + " field named time", kind, { "TTT" }));
+      scenarios.push_back(Single(
+        label + " fields named like writer variables on some ranks", kind, { "NNN", "NEN" }));
+    }
+    scenarios.push_back(Collection(
+      engine + " items point and cell field share a name",
+      { { "a", "img", { "PPP" } }, { "b", "ug", { "PEP" } }, { "c", "pd", { "PPP" } } }));
+    // In a collection, the reader finds the variables of each item by its
+    // name, so any of its fields may be named like the coordinate
+    // variable.
+    scenarios.push_back(Collection(engine + " items point and cell field named like coordinates",
+                                   { { "a", "img", { "QQQ" } }, { "b", "ug", { "QEQ" } } }));
+    scenarios.push_back(Collection(
+      engine + " items fields named like writer variables",
+      { { "a", "img", { "NNN" } }, { "b", "ug", { "NEN" } }, { "c", "ug", { "TTT" } } }));
+    for (auto& s : scenarios)
+    {
+      s.Engine = engine;
+      s.WithTime = true;
+      // The Viskores backend does not read polydata.
+      s.Viskores = std::none_of(
+        s.Targets.begin(), s.Targets.end(), [](const Target& t) { return t.Kind == "pd"; });
+      ok = Run(s) && ok;
+    }
+  }
+  return ok;
+}
+
+/// The reader finds the groups of a file by the coordinate variable of
+/// its data set ("dims" for an image, "x_array" for a rectilinear grid,
+/// "coordinates" for an unstructured grid) under a prefix. A field named
+/// like that variable is written to "points/dims" or "cells/dims", which the reader does not take for the
+/// data set of a group "points", since the file has "dims" too: the file
+/// reads back as one data set, without groups (see ReadScenario), on which
+/// vtkFidesReader depends.
+bool TestFieldGroups()
+{
+  bool ok = true;
+  for (const std::string kind : { "img", "rg", "ug", "pd" })
+  {
+    ok = Run(Single(kind + " point field named like coordinates", kind, { "DDD" })) && ok;
+    ok = Run(Single(kind + " cell field named like coordinates", kind, { "CCC" })) && ok;
+    ok = Run(Single(kind + " point and cell field named like coordinates", kind, { "QQQ" })) && ok;
+    ok = Run(Single(kind + " point and cell field named like coordinates, step without data",
+                    kind,
+                    { "QEQ" })) &&
+      ok;
   }
   return ok;
 }
@@ -1436,6 +1837,8 @@ int main(int argc, char** argv)
   ok = TestCellGridArrayNamedTime("BP4") && ok;
   ok = TestCellGridArrayNamedTime("BP5") && ok;
   ok = TestFieldNameClash() && ok;
+  ok = TestFieldNames() && ok;
+  ok = TestFieldGroups() && ok;
   ok = TestDropPartitionsWithoutData() && ok;
   ok = TestAssemblyWithItemLeftOut() && ok;
   ok = TestAssemblyChecks() && ok;
