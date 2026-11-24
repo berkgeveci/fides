@@ -1178,7 +1178,7 @@ bool TestAssemblyChecks()
   };
   std::vector<std::pair<fides::AssemblyNode, std::string>> refused{
     { tree("1node", { "a" }), "is not a valid vtkDataAssembly node name" },
-    { tree("data", { "a" }), "is not a valid vtkDataAssembly node name" },
+    { tree("dataset", { "a" }), "is not a valid vtkDataAssembly node name" },
     { tree(fides::kAutoNamesAssemblySubtree, { "a" }), "is reserved by Fides" },
     { tree("node", { "a", "c" }), "references 'c', which is not an item" },
     { tree("node", { "a", "a" }), "lists item 'a' twice" },
@@ -1208,7 +1208,8 @@ bool TestAssemblyChecks()
       }
       ok = Check(!writer->IsStepOpen(), label + ": the refused step is still open") && ok;
     }
-    auto good = tree("node", { "a", "b", "b" });
+    // "data" is a legal node name: VTK reserves only "dataset".
+    auto good = tree("data", { "a", "b", "b" });
     good.Children.emplace_back();
     good.Children.back().Datasets = { "a" };
     writer->BeginStep();
@@ -1234,10 +1235,10 @@ bool TestAssemblyChecks()
       auto c = cgtest::ReadVTK(filename);
       auto coll = fides::GetAsVTKPDC(*c);
       auto* a = coll ? coll->GetDataAssembly() : nullptr;
-      const int node = a ? a->FindFirstNodeWithName("node") : -1;
+      const int node = a ? a->FindFirstNodeWithName("data") : -1;
       ok = Check(coll && coll->GetNumberOfPartitionedDataSets() == 1 && node >= 0 &&
                    a->GetDataSetIndices(node, false) == std::vector<unsigned int>{ 0 },
-                 label + ": expected item 'a' alone, under node 'node'") &&
+                 label + ": expected item 'a' alone, under node 'data'") &&
         ok;
     }
     catch (const std::exception& e)
@@ -1296,7 +1297,7 @@ std::string CheckItemName(vtkPartitionedDataSetCollection* coll,
 
 /// Collection item names are plain labels: any non-empty string is written
 /// and read back exactly, the names VTK's assembly node names cannot have
-/// included (VTK reserves "dataset", some versions "da*", and "dataset_<i>"
+/// included (VTK reserves "dataset", and "dataset_<i>"
 /// is the name FidesDataSetWriter gives an unnamed item). The VTK builder makes a
 /// node name for each in the auto-names subtree, without logging a VTK
 /// error, and an assembly references the items by their names.

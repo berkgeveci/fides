@@ -667,8 +667,8 @@ public:
           "Schema 'assembly' node name '" + out.Name +
           "' is not a valid vtkDataAssembly node name. Names must start with a "
           "letter or underscore; subsequent characters may be letters, digits, "
-          "underscores, hyphens, or periods; and the names \"da*\" (longer than "
-          "two characters) are reserved by VTK.");
+          "underscores, hyphens, or periods; and the name \"dataset\" is reserved "
+          "by VTK.");
       }
       if (out.Name == fides::kAutoNamesAssemblySubtree)
       {

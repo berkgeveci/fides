@@ -83,7 +83,7 @@ const char* kInvalidDatasetName = R"({
   }
 })";
 
-// datasets[].name in VTK's reserved "da*" node-name namespace: accepted.
+// datasets[].name that is not a valid assembly node name: accepted.
 const char* kReservedDatasetName = R"({
   "label": {
     "data_sources": [ { "name": "source", "filename_mode": "input" } ],

@@ -27,9 +27,9 @@ namespace fides
 /// Mirrors VTK's rules here (rather than calling into VTK directly,
 /// which fides_core does not link against): first char must be a
 /// letter or '_'; subsequent chars must be letters, digits, '_', '-',
-/// or '.'; the name must not be empty; and names that start with "da"
-/// and are longer than 2 characters are reserved by VTK for internal
-/// <dataset> tags (e.g. "data", "database", "dataset"). Validating
+/// or '.'; the name must not be empty; and the name "dataset" is
+/// reserved by VTK for its internal <dataset> tags (other names that
+/// start with "da", such as "data" or "database", are fine). Validating
 /// schema-supplied names at parse time means users hit a clean error
 /// at the source of the problem rather than seeing their identifiers
 /// silently mangled into the materialized vtkDataAssembly.
@@ -39,7 +39,7 @@ inline bool IsValidAssemblyNodeName(const std::string& name)
   {
     return false;
   }
-  if (name.size() > 2 && name[0] == 'd' && name[1] == 'a')
+  if (name == "dataset")
   {
     return false; // reserved (matches vtkDataAssembly::IsNodeNameReserved)
   }

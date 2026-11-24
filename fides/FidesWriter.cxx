@@ -726,8 +726,7 @@ std::string CheckAssembly(const fides::AssemblyNode& node, const std::set<std::s
       return "WriteCollection: assembly node name '" + node.Name +
         "' is not a valid vtkDataAssembly node name, and the reader would refuse it. Names must "
         "start with a letter or underscore; subsequent characters may be letters, digits, "
-        "underscores, hyphens, or periods; and the names \"da*\" (longer than two characters) "
-        "are reserved by VTK.";
+        "underscores, hyphens, or periods; and the name \"dataset\" is reserved by VTK.";
     }
     if (node.Name == fides::kAutoNamesAssemblySubtree)
     {
