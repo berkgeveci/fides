@@ -114,7 +114,6 @@ add_library(fides ${fides_srcs} ${private_headers})
 include(${FIDES_SOURCE_DIR}/cmake/fides_generate_export_header.cmake)
 fides_generate_export_header(fides)
 
-target_compile_definitions(fides PRIVATE ${ADIOS_DEFS})
 target_link_libraries(fides PUBLIC adios2::adios2 PRIVATE fides_rapidjson)
 
 if(FIDES_USE_MPI)

@@ -279,11 +279,7 @@ void ADIOSDataSource::OpenSource(const std::string& fname, bool useMPI /* = true
   auto mode = adios2::Mode::Read;
   if (!this->StreamingMode)
   {
-#ifdef FIDES_ADIOS_HAS_RANDOM_ACCESS
     mode = adios2::Mode::ReadRandomAccess;
-#else
-    mode = adios2::Mode::Read;
-#endif
   }
 
   auto engineValue = this->AdiosIO.Open(fname, mode);

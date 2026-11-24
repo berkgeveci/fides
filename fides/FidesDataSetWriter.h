@@ -49,11 +49,11 @@ namespace io
 class FIDES_EXPORT FidesDataSetWriter
 {
 public:
-  FidesDataSetWriter(const std::string& outputFile, const std::string& outputMode = "BPFile");
+  FidesDataSetWriter(const std::string& outputFile, const std::string& outputMode = "BP5");
 #if FIDES_USE_MPI
   FidesDataSetWriter(const std::string& outputFile,
                      MPI_Comm comm,
-                     const std::string& outputMode = "BPFile");
+                     const std::string& outputMode = "BP5");
 #endif
   ~FidesDataSetWriter();
 

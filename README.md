@@ -17,7 +17,7 @@ Documentation is hosted at [Read The Docs](https://fides.readthedocs.io/en/lates
 Fides depends of Viskores and ADIOS2:
 
 - For Viskores, we require any version equal or higher than 1.0.
-- For ADIOS2, we recommend v2.8.0 or later. Run the unit tests if doubt arises.
+- For ADIOS2, we require v2.10.0 or later.
 
 ## Testing
 

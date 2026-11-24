@@ -239,7 +239,7 @@ In Situ Batch Visualization
 
 Fides has also been integrated into ParaView Catalyst.
 ParaView provides an engine plugin for ADIOS that simplifies using the Inline engine and uses Catalyst.
-This requires using ADIOS v2.8.0 or later, due to the use of an `ADIOS plugin <https://adios2.readthedocs.io/en/latest/advanced/plugins.html>`_, though we recommend using the most recent version (currently v2.9.2).
+It uses an `ADIOS plugin <https://adios2.readthedocs.io/en/latest/advanced/plugins.html>`_, which needs ADIOS v2.8.0 or later; Fides itself requires ADIOS v2.10.0 or later.
 Internally, this plugin uses the ADIOS inline engine to pass data pointers to ParaView's Fides reader and uses ParaView `Catalyst <https://catalyst-in-situ.readthedocs.io/en/latest/index.html>`_ to process a user python script that contains a ParaView pipeline.
 Normally, using Catalyst would require directly instrumenting your simulation with the Catalyst API calls, but with ADIOS you get this built in.
 
