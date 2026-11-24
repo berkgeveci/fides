@@ -16,9 +16,11 @@
 namespace fides
 {
 
-// The reader refuses schema dataset and assembly node names that fail this
-// check, and the writer refuses collection item names that fail it, so
-// that it does not write a file the reader cannot read.
+// This applies to assembly node names only: the reader refuses a schema
+// assembly node name that fails this check, and the writer refuses such an
+// assembly, so that it does not write a file the reader cannot read.
+// Dataset (collection item) names are plain labels, any non-empty string;
+// the VTK builder makes a node name for each itself.
 
 /// True iff \c name would be accepted by vtkDataAssembly::IsNodeNameValid.
 ///

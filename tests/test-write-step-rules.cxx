@@ -32,6 +32,7 @@
 #include <vtkDoubleArray.h>
 #include <vtkImageData.h>
 #include <vtkInformation.h>
+#include <vtkLogger.h>
 #include <vtkNew.h>
 #include <vtkPartitionedDataSet.h>
 #include <vtkPartitionedDataSetCollection.h>
@@ -1252,6 +1253,166 @@ bool TestAssemblyChecks()
   return ok;
 }
 
+/// The error messages VTK logs while a test runs.
+int VTKErrors = 0;
+
+void CountVTKError(void*, const vtkLogger::Message&)
+{
+  ++VTKErrors;
+}
+
+/// Item \c name, with index \c index, read back from \c coll: its NAME
+/// metadata is exact, and a node of the auto-names subtree points at it
+/// alone. Returns an error message, or an empty string.
+std::string CheckItemName(vtkPartitionedDataSetCollection* coll,
+                          unsigned int index,
+                          const std::string& name)
+{
+  if (!coll || index >= coll->GetNumberOfPartitionedDataSets())
+  {
+    return "item " + std::to_string(index) + " missing";
+  }
+  const char* got = coll->GetMetaData(index)->Get(vtkCompositeDataSet::NAME());
+  if (!got || name != got)
+  {
+    return "item " + std::to_string(index) + " is named '" + (got ? got : "") + "', expected '" +
+      name + "'";
+  }
+  auto* a = coll->GetDataAssembly();
+  const int names = a ? a->FindFirstNodeWithName(fides::kAutoNamesAssemblySubtree) : -1;
+  if (names < 0)
+  {
+    return "no auto-names subtree";
+  }
+  for (int node : a->GetChildNodes(names, /*traverse_subtree=*/false))
+  {
+    if (a->GetDataSetIndices(node, false) == std::vector<unsigned int>{ index })
+    {
+      return {};
+    }
+  }
+  return "no auto-names node points at item '" + name + "' alone";
+}
+
+/// Collection item names are plain labels: any non-empty string is written
+/// and read back exactly, the names VTK's assembly node names cannot have
+/// included (VTK reserves "dataset", some versions "da*", and "dataset_<i>"
+/// is the name FidesDataSetWriter gives an unnamed item). The VTK builder makes a
+/// node name for each in the auto-names subtree, without logging a VTK
+/// error, and an assembly references the items by their names.
+bool TestItemNames()
+{
+  const std::string label = "item names";
+  const std::string unnamedFile =
+    "test-write-step-rules-" + std::to_string(Size) + "-unnamed-items.bp";
+  const std::string namedFile = "test-write-step-rules-" + std::to_string(Size) + "-item-names.bp";
+  if (Rank == 0)
+  {
+    cgtest::RemoveBP(unnamedFile);
+    cgtest::RemoveBP(namedFile);
+  }
+  Barrier();
+  const std::vector<std::string> names{ "dataset_0", "damage", "a b", "1a", "dataset", "#dataset" };
+  bool ok = true;
+  try
+  {
+    // Unnamed items, through FidesDataSetWriter.
+    std::unique_ptr<fides::io::FidesDataSetWriter> writer;
+#if FIDES_USE_MPI
+    if (Size > 1)
+    {
+      writer.reset(new fides::io::FidesDataSetWriter(unnamedFile, MPI_COMM_WORLD));
+    }
+#endif
+    if (!writer)
+    {
+      writer.reset(new fides::io::FidesDataSetWriter(unnamedFile));
+    }
+    Scenario s;
+    Target t{ "", "img", { "S" } };
+    auto coll = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
+    coll->SetPartitionedDataSet(0, Build(s, t, 0));
+    coll->SetPartitionedDataSet(1, Build(s, t, 0));
+    writer->BeginStep();
+    writer->WriteCollection(fides::VTKPDC(coll));
+    writer->EndStep();
+    writer->Close();
+
+    // Named items, with an assembly, through FidesWriter.
+    auto fw = MakeFidesWriter(namedFile);
+    fides::PartitionInfo data;
+    data.Dims[0] = data.Dims[1] = data.Dims[2] = 2;
+    std::vector<fides::CollectionItem> items;
+    items.reserve(names.size());
+    for (const auto& n : names)
+    {
+      items.push_back({ n, { data } });
+    }
+    fides::AssemblyNode assembly;
+    assembly.Name = "top";
+    assembly.Children.resize(1);
+    assembly.Children[0].Name = "odd";
+    assembly.Children[0].Datasets = { "damage", "1a" };
+    fw->BeginStep();
+    fw->WriteCollection(items, &assembly);
+    fw->EndStep();
+    fw->Close();
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false, label + ": write threw: " + e.what());
+  }
+  Barrier();
+  if (Rank == 0 && ok)
+  {
+    VTKErrors = 0;
+    vtkLogger::AddCallback("count-errors", CountVTKError, nullptr, vtkLogger::VERBOSITY_ERROR);
+    try
+    {
+      auto c = cgtest::ReadVTK(unnamedFile);
+      auto coll = fides::GetAsVTKPDC(*c);
+      for (unsigned int i = 0; i < 2; ++i)
+      {
+        const std::string error = CheckItemName(coll, i, "dataset_" + std::to_string(i));
+        ok = Check(error.empty(), label + ": unnamed items: " + error) && ok;
+      }
+
+      c = cgtest::ReadVTK(namedFile);
+      coll = fides::GetAsVTKPDC(*c);
+      for (unsigned int i = 0; i < names.size(); ++i)
+      {
+        const std::string error = CheckItemName(coll, i, names[i]);
+        ok = Check(error.empty(), label + ": " + error) && ok;
+      }
+      auto* a = coll ? coll->GetDataAssembly() : nullptr;
+      const int odd = a ? a->FindFirstNodeWithName("odd") : -1;
+      ok = Check(odd >= 0 && a->GetDataSetIndices(odd, false) == std::vector<unsigned int>{ 1, 3 },
+                 label + ": node 'odd' must hold items 'damage' and '1a'") &&
+        ok;
+
+      // Selecting items by their names.
+      c = cgtest::ReadVTK(namedFile, { "a b", "damage" });
+      coll = fides::GetAsVTKPDC(*c);
+      ok = Check(coll && coll->GetNumberOfPartitionedDataSets() == 2,
+                 label + ": expected the 2 items selected") &&
+        ok;
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": read threw: " + e.what());
+    }
+    vtkLogger::RemoveCallback("count-errors");
+    ok =
+      Check(VTKErrors == 0, label + ": VTK logged " + std::to_string(VTKErrors) + " errors") && ok;
+  }
+  ok = AllRanks(FromRank0(ok) && ok);
+  if (Rank == 0)
+  {
+    std::cout << (ok ? "passed: " : "FAILED: ") << label << std::endl;
+  }
+  return ok;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1277,6 +1438,7 @@ int main(int argc, char** argv)
   ok = TestDropPartitionsWithoutData() && ok;
   ok = TestAssemblyWithItemLeftOut() && ok;
   ok = TestAssemblyChecks() && ok;
+  ok = TestItemNames() && ok;
 
   ok = AllRanks(ok);
 #if FIDES_USE_MPI

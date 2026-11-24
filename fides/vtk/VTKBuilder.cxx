@@ -983,6 +983,32 @@ vtkSmartPointer<vtkPartitionedDataSet> VTKBuilder::GetResult()
 
 namespace
 {
+/// A legal vtkDataAssembly node name for the collection item \c name, which
+/// may be any non-empty string. VTK's MakeValidNodeName drops the invalid
+/// characters, but refuses the name VTK reserves ("dataset", see
+/// IsNodeNameReserved) with an error, so that name gets a leading '_'
+/// first. The item keeps its exact name in the NAME metadata; two items
+/// may get the same node name.
+std::string ItemNodeName(const std::string& name)
+{
+  std::string node = vtkDataAssembly::IsNodeNameReserved(name.c_str()) ? "_" + name : name;
+  if (!vtkDataAssembly::IsNodeNameValid(node.c_str()))
+  {
+    node = vtkDataAssembly::MakeValidNodeName(node.c_str());
+  }
+  if (!vtkDataAssembly::IsNodeNameValid(node.c_str()))
+  {
+    // Dropping characters can leave the reserved name ("#dataset" gives
+    // "dataset").
+    node = "_" + node;
+  }
+  if (!vtkDataAssembly::IsNodeNameValid(node.c_str()))
+  {
+    node = "_";
+  }
+  return node;
+}
+
 /// Recursively add a schema assembly subtree under \c parent. Leaf
 /// dataset-name references are resolved to PDC slot indices via
 /// \c nameToSlot; unresolved names (e.g. filtered out by selection) are
@@ -1047,8 +1073,7 @@ vtkSmartPointer<vtkPartitionedDataSetCollection> VTKBuilder::GetResultCollection
     {
       continue;
     }
-    int leaf =
-      assembly->AddNode(vtkDataAssembly::MakeValidNodeName(name.c_str()).c_str(), namesNode);
+    int leaf = assembly->AddNode(ItemNodeName(name).c_str(), namesNode);
     assembly->AddDataSetIndex(leaf, i);
   }
   if (this->HasAssembly())

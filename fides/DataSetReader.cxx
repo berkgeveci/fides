@@ -766,16 +766,16 @@ public:
           throw std::runtime_error("Schema 'datasets' entry " + std::to_string(i) +
                                    " missing 'name'.");
         }
-        const std::string name = entry["name"].GetString();
-        if (!IsValidAssemblyNodeName(name))
+        // A dataset name is a plain label (and the ADIOS group prefix of
+        // its variables): any non-empty string. VTK's node-name rule applies
+        // to assembly nodes only; the VTK builder makes a node name for each
+        // dataset itself.
+        if (!entry["name"].IsString() || entry["name"].GetStringLength() == 0)
         {
-          throw std::runtime_error(
-            "Schema 'datasets' entry name '" + name +
-            "' is not a valid vtkDataAssembly node name. Names must start with a "
-            "letter or underscore; subsequent characters may be letters, digits, "
-            "underscores, hyphens, or periods; and the names \"da*\" (longer than "
-            "two characters) are reserved by VTK.");
+          throw std::runtime_error("Schema 'datasets' entry " + std::to_string(i) +
+                                   " must have a non-empty string 'name'.");
         }
+        const std::string name = entry["name"].GetString();
         if (!seenNames.insert(name).second)
         {
           throw std::runtime_error("Schema 'datasets' lists name '" + name +
