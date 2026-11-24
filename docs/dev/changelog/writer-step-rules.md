@@ -24,7 +24,11 @@ them all at the top of each write, before anything is defined or put. A
   A collection item without data in the first step is left out of the schema
   and refused if it gets data later; the assembly's references to it are
   dropped (with a note on `std::cerr`), since the reader refuses an assembly
-  that names an item missing from the schema.
+  that names an item missing from the schema. The rest of the assembly must
+  pass the reader's other checks (valid node names other than the reader's
+  own `__fides_auto_names`, and items of the collection, each at most once
+  per node); before, such an assembly was written and the file could not be
+  read.
 - The first step fixes the kind of the file, the names and order of the
   collection items, and their structure (coordinate and cell types of a data
   set, the structure of a cell grid). A later step without data on any rank

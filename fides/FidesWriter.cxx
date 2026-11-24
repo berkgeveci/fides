@@ -711,6 +711,55 @@ fides::AssemblyNode PruneAssembly(const fides::AssemblyNode& node,
   return out;
 }
 
+/// The reader's checks of a schema assembly (see ParseAssemblyTree in
+/// DataSetReader.cxx), and only those, on the assembly the writer would
+/// write: a node name, when there is one, must be a valid vtkDataAssembly
+/// node name and not the name of the subtree the reader adds itself; a
+/// node's datasets must be items of the schema (\c declared), each at most
+/// once. Returns the error, or an empty string.
+std::string CheckAssembly(const fides::AssemblyNode& node, const std::set<std::string>& declared)
+{
+  if (!node.Name.empty())
+  {
+    if (!IsValidAssemblyNodeName(node.Name))
+    {
+      return "WriteCollection: assembly node name '" + node.Name +
+        "' is not a valid vtkDataAssembly node name, and the reader would refuse it. Names must "
+        "start with a letter or underscore; subsequent characters may be letters, digits, "
+        "underscores, hyphens, or periods; and the names \"da*\" (longer than two characters) "
+        "are reserved by VTK.";
+    }
+    if (node.Name == fides::kAutoNamesAssemblySubtree)
+    {
+      return "WriteCollection: assembly node name '" + node.Name +
+        "' is reserved by Fides for the subtree the reader adds itself.";
+    }
+  }
+  std::set<std::string> seenHere;
+  for (const auto& d : node.Datasets)
+  {
+    if (declared.count(d) == 0)
+    {
+      return "WriteCollection: assembly node '" + node.Name + "' references '" + d +
+        "', which is not an item of the collection.";
+    }
+    if (!seenHere.insert(d).second)
+    {
+      return "WriteCollection: assembly node '" + node.Name + "' lists item '" + d +
+        "' twice. Each item may appear at most once per node.";
+    }
+  }
+  for (const auto& c : node.Children)
+  {
+    std::string error = CheckAssembly(c, declared);
+    if (!error.empty())
+    {
+      return error;
+    }
+  }
+  return {};
+}
+
 /// Serialize a schema fragment (a datasets[] entry body) so it can be
 /// broadcast from the rank that has the data it describes.
 std::string ToJSON(const rapidjson::Value& value)
@@ -3362,6 +3411,28 @@ struct FidesWriter::Impl
           std::string("WriteCollection: cannot describe an item in the schema: ") + e.what();
         bodies.clear();
       }
+      // The reader refuses an assembly that references an item missing
+      // from the schema, so the references to the items left out go; what
+      // is left must pass the reader's checks, which this rank makes on its
+      // own assembly, with the same agreement as the bodies.
+      std::set<std::string> dropped;
+      if (assembly)
+      {
+        prunedAssembly = PruneAssembly(*assembly, leftOut, dropped);
+        assembly = &prunedAssembly;
+        if (bodyError.empty())
+        {
+          std::set<std::string> declared;
+          for (size_t i = 0; i < items.size(); ++i)
+          {
+            if (roots[i] >= 0)
+            {
+              declared.insert(items[i].Name);
+            }
+          }
+          bodyError = CheckAssembly(*assembly, declared);
+        }
+      }
       std::string mine;
       AppendToken(mine, bodyError);
       mine += bodies;
@@ -3383,25 +3454,16 @@ struct FidesWriter::Impl
         const auto r = static_cast<size_t>(roots[i]);
         entries.push_back({ items[i].Name, "data_set", NextToken(gathered[r], positions[r]) });
       }
-      // The reader refuses an assembly that references an item missing
-      // from the schema, so the references to the items left out go.
-      if (assembly)
+      if (!dropped.empty() && this->Rank == 0)
       {
-        std::set<std::string> dropped;
-        prunedAssembly = PruneAssembly(*assembly, leftOut, dropped);
-        assembly = &prunedAssembly;
-        if (!dropped.empty() && this->Rank == 0)
+        std::string list;
+        for (const auto& d : dropped)
         {
-          std::string list;
-          for (const auto& d : dropped)
-          {
-            list += (list.empty() ? "'" : ", '") + d + "'";
-          }
-          std::cerr << "FidesWriter: dropped the assembly's references to collection item(s) "
-                    << list
-                    << ", which have no data in the first step and are left out of the schema."
-                    << std::endl;
+          list += (list.empty() ? "'" : ", '") + d + "'";
         }
+        std::cerr << "FidesWriter: dropped the assembly's references to collection item(s) " << list
+                  << ", which have no data in the first step and are left out of the schema."
+                  << std::endl;
       }
     }
 

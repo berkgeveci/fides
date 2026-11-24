@@ -61,7 +61,11 @@ namespace fides
 /// 2. A collection item without data on any rank in the first step is left
 ///    out of the schema, and refused if it gets data in a later step. The
 ///    assembly of WriteCollection loses its references to such items (rank
-///    0 names them on std::cerr); its nodes are kept.
+///    0 names them on std::cerr); its nodes are kept. What is left of the
+///    assembly in the first step (it is not written later) must pass the
+///    reader's checks: a node name, when given, is a valid vtkDataAssembly
+///    node name other than fides::kAutoNamesAssemblySubtree, and a node
+///    lists items of the collection, each at most once.
 /// 3. A data set partition has data when it has at least one point, a cell
 ///    grid partition when it has cells. Partitions without data are dropped.
 /// 4. A first step in which no target has data is refused.

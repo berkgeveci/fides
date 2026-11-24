@@ -1147,6 +1147,111 @@ bool TestAssemblyWithItemLeftOut()
   return ok;
 }
 
+/// The assembly of WriteCollection must pass the reader's checks, made in
+/// the first step on the assembly written (after the references to items
+/// left out by rule 2 are dropped): node names valid and not the reader's
+/// own subtree, datasets that are items, each once per node. A refused
+/// write leaves nothing (rule 9), on one rank too, and the step is written
+/// again with an assembly that passes, here with a node listing the item
+/// left out twice and a node without a name, which the reader accepts.
+bool TestAssemblyChecks()
+{
+  const std::string label = "assembly checks";
+  const std::string filename =
+    "test-write-step-rules-" + std::to_string(Size) + "-assembly-checks.bp";
+  if (Rank == 0)
+  {
+    cgtest::RemoveBP(filename);
+  }
+  Barrier();
+  fides::PartitionInfo data;
+  data.Dims[0] = data.Dims[1] = data.Dims[2] = 2;
+  const std::vector<fides::CollectionItem> items{ { "a", { data } }, { "b", {} } };
+  auto tree = [](const std::string& name, const std::vector<std::string>& datasets) {
+    fides::AssemblyNode top;
+    top.Name = "top";
+    top.Children.resize(1);
+    top.Children[0].Name = name;
+    top.Children[0].Datasets = datasets;
+    return top;
+  };
+  std::vector<std::pair<fides::AssemblyNode, std::string>> refused{
+    { tree("1node", { "a" }), "is not a valid vtkDataAssembly node name" },
+    { tree("data", { "a" }), "is not a valid vtkDataAssembly node name" },
+    { tree(fides::kAutoNamesAssemblySubtree, { "a" }), "is reserved by Fides" },
+    { tree("node", { "a", "c" }), "references 'c', which is not an item" },
+    { tree("node", { "a", "a" }), "lists item 'a' twice" },
+  };
+  if (Size > 1)
+  {
+    refused.emplace_back(tree("node", { Rank == Size - 1 ? "c" : "a" }),
+                         "references 'c', which is not an item");
+  }
+  bool ok = true;
+  try
+  {
+    auto writer = MakeFidesWriter(filename);
+    for (const auto& r : refused)
+    {
+      writer->BeginStep();
+      try
+      {
+        writer->WriteCollection(items, &r.first);
+        ok = Check(false, label + ": not refused: " + r.second) && ok;
+      }
+      catch (const std::exception& e)
+      {
+        ok = Check(std::string(e.what()).find(r.second) != std::string::npos,
+                   label + ": unexpected error: " + e.what()) &&
+          ok;
+      }
+      ok = Check(!writer->IsStepOpen(), label + ": the refused step is still open") && ok;
+    }
+    auto good = tree("node", { "a", "b", "b" });
+    good.Children.emplace_back();
+    good.Children.back().Datasets = { "a" };
+    writer->BeginStep();
+    writer->WriteCollection(items, &good);
+    writer->EndStep();
+    writer->Close();
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false, label + ": write threw: " + e.what());
+  }
+  Barrier();
+  if (Rank == 0 && ok)
+  {
+    try
+    {
+      fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+      auto md = reader.ReadMetaData(cgtest::Paths(filename));
+      ok = Check(md.Has(fides::keys::NUMBER_OF_STEPS()) &&
+                   md.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS()).NumberOfItems == 1,
+                 label + ": expected one step") &&
+        ok;
+      auto c = cgtest::ReadVTK(filename);
+      auto coll = fides::GetAsVTKPDC(*c);
+      auto* a = coll ? coll->GetDataAssembly() : nullptr;
+      const int node = a ? a->FindFirstNodeWithName("node") : -1;
+      ok = Check(coll && coll->GetNumberOfPartitionedDataSets() == 1 && node >= 0 &&
+                   a->GetDataSetIndices(node, false) == std::vector<unsigned int>{ 0 },
+                 label + ": expected item 'a' alone, under node 'node'") &&
+        ok;
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": read threw: " + e.what());
+    }
+  }
+  ok = AllRanks(FromRank0(ok) && ok);
+  if (Rank == 0)
+  {
+    std::cout << (ok ? "passed: " : "FAILED: ") << label << std::endl;
+  }
+  return ok;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1171,6 +1276,7 @@ int main(int argc, char** argv)
   ok = TestFieldNameClash() && ok;
   ok = TestDropPartitionsWithoutData() && ok;
   ok = TestAssemblyWithItemLeftOut() && ok;
+  ok = TestAssemblyChecks() && ok;
 
   ok = AllRanks(ok);
 #if FIDES_USE_MPI
