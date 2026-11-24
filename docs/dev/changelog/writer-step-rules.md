@@ -33,12 +33,14 @@ them all at the top of each write, before anything is defined or put. A
   collection items, and their structure (coordinate and cell types of a data
   set, the structure of a cell grid). A later step without data on any rank
   follows the file's write path.
-- A collection item name must not be empty (the reader accepts any other
-  name). Such writes used to fail in ADIOS2 after the step had
-  started, or to write a file the reader refuses. So did two fields of one
-  association with one name in a partition, which are now refused too, and
-  a cell grid with an array written to the
-  variable `time` (an array `time` without a group) in a step with a time.
+- A collection item name must not be empty, nor have a `/` (the reader
+  accepts any non-empty name; an item's variables are `<item>/<variable>`,
+  so with a `/` in item names two items could write one variable). Two
+  fields of one association with one name in a partition are refused, and
+  so is, in a step with a time, a cell grid with an array written to the
+  variable `time` (an array `time` without a group). Such writes used to
+  fail in ADIOS2 after the step had started, or to write a file the reader
+  refuses.
 - A refused write throws on every MPI rank, with the message of the lowest
   rank that failed. This includes failures that only one rank can see, such
   as a VTK or Viskores extraction error, which used to leave the other ranks

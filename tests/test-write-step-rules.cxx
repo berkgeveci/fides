@@ -1311,9 +1311,10 @@ bool TestFieldNameClash()
   return ok;
 }
 
-/// A collection item name must not be empty: it is refused before anything
-/// is written (rule 9), so the same step can be written again with a fixed
-/// input.
+/// A collection item name must not be empty, nor have a '/': it is refused
+/// before anything is written (rule 9), so the same step can be written
+/// again with a fixed input. Other names are fine, "fides" included (its
+/// variables are next to the attribute "fides/schema").
 bool TestReservedNames()
 {
   bool ok = true;
@@ -1322,6 +1323,29 @@ bool TestReservedNames()
     auto s = Collection(
       "item name empty", { { "", "img", { "SE" } }, { "a", "img", { "ES" } } }, { itemName });
     s.ItemOrder = { { 0 }, { 1 } };
+    ok = Run(s) && ok;
+  }
+  // An item "a" with a point field "dims" and an item "a/points" with
+  // uniform coordinates would both write "a/points/dims".
+  const std::vector<std::string> slashes{ "a/points", "/a", "a/" };
+  for (size_t i = 0; i < slashes.size(); ++i)
+  {
+    const std::string& name = slashes[i];
+    auto s =
+      Collection("item name with a slash " + std::to_string(i),
+                 { { "a", "img", { "DS" } }, { name, "img", { "SE" } }, { "b", "img", { "ES" } } },
+                 { "item name '" + name + "' has a '/'" });
+    s.ItemOrder = { { 0, 1 }, { 0, 2 } };
+    s.WithTime = true;
+    ok = Run(s) && ok;
+  }
+  for (const std::string engine : { "BP4", "BP5" })
+  {
+    auto s = Collection(engine + " item named fides",
+                        { { "fides", "img", { "TTT" } }, { "b", "ug", { "NEN" } } });
+    s.Engine = engine;
+    s.WithTime = true;
+    s.Viskores = true;
     ok = Run(s) && ok;
   }
   return ok;

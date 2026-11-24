@@ -8,8 +8,12 @@ name starting with `da`. A collection written with names such as `damage`,
 'datasets' entry name 'dataset_0' is not a valid vtkDataAssembly node
 name").
 
-A dataset (collection item) name may now be any non-empty string, in the
-schema and in `FidesWriter::WriteCollection`; names must still be unique.
+A dataset (collection item) name may now be any non-empty string in the
+schema, and any non-empty string without a `/` in
+`FidesWriter::WriteCollection` (an item's variables are named
+`<item>/<variable>`, and some variables have a `/` themselves, so with a `/`
+in item names two items could write one variable); names must still be
+unique.
 The VTK reader keeps each item's exact name in the collection's `NAME`
 metadata and makes a legal node name for it in the `__fides_auto_names`
 subtree of the assembly (dropping the characters a node name cannot have,

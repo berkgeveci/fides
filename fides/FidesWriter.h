@@ -72,7 +72,10 @@ namespace fides
 /// 5. The kind of the file (data sets, cell grid, collection) is fixed by
 ///    the first step; a step without data takes the file's write path.
 /// 6. The names and order of collection items are fixed by the first step.
-///    An item name may be any non-empty string, as the reader requires.
+///    An item name may be any non-empty string without a '/' (the reader
+///    accepts any non-empty name): an item's variables are named
+///    "<item>/<variable>", and some variables have a '/' themselves, so with
+///    a '/' in item names two items could write one variable.
 ///    A data-set field is written to the variable "points/<name>" or
 ///    "cells/<name>" (under "<item>/" in a collection), so a point field and
 ///    a cell field may share a name, and a field may be named like a

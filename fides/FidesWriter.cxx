@@ -3262,6 +3262,18 @@ struct FidesWriter::Impl
                   "have a name.";
           break;
         }
+        // The item's variables are "<item>/<variable>", where a variable
+        // may have a '/' itself ("points/<field>", or a field name with a
+        // '/'): with a '/' in item names, two items could put one variable,
+        // such as an item "a" with a point field "dims" and an item
+        // "a/points" with uniform coordinates ("a/points/dims").
+        if (item.Name.find('/') != std::string::npos)
+        {
+          error = "WriteCollection: item name '" + item.Name +
+            "' has a '/'. The variables of an item are named '<item>/<variable>', so a '/' in "
+            "item names could make two items write one variable. Rename the item.";
+          break;
+        }
       }
     }
     std::vector<std::vector<PartitionInfo>> partitions(items.size());
