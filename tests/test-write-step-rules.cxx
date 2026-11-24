@@ -872,6 +872,111 @@ bool TestCellGridArrayNamedTime(const std::string& engine)
   return ok;
 }
 
+/// Through FidesWriter, which takes any list of fields: two point fields
+/// with one name in a partition (in parallel on the last rank only) would be
+/// written to one variable, so they are refused before anything is written
+/// (rule 9), on every rank; the step written afterwards reads back alone.
+bool TestFieldNameClash()
+{
+  const std::string label = "field name clash across partitions";
+  const std::string filename = "test-write-step-rules-" + std::to_string(Size) + "-clash.bp";
+  if (Rank == 0)
+  {
+    cgtest::RemoveBP(filename);
+  }
+  Barrier();
+  auto image = [](fides::FieldAssociation association, double value) {
+    fides::PartitionInfo p;
+    p.Dims[0] = p.Dims[1] = p.Dims[2] = 2;
+    fides::FieldInfo f;
+    f.Name = "f";
+    f.Association = association;
+    const size_t n = association == fides::FieldAssociation::Points ? 8 : 1;
+    f.Data = fides::AllocateRawArray<double>(n);
+    std::fill_n(f.Data.GetWritePointer<double>(), n, value);
+    p.Fields.push_back(f);
+    return p;
+  };
+  const bool odd = Rank == Size - 1;
+  const auto points = fides::FieldAssociation::Points;
+  std::vector<std::pair<std::vector<fides::PartitionInfo>, std::string>> refused;
+  {
+    // Two point fields "f" in one partition.
+    auto twice = image(points, 1.0);
+    if (odd)
+    {
+      twice.Fields.push_back(twice.Fields.front());
+    }
+    refused.emplace_back(std::vector<fides::PartitionInfo>{ twice },
+                         "has two point fields named 'f'");
+  }
+  bool ok = true;
+  try
+  {
+    auto writer = MakeFidesWriter(filename);
+    for (const auto& r : refused)
+    {
+      writer->BeginStep();
+      try
+      {
+        writer->Write(r.first);
+        ok = Check(false, label + ": not refused: " + r.second) && ok;
+      }
+      catch (const std::exception& e)
+      {
+        ok = Check(std::string(e.what()).find(r.second) != std::string::npos,
+                   label + ": unexpected error: " + e.what()) &&
+          ok;
+      }
+      ok = Check(!writer->IsStepOpen(), label + ": the refused step is still open") && ok;
+    }
+    writer->BeginStep();
+    writer->Write(std::vector<fides::PartitionInfo>{ image(points, 3.0) });
+    writer->EndStep();
+    writer->Close();
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false, label + ": write threw: " + e.what());
+  }
+  Barrier();
+  if (Rank == 0 && ok)
+  {
+    try
+    {
+      fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+      auto md = reader.ReadMetaData(cgtest::Paths(filename));
+      ok = Check(md.Has(fides::keys::NUMBER_OF_STEPS()) &&
+                   md.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS()).NumberOfItems == 1,
+                 label + ": expected one step") &&
+        ok;
+      auto c = cgtest::ReadVTK(filename);
+      auto pds = fides::GetAsVTKPDS(*c);
+      ok = Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
+                 label + ": expected one partition per rank") &&
+        ok;
+      for (unsigned int i = 0; ok && i < pds->GetNumberOfPartitions(); ++i)
+      {
+        auto* ds = vtkDataSet::SafeDownCast(pds->GetPartition(i));
+        auto* f = ds ? ds->GetPointData()->GetArray("f") : nullptr;
+        ok = Check(f && f->GetNumberOfTuples() == 8 && f->GetComponent(7, 0) == 3.0,
+                   label + ": partition " + std::to_string(i) + " has no point field 'f' of 3") &&
+          ok;
+      }
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": read threw: " + e.what());
+    }
+  }
+  ok = AllRanks(FromRank0(ok) && ok);
+  if (Rank == 0)
+  {
+    std::cout << (ok ? "passed: " : "FAILED: ") << label << std::endl;
+  }
+  return ok;
+}
+
 /// A collection item name must not be empty: it is refused before anything
 /// is written (rule 9), so the same step can be written again with a fixed
 /// input.
@@ -1063,6 +1168,7 @@ int main(int argc, char** argv)
   ok = TestReservedNames() && ok;
   ok = TestCellGridArrayNamedTime("BP4") && ok;
   ok = TestCellGridArrayNamedTime("BP5") && ok;
+  ok = TestFieldNameClash() && ok;
   ok = TestDropPartitionsWithoutData() && ok;
   ok = TestAssemblyWithItemLeftOut() && ok;
 

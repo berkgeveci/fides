@@ -31,9 +31,10 @@ them all at the top of each write, before anything is defined or put. A
   follows the file's write path.
 - A collection item name must not be empty (the reader accepts any other
   name). Such writes used to fail in ADIOS2 after the step had
-  started, or to write a file the reader refuses. So did a cell grid with
-  an array written to the variable `time` (an array `time` without a group)
-  in a step with a time, which is now refused too.
+  started, or to write a file the reader refuses. So did two fields of one
+  association with one name in a partition, which are now refused too, and
+  a cell grid with an array written to the
+  variable `time` (an array `time` without a group) in a step with a time.
 - A refused write throws on every MPI rank, with the message of the lowest
   rank that failed. This includes failures that only one rank can see, such
   as a VTK or Viskores extraction error, which used to leave the other ranks

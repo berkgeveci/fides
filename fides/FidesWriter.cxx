@@ -2726,6 +2726,39 @@ struct FidesWriter::Impl
                              "so the coordinate and cell types cannot change between steps.");
   }
 
+  /// Whether \c field is written (see DefineFieldVariables).
+  bool IsWrittenField(const FieldInfo& field) const
+  {
+    return (field.Association == FieldAssociation::Points ||
+            field.Association == FieldAssociation::Cells) &&
+      this->ShouldWriteField(field.Name);
+  }
+
+  /// Two fields of one association with one name in a partition would be
+  /// written to one variable: the first step would fail in ADIOS2 after it
+  /// has started (the variable is defined twice), and a later one would put
+  /// the wrong field. Local to the rank; returns the error.
+  std::string CheckFieldsUnique(const std::vector<PartitionInfo>& partitions,
+                                const std::string& label) const
+  {
+    for (const auto& p : partitions)
+    {
+      std::set<std::pair<std::string, FieldAssociation>> fields;
+      for (const auto& field : p.Fields)
+      {
+        if (this->IsWrittenField(field) && !fields.emplace(field.Name, field.Association).second)
+        {
+          return label + " has two " +
+            (field.Association == FieldAssociation::Points ? "point" : "cell") + " fields named '" +
+            field.Name +
+            "' in one partition. They would be written to one variable, so the fields of one "
+            "association must have unique names.";
+        }
+      }
+    }
+    return {};
+  }
+
   /// Compute the global block layout of a data set's partitions and this
   /// rank's counts, for defining and putting its variables. Collective.
   void ComputeBlocks(const std::vector<PartitionInfo>& partitions, const DataSetTypes& types)
@@ -2757,6 +2790,10 @@ struct FidesWriter::Impl
     // (a) Local: drop partitions without data, check the rest.
     const std::vector<PartitionInfo> partitions = WithData(input);
     std::string error = CheckDataSetPartitions(partitions, "");
+    if (error.empty())
+    {
+      error = this->CheckFieldsUnique(partitions, label);
+    }
 
     // (b) One collective call.
     std::vector<long long> row{ error.empty() ? 0 : 1 };
@@ -3163,6 +3200,10 @@ struct FidesWriter::Impl
       if (error.empty())
       {
         error = CheckDataSetPartitions(partitions[i], items[i].Name);
+      }
+      if (error.empty())
+      {
+        error = this->CheckFieldsUnique(partitions[i], "Collection item '" + items[i].Name + "'");
       }
     }
 

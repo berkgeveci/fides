@@ -68,10 +68,11 @@ namespace fides
 /// 5. The kind of the file (data sets, cell grid, collection) is fixed by
 ///    the first step; a step without data takes the file's write path.
 /// 6. The names and order of collection items are fixed by the first step.
-///    An item name may be any non-empty string, as the reader
-///    requires. In a step with a time (SetCurrentTime), a
-///    cell grid may not have an array written to the variable "time" (an
-///    array "time" without a group), which holds the step's time.
+///    An item name may be any non-empty string, as the reader requires.
+///    Two fields of one association in a partition may not share a name.
+///    In a step with a time (SetCurrentTime), a cell grid may not have an
+///    array written to the variable "time" (an array "time" without a
+///    group), which holds the step's time.
 /// 7. The structure is fixed by the first step: the coordinate and cell
 ///    types of a data set (or of each collection item), the structure of a
 ///    cell grid (cell types, attributes, function spaces, array names and
