@@ -41,6 +41,7 @@
 
 #include <fides/DataSource.h>
 #include <fides/Keys.h>
+#include <fides/internal/CellGridAttribute.h>
 #include <fides/internal/CellGridModel.h>
 #include <fides/internal/DataSetModel.h>
 #include <fides/internal/DataWrapHelper.h>
@@ -543,11 +544,11 @@ public:
     }
   }
 
-  size_t GetNumberOfSteps()
+  size_t GetNumberOfSteps(const std::unordered_map<std::string, std::string>& paths)
   {
     if (this->StepSource.empty())
     {
-      return 0;
+      return this->GetCellGridNumberOfSteps(paths);
     }
     auto sourceIter = this->DataSources.find(this->StepSource);
     if (sourceIter == this->DataSources.end())
@@ -555,6 +556,31 @@ public:
       return 0;
     }
     return sourceIter->second->GetNumberOfSteps();
+  }
+
+  /// A cell-grid schema has no step_information unless the file has time
+  /// values; its steps are those of the cell grid's data source. Returns 0
+  /// when there is no cell grid or it has no data source. A source that
+  /// cannot be opened throws, as it does when the cell grid is read.
+  size_t GetCellGridNumberOfSteps(const std::unordered_map<std::string, std::string>& paths)
+  {
+    for (const auto& ds : this->Datasets)
+    {
+      auto* cellGrid = dynamic_cast<fides::datamodel::CellGridModel*>(ds.Model.get());
+      if (!cellGrid || cellGrid->Attributes.empty())
+      {
+        continue;
+      }
+      const std::string& sourceName = cellGrid->Attributes.front()->DataSourceName;
+      auto sourceIter = this->DataSources.find(sourceName);
+      if (sourceIter == this->DataSources.end() || !sourceIter->second)
+      {
+        return 0;
+      }
+      sourceIter->second->OpenSource(paths, sourceName);
+      return sourceIter->second->GetNumberOfSteps();
+    }
+    return 0;
   }
 
   void ProcessStepInformation(const rapidjson::Value& sinf)
@@ -946,7 +972,7 @@ public:
       }
     }
 
-    size_t nSteps = this->GetNumberOfSteps();
+    size_t nSteps = this->GetNumberOfSteps(paths);
     if (nSteps > 0)
     {
       fides::metadata::Size nStepsM(nSteps);

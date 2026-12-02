@@ -567,7 +567,7 @@ ReadRequest ArrayBasic::MakeReadRequest(const fides::metadata::MetaData& selecti
   // flag here.
   req.MultiBlock = selections.Has(fides::keys::READ_AS_MULTIBLOCK()) &&
     selections.Get<fides::metadata::Bool>(fides::keys::READ_AS_MULTIBLOCK()).Value;
-  req.Selection = SelectionKey::From(selections);
+  req.Selection = SelectionKey::From(selections, this->IsStatic);
   return req;
 }
 

@@ -101,6 +101,11 @@ protected:
   std::string DataSourceName = "source";
   std::shared_ptr<InternalMetadataSource> MetadataSource;
 
+  /// Whether \c varName is written in only one step of several, so the
+  /// model must mark it static. False when the model describes a Viskores
+  /// data set rather than a file.
+  bool IsWrittenOnce(const std::string& varName) const;
+
 #if FIDES_USE_VISKORES
   viskores::cont::DataSet DataSetSource;
 #endif

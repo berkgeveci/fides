@@ -50,7 +50,9 @@ struct SelectionKey
   /// corresponding \c Has* flag false. The \c READ_AS_MULTIBLOCK flag
   /// is intentionally not part of the key — it's carried on
   /// \c ReadRequest::MultiBlock as the explicit dispatch knob.
-  static SelectionKey From(const fides::metadata::MetaData& selections);
+  /// A static variable is read once, from the first step that holds it,
+  /// so with \c isStatic the key carries no step selection.
+  static SelectionKey From(const fides::metadata::MetaData& selections, bool isStatic = false);
 
   bool operator==(const SelectionKey& other) const;
 };

@@ -104,12 +104,32 @@ std::vector<fides::RawArray> ValueVariableDimensions::Read(
   const fides::metadata::MetaData& selections,
   fides::io::ReadMode /*mode*/)
 {
+  // Static dimensions do not change between steps: they are read from the
+  // first step that holds the variable, which need not be the selected step
+  // (it may have been written only once), and kept for the steps after it
+  // when reading step by step.
+  const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, fides::io::IsVector::Auto);
+  if (this->IsStatic && !this->Cache.empty() && (this->CacheKey == cacheKey))
+  {
+    return this->Cache;
+  }
+  fides::metadata::MetaData stepSelections = selections;
+  if (this->IsStatic)
+  {
+    stepSelections.Remove(fides::keys::STEP_SELECTION());
+  }
+
   const auto& ds = sources[this->DataSourceName];
   ds->OpenSource(paths, this->DataSourceName);
-  auto arrays = ds->GetVariableDimensions(this->VariableName, selections, this->Association);
+  auto arrays = ds->GetVariableDimensions(this->VariableName, stepSelections, this->Association);
 
   if (this->Association != fides::FieldAssociation::Cells)
   {
+    if (this->IsStatic && !arrays.empty())
+    {
+      this->Cache = arrays;
+      this->CacheKey = cacheKey;
+    }
     return arrays;
   }
 
@@ -133,6 +153,11 @@ std::vector<fides::RawArray> ValueVariableDimensions::Read(
     adjustedArrays.push_back(std::move(dims));
   }
 
+  if (this->IsStatic && !adjustedArrays.empty())
+  {
+    this->Cache = adjustedArrays;
+    this->CacheKey = cacheKey;
+  }
   return adjustedArrays;
 }
 

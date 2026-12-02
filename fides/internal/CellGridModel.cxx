@@ -266,14 +266,15 @@ namespace
 /// GROUP selections so dedup is safe against block subsetting etc.
 ReadRequest MakeCellGridRequest(const std::string& dataSourceName,
                                 const std::string& variableName,
-                                const fides::metadata::MetaData& selections)
+                                const fides::metadata::MetaData& selections,
+                                bool isStatic)
 {
   ReadRequest req;
   req.DataSourceName = dataSourceName;
   req.VariableName = variableName;
   req.IsVector = fides::io::IsVector::Auto;
   req.MultiBlock = false;
-  req.Selection = SelectionKey::From(selections);
+  req.Selection = SelectionKey::From(selections, isStatic);
   return req;
 }
 
@@ -446,7 +447,8 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
         }
         else
         {
-          requests.push_back(MakeCellGridRequest(attribute->DataSourceName, variable, selections));
+          requests.push_back(MakeCellGridRequest(
+            attribute->DataSourceName, variable, selections, attribute->IsRoleStatic(role)));
         }
         perType.Roles.emplace(role, std::move(roleInfo));
       }
@@ -483,6 +485,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
   {
     auto* attribute = info.OwningAttribute;
     std::set<std::string> rolesPopulatedThisCall;
+    std::set<std::string> rolesWithoutBlocks;
     for (auto& [cellTypeName, perType] : info.PerCellType)
     {
       for (auto& [role, roleInfo] : perType.Roles)
@@ -492,7 +495,8 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
         {
           continue;
         }
-        auto req = MakeCellGridRequest(perType.SourceForReads, roleInfo.Variable, selections);
+        auto req = MakeCellGridRequest(
+          perType.SourceForReads, roleInfo.Variable, selections, attribute->IsRoleStatic(role));
         auto it = results.find(req);
         if (it != results.end())
         {
@@ -502,14 +506,23 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
         {
           attribute->CachedArraysByRole[role][cellTypeName] = roleInfo.Blocks;
           rolesPopulatedThisCall.insert(role);
+          if (roleInfo.Blocks.empty())
+          {
+            rolesWithoutBlocks.insert(role);
+          }
         }
       }
     }
     // Mark each static role valid only after all of its cell types have
-    // been cached, so the next call's useCached check is consistent.
+    // been cached, so the next call's useCached check is consistent. A role
+    // without blocks in this step (read step by step before the step that
+    // holds it) is read again in the next one.
     for (const auto& role : rolesPopulatedThisCall)
     {
-      attribute->SetRoleCached(role, cacheKey);
+      if (rolesWithoutBlocks.count(role) == 0)
+      {
+        attribute->SetRoleCached(role, cacheKey);
+      }
     }
   }
 
@@ -539,19 +552,47 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
       break;
     }
   }
+  // A writer leaves out every variable of a cell grid (or collection item)
+  // without data in a step, so a step without blocks for any of them has no
+  // partitions. Blocks of static roles cached from another step count: a
+  // static role does not change between steps, so its data persists.
   if (nBlocks == 0)
   {
-    throw std::runtime_error(
-      "cell_grid file has no readable variable blocks for the schema-listed attributes.");
+    return;
   }
 
   // Pass 2: emit one cellgrid token per block.
   for (size_t blockIndex = 0; blockIndex < nBlocks; ++blockIndex)
   {
+    // A partition without cells of a cell type has empty blocks for that
+    // type's variables (the writer puts one block per partition of every
+    // variable, on BP5). Leave such a type out of the partition, with its
+    // attribute info: a type registered with zero cells is written the
+    // same way, so the two cannot be told apart, and the data is the same.
+    // A variable shared with a type that has cells (e.g. the points) is
+    // not empty, so any empty role marks the type as absent.
+    std::set<std::string> absentCellTypes;
+    for (const auto& info : attrData)
+    {
+      for (const auto& [cellTypeName, perType] : info.PerCellType)
+      {
+        for (const auto& [role, roleInfo] : perType.Roles)
+        {
+          if (blockIndex < roleInfo.Blocks.size() && roleInfo.Blocks[blockIndex].NumValues == 0)
+          {
+            absentCellTypes.insert(cellTypeName);
+          }
+        }
+      }
+    }
+
     size_t cgToken = builder.CreateCellGrid();
     for (const auto& cellTypeName : cellTypes)
     {
-      builder.AddCellTypeToCellGrid(cgToken, cellTypeName, shapeByCellType[cellTypeName]);
+      if (absentCellTypes.count(cellTypeName) == 0)
+      {
+        builder.AddCellTypeToCellGrid(cgToken, cellTypeName, shapeByCellType[cellTypeName]);
+      }
     }
 
     for (const auto& info : attrData)
@@ -561,6 +602,10 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
 
       for (const auto& [cellTypeName, perType] : info.PerCellType)
       {
+        if (absentCellTypes.count(cellTypeName) > 0)
+        {
+          continue;
+        }
         builder.SetCellAttributeForType(attrToken,
                                         cellTypeName,
                                         perType.FunctionSpace,

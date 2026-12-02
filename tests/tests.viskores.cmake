@@ -246,6 +246,16 @@ add_test(NAME test-predefined-model-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/data
     ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
 )
+# tris-blocks-time-attr.bp (unstructured_single) writes its mesh only in the
+# first step, which the predefined model must read in every step.
+foreach(model uniform rectilinear unstructured unstructured_single)
+  add_test(NAME test-predefined-model-${model}
+    COMMAND test-predefined-model
+      ${model}
+      ${CMAKE_CURRENT_SOURCE_DIR}/data
+      ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  )
+endforeach()
 
 if(FIDES_USE_MPI AND TARGET fides_examples_sstWriter AND TARGET fides_examples_sstReader)
   add_test(NAME test-sst

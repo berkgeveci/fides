@@ -67,6 +67,33 @@ void testReader(const std::string& dir, const std::string& dataModelStr)
   reader.PrepareNextStep(paths);
   fides::metadata::MetaData selections;
   auto output = reader.ReadDataSet(paths, selections);
+
+  // A mesh written only in the first step must still be read in a later
+  // one: the predefined model marks it static.
+  const auto& nSteps = metadata.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS());
+  if (dataModel != fides::predefined::DataModelTypes::XGC && nSteps.NumberOfItems > 1)
+  {
+    fides::io::DataSetReader randomAccess(filename,
+                                          fides::io::DataSetReader::DataModelInput::BPFile);
+    randomAccess.ReadMetaData(paths);
+    fides::metadata::MetaData last;
+    last.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(nSteps.NumberOfItems - 1));
+    auto container = randomAccess.ReadDataSet(paths, last);
+    auto pds = fides::GetAsViskoresPDS(*container);
+    if (pds.GetNumberOfPartitions() == 0)
+    {
+      throw std::runtime_error(dataModelStr + ": no partitions in the last step");
+    }
+    for (viskores::Id i = 0; i < pds.GetNumberOfPartitions(); ++i)
+    {
+      const auto& ds = pds.GetPartition(i);
+      if (ds.GetNumberOfPoints() == 0 || ds.GetNumberOfCells() == 0)
+      {
+        throw std::runtime_error(dataModelStr + ": partition " + std::to_string(i) +
+                                 " of the last step has no points or cells");
+      }
+    }
+  }
 }
 
 void validateSchema(const std::string& dir,

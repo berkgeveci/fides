@@ -579,7 +579,20 @@ void VTKBuilder::Finalize()
       ugrid->SetPoints(points);
 
       // Build cell array from connectivity
-      if (cellSetEntry)
+      // A partition with points but no cells has empty cell blocks, which
+      // CreateArray turns into InvalidToken.
+      const bool noCells = cellSetEntry &&
+        ((cellSetType == CellSetEntry::Type::SingleType &&
+          cellSetEntry->ConnToken == InvalidToken) ||
+         (cellSetType == CellSetEntry::Type::Explicit && cellSetEntry->TypesToken == InvalidToken &&
+          cellSetEntry->NVertsToken == InvalidToken &&
+          cellSetEntry->ConnTokenExplicit == InvalidToken));
+      if (noCells)
+      {
+        ugrid->SetCells(vtkSmartPointer<vtkUnsignedCharArray>::New(),
+                        vtkSmartPointer<vtkCellArray>::New());
+      }
+      else if (cellSetEntry)
       {
         if (cellSetType == CellSetEntry::Type::SingleType)
         {

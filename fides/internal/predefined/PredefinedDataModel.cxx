@@ -194,6 +194,13 @@ void createDimensionsJSON(std::shared_ptr<InternalMetadataSource> mdSource,
     dimVarName = retVal.second;
     CreateValueVariableDimensions(
       allocator, arrObj, "variable_dimensions", dataSourceName, dimVarName);
+    // The Fides_* attributes have no way to mark a variable static, so infer
+    // it: a dimensions variable written in only one step of several is marked
+    // static, to be read in every step.
+    if (mdSource && mdSource->IsWrittenOnce(dimVarName))
+    {
+      arrObj["dimensions"].AddMember("static", true, allocator);
+    }
   }
   else
   {
@@ -241,6 +248,11 @@ rapidjson::Document& PredefinedDataModel::GetDOM(bool print /* = false*/)
   }
 
   return this->Doc;
+}
+
+bool PredefinedDataModel::IsWrittenOnce(const std::string& varName) const
+{
+  return this->MetadataSource && this->MetadataSource->IsWrittenOnce(varName);
 }
 
 void PredefinedDataModel::CreateDataSources(rapidjson::Value& parent)
@@ -633,7 +645,8 @@ void UnstructuredDataModel::CreateCoordinateSystem(rapidjson::Value& parent)
   rapidjson::Value coordSys(rapidjson::kObjectType);
   rapidjson::Value arrObj(rapidjson::kObjectType);
   auto varName = GetOptionalVariableName(this->MetadataSource, CoordinatesAttrName, "points");
-  CreateArrayBasic(this->Doc.GetAllocator(), arrObj, this->DataSourceName, varName, false);
+  CreateArrayBasic(
+    this->Doc.GetAllocator(), arrObj, this->DataSourceName, varName, this->IsWrittenOnce(varName));
   coordSys.AddMember("array", arrObj, this->Doc.GetAllocator());
   parent.AddMember("coordinate_system", coordSys, this->Doc.GetAllocator());
 }
@@ -646,20 +659,34 @@ void UnstructuredDataModel::CreateCellSet(rapidjson::Value& parent)
   rapidjson::Value connectivity(rapidjson::kObjectType);
   std::string connName =
     GetOptionalVariableName(this->MetadataSource, ConnectivityAttrName, "connectivity");
-  CreateArrayBasic(this->Doc.GetAllocator(), connectivity, this->DataSourceName, connName);
+  CreateArrayBasic(this->Doc.GetAllocator(),
+                   connectivity,
+                   this->DataSourceName,
+                   connName,
+                   this->IsWrittenOnce(connName));
   cellSet.AddMember("connectivity", connectivity, this->Doc.GetAllocator());
 
   rapidjson::Value cellTypes(rapidjson::kObjectType);
   std::string ctName =
     GetOptionalVariableName(this->MetadataSource, CellTypesAttrName, "cell_types");
-  CreateArrayBasic(this->Doc.GetAllocator(), cellTypes, this->DataSourceName, ctName);
+  CreateArrayBasic(
+    this->Doc.GetAllocator(), cellTypes, this->DataSourceName, ctName, this->IsWrittenOnce(ctName));
   cellSet.AddMember("cell_types", cellTypes, this->Doc.GetAllocator());
 
   rapidjson::Value numVertices(rapidjson::kObjectType);
   std::string vertName =
     GetOptionalVariableName(this->MetadataSource, NumVertsAttrName, "num_verts");
-  CreateArrayBasic(this->Doc.GetAllocator(), numVertices, this->DataSourceName, vertName);
+  CreateArrayBasic(this->Doc.GetAllocator(),
+                   numVertices,
+                   this->DataSourceName,
+                   vertName,
+                   this->IsWrittenOnce(vertName));
   cellSet.AddMember("number_of_vertices", numVertices, this->Doc.GetAllocator());
+  // The explicit cell set reads its arrays with its own static flag.
+  if (this->IsWrittenOnce(connName) || this->IsWrittenOnce(ctName) || this->IsWrittenOnce(vertName))
+  {
+    cellSet.AddMember("static", true, this->Doc.GetAllocator());
+  }
 
   parent.AddMember("cell_set", cellSet, this->Doc.GetAllocator());
 }
@@ -781,6 +808,10 @@ void UnstructuredSingleTypeDataModel::CreateCellSet(rapidjson::Value& parent)
     GetOptionalVariableName(this->MetadataSource, ConnectivityAttrName, "connectivity");
   auto conn = SetString(this->Doc.GetAllocator(), connName);
   cellSet.AddMember("variable", conn, this->Doc.GetAllocator());
+  if (this->IsWrittenOnce(connName))
+  {
+    cellSet.AddMember("static", true, this->Doc.GetAllocator());
+  }
 
   parent.AddMember("cell_set", cellSet, this->Doc.GetAllocator());
 }

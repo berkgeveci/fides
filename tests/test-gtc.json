@@ -2,59 +2,64 @@
   "GTC": {
     "data_sources": [
       {
-      "name": "source",
-      "filename_mode": "relative",
-      "filename": "data/gtc.bp"
+        "name": "source",
+        "filename_mode": "relative",
+        "filename": "data/gtc.bp"
       }
     ],
     "step_information": {
       "data_source": "source"
     },
-    "coordinate_system" : {
-      "array" : {
-        "array_type" : "gtc_coordinates",
-        "x_array" : {
-          "array_type" : "basic",
+    "coordinate_system": {
+      "array": {
+        "array_type": "gtc_coordinates",
+        "x_array": {
+          "array_type": "basic",
           "data_source": "source",
-          "variable" : "x"
-          },
-        "y_array" : {
-          "array_type" : "basic",
+          "variable": "x",
+          "static": true
+        },
+        "y_array": {
+          "array_type": "basic",
           "data_source": "source",
-          "variable" : "y"
-          },
-        "z_array" : {
-          "array_type" : "basic",
+          "variable": "y",
+          "static": true
+        },
+        "z_array": {
+          "array_type": "basic",
           "data_source": "source",
-          "variable" : "z"
+          "variable": "z",
+          "static": true
         }
       }
     },
     "cell_set": {
-      "cell_set_type" : "gtc",
-        "igrid" : {
-          "array_type" : "basic",
-          "data_source": "source",
-          "variable" : "igrid"
-        },
-        "index_shift" : {
-          "array_type" : "basic",
-          "data_source": "source",
-          "variable" : "index-shift"
-        }
-    },
-    "fields": [
-    {
-      "name": "b",
-      "association": "points",
-      "array": {
-      "array_type": "gtc_field",
-      "data_source": "source",
-      "variable": "b",
-      "static" : true
+      "cell_set_type": "gtc",
+      "igrid": {
+        "array_type": "basic",
+        "data_source": "source",
+        "variable": "igrid",
+        "static": true
+      },
+      "index_shift": {
+        "array_type": "basic",
+        "data_source": "source",
+        "variable": "index-shift",
+        "static": true
       }
     },
-    {
+    "fields": [
+      {
+        "name": "b",
+        "association": "points",
+        "array": {
+          "array_type": "gtc_field",
+          "data_source": "source",
+          "variable": "b",
+          "static": true
+        }
+      },
+      {
         "name": "phi",
         "association": "points",
         "array": {
@@ -62,8 +67,8 @@
           "data_source": "source",
           "variable": "phi"
         }
-    },
-    {
+      },
+      {
         "name": "num_planes",
         "association": "field_data",
         "array": {
@@ -71,8 +76,8 @@
           "data_source": "source",
           "variable": "numPlanes"
         }
-    },
-    {
+      },
+      {
         "name": "num_pts_per_plane",
         "association": "field_data",
         "array": {
@@ -80,7 +85,7 @@
           "data_source": "source",
           "variable": "numPtsPerPlane"
         }
-    }
+      }
     ]
   }
 }
