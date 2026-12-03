@@ -71,6 +71,16 @@ std::string JoinString(const std::vector<std::string>& words, char sep)
   result += words[i];
   return result;
 }
+
+// The variable types for which ADIOS2 keeps a min/max (adios2::TypeHasMinMax).
+// Notably not char, string or complex.
+bool TypeHasMinMax(const std::string& type)
+{
+  static const std::set<std::string> types = { "int8_t",  "int16_t",  "int32_t",    "int64_t",
+                                               "uint8_t", "uint16_t", "uint32_t",   "uint64_t",
+                                               "float",   "double",   "long double" };
+  return types.count(type) > 0;
+}
 }
 
 namespace fides
@@ -297,7 +307,16 @@ void ADIOSDataSource::Close()
 
 void ADIOSDataSource::Refresh()
 {
-  this->AvailVars = this->AdiosIO.AvailableVariables();
+  // Ask ADIOS2 for the names only. With full info it also computes every
+  // variable's shape and min/max, and on BP4 the min/max of a local array uses
+  // the block selected for it in an earlier step: that throws when the step has
+  // fewer blocks, inside a noexcept function, which terminates the process.
+  // Fides needs only the type here.
+  this->AvailVars = this->AdiosIO.AvailableVariables(true);
+  for (auto& var : this->AvailVars)
+  {
+    var.second["Type"] = this->AdiosIO.VariableType(var.first);
+  }
   this->AvailAtts = this->AdiosIO.AvailableAttributes();
   // refresh available groups
   this->AvailGroups.clear();
@@ -653,6 +672,13 @@ std::vector<size_t> GetVariableShapeInternal(adios2::IO& adiosIO,
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
   return varADIOS2.Shape();
+}
+
+template <typename VariableType>
+size_t GetVariableStepsInternal(adios2::IO& adiosIO, const std::string& varName)
+{
+  auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
+  return varADIOS2 ? varADIOS2.Steps() : 0;
 }
 
 template <typename VariableType>
@@ -1078,14 +1104,7 @@ bool ADIOSDataSource::GetVariableBlockMinMax(const std::string& varName,
     return false;
   }
   const std::string& type = itr->second["Type"];
-  if (type.empty())
-  {
-    return false;
-  }
-  auto minItr = itr->second.find("Min");
-  auto maxItr = itr->second.find("Max");
-  if (minItr == itr->second.end() || maxItr == itr->second.end() || minItr->second.empty() ||
-      maxItr->second.empty())
+  if (!TypeHasMinMax(type))
   {
     return false;
   }
@@ -1315,8 +1334,14 @@ bool ADIOSDataSource::IsWrittenOnce(const std::string& varName)
   {
     return false;
   }
-  auto steps = var->second.find("AvailableStepsCount");
-  return steps != var->second.end() && steps->second == "1";
+  const std::string& type = var->second["Type"];
+
+  fidesTemplateMacro(GetVariableStepsInternal<fides_TT>(this->AdiosIO, var->first) == 1);
+
+  // fidesTemplateMacro does not cover long double, string or complex variables,
+  // so those are never reported as written once. Fides does not read variables
+  // of these types as arrays.
+  return false;
 }
 
 void ADIOSDataSource::DoAllReads()

@@ -44,6 +44,11 @@
 // The collections have a data-set item "mesh" and a cell-grid item "dg"
 // whose data is in different steps, with every combination of static and
 // non-static meshes, so each item follows its own rule.
+//
+// A data set and a cell grid whose number of partitions goes down between
+// steps (2 then 1, 3 then 1, 3, 2 then 1, and 2, none, then 1) are read with
+// BP4 and BP5. Reading such a BP4 file step by step used to abort the process
+// in ADIOS2.
 
 #include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
@@ -168,9 +173,10 @@ void PutDataSet(adios2::IO& io,
                 adios2::Engine& engine,
                 const std::string& prefix,
                 const Layout& layout,
-                size_t step)
+                size_t step,
+                size_t numPartitions = NumPartitions)
 {
-  for (size_t part = 0; part < NumPartitions; ++part)
+  for (size_t part = 0; part < numPartitions; ++part)
   {
     if (Has(layout.MeshSteps, step))
     {
@@ -229,9 +235,10 @@ void PutCellGrid(adios2::IO& io,
                  adios2::Engine& engine,
                  const std::string& prefix,
                  const Layout& layout,
-                 size_t step)
+                 size_t step,
+                 size_t numPartitions = NumPartitions)
 {
-  for (size_t part = 0; part < NumPartitions; ++part)
+  for (size_t part = 0; part < numPartitions; ++part)
   {
     if (Has(layout.MeshSteps, step))
     {
@@ -251,12 +258,13 @@ void PutCellGrid(adios2::IO& io,
   }
 }
 
-/// Write \c NumSteps steps, calling \c put for each of them (which puts
+/// Write \c numSteps steps, calling \c put for each of them (which puts
 /// nothing in a step where every target is empty).
 void Write(const std::string& filename,
            const std::string& engine,
            const std::function<void(adios2::IO&)>& define,
-           const std::function<void(adios2::IO&, adios2::Engine&, size_t)>& put)
+           const std::function<void(adios2::IO&, adios2::Engine&, size_t)>& put,
+           size_t numSteps = NumSteps)
 {
   std::error_code ec;
   std::filesystem::remove_all(filename, ec);
@@ -265,7 +273,7 @@ void Write(const std::string& filename,
   io.SetEngine(engine);
   define(io);
   auto writer = io.Open(filename, adios2::Mode::Write);
-  for (size_t step = 0; step < NumSteps; ++step)
+  for (size_t step = 0; step < numSteps; ++step)
   {
     writer.BeginStep();
     put(io, writer, step);
@@ -384,14 +392,15 @@ bool CheckDataSet(vtkPartitionedDataSet* pds,
                   size_t step,
                   bool streaming,
                   const Layout& layout,
-                  const std::string& label)
+                  const std::string& label,
+                  size_t numPartitions = NumPartitions)
 {
   const bool hasData = Has(layout.GetDataSteps(streaming), step);
   if (!Check(pds != nullptr, label + ": no partitioned data set"))
   {
     return false;
   }
-  const unsigned int want = hasData ? static_cast<unsigned int>(NumPartitions) : 0;
+  const unsigned int want = hasData ? static_cast<unsigned int>(numPartitions) : 0;
   if (!Check(pds->GetNumberOfPartitions() == want,
              label + ": " + std::to_string(pds->GetNumberOfPartitions()) +
                " partitions, expected " + std::to_string(want)))
@@ -432,14 +441,15 @@ bool CheckCellGrid(vtkPartitionedDataSet* pds,
                    size_t step,
                    bool streaming,
                    const Layout& layout,
-                   const std::string& label)
+                   const std::string& label,
+                   size_t numPartitions = NumPartitions)
 {
   const bool hasData = Has(layout.GetDataSteps(streaming), step);
   if (!Check(pds != nullptr, label + ": no partitioned data set"))
   {
     return false;
   }
-  const unsigned int want = hasData ? static_cast<unsigned int>(NumPartitions) : 0;
+  const unsigned int want = hasData ? static_cast<unsigned int>(numPartitions) : 0;
   if (!Check(pds->GetNumberOfPartitions() == want,
              label + ": " + std::to_string(pds->GetNumberOfPartitions()) +
                " partitions, expected " + std::to_string(want)))
@@ -512,14 +522,17 @@ struct Target
   std::function<bool(fides::DataContainer&, size_t, bool, const std::string&)> CheckStep;
 };
 
-bool ReadStepByStep(const Target& target, const std::string& filename, const std::string& label)
+bool ReadStepByStep(const Target& target,
+                    const std::string& filename,
+                    const std::string& label,
+                    size_t numSteps = NumSteps)
 {
   fides::io::DataSetReader reader(target.Schema,
                                   fides::io::DataSetReader::DataModelInput::JSONString);
   std::unordered_map<std::string, std::string> paths{ { "source", filename } };
   bool ok = true;
   size_t step = 0;
-  for (; step < NumSteps + 1; ++step)
+  for (; step < numSteps + 1; ++step)
   {
     auto status = reader.PrepareNextStep(paths);
     if (status == fides::StepStatus::EndOfStream)
@@ -543,11 +556,17 @@ bool ReadStepByStep(const Target& target, const std::string& filename, const std
       return Check(false, slabel + ": " + e.what());
     }
   }
-  return Check(step == NumSteps, label + " streaming: read " + std::to_string(step) + " steps") &&
+  return Check(step == numSteps, label + " streaming: read " + std::to_string(step) + " steps") &&
     ok;
 }
 
-bool ReadRandomAccess(const Target& target, const std::string& filename, const std::string& label)
+/// Read the steps in the order \c steps; by default, starting with the last
+/// step, going back and forth between steps with and without data.
+bool ReadRandomAccess(const Target& target,
+                      const std::string& filename,
+                      const std::string& label,
+                      size_t numSteps = NumSteps,
+                      const std::vector<size_t>& steps = { 3, 1, 2, 0, 3, 2 })
 {
   fides::io::DataSetReader reader(target.Schema,
                                   fides::io::DataSetReader::DataModelInput::JSONString);
@@ -555,11 +574,9 @@ bool ReadRandomAccess(const Target& target, const std::string& filename, const s
   auto metaData = reader.ReadMetaData(paths);
   bool ok = Check(
     metaData.Has(fides::keys::NUMBER_OF_STEPS()) &&
-      metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS()).NumberOfItems == NumSteps,
+      metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS()).NumberOfItems == numSteps,
     label + " random access: wrong number of steps");
-  // Start with the last step, and go back and forth between steps with and
-  // without data.
-  for (size_t step : { 3, 1, 2, 0, 3, 2 })
+  for (size_t step : steps)
   {
     const std::string slabel = label + " random-access step " + std::to_string(step);
     try
@@ -865,6 +882,87 @@ bool TestBlockSelection(const std::string& engine)
   return ok;
 }
 
+/// Reads of a target whose number of partitions goes down from one step to
+/// the next, also across a step without its data. Each partition is a block
+/// of a local array, and ADIOS2 keeps the block Fides selected for a variable
+/// in one step until it selects another. The steps also hold a scalar and a
+/// string variable, so that no step of a BP4 file is without variables.
+bool TestPartitionCounts(const std::string& engine)
+{
+  const std::vector<std::vector<size_t>> countsList{ { 2, 1 }, { 3, 1 }, { 3, 2, 1 }, { 2, 0, 1 } };
+  bool ok = true;
+  for (const auto& counts : countsList)
+  {
+    std::string countsName;
+    std::set<size_t> dataSteps;
+    std::vector<size_t> randomAccessSteps;
+    for (size_t step = 0; step < counts.size(); ++step)
+    {
+      countsName += (step > 0 ? "-" : "") + std::to_string(counts[step]);
+      if (counts[step] > 0)
+      {
+        dataSteps.insert(step);
+      }
+      // Each step from the last to the first, and back to the last.
+      randomAccessSteps.insert(randomAccessSteps.begin(), step);
+      randomAccessSteps.push_back(step);
+    }
+    const Layout layout{ false, dataSteps, dataSteps, dataSteps };
+
+    for (bool cellGrid : { false, true })
+    {
+      const std::string name =
+        std::string(cellGrid ? "cell-grid" : "data-set") + "-partitions-" + countsName;
+      Target target{
+        name,
+        [cellGrid](adios2::IO& io) {
+          io.DefineVariable<std::int32_t>("step");
+          io.DefineVariable<std::string>("label");
+          if (cellGrid)
+          {
+            DefineCellGridAttributes(io);
+            DefineCellGrid(io, "");
+          }
+          else
+          {
+            DefineDataSet(io, "");
+          }
+        },
+        [cellGrid, layout, counts](adios2::IO& io, adios2::Engine& writer, size_t step) {
+          writer.Put(io.InquireVariable<std::int32_t>("step"),
+                     static_cast<std::int32_t>(step),
+                     adios2::Mode::Sync);
+          writer.Put(io.InquireVariable<std::string>("label"),
+                     "step " + std::to_string(step),
+                     adios2::Mode::Sync);
+          if (cellGrid)
+          {
+            PutCellGrid(io, writer, "", layout, step, counts[step]);
+          }
+          else
+          {
+            PutDataSet(io, writer, "", layout, step, counts[step]);
+          }
+        },
+        cellGrid ? CellGridSchema(layout) : DataSetSchema(layout),
+        [cellGrid, layout, counts](
+          fides::DataContainer& container, size_t step, bool streaming, const std::string& label) {
+          auto pds = fides::GetAsVTKPDS(container);
+          return cellGrid
+            ? CheckCellGrid(pds.GetPointer(), step, streaming, layout, label, counts[step])
+            : CheckDataSet(pds.GetPointer(), step, streaming, layout, label, counts[step]);
+        }
+      };
+      const std::string label = name + " " + engine;
+      const std::string filename = "test-empty-steps-" + name + "-" + engine + ".bp";
+      Write(filename, engine, target.Define, target.Put, counts.size());
+      ok = ReadStepByStep(target, filename, label, counts.size()) && ok;
+      ok = ReadRandomAccess(target, filename, label, counts.size(), randomAccessSteps) && ok;
+    }
+  }
+  return ok;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -888,6 +986,10 @@ int main(int argc, char** argv)
     ok = ReadRandomAccess(target, filename, label) && ok;
   }
   ok = TestBlockSelection(engine) && ok;
+  for (const std::string partitionsEngine : { "BP4", "BP5" })
+  {
+    ok = TestPartitionCounts(partitionsEngine) && ok;
+  }
 
 #if FIDES_USE_MPI
   MPI_Finalize();
