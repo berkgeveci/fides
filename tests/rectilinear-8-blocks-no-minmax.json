@@ -1,0 +1,53 @@
+{
+  "Rectilinear_8_Blocks": {
+    "data_sources": [
+      {
+        "name": "source",
+        "filename_mode": "relative",
+        "filename": "data/rectilinear-8-blocks-no-minmax.bp"
+      }
+    ],
+    "coordinate_system": {
+      "array": {
+        "array_type": "cartesian_product",
+        "x_array": {
+          "array_type": "basic",
+          "data_source": "source",
+          "variable": "x",
+          "static": true
+        },
+        "y_array": {
+          "array_type": "basic",
+          "data_source": "source",
+          "variable": "y",
+          "static": true
+        },
+        "z_array": {
+          "array_type": "basic",
+          "data_source": "source",
+          "variable": "z",
+          "static": true
+        }
+      }
+    },
+    "cell_set": {
+      "cell_set_type": "structured",
+      "dimensions": {
+        "source": "variable_dimensions",
+        "data_source": "source",
+        "variable": "scalars"
+      }
+    },
+    "fields": [
+      {
+        "name": "scalars",
+        "association": "points",
+        "array": {
+          "array_type": "basic",
+          "data_source": "source",
+          "variable": "scalars"
+        }
+      }
+    ]
+  }
+}

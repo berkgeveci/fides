@@ -79,6 +79,26 @@ add_test(NAME validate-rectilinear
   COMMAND validate-schema
   ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
   ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear.json)
+add_test(NAME validate-uniform-8-blocks
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/uniform-8-blocks.json)
+add_test(NAME validate-uniform-8-blocks-array-dimensions
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/uniform-8-blocks-array-dimensions.json)
+add_test(NAME validate-rectilinear-8-blocks
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-8-blocks.json)
+add_test(NAME validate-rectilinear-8-blocks-no-minmax
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-8-blocks-no-minmax.json)
+add_test(NAME validate-explicit-8-blocks
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/explicit-8-blocks.json)
 add_test(NAME validate-structured
   COMMAND validate-schema
   ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json

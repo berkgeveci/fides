@@ -12,6 +12,9 @@
 #include <fides/internal/Array.h>
 #include <fides/internal/DataWrapHelper.h>
 
+#include <algorithm>
+#include <numeric>
+
 #if FIDES_USE_VISKORES
 #include <viskores/Math.h>
 #include <viskores/cont/ArrayHandleCounting.h>
@@ -36,6 +39,165 @@ namespace fides
 {
 namespace datamodel
 {
+
+namespace
+{
+
+// Returns a vector of candidate blocks. This list will be populated with the
+// list of blocks selected with `BLOCK_SELECTION`. If no such selection was
+// given, the list is initialized to all blocks.
+std::vector<size_t> GetCandidateBlocks(const fides::metadata::MetaData& selections,
+                                       size_t numberOfBlocks)
+{
+  std::vector<size_t> candidateBlocks;
+
+  if (selections.Has(fides::keys::BLOCK_SELECTION()))
+  {
+    candidateBlocks =
+      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data;
+    if (candidateBlocks.size() != numberOfBlocks)
+    {
+      throw std::runtime_error(
+        "Cannot compute spatial selection: inconsistent selection metadata.");
+    }
+  }
+  else
+  {
+    candidateBlocks.resize(numberOfBlocks);
+    std::iota(candidateBlocks.begin(), candidateBlocks.end(), 0);
+  }
+  return candidateBlocks;
+}
+
+bool RawArrayRange(const fides::RawArray& raw,
+                   size_t stride,
+                   size_t component,
+                   double& rangeMin,
+                   double& rangeMax)
+{
+  const size_t numberOfValues = raw.NumValues * static_cast<size_t>(raw.NumComponents);
+  if (!raw.IsValid() || stride == 0 || component >= stride || component >= numberOfValues)
+  {
+    return false;
+  }
+
+  rangeMin = GetRawArrayValueAs<double>(raw, component);
+  rangeMax = rangeMin;
+  for (size_t index = component + stride; index < numberOfValues; index += stride)
+  {
+    const double value = GetRawArrayValueAs<double>(raw, index);
+    rangeMin = std::min(rangeMin, value);
+    rangeMax = std::max(rangeMax, value);
+  }
+  return true;
+}
+
+bool ScalarCoordinateRange(const fides::RawArray& raw, double& rangeMin, double& rangeMax)
+{
+  if (raw.NumComponents != 1)
+  {
+    return false;
+  }
+  return RawArrayRange(raw, 1, 0, rangeMin, rangeMax);
+}
+
+size_t ExplicitCoordinateStride(const fides::RawArray& raw)
+{
+  if ((raw.NumComponents > 1) && (raw.NumComponents <= 3))
+  {
+    return raw.NumComponents;
+  }
+  if (raw.NumComponents == 1 && raw.NumValues % 3 == 0)
+  {
+    // Some explicit coordinate variables are read as scalar arrays from an
+    // Nx3 ADIOS2 block. Treat those as interleaved xyz triples.
+    return 3;
+  }
+  // Invalid stride
+  return 0;
+}
+
+std::optional<fides::metadata::SpatialBounds> ExplicitCoordinateBounds(const fides::RawArray& raw)
+{
+  if (!raw.IsValid())
+  {
+    return {};
+  }
+
+  size_t stride = ExplicitCoordinateStride(raw);
+  if (stride < 1)
+  {
+    return {};
+  }
+
+  double blockMin[3];
+  double blockMax[3];
+  for (size_t axis = 0; axis < 3; ++axis)
+  {
+    if (axis < stride)
+    {
+      if (!RawArrayRange(raw, stride, axis, blockMin[axis], blockMax[axis]))
+      {
+        return {};
+      }
+    }
+    else
+    {
+      blockMin[axis] = 0.0;
+      blockMax[axis] = 0.0;
+    }
+  }
+
+  return fides::metadata::SpatialBounds(
+    blockMin[0], blockMax[0], blockMin[1], blockMax[1], blockMin[2], blockMax[2]);
+}
+
+bool BoundsIntersect(const fides::metadata::SpatialBounds& blockBounds,
+                     const fides::metadata::SpatialBounds& selectionBounds)
+{
+  if ((blockBounds.XMax() < selectionBounds.XMin()) || blockBounds.XMin() > selectionBounds.XMax())
+  {
+    return false;
+  }
+  if ((blockBounds.YMax() < selectionBounds.YMin()) || blockBounds.YMin() > selectionBounds.YMax())
+  {
+    return false;
+  }
+  if ((blockBounds.ZMax() < selectionBounds.ZMin()) || blockBounds.ZMin() > selectionBounds.ZMax())
+  {
+    return false;
+  }
+  return true;
+}
+
+// Used to collect and retrieve read arrays rather than actually build data structures.
+class ArrayCollector : public OutputBuilder
+{
+public:
+  void Finalize() override {}
+
+  fides::RawArray& GetArray(size_t token)
+  {
+    if (this->StoredArrays.find(token) == this->StoredArrays.end())
+    {
+      throw std::runtime_error("Internal token mismatch.");
+    }
+    return this->StoredArrays[token];
+  }
+
+  std::vector<fides::RawArray> GetArrays(const std::vector<size_t> tokens)
+  {
+    std::vector<fides::RawArray> arrays;
+    arrays.reserve(tokens.size());
+    for (auto&& tokenIter : tokens)
+    {
+      arrays.push_back(this->GetArray(tokenIter));
+    }
+    return arrays;
+  }
+};
+
+} // anonymous namespace
 
 #if FIDES_USE_VISKORES
 
@@ -391,6 +553,16 @@ std::vector<size_t> ArrayBase::EmitTokens(const std::unordered_map<std::string, 
   return this->Read(paths, sources, selections, builder);
 }
 
+bool ArrayBase::GetBlockSelectionForSpatialBounds(
+  const std::unordered_map<std::string, std::string>&,
+  DataSourcesType&,
+  const fides::metadata::MetaData&,
+  const fides::metadata::SpatialBounds&,
+  std::vector<size_t>&)
+{
+  return false;
+}
+
 bool ArrayBase::GetBlockMinMax(const std::unordered_map<std::string, std::string>&,
                                DataSourcesType&,
                                const fides::metadata::MetaData&,
@@ -442,6 +614,17 @@ std::set<std::string> Array::GetGroupNames(
   DataSourcesType& sources)
 {
   return this->ArrayImpl->GetGroupNames(paths, sources);
+}
+
+bool Array::GetBlockSelectionForSpatialBounds(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections,
+  const fides::metadata::SpatialBounds& bounds,
+  std::vector<size_t>& blocks)
+{
+  return this->ArrayImpl->GetBlockSelectionForSpatialBounds(
+    paths, sources, selections, bounds, blocks);
 }
 
 bool Array::GetBlockMinMax(const std::unordered_map<std::string, std::string>& paths,
@@ -650,6 +833,83 @@ bool ArrayBasic::GetBlockMinMax(const std::unordered_map<std::string, std::strin
   const auto& ds = sources[this->DataSourceName];
   ds->OpenSource(paths, this->DataSourceName);
   return ds->GetVariableBlockMinMax(this->VariableName, selections, ranges);
+}
+
+bool ArrayBasic::GetBlockSelectionForSpatialBounds(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections,
+  const fides::metadata::SpatialBounds& bounds,
+  std::vector<size_t>& blocks)
+{
+  blocks.clear();
+
+  std::vector<std::optional<fides::metadata::SpatialBounds>> blockBounds;
+  const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, this->IsVector);
+  if (this->IsStatic && !this->SpatialBoundsCache.empty() &&
+      (this->SpatialBoundsCacheKey == cacheKey))
+  {
+    // Spatial bounds should not have changed from last query.
+    blockBounds = this->SpatialBoundsCache;
+  }
+  else
+  {
+    std::vector<ReadRequest> requests;
+    this->CollectReadRequests(paths, sources, selections, requests);
+    ReadResultMap results = ReadPlan::Execute(requests, paths, sources, selections);
+    ArrayCollector collector;
+    std::vector<size_t> tokens = this->EmitTokens(paths, sources, selections, results, collector);
+    std::vector<fides::RawArray> coordinateArrays = collector.GetArrays(tokens);
+    for (auto&& source : sources)
+    {
+      source.second->DoAllReads();
+    }
+
+    for (const auto& raw : coordinateArrays)
+    {
+      if (raw.IsValid() && ExplicitCoordinateStride(raw) < 1)
+      {
+        return false;
+      }
+    }
+
+    blockBounds.reserve(coordinateArrays.size());
+    for (size_t i = 0; i < coordinateArrays.size(); ++i)
+    {
+      blockBounds.push_back(ExplicitCoordinateBounds(coordinateArrays[i]));
+    }
+    if (this->IsStatic)
+    {
+      this->SpatialBoundsCache = blockBounds;
+      this->SpatialBoundsCacheKey = cacheKey;
+    }
+    else
+    {
+      this->SpatialBoundsCache.clear();
+      this->SpatialBoundsCacheKey.reset();
+    }
+  }
+
+  std::vector<size_t> candidateBlocks = GetCandidateBlocks(selections, blockBounds.size());
+  if (candidateBlocks.empty())
+  {
+    return true;
+  }
+  if (blockBounds.size() != candidateBlocks.size())
+  {
+    // Arrays read does not match number of candidate blocks.
+    return false;
+  }
+
+  for (size_t i = 0; i < blockBounds.size(); ++i)
+  {
+    const auto& candidateBlockBounds = blockBounds[i];
+    if (candidateBlockBounds && BoundsIntersect(*candidateBlockBounds, bounds))
+    {
+      blocks.push_back(candidateBlocks[i]);
+    }
+  }
+  return true;
 }
 
 void ArrayUniformPointCoordinates::ProcessJSON(const rapidjson::Value& json,
@@ -894,6 +1154,143 @@ std::set<std::string> ArrayUniformPointCoordinates::GetGroupNames(
   return this->Dimensions->GetGroupNames(paths, sources);
 }
 
+bool ArrayUniformPointCoordinates::GetBlockSelectionForSpatialBounds(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections,
+  const fides::metadata::SpatialBounds& bounds,
+  std::vector<size_t>& blocks)
+{
+  blocks.clear();
+
+  fides::metadata::MetaData metadataSelections = selections;
+  metadataSelections.Remove(fides::keys::SPATIAL_SELECTION());
+
+  std::vector<fides::RawArray> dims =
+    this->Dimensions->Read(paths, sources, metadataSelections, fides::io::ReadMode::Sync);
+
+  std::vector<size_t> candidateBlocks = GetCandidateBlocks(metadataSelections, dims.size());
+  if (candidateBlocks.empty())
+  {
+    return true;
+  }
+
+  std::vector<fides::RawArray> origins;
+  if (this->Origin)
+  {
+    origins = this->Origin->Read(paths, sources, metadataSelections, fides::io::ReadMode::Sync);
+  }
+  std::vector<fides::RawArray> spacings;
+  if (this->Spacing)
+  {
+    spacings = this->Spacing->Read(paths, sources, metadataSelections, fides::io::ReadMode::Sync);
+  }
+  std::vector<fides::RawArray> starts;
+  if (!this->DefinedFromVariableShape && this->Start)
+  {
+    starts = this->Start->Read(paths, sources, metadataSelections, fides::io::ReadMode::Sync);
+  }
+
+  if (!this->DefinedFromVariableShape)
+  {
+    if (origins.size() != dims.size() || spacings.size() != dims.size())
+    {
+      throw std::runtime_error(
+        "Cannot compute spatial selection: inconsistent uniform coordinate metadata.");
+    }
+  }
+
+  const double queryMin[3] = { bounds.XMin(), bounds.YMin(), bounds.ZMin() };
+  const double queryMax[3] = { bounds.XMax(), bounds.YMax(), bounds.ZMax() };
+
+  for (size_t i = 0; i < dims.size(); ++i)
+  {
+    const fides::RawArray& dimRaw = dims[i];
+    const size_t numDimValues = dimRaw.NumValues * static_cast<size_t>(dimRaw.NumComponents);
+    if (numDimValues < 3)
+    {
+      throw std::runtime_error(
+        "Cannot compute spatial selection: uniform dimensions must contain 3 values.");
+    }
+
+    size_t dimValues[3] = { GetRawArrayValueAs<std::size_t>(dimRaw, 0),
+                            GetRawArrayValueAs<std::size_t>(dimRaw, 1),
+                            GetRawArrayValueAs<std::size_t>(dimRaw, 2) };
+    int64_t startValues[3] = { 0, 0, 0 };
+    if (this->DefinedFromVariableShape && numDimValues >= 6)
+    {
+      startValues[0] = static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(dimRaw, 3));
+      startValues[1] = static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(dimRaw, 4));
+      startValues[2] = static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(dimRaw, 5));
+    }
+    else if (!this->DefinedFromVariableShape && i < starts.size())
+    {
+      const fides::RawArray& startRaw = starts[i];
+      const size_t numStartValues =
+        startRaw.NumValues * static_cast<size_t>(startRaw.NumComponents);
+      if (numStartValues < 3)
+      {
+        throw std::runtime_error(
+          "Cannot compute spatial selection: uniform starts must contain 3 values.");
+      }
+      startValues[0] = GetRawArrayValueAs<int64_t>(startRaw, 0);
+      startValues[1] = GetRawArrayValueAs<int64_t>(startRaw, 1);
+      startValues[2] = GetRawArrayValueAs<int64_t>(startRaw, 2);
+    }
+
+    double originValues[3] = { 0.0, 0.0, 0.0 };
+    if (!origins.empty())
+    {
+      const size_t originIndex = this->DefinedFromVariableShape ? 0 : i;
+      const fides::RawArray& originRaw = origins[std::min(originIndex, origins.size() - 1)];
+      originValues[0] = GetRawArrayValueAs<double>(originRaw, 0);
+      originValues[1] = GetRawArrayValueAs<double>(originRaw, 1);
+      originValues[2] = GetRawArrayValueAs<double>(originRaw, 2);
+    }
+
+    double spacingValues[3] = { 1.0, 1.0, 1.0 };
+    if (this->Spacing && !spacings.empty())
+    {
+      const size_t spacingIndex = this->DefinedFromVariableShape ? 0 : i;
+      const fides::RawArray& spacingRaw = spacings[std::min(spacingIndex, spacings.size() - 1)];
+      spacingValues[0] = GetRawArrayValueAs<double>(spacingRaw, 0);
+      spacingValues[1] = GetRawArrayValueAs<double>(spacingRaw, 1);
+      spacingValues[2] = GetRawArrayValueAs<double>(spacingRaw, 2);
+    }
+
+    bool intersects = true;
+    for (int axis = 0; axis < 3; ++axis)
+    {
+      if (dimValues[axis] == 0)
+      {
+        intersects = false;
+        break;
+      }
+      // Fold the block start into the physical coordinate range so spatial
+      // filtering matches the coordinates materialized later.
+      const double first =
+        originValues[axis] + spacingValues[axis] * static_cast<double>(startValues[axis]);
+      const double last = originValues[axis] +
+        spacingValues[axis] *
+          (static_cast<double>(startValues[axis]) + static_cast<double>(dimValues[axis]) - 1.0);
+      const double blockMin = std::min(first, last);
+      const double blockMax = std::max(first, last);
+      if (blockMax < queryMin[axis] || blockMin > queryMax[axis])
+      {
+        intersects = false;
+        break;
+      }
+    }
+
+    if (intersects)
+    {
+      blocks.push_back(candidateBlocks[i]);
+    }
+  }
+
+  return true;
+}
+
 void ArrayCartesianProduct::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
   if (!json.HasMember("x_array") || !json["x_array"].IsObject())
@@ -984,6 +1381,107 @@ std::set<std::string> ArrayCartesianProduct::GetGroupNames(
   DataSourcesType& sources)
 {
   return this->XArray->GetGroupNames(paths, sources);
+}
+
+bool ArrayCartesianProduct::GetBlockSelectionForSpatialBounds(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections,
+  const fides::metadata::SpatialBounds& selectBounds,
+  std::vector<size_t>& blocks)
+{
+  blocks.clear();
+
+  std::vector<std::pair<double, double>> xRanges;
+  std::vector<std::pair<double, double>> yRanges;
+  std::vector<std::pair<double, double>> zRanges;
+  const bool hasMetadataRanges =
+    this->XArray->GetBlockMinMax(paths, sources, selections, xRanges) &&
+    this->YArray->GetBlockMinMax(paths, sources, selections, yRanges) &&
+    this->ZArray->GetBlockMinMax(paths, sources, selections, zRanges);
+  if (hasMetadataRanges)
+  {
+    if (xRanges.size() != yRanges.size() || xRanges.size() != zRanges.size())
+    {
+      throw std::runtime_error(
+        "Cannot compute spatial selection: inconsistent rectilinear coordinate metadata.");
+    }
+
+    std::vector<size_t> candidateBlocks = GetCandidateBlocks(selections, xRanges.size());
+    if (candidateBlocks.empty())
+    {
+      return true;
+    }
+
+    for (size_t i = 0; i < xRanges.size(); ++i)
+    {
+      fides::metadata::SpatialBounds blockBounds(std::min(xRanges[i].first, xRanges[i].second),
+                                                 std::max(xRanges[i].first, xRanges[i].second),
+                                                 std::min(yRanges[i].first, yRanges[i].second),
+                                                 std::max(yRanges[i].first, yRanges[i].second),
+                                                 std::min(zRanges[i].first, zRanges[i].second),
+                                                 std::max(zRanges[i].first, zRanges[i].second));
+      if (BoundsIntersect(blockBounds, selectBounds))
+      {
+        blocks.push_back(candidateBlocks[i]);
+      }
+    }
+    return true;
+  }
+
+  std::vector<ReadRequest> requests;
+  this->XArray->CollectReadRequests(paths, sources, selections, requests);
+  this->YArray->CollectReadRequests(paths, sources, selections, requests);
+  this->ZArray->CollectReadRequests(paths, sources, selections, requests);
+  ReadResultMap results = ReadPlan::Execute(requests, paths, sources, selections);
+  ArrayCollector collector;
+  std::vector<size_t> tokens;
+  tokens = this->XArray->EmitTokens(paths, sources, selections, results, collector);
+  std::vector<fides::RawArray> xArrays = collector.GetArrays(tokens);
+  tokens = this->YArray->EmitTokens(paths, sources, selections, results, collector);
+  std::vector<fides::RawArray> yArrays = collector.GetArrays(tokens);
+  tokens = this->ZArray->EmitTokens(paths, sources, selections, results, collector);
+  std::vector<fides::RawArray> zArrays = collector.GetArrays(tokens);
+  for (auto&& source : sources)
+  {
+    source.second->DoAllReads();
+  }
+
+  if (xArrays.size() != yArrays.size() || xArrays.size() != zArrays.size())
+  {
+    throw std::runtime_error(
+      "Cannot compute spatial selection: inconsistent rectilinear coordinate metadata.");
+  }
+  for (size_t i = 0; i < xArrays.size(); ++i)
+  {
+    if (xArrays[i].NumComponents != 1 || yArrays[i].NumComponents != 1 ||
+        zArrays[i].NumComponents != 1)
+    {
+      return false;
+    }
+  }
+
+  std::vector<size_t> candidateBlocks = GetCandidateBlocks(selections, xArrays.size());
+  if (candidateBlocks.empty())
+  {
+    return true;
+  }
+
+  for (size_t i = 0; i < xArrays.size(); ++i)
+  {
+    double blockMin[3] = { 0.0, 0.0, 0.0 };
+    double blockMax[3] = { 0.0, 0.0, 0.0 };
+    if (ScalarCoordinateRange(xArrays[i], blockMin[0], blockMax[0]) &&
+        ScalarCoordinateRange(yArrays[i], blockMin[1], blockMax[1]) &&
+        ScalarCoordinateRange(zArrays[i], blockMin[2], blockMax[2]) &&
+        BoundsIntersect(
+          { blockMin[0], blockMax[0], blockMin[1], blockMax[1], blockMin[2], blockMax[2] },
+          selectBounds))
+    {
+      blocks.push_back(candidateBlocks[i]);
+    }
+  }
+  return true;
 }
 
 std::vector<size_t> ArrayComposite::Read(const std::unordered_map<std::string, std::string>& paths,

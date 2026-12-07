@@ -14,6 +14,8 @@
 #include <fides/FidesTypes.h>
 #include <fides/Keys.h>
 
+#include <array>
+#include <cmath>
 #include <cstddef>
 #include <functional>
 #include <set>
@@ -98,6 +100,61 @@ struct FIDES_EXPORT Time : public MetaDataItem
 
 protected:
   Time* CloneImpl() const override { return new Time(*this); }
+};
+
+/// \brief Meta-data item to store an axis-aligned spatial selection.
+///
+/// Bounds are inclusive and stored as { xmin, xmax, ymin, ymax, zmin, zmax }.
+struct FIDES_EXPORT SpatialBounds : public MetaDataItem
+{
+  SpatialBounds() = default;
+  SpatialBounds(double xmin, double xmax, double ymin, double ymax, double zmin, double zmax)
+    : Data{ xmin, xmax, ymin, ymax, zmin, zmax }
+  {
+    this->Validate();
+  }
+  SpatialBounds(std::pair<double, double> xrange,
+                std::pair<double, double> yrange,
+                std::pair<double, double> zrange)
+    : Data{ xrange.first, xrange.second, yrange.first, yrange.second, zrange.first, zrange.second }
+  {
+    this->Validate();
+  }
+
+  std::array<double, 6> Data = { 0.0, 0.0, 0.0, 0.0, 0.0, 0.0 };
+
+  double XMin() const { return this->Data[0]; }
+  double XMax() const { return this->Data[1]; }
+  double YMin() const { return this->Data[2]; }
+  double YMax() const { return this->Data[3]; }
+  double ZMin() const { return this->Data[4]; }
+  double ZMax() const { return this->Data[5]; }
+
+  void Validate() const
+  {
+    for (double v : this->Data)
+    {
+      if (!std::isfinite(v))
+      {
+        throw std::invalid_argument("Spatial selection bounds must be finite values.");
+      }
+    }
+    if (this->XMin() > this->XMax())
+    {
+      throw std::invalid_argument("Invalid spatial selection: xmin must be <= xmax.");
+    }
+    if (this->YMin() > this->YMax())
+    {
+      throw std::invalid_argument("Invalid spatial selection: ymin must be <= ymax.");
+    }
+    if (this->ZMin() > this->ZMax())
+    {
+      throw std::invalid_argument("Invalid spatial selection: zmin must be <= zmax.");
+    }
+  }
+
+protected:
+  SpatialBounds* CloneImpl() const override { return new SpatialBounds(*this); }
 };
 
 /// \brief Simple struct representing field information.

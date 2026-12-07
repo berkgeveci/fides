@@ -75,6 +75,17 @@ struct ArrayBase : public DataModelBase
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources) = 0;
 
+  /// Returns true and fills \c blocks with block IDs whose spatial bounds
+  /// intersect \c bounds when the array type has enough metadata to compute
+  /// those bounds without reading field arrays. Unsupported array types return
+  /// false and leave \c blocks unchanged.
+  virtual bool GetBlockSelectionForSpatialBounds(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const fides::metadata::MetaData& selections,
+    const fides::metadata::SpatialBounds& bounds,
+    std::vector<size_t>& blocks);
+
   /// Returns one min/max range per selected block for this array when
   /// available. When \c BLOCK_SELECTION is present, ranges are returned in
   /// the same order as that selection. Unsupported arrays return false.
@@ -199,6 +210,12 @@ struct Array : public DataModelBase
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
                                       DataSourcesType&);
 
+  bool GetBlockSelectionForSpatialBounds(const std::unordered_map<std::string, std::string>& paths,
+                                         DataSourcesType& sources,
+                                         const fides::metadata::MetaData& selections,
+                                         const fides::metadata::SpatialBounds& bounds,
+                                         std::vector<size_t>& blocks);
+
   bool GetBlockMinMax(const std::unordered_map<std::string, std::string>& paths,
                       DataSourcesType& sources,
                       const fides::metadata::MetaData& selections,
@@ -248,6 +265,12 @@ struct ArrayBasic : public ArrayBase
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
                                       DataSourcesType&) override;
 
+  bool GetBlockSelectionForSpatialBounds(const std::unordered_map<std::string, std::string>& paths,
+                                         DataSourcesType& sources,
+                                         const fides::metadata::MetaData& selections,
+                                         const fides::metadata::SpatialBounds& bounds,
+                                         std::vector<size_t>& blocks) override;
+
   bool GetBlockMinMax(const std::unordered_map<std::string, std::string>& paths,
                       DataSourcesType& sources,
                       const fides::metadata::MetaData& selections,
@@ -261,6 +284,9 @@ private:
   ReadRequest MakeReadRequest(const fides::metadata::MetaData& selections) const;
 
   fides::io::IsVector IsVector = fides::io::IsVector::Auto;
+
+  std::vector<std::optional<fides::metadata::SpatialBounds>> SpatialBoundsCache;
+  std::optional<ReadCacheKey> SpatialBoundsCacheKey;
 };
 
 /// \brief Class to create uniform point coordinates.
@@ -304,6 +330,12 @@ struct ArrayUniformPointCoordinates : public ArrayBase
   /// Used by the reader to provide group names
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
                                       DataSourcesType&) override;
+
+  bool GetBlockSelectionForSpatialBounds(const std::unordered_map<std::string, std::string>& paths,
+                                         DataSourcesType& sources,
+                                         const fides::metadata::MetaData& selections,
+                                         const fides::metadata::SpatialBounds& bounds,
+                                         std::vector<size_t>& blocks) override;
 
 private:
   std::unique_ptr<Value> Dimensions = nullptr;
@@ -352,6 +384,12 @@ struct ArrayCartesianProduct : public ArrayBase
   /// Used by the reader to provide group names
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
                                       DataSourcesType&) override;
+
+  bool GetBlockSelectionForSpatialBounds(const std::unordered_map<std::string, std::string>& paths,
+                                         DataSourcesType& sources,
+                                         const fides::metadata::MetaData& selections,
+                                         const fides::metadata::SpatialBounds& selectBounds,
+                                         std::vector<size_t>& blocks) override;
 
 protected:
   std::unique_ptr<Array> XArray = nullptr;

@@ -256,6 +256,27 @@ If no block selections are provided, then Fides will read all blocks by default.
     blockSelection.Data.push_back(1);
     selections.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
 
+You can also ask the reader to load only blocks whose spatial bounds intersect an axis-aligned bounding box.
+The bounds are inclusive.
+
+.. code-block:: c++
+
+    selections.Set(fides::keys::SPATIAL_SELECTION(),
+      fides::metadata::SpatialBounds(xmin, xmax, ymin, ymax, zmin, zmax));
+    auto output = reader.ReadDataSet(paths, selections);
+
+    // Later, disable the spatial selection.
+    selections.Remove(fides::keys::SPATIAL_SELECTION());
+
+When both ``BLOCK_SELECTION`` and spatial selection are present, Fides reads only blocks that appear in both selections.
+Spatial filtering is applied to uniform point coordinates, rectilinear coordinates, and explicit point coordinates.
+Uniform point coordinate bounds are computed from dimensions, origin, spacing, and block-start metadata.
+Rectilinear coordinate bounds use ADIOS block min/max metadata when available, and otherwise fall back to reading coordinate-array blocks.
+Explicit coordinate bounds are computed from coordinate-array blocks because interleaved point-coordinate min/max metadata is not axis-specific.
+Field arrays are not loaded just to decide whether a block intersects the requested box.
+For coordinate representations that do not expose enough information to compute block bounds, the spatial selection is ignored and existing read behavior is preserved.
+The spatial selection is also currently not supported for cell grids.
+
 You can also choose to select specific fields for reading.
 If no field selection is made, then Fides will read all fields by default.
 

@@ -29,6 +29,11 @@ KeyType BLOCK_SELECTION()
   return reinterpret_cast<KeyType>(&BLOCK_SELECTION);
 }
 
+KeyType SPATIAL_SELECTION()
+{
+  return reinterpret_cast<KeyType>(&SPATIAL_SELECTION);
+}
+
 KeyType FIELDS()
 {
   return reinterpret_cast<KeyType>(&FIELDS);

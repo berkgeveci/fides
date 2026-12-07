@@ -317,6 +317,9 @@
         },
         "spacing": {
           "$ref": "#/definitions/value_alltype"
+        },
+        "start": {
+          "$ref": "#/definitions/value_alltype"
         }
       },
       "additionalProperties": false,
@@ -429,11 +432,36 @@
           "$ref": "#/definitions/value_var_dimensions"
         },
         {
+          "$ref": "#/definitions/value_array_variable"
+        },
+        {
           "$ref": "#/definitions/value_array"
         },
         {
           "$ref": "#/definitions/value_scalar"
         }
+      ]
+    },
+    "value_array_variable": {
+      "description": "A value read from an ADIOS array variable",
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "const": "array_variable"
+        },
+        "data_source": {
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "data_source",
+        "variable"
       ]
     },
     "value_var_dimensions": {

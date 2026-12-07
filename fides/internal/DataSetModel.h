@@ -78,6 +78,14 @@ private:
     std::shared_ptr<fides::predefined::InternalMetadataSource>& metadataSource,
     DataSourcesType& sources);
 
+  /// Converts SPATIAL_SELECTION into BLOCK_SELECTION when the coordinate
+  /// system can compute per-block spatial bounds. Unsupported coordinate
+  /// systems leave selections unchanged.
+  fides::metadata::MetaData ApplySpatialSelection(
+    const std::unordered_map<std::string, std::string>& paths,
+    DataSourcesType& sources,
+    const fides::metadata::MetaData& selections);
+
   void ProcessCoordinateSystem(const rapidjson::Value& coordSys, DataSourcesType& sources);
   void ProcessCellSet(const rapidjson::Value& cellSet, DataSourcesType& sources);
   void ProcessFields(const rapidjson::Value& fields, DataSourcesType& sources);
