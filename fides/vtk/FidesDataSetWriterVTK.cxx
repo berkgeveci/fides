@@ -17,6 +17,7 @@
 #include <vtkCellAttribute.h>
 #include <vtkCellData.h>
 #include <vtkCellGrid.h>
+#include <vtkCellType.h>
 #include <vtkCellTypes.h>
 #include <vtkDGCell.h>
 #include <vtkDataArray.h>
@@ -34,6 +35,7 @@
 #include <vtkUnsignedCharArray.h>
 #include <vtkUnstructuredGrid.h>
 
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
 
@@ -42,55 +44,6 @@ namespace fides
 
 namespace
 {
-
-/// Returns true if the given VTK cell type can be written via the
-/// SingleType fast path. The 8 linear shapes match fides::CellShape
-/// directly; VTK_VOXEL and VTK_PIXEL are accepted via a vertex-order
-/// remap on write (see RemapSingleTypeConnectivity below). Everything
-/// else (VTK_POLYGON, VTK_TRIANGLE_STRIP, VTK_POLY_VERTEX / POLY_LINE,
-/// higher-order shapes) is routed through the Explicit (mixed-type)
-/// path instead, which zero-copies the cell-types byte array verbatim
-/// and lets VTK construct whatever cells the bytes describe.
-bool CanWriteAsSingleType(int vtkType)
-{
-  switch (vtkType)
-  {
-    case 1:  // VTK_VERTEX
-    case 3:  // VTK_LINE
-    case 5:  // VTK_TRIANGLE
-    case 8:  // VTK_PIXEL (remapped to VTK_QUAD)
-    case 9:  // VTK_QUAD
-    case 10: // VTK_TETRA
-    case 11: // VTK_VOXEL (remapped to VTK_HEXAHEDRON)
-    case 12: // VTK_HEXAHEDRON
-    case 13: // VTK_WEDGE
-    case 14: // VTK_PYRAMID
-      return true;
-    default:
-      return false;
-  }
-}
-
-/// Convert VTK cell type to fides CellShape.
-/// CellShape enum values match VTK cell type constants directly.
-CellShape ConvertVTKCellType(int vtkType)
-{
-  switch (vtkType)
-  {
-    case 1:  // VTK_VERTEX
-    case 3:  // VTK_LINE
-    case 5:  // VTK_TRIANGLE
-    case 9:  // VTK_QUAD
-    case 10: // VTK_TETRA
-    case 12: // VTK_HEXAHEDRON
-    case 13: // VTK_WEDGE
-    case 14: // VTK_PYRAMID
-      return static_cast<CellShape>(vtkType);
-    default:
-      throw std::runtime_error("ConvertVTKCellType: VTK cell type " + std::to_string(vtkType) +
-                               " is not yet supported by Fides");
-  }
-}
 
 /// One- or two-pair vertex-index swap applied per cell when remapping
 /// VTK_VOXEL / VTK_PIXEL connectivity to VTK_HEXAHEDRON / VTK_QUAD.
@@ -108,62 +61,18 @@ constexpr CellVertexRemap RemapVoxelToHex = { 2, 3, 6, 7 };
 // VTK_PIXEL -> VTK_QUAD differs by a single swap on the one face.
 constexpr CellVertexRemap RemapPixelToQuad = { 2, 3, -1, -1 };
 
-/// Build a new connectivity RawArray with the same element type as
-/// \c srcConn, applying \c remap per cell. Used to promote VTK_VOXEL /
-/// VTK_PIXEL cells to VTK_HEXAHEDRON / VTK_QUAD so the on-disk file
-/// uses a single CCW vertex ordering and reads back as a uniform
-/// hex/quad grid through the existing single-type path.
-RawArray RemapSingleTypeConnectivity(vtkDataArray* srcConn,
-                                     vtkIdType nCells,
-                                     int vertsPerCell,
-                                     const CellVertexRemap& remap)
+/// The remap that turns a cell of \c vtkType into a hex or quad, or null.
+const CellVertexRemap* GetVoxelPixelRemap(unsigned char vtkType)
 {
-  RawArray result;
-  auto remapTyped = [&](auto* typedConn) {
-    using ValueT = typename std::remove_pointer<decltype(typedConn)>::type::ValueType;
-    size_t total = static_cast<size_t>(nCells) * static_cast<size_t>(vertsPerCell);
-    result = AllocateRawArray<ValueT>(total, 1);
-    ValueT* dst = result.GetWritePointer<ValueT>();
-    auto src = vtk::DataArrayValueRange<1>(typedConn);
-    for (vtkIdType c = 0; c < nCells; c++)
-    {
-      const size_t base = static_cast<size_t>(c) * static_cast<size_t>(vertsPerCell);
-      for (int v = 0; v < vertsPerCell; v++)
-      {
-        dst[base + v] = static_cast<ValueT>(src[base + v]);
-      }
-      std::swap(dst[base + remap.FirstPairA], dst[base + remap.FirstPairB]);
-      if (remap.SecondPairA >= 0)
-      {
-        std::swap(dst[base + remap.SecondPairA], dst[base + remap.SecondPairB]);
-      }
-    }
-  };
-
-  using Dispatcher = vtkArrayDispatch::DispatchByValueType<vtkArrayDispatch::Integrals>;
-  if (!Dispatcher::Execute(srcConn, remapTyped))
+  switch (vtkType)
   {
-    // Unexpected element type. Fall back to int64 via vtkDataArray's
-    // component accessor so the code stays correct even if the dispatch
-    // table didn't cover this type.
-    size_t total = static_cast<size_t>(nCells) * static_cast<size_t>(vertsPerCell);
-    result = AllocateRawArray<int64_t>(total, 1);
-    int64_t* dst = result.GetWritePointer<int64_t>();
-    for (vtkIdType c = 0; c < nCells; c++)
-    {
-      const size_t base = static_cast<size_t>(c) * static_cast<size_t>(vertsPerCell);
-      for (int v = 0; v < vertsPerCell; v++)
-      {
-        dst[base + v] = static_cast<int64_t>(srcConn->GetComponent(base + v, 0));
-      }
-      std::swap(dst[base + remap.FirstPairA], dst[base + remap.FirstPairB]);
-      if (remap.SecondPairA >= 0)
-      {
-        std::swap(dst[base + remap.SecondPairA], dst[base + remap.SecondPairB]);
-      }
-    }
+    case VTK_VOXEL:
+      return &RemapVoxelToHex;
+    case VTK_PIXEL:
+      return &RemapPixelToQuad;
+    default:
+      return nullptr;
   }
-  return result;
 }
 
 /// Wrap a VTK data array into a RawArray (zero-copy; keeps the vtkDataArray alive).
@@ -249,6 +158,145 @@ RawArray ExtractPoints(vtkPoints* points)
   }
 
   return WrapVTKArray(points->GetData());
+}
+
+/// Swap the vertices of each VTK_VOXEL / VTK_PIXEL cell in \c conn (cell
+/// \c c has \c numVerts[c] vertices) into hex / quad order.
+template <typename ValueT>
+void RemapVoxelPixelVertices(ValueT* conn,
+                             const unsigned char* types,
+                             const int32_t* numVerts,
+                             vtkIdType nCells)
+{
+  size_t base = 0;
+  for (vtkIdType c = 0; c < nCells; c++)
+  {
+    if (const CellVertexRemap* remap = GetVoxelPixelRemap(types[c]))
+    {
+      auto at = [&](int v) -> ValueT& { return conn[base + static_cast<size_t>(v)]; };
+      std::swap(at(remap->FirstPairA), at(remap->FirstPairB));
+      if (remap->SecondPairA >= 0)
+      {
+        std::swap(at(remap->SecondPairA), at(remap->SecondPairB));
+      }
+    }
+    base += static_cast<size_t>(numVerts[c]);
+  }
+}
+
+/// Fill the explicit cell arrays of \c pi from \c ugrid. VTK_VOXEL and
+/// VTK_PIXEL cells are written as VTK_HEXAHEDRON and VTK_QUAD: the same
+/// topology, but VTK's ijk vertex order instead of the CCW order that fides
+/// and Viskores use. Zero-copy unless the grid has such cells, or its cell
+/// types are not stored as a plain byte array.
+void ExtractUnstructuredCells(vtkUnstructuredGrid* ugrid, PartitionInfo& pi)
+{
+  const vtkIdType nCells = ugrid->GetNumberOfCells();
+  vtkCellArray* cells = ugrid->GetCells();
+  vtkDataArray* typesArr = ugrid->GetCellTypes();
+  if (nCells == 0 || !cells || !typesArr)
+  {
+    // Points but no cells: the arrays stay empty, and the writer puts
+    // empty blocks with the element types of the other partitions.
+    return;
+  }
+
+  // SetCells(type, cells) stores the types as a vtkConstantArray, which has
+  // no buffer to share.
+  auto* byteTypes = vtkUnsignedCharArray::SafeDownCast(typesArr);
+  RawArray types;
+  const unsigned char* typePtr = nullptr;
+  if (byteTypes)
+  {
+    types = WrapVTKArray(byteTypes);
+    typePtr = byteTypes->GetPointer(0);
+  }
+  else
+  {
+    types = AllocateRawArray<uint8_t>(static_cast<size_t>(nCells), 1);
+    uint8_t* dst = types.GetWritePointer<uint8_t>();
+    for (vtkIdType c = 0; c < nCells; c++)
+    {
+      dst[c] = static_cast<uint8_t>(typesArr->GetComponent(c, 0));
+    }
+    typePtr = dst;
+  }
+
+  // Num verts: derived from VTK's offsets array (offsets[c+1] - offsets[c]).
+  // TODO: The fides schema currently stores per-cell vertex counts, but
+  // both VTK and Viskores natively store offsets (cumulative indices into
+  // the connectivity array). This forces a conversion here on write, and
+  // the inverse conversion on read for both backends (VTKBuilder does a
+  // prefix sum, and the Viskores reader calls ScanExtended). If the schema
+  // were extended to also support an "offsets" array, this loop and the
+  // corresponding ones on the read side could be eliminated, allowing a
+  // zero-copy of cells->GetOffsetsArray() instead.
+  vtkDataArray* offsetsArr = cells->GetOffsetsArray();
+  auto nVertsRaw = AllocateRawArray<int32_t>(static_cast<size_t>(nCells), 1);
+  int32_t* nVertsBuf = nVertsRaw.GetWritePointer<int32_t>();
+
+  auto computeNumVerts = [&](auto* typedOffsets) {
+    auto offsets = vtk::DataArrayValueRange<1>(typedOffsets);
+    for (vtkIdType c = 0; c < nCells; c++)
+    {
+      nVertsBuf[c] = static_cast<int32_t>(offsets[c + 1] - offsets[c]);
+    }
+  };
+
+  using Dispatcher = vtkArrayDispatch::DispatchByValueType<vtkArrayDispatch::Integrals>;
+  if (!Dispatcher::Execute(offsetsArr, computeNumVerts))
+  {
+    // Fallback for unexpected types
+    for (vtkIdType c = 0; c < nCells; c++)
+    {
+      nVertsBuf[c] =
+        static_cast<int32_t>(offsetsArr->GetComponent(c + 1, 0) - offsetsArr->GetComponent(c, 0));
+    }
+  }
+  pi.ExplicitNumVerts = nVertsRaw;
+
+  vtkDataArray* connArr = cells->GetConnectivityArray();
+  const bool hasVoxelOrPixel =
+    std::any_of(typePtr, typePtr + nCells, [](unsigned char t) { return GetVoxelPixelRemap(t); });
+  if (!hasVoxelOrPixel)
+  {
+    // CellShape values match VTK cell type constants, so the bytes are
+    // written as they are.
+    pi.ExplicitCellTypes = types;
+    pi.ExplicitConnectivity = WrapVTKArray(connArr);
+    return;
+  }
+
+  auto newTypes = AllocateRawArray<uint8_t>(static_cast<size_t>(nCells), 1);
+  uint8_t* newTypePtr = newTypes.GetWritePointer<uint8_t>();
+  for (vtkIdType c = 0; c < nCells; c++)
+  {
+    const unsigned char t = typePtr[c];
+    newTypePtr[c] = t == VTK_VOXEL ? VTK_HEXAHEDRON : t == VTK_PIXEL ? VTK_QUAD : t;
+  }
+
+  RawArray newConn;
+  const size_t nConn = static_cast<size_t>(connArr->GetNumberOfValues());
+  auto remapTyped = [&](auto* typedConn) {
+    using ValueT = typename std::remove_pointer<decltype(typedConn)>::type::ValueType;
+    newConn = AllocateRawArray<ValueT>(nConn, 1);
+    ValueT* dst = newConn.GetWritePointer<ValueT>();
+    auto src = vtk::DataArrayValueRange<1>(typedConn);
+    std::copy(src.begin(), src.end(), dst);
+    RemapVoxelPixelVertices(dst, typePtr, nVertsBuf, nCells);
+  };
+  if (!Dispatcher::Execute(connArr, remapTyped))
+  {
+    newConn = AllocateRawArray<int64_t>(nConn, 1);
+    int64_t* dst = newConn.GetWritePointer<int64_t>();
+    for (size_t i = 0; i < nConn; i++)
+    {
+      dst[i] = static_cast<int64_t>(connArr->GetComponent(static_cast<vtkIdType>(i), 0));
+    }
+    RemapVoxelPixelVertices(dst, typePtr, nVertsBuf, nCells);
+  }
+  pi.ExplicitCellTypes = newTypes;
+  pi.ExplicitConnectivity = newConn;
 }
 
 /// Returns true if the array name is a VTK ghost array that should be skipped.
@@ -548,103 +596,14 @@ VTKExtraction ExtractVTKPartitions(vtkPartitionedDataSet* dataSets,
     {
       pi.Coordinates = PartitionInfo::CoordType::Explicit;
       pi.ExplicitCoords = ExtractPoints(ugrid->GetPoints());
-
-      vtkIdType nCells = ugrid->GetNumberOfCells();
-      // Use the SingleType fast path only when the grid is homogeneous
-      // AND its cell type is one that the SingleType schema can express.
-      // Homogeneous-but-unsupported (e.g. all VTK_POLYGON or all
-      // VTK_TRIANGLE_STRIP) falls through to the Explicit path; the
-      // Explicit path zero-copies VTK's type byte array, so any cell
-      // type VTK itself can construct round-trips cleanly.
-      const bool homogeneousFast =
-        nCells > 0 && ugrid->IsHomogeneous() && CanWriteAsSingleType(ugrid->GetCellType(0));
-      if (nCells == 0)
-      {
-        pi.Cells = PartitionInfo::CellType::SingleType;
-      }
-      else if (homogeneousFast)
-      {
-        // All cells are the same type and SingleType-supported.
-        // (Higher-order homogeneous shapes still take the Explicit fallback
-        // until fides::CellShape gains quadratic / Lagrange / Bezier
-        // entries -- correct, just not as compact on disk.)
-        pi.Cells = PartitionInfo::CellType::SingleType;
-        int firstType = ugrid->GetCellType(0);
-        pi.VertsPerCell = ugrid->GetCell(0)->GetNumberOfPoints();
-        vtkCellArray* cells = ugrid->GetCells();
-
-        // Voxel and pixel are topologically identical to hex and quad but
-        // use VTK's ijk-sorted vertex ordering rather than the CCW ordering
-        // fides expects. Promote them here so the on-disk file uses a
-        // single ordering and reads back through the existing single-type
-        // hex/quad path; this is the same convention vtkUnstructuredGrid
-        // uses when it has to materialize a hex/quad surface from voxel
-        // input. Loses zero-copy on connectivity for these two types.
-        if (firstType == 11) // VTK_VOXEL
-        {
-          pi.SingleCellShape = CellShape::Hexahedron;
-          pi.SingleTypeConnectivity = RemapSingleTypeConnectivity(
-            cells->GetConnectivityArray(), nCells, pi.VertsPerCell, RemapVoxelToHex);
-        }
-        else if (firstType == 8) // VTK_PIXEL
-        {
-          pi.SingleCellShape = CellShape::Quad;
-          pi.SingleTypeConnectivity = RemapSingleTypeConnectivity(
-            cells->GetConnectivityArray(), nCells, pi.VertsPerCell, RemapPixelToQuad);
-        }
-        else
-        {
-          pi.SingleCellShape = ConvertVTKCellType(firstType);
-          // Zero-copy connectivity from the VTK cell array
-          pi.SingleTypeConnectivity = WrapVTKArray(cells->GetConnectivityArray());
-        }
-      }
-      else
-      {
-        // Mixed cell types
-        pi.Cells = PartitionInfo::CellType::Explicit;
-
-        vtkCellArray* cells = ugrid->GetCells();
-
-        // Cell types: zero-copy since CellShape enum values match VTK constants.
-        pi.ExplicitCellTypes = WrapVTKArray(ugrid->GetCellTypes());
-
-        // Num verts: derived from VTK's offsets array (offsets[c+1] - offsets[c]).
-        // TODO: The fides schema currently stores per-cell vertex counts, but
-        // both VTK and Viskores natively store offsets (cumulative indices into
-        // the connectivity array). This forces a conversion here on write, and
-        // the inverse conversion on read for both backends (VTKBuilder does a
-        // prefix sum, and the Viskores reader calls ScanExtended). If the schema
-        // were extended to also support an "offsets" array, this loop and the
-        // corresponding ones on the read side could be eliminated, allowing a
-        // zero-copy of cells->GetOffsetsArray() instead.
-        vtkDataArray* offsetsArr = cells->GetOffsetsArray();
-        auto nVertsRaw = AllocateRawArray<int32_t>(static_cast<size_t>(nCells), 1);
-        int32_t* nVertsBuf = nVertsRaw.GetWritePointer<int32_t>();
-
-        auto computeNumVerts = [&](auto* typedOffsets) {
-          auto offsets = vtk::DataArrayValueRange<1>(typedOffsets);
-          for (vtkIdType c = 0; c < nCells; c++)
-          {
-            nVertsBuf[c] = static_cast<int32_t>(offsets[c + 1] - offsets[c]);
-          }
-        };
-
-        using Dispatcher = vtkArrayDispatch::DispatchByValueType<vtkArrayDispatch::Integrals>;
-        if (!Dispatcher::Execute(offsetsArr, computeNumVerts))
-        {
-          // Fallback for unexpected types
-          for (vtkIdType c = 0; c < nCells; c++)
-          {
-            nVertsBuf[c] = static_cast<int32_t>(offsetsArr->GetComponent(c + 1, 0) -
-                                                offsetsArr->GetComponent(c, 0));
-          }
-        }
-        pi.ExplicitNumVerts = nVertsRaw;
-
-        // Connectivity: zero-copy from VTK cell array.
-        pi.ExplicitConnectivity = WrapVTKArray(cells->GetConnectivityArray());
-      }
+      // Always the explicit (mixed) layout, even when every cell has one
+      // shape. VTK has only vtkUnstructuredGrid for both, so a single-type
+      // layout would be a guess from the cells a partition happens to have,
+      // and partitions or steps would then disagree (e.g. one partition all
+      // tets, another tets and hexes). The schema is written once, so the
+      // layout must not depend on the cells.
+      pi.Cells = PartitionInfo::CellType::Explicit;
+      ExtractUnstructuredCells(ugrid, pi);
     }
     else if (auto* pd = vtkPolyData::SafeDownCast(ds))
     {

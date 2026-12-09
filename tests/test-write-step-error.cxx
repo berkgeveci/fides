@@ -436,7 +436,7 @@ bool TestDataSet(const std::string& engine)
       return CheckTets(fides::GetAsVTKPDS(c).Get(), base, label + " tets");
     };
   };
-  ok = CheckFile(filename, "unstructured_single", { expect(100.0), expect(300.0) }, label) && ok;
+  ok = CheckFile(filename, "unstructured", { expect(100.0), expect(300.0) }, label) && ok;
   if (Rank == 0 && ok)
   {
     std::cout << "TestDataSet (" << engine << ") passed" << std::endl;
@@ -709,7 +709,7 @@ bool TestNoWriteStep(const std::string& engine)
       return CheckTets(fides::GetAsVTKPDS(c).Get(), base, label + " tets");
     };
   };
-  ok = CheckFile(filename, "unstructured_single", { expect(100.0), expect(300.0) }, label) && ok;
+  ok = CheckFile(filename, "unstructured", { expect(100.0), expect(300.0) }, label) && ok;
 
   const std::string onlyLabel = "only no-write steps (" + engine + ")";
   const std::string onlyFile = "test-write-step-error-no-write-only-" + engine + ".bp";
@@ -776,7 +776,7 @@ bool TestTimeOfDroppedStep(const std::string& engine)
       return CheckTets(fides::GetAsVTKPDS(c).Get(), base, label + " tets");
     };
   };
-  ok = CheckFile(filename, "unstructured_single", { expect(100.0), expect(300.0) }, label) && ok;
+  ok = CheckFile(filename, "unstructured", { expect(100.0), expect(300.0) }, label) && ok;
   if (Rank == 0)
   {
     try

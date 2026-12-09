@@ -118,6 +118,22 @@ add_test(NAME test-empty-blocks
 )
 fides_test_workdir(test-empty-blocks)
 
+add_executable(test-vtk-ugrid-layout test-vtk-ugrid-layout.cxx)
+target_compile_definitions(test-vtk-ugrid-layout PRIVATE ${MPI_DEFS})
+target_link_libraries(test-vtk-ugrid-layout PRIVATE fides VTK::CommonCore VTK::CommonDataModel
+  ${MPI_LIBS})
+add_test(NAME test-vtk-ugrid-layout
+  COMMAND test-vtk-ugrid-layout
+)
+fides_test_workdir(test-vtk-ugrid-layout)
+if(ADIOS2_HAVE_SST)
+  add_test(NAME test-vtk-ugrid-layout-sst
+    COMMAND test-vtk-ugrid-layout sst
+  )
+  set_tests_properties(test-vtk-ugrid-layout-sst PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-vtk-ugrid-layout-sst)
+endif()
+
 add_executable(test-vtk-cellgrid-write test-vtk-cellgrid-write.cxx)
 target_compile_definitions(test-vtk-cellgrid-write PRIVATE ${MPI_DEFS})
 target_link_libraries(test-vtk-cellgrid-write PRIVATE fides VTK::CommonCore
@@ -168,6 +184,14 @@ if(FIDES_USE_MPI)
       ${MPIEXEC_NUMPROC_FLAG} 2 $<TARGET_FILE:test-vtk-write-mpi>
   )
   fides_test_workdir(test-vtk-write-mpi)
+
+  add_test(NAME test-vtk-ugrid-layout-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-vtk-ugrid-layout>
+  )
+  # A collective mismatch shows up as a hang, not a failure.
+  set_tests_properties(test-vtk-ugrid-layout-mpi PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-vtk-ugrid-layout-mpi)
 
   add_executable(test-cellgrid-write-mpi test-cellgrid-write-mpi.cxx)
   target_link_libraries(test-cellgrid-write-mpi PRIVATE fides VTK::CommonCore
