@@ -3513,6 +3513,18 @@ struct FidesWriter::Impl
       plan.HighestType[a] = agreed[c] == kNone ? -1 : agreed[c];
       plan.LowestType[a] = agreed[c] == kNone ? -1 : -agreed[c + 1];
     }
+    // The lowest rank with polydata cells of a kind may have only cells
+    // without vertices, and so no connectivity of its own (its RankPayload
+    // says int64): the connectivity takes the element type of the ranks
+    // that have some (CheckArrayTypesAgreed refuses ranks that differ).
+    for (size_t r = 0; r < 4; ++r)
+    {
+      const long long conns = plan.HighestType[kKindConnectivityArrays + r];
+      if (plan.Types.Kinds[r] && conns >= 0)
+      {
+        plan.Types.KindConnectivity[r] = static_cast<DataType>(conns);
+      }
+    }
     return plan;
   }
 
