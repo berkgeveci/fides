@@ -1956,28 +1956,18 @@ struct FidesWriter::Impl
   {
     std::vector<size_t> numCoords(static_cast<size_t>(this->NumRanks), 0);
     std::vector<size_t> numConns(static_cast<size_t>(this->NumRanks), 0);
-    std::vector<size_t> numPtsInCell(static_cast<size_t>(this->NumRanks), 0);
-    std::vector<size_t> cellShape(static_cast<size_t>(this->NumRanks), 0);
 
     size_t localCoords = 0;
     size_t localConns = 0;
-    this->GlobalVertsPerCell = 0;
 
     for (const auto& p : partitions)
     {
       localCoords += p.NumberOfPoints();
       localConns += p.SingleTypeConnectivity.NumValues;
-      if (p.NumberOfCells() > 0 && this->GlobalVertsPerCell == 0)
-      {
-        this->GlobalVertsPerCell = static_cast<size_t>(p.VertsPerCell);
-        this->GlobalCellShape = p.SingleCellShape;
-      }
     }
 
     numCoords[static_cast<size_t>(this->Rank)] = localCoords;
     numConns[static_cast<size_t>(this->Rank)] = localConns;
-    numPtsInCell[static_cast<size_t>(this->Rank)] = this->GlobalVertsPerCell;
-    cellShape[static_cast<size_t>(this->Rank)] = static_cast<size_t>(this->GlobalCellShape);
 
     FIDES_SAFE_MPI(
       this->Comm,
@@ -1987,14 +1977,6 @@ struct FidesWriter::Impl
       this->Comm,
       MPI_Allreduce(
         MPI_IN_PLACE, numConns.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm));
-    FIDES_SAFE_MPI(
-      this->Comm,
-      MPI_Allreduce(
-        MPI_IN_PLACE, numPtsInCell.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm));
-    FIDES_SAFE_MPI(
-      this->Comm,
-      MPI_Allreduce(
-        MPI_IN_PLACE, cellShape.data(), this->NumRanks, FIDES_MPI_SIZE_T, MPI_SUM, this->Comm));
 
     this->TotalNumberOfCoords = 0;
     this->TotalNumberOfConnIds = 0;
@@ -2002,12 +1984,6 @@ struct FidesWriter::Impl
     {
       this->TotalNumberOfCoords += numCoords[static_cast<size_t>(i)];
       this->TotalNumberOfConnIds += numConns[static_cast<size_t>(i)];
-      // Pick up verts/cell from a rank that has cells
-      if (numConns[static_cast<size_t>(i)] > 0 && this->GlobalVertsPerCell == 0)
-      {
-        this->GlobalVertsPerCell = numPtsInCell[static_cast<size_t>(i)];
-        this->GlobalCellShape = static_cast<CellShape>(cellShape[static_cast<size_t>(i)]);
-      }
     }
 
     this->CoordOffset = 0;
@@ -5106,8 +5082,6 @@ struct FidesWriter::Impl
   size_t TotalNumberOfConnIds = 0;
   size_t CoordOffset = 0;
   size_t ConnOffset = 0;
-  size_t GlobalVertsPerCell = 0;
-  CellShape GlobalCellShape = CellShape::Triangle;
 
   // Explicit unstructured-specific
   size_t TotalExplicitCells = 0;
