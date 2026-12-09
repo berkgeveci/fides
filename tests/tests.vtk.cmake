@@ -87,6 +87,17 @@ add_test(NAME test-vtk-write
 )
 fides_test_workdir(test-vtk-write)
 
+# Fields that differ between partitions, ranks and steps (FidesWriter.h,
+# rule 7), serially here and under MPI below.
+add_executable(test-vtk-write-fields test-vtk-write-fields.cxx)
+target_compile_definitions(test-vtk-write-fields PRIVATE ${MPI_DEFS})
+target_link_libraries(test-vtk-write-fields PRIVATE fides VTK::CommonCore VTK::CommonDataModel
+  ${MPI_LIBS})
+add_test(NAME test-vtk-write-fields
+  COMMAND test-vtk-write-fields
+)
+fides_test_workdir(test-vtk-write-fields)
+
 add_executable(test-random-access-steps test-random-access-steps.cxx)
 target_compile_definitions(test-random-access-steps PRIVATE ${MPI_DEFS})
 target_link_libraries(test-random-access-steps PRIVATE fides adios2::adios2 VTK::CommonCore
@@ -219,4 +230,14 @@ if(FIDES_USE_MPI)
   # A collective mismatch shows up as a hang, not a failure.
   set_tests_properties(test-write-step-error-mpi PROPERTIES TIMEOUT 120)
   fides_test_workdir(test-write-step-error-mpi)
+
+  foreach(np 2 3)
+    add_test(NAME test-vtk-write-fields-mpi-${np}
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+        ${MPIEXEC_NUMPROC_FLAG} ${np} $<TARGET_FILE:test-vtk-write-fields>
+    )
+    # A collective mismatch shows up as a hang, not a failure.
+    set_tests_properties(test-vtk-write-fields-mpi-${np} PROPERTIES TIMEOUT 300)
+    fides_test_workdir(test-vtk-write-fields-mpi-${np})
+  endforeach()
 endif()

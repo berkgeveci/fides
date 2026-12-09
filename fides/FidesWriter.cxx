@@ -580,9 +580,84 @@ std::string CheckDataSetPartitions(const std::vector<PartitionInfo>& partitions,
 /// way, so a field may have any name, and a point field and a cell field
 /// may share one. The schema names this variable in the field's "array";
 /// the field's name stays its own.
-std::string FieldVariableName(const FieldInfo& field)
+std::string FieldVariableName(const std::string& name, FieldAssociation association)
 {
-  return (field.Association == FieldAssociation::Points ? "points/" : "cells/") + field.Name;
+  return (association == FieldAssociation::Points ? "points/" : "cells/") + name;
+}
+
+/// A data-set field as its ADIOS2 variable is defined and the schema lists
+/// it. A field is identified by its name and association (it is written to
+/// the variable of FieldVariableName); its element type and number of
+/// components are the same on every partition, rank and step (rule 7).
+struct FieldDefinition
+{
+  std::string Name;
+  FieldAssociation Association = FieldAssociation::Points;
+  DataType Type = DataType::Float64;
+  int NumComponents = 1;
+
+  static FieldDefinition Of(const FieldInfo& field)
+  {
+    return { field.Name, field.Association, field.Data.Type, field.Data.NumComponents };
+  }
+  bool SameField(const FieldInfo& field) const
+  {
+    return this->Name == field.Name && this->Association == field.Association;
+  }
+  bool SameField(const FieldDefinition& field) const
+  {
+    return this->Name == field.Name && this->Association == field.Association;
+  }
+  bool SameDefinition(const FieldDefinition& field) const
+  {
+    return this->Type == field.Type && this->NumComponents == field.NumComponents;
+  }
+  bool OnPoints() const { return this->Association == FieldAssociation::Points; }
+  /// "the point field 'name'"
+  std::string Label() const
+  {
+    return std::string("the ") + (this->OnPoints() ? "point" : "cell") + " field '" + this->Name +
+      "'";
+  }
+  /// "double with 3 component(s)"
+  std::string DefinitionString() const
+  {
+    return ConvertDataTypeToString(this->Type) + " with " + std::to_string(this->NumComponents) +
+      " component(s)";
+  }
+};
+
+/// The number of points of \c p, for a point field, or of cells.
+size_t NumberOfElements(const PartitionInfo& p, FieldAssociation association)
+{
+  return association == FieldAssociation::Points ? p.NumberOfPoints() : p.NumberOfCells();
+}
+
+/// The "fields" member of a schema body: \c fields, agreed among the
+/// partitions and ranks (see FieldDefinition).
+void AddFieldsMember(const std::vector<FieldDefinition>& fields,
+                     rapidjson::Document::AllocatorType& alloc,
+                     rapidjson::Value& body)
+{
+  rapidjson::Value fieldsArr(rapidjson::kArrayType);
+  for (const auto& field : fields)
+  {
+    rapidjson::Value fieldObj(rapidjson::kObjectType);
+    fieldObj.AddMember("name", fides::predefined::SetString(alloc, field.Name), alloc);
+    std::string assocStr = field.OnPoints() ? "points" : "cell_set";
+    fieldObj.AddMember("association", fides::predefined::SetString(alloc, assocStr), alloc);
+    rapidjson::Value arrObj(rapidjson::kObjectType);
+    fides::predefined::CreateArrayBasic(alloc,
+                                        arrObj,
+                                        "source",
+                                        FieldVariableName(field.Name, field.Association),
+                                        false,
+                                        "basic",
+                                        (field.NumComponents > 1) ? "true" : "");
+    fieldObj.AddMember("array", arrObj, alloc);
+    fieldsArr.PushBack(fieldObj, alloc);
+  }
+  body.AddMember("fields", fieldsArr, alloc);
 }
 
 /// Whether a partition without cells (of some kind) still puts a block of
@@ -603,10 +678,12 @@ constexpr std::array<const char*, 4> kPolyDataKinds = { "verts", "lines", "polys
 /// (+ step_variable when hasTime). The variable references are bare; on
 /// read they are prefixed by the dataset/group name. Shared by the
 /// single-dataset and multi-dataset (datasets[]) schema generators.
+/// \c fields are those agreed among the partitions and ranks, which \c info
+/// may not all have; when null, the body gets no "fields" (see
+/// GenerateCollectionSchemaJSON, which adds them).
 void FillDataSetBody(const PartitionInfo& info,
-                     const std::set<std::string>& fieldsToWrite,
+                     const std::vector<FieldDefinition>* fields,
                      bool hasTime,
-                     bool writeAll,
                      rapidjson::Document::AllocatorType& alloc,
                      rapidjson::Value& body,
                      const std::array<bool, 4>* polyDataKinds = nullptr)
@@ -691,33 +768,10 @@ void FillDataSetBody(const PartitionInfo& info,
     body.AddMember("cell_set", cellSetObj, alloc);
   }
 
-  // fields
-  rapidjson::Value fieldsArr(rapidjson::kArrayType);
-  for (const auto& field : info.Fields)
+  if (fields)
   {
-    // Only point and cell fields are written (see DefineFieldVariables).
-    if ((field.Association != FieldAssociation::Points &&
-         field.Association != FieldAssociation::Cells) ||
-        (!writeAll && fieldsToWrite.find(field.Name) == fieldsToWrite.end()))
-    {
-      continue;
-    }
-    rapidjson::Value fieldObj(rapidjson::kObjectType);
-    fieldObj.AddMember("name", fides::predefined::SetString(alloc, field.Name), alloc);
-    std::string assocStr = (field.Association == FieldAssociation::Points) ? "points" : "cell_set";
-    fieldObj.AddMember("association", fides::predefined::SetString(alloc, assocStr), alloc);
-    rapidjson::Value arrObj(rapidjson::kObjectType);
-    fides::predefined::CreateArrayBasic(alloc,
-                                        arrObj,
-                                        "source",
-                                        FieldVariableName(field),
-                                        false,
-                                        "basic",
-                                        (field.Data.NumComponents > 1) ? "true" : "");
-    fieldObj.AddMember("array", arrObj, alloc);
-    fieldsArr.PushBack(fieldObj, alloc);
+    AddFieldsMember(*fields, alloc, body);
   }
-  body.AddMember("fields", fieldsArr, alloc);
 
   if (hasTime)
   {
@@ -729,9 +783,8 @@ void FillDataSetBody(const PartitionInfo& info,
 
 /// Generate a Fides schema JSON from PartitionInfo metadata.
 std::string GenerateSchemaJSON(const PartitionInfo& info,
-                               const std::set<std::string>& fieldsToWrite,
+                               const std::vector<FieldDefinition>& fields,
                                bool hasTime = false,
-                               bool writeAll = true,
                                const std::array<bool, 4>* polyDataKinds = nullptr)
 {
   rapidjson::Document doc;
@@ -759,7 +812,7 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
   }
   inner.AddMember("step_information", stepInfo, alloc);
 
-  FillDataSetBody(info, fieldsToWrite, hasTime, writeAll, alloc, inner, polyDataKinds);
+  FillDataSetBody(info, &fields, hasTime, alloc, inner, polyDataKinds);
 
   doc.AddMember("Fides_Generated", inner, alloc);
 
@@ -890,11 +943,14 @@ std::string ToJSON(const rapidjson::Value& value)
 
 /// One datasets[] entry of a collection schema. \c Body is the serialized
 /// data_set or cell_grid body, \c Kind its key ("data_set" or "cell_grid").
+/// \c Fields, agreed among the ranks, go into the body's "fields" (the
+/// body comes from one rank, which does not know them when it builds it).
 struct CollectionSchemaEntry
 {
   std::string Name;
   std::string Kind;
   std::string Body;
+  std::vector<FieldDefinition> Fields;
 };
 
 /// Generate a multi-dataset (datasets[]) schema: shared data_sources +
@@ -945,6 +1001,10 @@ std::string GenerateCollectionSchemaJSON(const std::vector<CollectionSchemaEntry
     rapidjson::Value entry(rapidjson::kObjectType);
     entry.AddMember("name", fides::predefined::SetString(alloc, e.Name), alloc);
     rapidjson::Value body(bodyDoc, alloc);
+    if (e.Kind == "data_set")
+    {
+      AddFieldsMember(e.Fields, alloc, body);
+    }
     entry.AddMember(fides::predefined::SetString(alloc, e.Kind), body, alloc);
     datasetsArr.PushBack(entry, alloc);
   }
@@ -1078,6 +1138,225 @@ std::string NextToken(const std::string& in, size_t& pos)
 size_t NextCount(const std::string& in, size_t& pos)
 {
   return std::stoull(NextToken(in, pos));
+}
+
+/// The fields of one data set target on one rank in one step (see
+/// CollectFields): the written fields of its partitions with data and, for
+/// each, whether some partition with points (with cells, for a cell field)
+/// has values of it (\c On), and whether some has none (\c Off).
+struct RankFields
+{
+  bool HasData = false;
+  /// Some partition has cells.
+  bool HasCells = false;
+  std::vector<FieldDefinition> Fields;
+  std::vector<bool> On;
+  std::vector<bool> Off;
+
+  std::string Serialize() const
+  {
+    std::string out;
+    AppendToken(out, this->HasData ? "1" : "0");
+    AppendToken(out, this->HasCells ? "1" : "0");
+    AppendToken(out, std::to_string(this->Fields.size()));
+    for (size_t k = 0; k < this->Fields.size(); ++k)
+    {
+      const auto& f = this->Fields[k];
+      AppendToken(out, f.Name);
+      AppendToken(out, std::to_string(static_cast<int>(f.Association)));
+      AppendToken(out, std::to_string(static_cast<int>(f.Type)));
+      AppendToken(out, std::to_string(f.NumComponents));
+      const bool on = k < this->On.size() && this->On[k];
+      const bool off = k < this->Off.size() && this->Off[k];
+      AppendToken(out, std::string(1, on ? '1' : '0') + (off ? '1' : '0'));
+    }
+    return out;
+  }
+
+  static RankFields Deserialize(const std::string& in)
+  {
+    RankFields out;
+    size_t pos = 0;
+    out.HasData = NextToken(in, pos) == "1";
+    out.HasCells = NextToken(in, pos) == "1";
+    const size_t n = NextCount(in, pos);
+    for (size_t k = 0; k < n; ++k)
+    {
+      FieldDefinition f;
+      f.Name = NextToken(in, pos);
+      f.Association = static_cast<FieldAssociation>(std::stoi(NextToken(in, pos)));
+      f.Type = static_cast<DataType>(std::stoi(NextToken(in, pos)));
+      f.NumComponents = std::stoi(NextToken(in, pos));
+      const std::string onOff = NextToken(in, pos);
+      out.Fields.push_back(f);
+      out.On.push_back(onOff.size() == 2 && onOff[0] == '1');
+      out.Off.push_back(onOff.size() == 2 && onOff[1] == '1');
+    }
+    return out;
+  }
+};
+
+/// The fields of \c partitions (with data) for a data set target, on this
+/// rank. \c written tells the fields that are written (point and cell
+/// fields that pass the field filter). In the target's first step
+/// (\c agreed null) they are the fields of the partitions, in order of first
+/// appearance, and a field that two partitions define differently is an
+/// error. In a later step they are the \c agreed fields of the first step,
+/// and a field that is not among them, or that is defined differently, is
+/// an error. An empty array (the cell field of a partition without cells)
+/// defines its field but has no values. Returns the error, or an empty
+/// string; \c out is then set.
+template <typename Written>
+std::string CollectFieldsOf(const std::vector<PartitionInfo>& partitions,
+                            const std::vector<FieldDefinition>* agreed,
+                            const std::string& label,
+                            Written written,
+                            RankFields& out)
+{
+  out = RankFields();
+  out.HasData = !partitions.empty();
+  if (agreed)
+  {
+    out.Fields = *agreed;
+  }
+  // In the first step, the partition each field was first found on.
+  std::vector<size_t> foundOn;
+  for (size_t i = 0; i < partitions.size(); ++i)
+  {
+    const auto& p = partitions[i];
+    out.HasCells = out.HasCells || p.NumberOfCells() > 0;
+    for (const auto& f : p.Fields)
+    {
+      // A field without a buffer for its values is not written.
+      if (!written(f) || (!f.Data.IsValid() && f.Data.NumValues > 0))
+      {
+        continue;
+      }
+      const FieldDefinition def = FieldDefinition::Of(f);
+      auto it = std::find_if(out.Fields.begin(),
+                             out.Fields.end(),
+                             [&](const FieldDefinition& known) { return known.SameField(def); });
+      if (it == out.Fields.end())
+      {
+        if (agreed)
+        {
+          return label + ": " + def.Label() + " is on partition " + std::to_string(i) +
+            " but was not in the first step written. The schema is written once, with the fields "
+            "of the first step, so a field cannot be added in a later step.";
+        }
+        out.Fields.push_back(def);
+        foundOn.push_back(i);
+      }
+      else if (!it->SameDefinition(def))
+      {
+        if (agreed)
+        {
+          return label + ": " + def.Label() + " is " + def.DefinitionString() + " on partition " +
+            std::to_string(i) + " but was " + it->DefinitionString() +
+            " in the first step written. A field cannot change between steps.";
+        }
+        return label + ": " + def.Label() + " is " + it->DefinitionString() + " on partition " +
+          std::to_string(foundOn[static_cast<size_t>(it - out.Fields.begin())]) + " but " +
+          def.DefinitionString() + " on partition " + std::to_string(i) +
+          ". A field is written to one ADIOS2 variable, so it must have the same element type and "
+          "number of components on every partition.";
+      }
+    }
+  }
+  out.On.assign(out.Fields.size(), false);
+  out.Off.assign(out.Fields.size(), false);
+  for (const auto& p : partitions)
+  {
+    for (size_t k = 0; k < out.Fields.size(); ++k)
+    {
+      const auto& def = out.Fields[k];
+      if (NumberOfElements(p, def.Association) == 0)
+      {
+        continue;
+      }
+      const bool has = std::any_of(p.Fields.begin(), p.Fields.end(), [&](const FieldInfo& f) {
+        return def.SameField(f) && f.Data.IsValid();
+      });
+      (has ? out.On : out.Off)[k] = true;
+    }
+  }
+  return {};
+}
+
+/// Merge the fields of the ranks with data in \c ranks (rank, its fields;
+/// in rank order) into \c fields, in order of first appearance, and set,
+/// per field, the lowest rank with a partition that has values of it
+/// (\c on) and without them (\c off), or -1. Every rank that merges the
+/// same input gets the same result. Returns an error when two ranks define
+/// a field differently.
+std::string MergeRankFields(const std::vector<std::pair<int, RankFields>>& ranks,
+                            const std::string& label,
+                            std::vector<FieldDefinition>& fields,
+                            std::vector<int>& on,
+                            std::vector<int>& off)
+{
+  fields.clear();
+  std::vector<int> definedOn;
+  for (const auto& [rank, mine] : ranks)
+  {
+    if (!mine.HasData)
+    {
+      continue;
+    }
+    for (const auto& def : mine.Fields)
+    {
+      auto it = std::find_if(fields.begin(), fields.end(), [&](const FieldDefinition& known) {
+        return known.SameField(def);
+      });
+      if (it == fields.end())
+      {
+        fields.push_back(def);
+        definedOn.push_back(rank);
+      }
+      else if (!it->SameDefinition(def))
+      {
+        return label + ": " + def.Label() + " is " + it->DefinitionString() + " on MPI rank " +
+          std::to_string(definedOn[static_cast<size_t>(it - fields.begin())]) + " but " +
+          def.DefinitionString() + " on MPI rank " + std::to_string(rank) +
+          ". A field is written to one ADIOS2 variable, so it must have the same element type and "
+          "number of components on every partition of every MPI rank.";
+      }
+    }
+  }
+  on.assign(fields.size(), -1);
+  off.assign(fields.size(), -1);
+  for (const auto& [rank, mine] : ranks)
+  {
+    if (!mine.HasData)
+    {
+      continue;
+    }
+    for (size_t k = 0; k < fields.size(); ++k)
+    {
+      auto it = std::find_if(mine.Fields.begin(),
+                             mine.Fields.end(),
+                             [&](const FieldDefinition& def) { return def.SameField(fields[k]); });
+      bool hasOn = false;
+      // A rank without the field has none of it on every partition with
+      // points (with cells, for a cell field).
+      bool hasOff = fields[k].OnPoints() || mine.HasCells;
+      if (it != mine.Fields.end())
+      {
+        const auto j = static_cast<size_t>(it - mine.Fields.begin());
+        hasOn = mine.On[j];
+        hasOff = mine.Off[j];
+      }
+      if (hasOn && on[k] < 0)
+      {
+        on[k] = rank;
+      }
+      if (hasOff && off[k] < 0)
+      {
+        off[k] = rank;
+      }
+    }
+  }
+  return {};
 }
 
 std::string CellGridStructure::Serialize() const
@@ -1852,8 +2131,9 @@ struct FidesWriter::Impl
 
   /// Define the variables of a data set target in its first step. The
   /// element types of the cell arrays come from \c plan, agreed among the
-  /// ranks, since a rank (or a partition) without cells has none of its own;
-  /// the coordinates and fields come from this rank's first partition.
+  /// ranks, since a rank (or a partition) without cells has none of its own,
+  /// and so do the fields; the coordinates come from this rank's first
+  /// partition.
   void DefineVariables(const std::vector<PartitionInfo>& partitions, const DataSetPlan& plan)
   {
     if (partitions.empty() && this->TotalNumberOfDataSets == 0)
@@ -1890,7 +2170,7 @@ struct FidesWriter::Impl
     }
 
     // Define field variables
-    this->DefineFieldVariables(partitions);
+    this->DefineFieldVariables(partitions, plan.Fields);
   }
 
   void DefineUniformVariables()
@@ -2027,14 +2307,12 @@ struct FidesWriter::Impl
     }
   }
 
-  void DefineFieldVariables(const std::vector<PartitionInfo>& partitions)
+  /// Define the variables of the fields agreed among the partitions and
+  /// ranks (see DataSetPlan::Fields), on every rank, so that a rank without
+  /// data in the target's first step can write them later.
+  void DefineFieldVariables(const std::vector<PartitionInfo>& partitions,
+                            const std::vector<FieldDefinition>& fields)
   {
-    if (partitions.empty())
-    {
-      return;
-    }
-
-    const auto& rep = partitions[0];
     size_t localPoints = 0;
     size_t localCells = 0;
     for (const auto& p : partitions)
@@ -2043,71 +2321,32 @@ struct FidesWriter::Impl
       localCells += p.NumberOfCells();
     }
 
-    // Each collection item has its own fields.
-    auto& pointFieldNames = this->PointFieldNames[this->ItemPrefix];
-    auto& cellFieldNames = this->CellFieldNames[this->ItemPrefix];
-    pointFieldNames.clear();
-    cellFieldNames.clear();
-
-    for (const auto& field : rep.Fields)
+    for (const auto& field : fields)
     {
-      if (!this->ShouldWriteField(field.Name))
+      const size_t numComp = static_cast<size_t>(field.NumComponents);
+      const bool points = field.OnPoints();
+      std::vector<size_t> shape = { points ? this->TotalNumberOfPoints : this->TotalNumberOfCells };
+      std::vector<size_t> offset = { points ? this->DataSetPointsOffset
+                                            : this->DataSetCellsOffset };
+      std::vector<size_t> count = { points ? localPoints : localCells };
+      if (numComp > 1)
       {
-        continue;
+        shape.push_back(numComp);
+        offset.push_back(0);
+        count.push_back(numComp);
       }
-
-      size_t numComp = static_cast<size_t>(field.Data.NumComponents);
-      std::vector<size_t> shape, offset, count;
-
-      if (field.Association == FieldAssociation::Points)
-      {
-        if (numComp == 1)
-        {
-          shape = { this->TotalNumberOfPoints };
-          offset = { this->DataSetPointsOffset };
-          count = { localPoints };
-        }
-        else
-        {
-          shape = { this->TotalNumberOfPoints, numComp };
-          offset = { this->DataSetPointsOffset, 0 };
-          count = { localPoints, numComp };
-        }
-        DefineVariable(this->IO,
-                       this->PrefixedName(FieldVariableName(field)),
-                       field.Data.Type,
-                       shape,
-                       offset,
-                       count);
-        pointFieldNames.push_back(field.Name);
-      }
-      else if (field.Association == FieldAssociation::Cells)
-      {
-        if (numComp == 1)
-        {
-          shape = { this->TotalNumberOfCells };
-          offset = { this->DataSetCellsOffset };
-          count = { localCells };
-        }
-        else
-        {
-          shape = { this->TotalNumberOfCells, numComp };
-          offset = { this->DataSetCellsOffset, 0 };
-          count = { localCells, numComp };
-        }
-        DefineVariable(this->IO,
-                       this->PrefixedName(FieldVariableName(field)),
-                       field.Data.Type,
-                       shape,
-                       offset,
-                       count);
-        cellFieldNames.push_back(field.Name);
-      }
+      DefineVariable(this->IO,
+                     this->PrefixedName(FieldVariableName(field.Name, field.Association)),
+                     field.Type,
+                     shape,
+                     offset,
+                     count);
     }
   }
 
-  void WriteSchema(const std::vector<PartitionInfo>& partitions, const DataSetTypes& types)
+  void WriteSchema(const std::vector<PartitionInfo>& partitions, const DataSetPlan& plan)
   {
+    const DataSetTypes& types = plan.Types;
     // Find first rank that has data
     int rankWithDS = 0;
     for (int i = 0; i < this->NumRanks; i++)
@@ -2121,11 +2360,8 @@ struct FidesWriter::Impl
 
     if (this->Rank == rankWithDS && !partitions.empty())
     {
-      std::string schema = GenerateSchemaJSON(SchemaPartition(partitions[0], types),
-                                              this->FieldsToWrite,
-                                              this->SchemaHasTime(),
-                                              this->WriteAll,
-                                              &types.Kinds);
+      std::string schema = GenerateSchemaJSON(
+        SchemaPartition(partitions[0], types), plan.Fields, this->SchemaHasTime(), &types.Kinds);
       this->IO.DefineAttribute<std::string>("fides/schema", schema);
 
       // Also write the data model type as an attribute
@@ -2475,101 +2711,56 @@ struct FidesWriter::Impl
     }
   }
 
-  void WriteFields(const std::vector<PartitionInfo>& partitions)
+  /// Put a block of each agreed field (\c plan.Fields) for each partition,
+  /// so that the blocks pair with the partitions on read. A field that no
+  /// partition on any rank has in this step is not written: it reads back
+  /// as absent. CheckFieldsOnPartitions has made sure that the others are
+  /// on every partition with points (with cells, for a cell field).
+  void WriteFields(const std::vector<PartitionInfo>& partitions, const DataSetPlan& plan)
   {
-    for (const auto& varName : this->PointFieldNames[this->ItemPrefix])
+    for (size_t k = 0; k < plan.Fields.size(); ++k)
     {
-      size_t ptsOff = this->DataSetPointsOffset;
-      for (const auto& p : partitions)
+      const auto& field = plan.Fields[k];
+      if (plan.FieldOn[k] < 0)
       {
-        size_t nPts = p.NumberOfPoints();
-        if (nPts == 0)
-        {
-          continue;
-        }
-
-        for (const auto& f : p.Fields)
-        {
-          if (f.Name == varName && f.Association == FieldAssociation::Points && f.Data.IsValid())
-          {
-            size_t nComp = static_cast<size_t>(f.Data.NumComponents);
-            if (nComp == 1)
-            {
-              PutRawArray(this->IO,
-                          this->Engine,
-                          this->PrefixedName(FieldVariableName(f)),
-                          f.Data,
-                          { this->TotalNumberOfPoints },
-                          { ptsOff },
-                          { nPts });
-            }
-            else
-            {
-              PutRawArray(this->IO,
-                          this->Engine,
-                          this->PrefixedName(FieldVariableName(f)),
-                          f.Data,
-                          { this->TotalNumberOfPoints, nComp },
-                          { ptsOff, 0 },
-                          { nPts, nComp });
-            }
-            break;
-          }
-        }
-        ptsOff += nPts;
+        continue;
       }
-    }
-
-    for (const auto& varName : this->CellFieldNames[this->ItemPrefix])
-    {
-      size_t cellsOff = this->DataSetCellsOffset;
+      const bool points = field.OnPoints();
+      const std::string name = this->PrefixedName(FieldVariableName(field.Name, field.Association));
+      const size_t total = points ? this->TotalNumberOfPoints : this->TotalNumberOfCells;
+      size_t start = points ? this->DataSetPointsOffset : this->DataSetCellsOffset;
       for (const auto& p : partitions)
       {
-        size_t nCells = p.NumberOfCells();
-        if (nCells == 0)
+        const size_t n = NumberOfElements(p, field.Association);
+        if (n == 0)
         {
           // An unstructured partition with points but no cells puts an
           // empty block, as it does for its cell variables.
-          if (HasCellBlocks(p))
+          if (!points && HasCellBlocks(p))
           {
-            PutEmptyBlock(this->IO,
-                          this->Engine,
-                          this->PrefixedName("cells/" + varName),
-                          this->TotalNumberOfCells,
-                          cellsOff);
+            PutEmptyBlock(this->IO, this->Engine, name, total, start);
           }
           continue;
         }
-
-        for (const auto& f : p.Fields)
+        auto f = std::find_if(p.Fields.begin(), p.Fields.end(), [&](const FieldInfo& candidate) {
+          return field.SameField(candidate) && candidate.Data.IsValid();
+        });
+        if (f == p.Fields.end())
         {
-          if (f.Name == varName && f.Association == FieldAssociation::Cells && f.Data.IsValid())
-          {
-            size_t nComp = static_cast<size_t>(f.Data.NumComponents);
-            if (nComp == 1)
-            {
-              PutRawArray(this->IO,
-                          this->Engine,
-                          this->PrefixedName(FieldVariableName(f)),
-                          f.Data,
-                          { this->TotalNumberOfCells },
-                          { cellsOff },
-                          { nCells });
-            }
-            else
-            {
-              PutRawArray(this->IO,
-                          this->Engine,
-                          this->PrefixedName(FieldVariableName(f)),
-                          f.Data,
-                          { this->TotalNumberOfCells, nComp },
-                          { cellsOff, 0 },
-                          { nCells, nComp });
-            }
-            break;
-          }
+          throw std::runtime_error("FidesWriter: a partition has no values of " + field.Label() +
+                                   ", which other partitions have.");
         }
-        cellsOff += nCells;
+        const size_t nComp = static_cast<size_t>(field.NumComponents);
+        if (nComp == 1)
+        {
+          PutRawArray(this->IO, this->Engine, name, f->Data, { total }, { start }, { n });
+        }
+        else
+        {
+          PutRawArray(
+            this->IO, this->Engine, name, f->Data, { total, nComp }, { start, 0 }, { n, nComp });
+        }
+        start += n;
       }
     }
   }
@@ -3024,6 +3215,19 @@ struct FidesWriter::Impl
       { DataType::Int64, DataType::Int64, DataType::Int64, DataType::Int64 }
     };
     std::array<int, 4> LacksKind{ { -1, -1, -1, -1 } };
+    /// The fields of the target: in its first step, those of all
+    /// partitions of all ranks (see ShareFirstStepFields), later those of
+    /// its first step. Per field, the lowest rank with a partition that has
+    /// values of it in this step (\c FieldOn), and with a partition with
+    /// points (with cells, for a cell field) that has none (\c FieldOff), or
+    /// -1.
+    std::vector<FieldDefinition> Fields;
+    std::vector<int> FieldOn;
+    std::vector<int> FieldOff;
+    /// In the target's first step: the ranks with data do not all have the
+    /// same fields (RankFields), and some rank has no data.
+    bool FieldsDiffer = false;
+    bool SomeRankWithoutData = false;
   };
 
   /// \c rep, the partition the schema of a data set target is written from,
@@ -3060,23 +3264,39 @@ struct FidesWriter::Impl
 
   /// The entries of a data set target in the row of Agree, from its first
   /// column: AppendValue pairs of the types that must agree (rule 7), then
-  /// the RankIf and RankPayload entries.
+  /// the RankIf and RankPayload entries. After the target's first step,
+  /// two RankIf entries per field of the first step follow them.
   enum DataSetColumn : size_t
   {
-    kHasData = 0,         // RankIf: has data
-    kCoordinates = 1,     // AppendValue: coordinate type
-    kCells = 3,           // AppendValue: cell type
-    kShape = 5,           // AppendValue: single-type cell shape (with cells)
-    kVertsPerCell = 7,    // AppendValue: single-type vertices per cell
-    kConnectivity = 9,    // RankPayload: connectivity element type
-    kKinds = 10,          // 4 RankPayload: has polydata cells of a kind, and
-                          //   the element types of its offsets and connectivity
-    kLacksKind = 14,      // 4 RankIf: a polydata partition without cells of a kind
-    kDataSetRowWidth = 18 // the number of entries
+    kHasData = 0,          // RankIf: has data
+    kCoordinates = 1,      // AppendValue: coordinate type
+    kCells = 3,            // AppendValue: cell type
+    kShape = 5,            // AppendValue: single-type cell shape (with cells)
+    kVertsPerCell = 7,     // AppendValue: single-type vertices per cell
+    kConnectivity = 9,     // RankPayload: connectivity element type
+    kKinds = 10,           // 4 RankPayload: has polydata cells of a kind, and
+                           //   the element types of its offsets and connectivity
+    kLacksKind = 14,       // 4 RankIf: a polydata partition without cells of a kind
+    kFieldsHash = 18,      // AppendValue: hash of the rank's fields (first step)
+    kWithoutData = 20,     // RankIf: has no data (first step)
+    kDataSetRowWidth = 21, // the number of entries before those of the fields
+    kFieldOn = 0,          // per field, from kDataSetRowWidth + 2 * field: RankIf,
+                           //   a partition has values of it
+    kFieldOff = 1          //   RankIf, a partition with points (cells) has none
   };
 
+  /// The number of entries of a data set target with \c numFields fields
+  /// of its first step in the row of Agree.
+  static size_t DataSetRowWidth(size_t numFields) { return kDataSetRowWidth + 2 * numFields; }
+
   /// This rank's row entries for a data set target (see DataSetColumn).
+  /// \c fields are this rank's fields (CollectFields); in the target's
+  /// first step (\c first), their hash goes in the row, later the entries
+  /// of each of the \c numFields fields of the first step.
   void AppendDataSetRow(const std::vector<PartitionInfo>& partitions,
+                        const RankFields& fields,
+                        bool first,
+                        size_t numFields,
                         std::vector<long long>& row) const
   {
     const bool has = !partitions.empty();
@@ -3124,19 +3344,46 @@ struct FidesWriter::Impl
     }
     row.insert(row.end(), kinds.begin(), kinds.end());
     row.insert(row.end(), lacks.begin(), lacks.end());
+    // In the first step, the ranks find out whether those with data have
+    // the same fields, which they then hold already (ShareFirstStepFields).
+    AppendValue(row, first && has, first ? HashValue(fields.Serialize()) : 0);
+    row.push_back(this->RankIf(first && !has));
+    // Later, whether each field of the first step is on some partition, and
+    // missing from some.
+    for (size_t k = 0; k < numFields; ++k)
+    {
+      const bool known = !first && k < fields.On.size() && k < fields.Off.size();
+      row.push_back(this->RankIf(known && fields.On[k]));
+      row.push_back(this->RankIf(known && fields.Off[k]));
+    }
   }
 
   /// Read a data set target's agreement off the agreed row (its entries
-  /// start at \c column). Identical on every rank.
-  static DataSetPlan ReadDataSetRow(const std::vector<long long>& agreed, size_t column)
+  /// start at \c column). \c fields are those of the target's first step,
+  /// or null in its first step. Identical on every rank.
+  static DataSetPlan ReadDataSetRow(const std::vector<long long>& agreed,
+                                    size_t column,
+                                    const std::vector<FieldDefinition>* fields)
   {
     DataSetPlan plan;
     plan.Root = LowestRank(agreed[column + kHasData]);
     plan.HasData = plan.Root >= 0;
+    if (fields)
+    {
+      plan.Fields = *fields;
+      for (size_t k = 0; k < fields->size(); ++k)
+      {
+        const size_t c = column + kDataSetRowWidth + 2 * k;
+        plan.FieldOn.push_back(LowestRank(agreed[c + kFieldOn]));
+        plan.FieldOff.push_back(LowestRank(agreed[c + kFieldOff]));
+      }
+    }
     if (!plan.HasData)
     {
       return plan;
     }
+    plan.FieldsDiffer = !SameValue(agreed, column + kFieldsHash);
+    plan.SomeRankWithoutData = LowestRank(agreed[column + kWithoutData]) >= 0;
     for (size_t c : { kCoordinates, kCells, kShape, kVertsPerCell })
     {
       plan.Differs = plan.Differs || !SameValue(agreed, column + c);
@@ -3350,13 +3597,13 @@ struct FidesWriter::Impl
   }
 
   /// Each rank defines the ADIOS2 variables of a data set target in the
-  /// target's first step, from its own partitions (see DefineVariables). A
-  /// rank without data then defines no field variables, and assumes Float64
-  /// coordinates (only the element types of the cell arrays are agreed
-  /// among the ranks), so what it would put in a later step would be
-  /// dropped without a word, and the fields of the other ranks would read
-  /// back with a gap. Until the ranks agree on these variables, such a
-  /// write is refused. Local to the rank; returns the error. \c key is ""
+  /// target's first step (see DefineVariables). The element types of the
+  /// cell arrays and the fields are agreed among the ranks, but each rank
+  /// takes the element type of the coordinates from its own first
+  /// partition, and a rank without data then assumes Float64, so
+  /// coordinates of another type that it would put in a later step would be
+  /// dropped without a word. Until the ranks agree on these variables, such
+  /// a write is refused. Local to the rank; returns the error. \c key is ""
   /// for Write, the item name for a collection.
   std::string CheckRankDefinedVariables(const std::string& key,
                                         const std::vector<PartitionInfo>& partitions,
@@ -3369,7 +3616,7 @@ struct FidesWriter::Impl
     }
     return label +
       " has data on this MPI rank in this step, but had none on it in the first step written, "
-      "in which each rank defines the variables of its own fields, coordinates and cells. A "
+      "in which each rank defines the variables of its coordinates from its own partitions. A "
       "rank that has no data for a data set in the first step cannot write data for it later.";
   }
 
@@ -3404,6 +3651,140 @@ struct FidesWriter::Impl
       }
     }
     return {};
+  }
+
+  // --- Data-set fields ---
+  //
+  // Each field is one ADIOS2 variable with one block per partition, and the
+  // reader pairs the blocks with the partitions by position. The schema and
+  // the field variables are written once, in the target's first step, from
+  // the fields of all partitions of all ranks then; later steps may not add
+  // or change a field. In every step, a field on no partition is not
+  // written (it reads back as absent), and a field must otherwise be on
+  // every partition with points (with cells, for a cell field).
+
+  /// This rank's fields of a data set target (see CollectFieldsOf): in the
+  /// target's first step (\c key not yet a target) those of its
+  /// partitions, later those of the first step. Local to the rank; returns
+  /// the error.
+  std::string CollectFields(const std::string& key,
+                            const std::vector<PartitionInfo>& partitions,
+                            const std::string& label,
+                            RankFields& out) const
+  {
+    auto it = this->DataSetFields.find(key);
+    auto types = this->DataSetTargets.find(key);
+    if (it != this->DataSetFields.end() && types != this->DataSetTargets.end() &&
+        !partitions.empty() && !types->second.SameTypes(TypesOf(partitions)))
+    {
+      // Refused for its types (CheckDataSetTypes), which says more.
+      out = RankFields();
+      out.HasData = true;
+      return {};
+    }
+    return CollectFieldsOf(
+      partitions,
+      it == this->DataSetFields.end() ? nullptr : &it->second,
+      label,
+      [this](const FieldInfo& f) { return this->IsWrittenField(f); },
+      out);
+  }
+
+  /// The number of fields of a data set target's first step, which have
+  /// entries in the row of Agree after it; 0 in its first step.
+  size_t NumberOfAgreedFields(const std::string& key) const
+  {
+    auto it = this->DataSetFields.find(key);
+    return it == this->DataSetFields.end() ? 0 : it->second.size();
+  }
+
+  /// The fields of the first step of a data set target that will be
+  /// written, or null in its first step.
+  const std::vector<FieldDefinition>* AgreedFields(const std::string& key) const
+  {
+    auto it = this->DataSetFields.find(key);
+    return it == this->DataSetFields.end() ? nullptr : &it->second;
+  }
+
+  /// Set the fields of \c plan, in a data set target's first step, from
+  /// those of all ranks with data: \c gathered, every rank's RankFields
+  /// (serialized, in rank order), when the ranks' fields differ
+  /// (\c plan.FieldsDiffer); otherwise every rank with data has the same
+  /// fields, \c mine, and gives them to those without data. Throws, on
+  /// every rank, when two ranks define a field differently.
+  void MergeFirstStepFields(DataSetPlan& plan,
+                            const RankFields& mine,
+                            const std::vector<std::string>& gathered,
+                            const std::string& label) const
+  {
+    std::vector<std::pair<int, RankFields>> ranks;
+    if (plan.FieldsDiffer)
+    {
+      for (size_t r = 0; r < gathered.size(); ++r)
+      {
+        ranks.emplace_back(static_cast<int>(r), RankFields::Deserialize(gathered[r]));
+      }
+    }
+    else
+    {
+      ranks.emplace_back(plan.Root,
+                         gathered.empty() ? mine : RankFields::Deserialize(gathered.front()));
+    }
+    const std::string error =
+      MergeRankFields(ranks, label, plan.Fields, plan.FieldOn, plan.FieldOff);
+    if (!error.empty())
+    {
+      throw std::runtime_error(error);
+    }
+  }
+
+  /// In a data set target's first step, give every rank the fields of all
+  /// partitions of all ranks (see MergeFirstStepFields). When the ranks with
+  /// data have the same fields (the hash of the row of Agree), they hold
+  /// them already, and the lowest of them broadcasts them to the ranks
+  /// without data, if any; only when they differ are they gathered from
+  /// every rank. Collective, unless every rank has the same fields.
+  void ShareFirstStepFields(DataSetPlan& plan,
+                            const RankFields& mine,
+                            const std::string& label) const
+  {
+    std::vector<std::string> gathered;
+    if (plan.FieldsDiffer)
+    {
+      gathered = this->GatherStrings(mine.Serialize());
+    }
+    else if (plan.SomeRankWithoutData)
+    {
+      std::string message = this->Rank == plan.Root ? mine.Serialize() : std::string();
+      this->BroadcastString(message, plan.Root);
+      gathered.push_back(message);
+    }
+    this->MergeFirstStepFields(plan, mine, gathered, label);
+  }
+
+  /// A field must be on every partition with points (with cells, for a
+  /// cell field), or on none: the reader pairs the blocks of a field with
+  /// the partitions by position. Identical on every rank.
+  void CheckFieldsOnPartitions(const DataSetPlan& plan, const std::string& label) const
+  {
+    for (size_t k = 0; k < plan.Fields.size(); ++k)
+    {
+      if (plan.FieldOn[k] < 0 || plan.FieldOff[k] < 0)
+      {
+        continue;
+      }
+      const auto& field = plan.Fields[k];
+      const std::string elements = field.OnPoints() ? "points" : "cells";
+      const std::string where = this->NumRanks > 1
+        ? " (the first on MPI rank " + std::to_string(plan.FieldOn[k]) +
+          ") but not on others (the first on MPI rank " + std::to_string(plan.FieldOff[k]) + ")"
+        : " but not on others";
+      throw std::runtime_error(
+        label + ": " + field.Label() + " is on some partitions with " + elements + where +
+        " in this step. The reader pairs the blocks of a field with the partitions by position, "
+        "so a field must be on every partition with " +
+        elements + " or on none.");
+    }
   }
 
   /// Compute the global block layout of a data set's partitions and this
@@ -3449,20 +3830,25 @@ struct FidesWriter::Impl
     {
       error = this->CheckEmptyBlocksSupported(partitions, label);
     }
+    RankFields fields;
+    if (error.empty())
+    {
+      error = this->CollectFields("", partitions, label, fields);
+    }
 
     // (b) One collective call.
+    const bool first = this->FileKind == Kind::None;
     std::vector<long long> row{ this->RankIf(!error.empty()) };
     this->AppendTime(row);
     const size_t dataSetColumn = row.size();
-    this->AppendDataSetRow(partitions, row);
+    this->AppendDataSetRow(partitions, fields, first, this->NumberOfAgreedFields(""), row);
     const auto agreed = this->Agree(row);
     this->ThrowIfFailed(agreed[0], error);
     CheckTimeAgreed(agreed, 1);
-    const DataSetPlan plan = ReadDataSetRow(agreed, dataSetColumn);
+    DataSetPlan plan = ReadDataSetRow(agreed, dataSetColumn, this->AgreedFields(""));
     this->CheckDataSetRanksAgree(plan, partitions, label);
 
     // (c) Against the first step.
-    const bool first = this->FileKind == Kind::None;
     if (!plan.HasData)
     {
       if (first)
@@ -3478,6 +3864,11 @@ struct FidesWriter::Impl
     this->CheckDataSetTypes("", plan, label);
     this->CheckPolyDataKindBlocks(
       plan, first ? plan.Types.Kinds : this->DataSetTargets.at("").Kinds, label);
+    if (first)
+    {
+      this->ShareFirstStepFields(plan, fields, label);
+    }
+    this->CheckFieldsOnPartitions(plan, label);
 
     // (d) Define and put. Laying out the blocks is collective but leaves
     // nothing in the file, so it comes before the step is committed.
@@ -3490,6 +3881,7 @@ struct FidesWriter::Impl
     if (first)
     {
       this->DataSetTargets[""] = plan.Types;
+      this->DataSetFields[""] = plan.Fields;
       if (!partitions.empty())
       {
         this->DataSetTargetsDefinedHere.insert("");
@@ -3502,11 +3894,11 @@ struct FidesWriter::Impl
           if (first)
           {
             this->DefineVariables(partitions, plan);
-            this->WriteSchema(partitions, plan.Types);
+            this->WriteSchema(partitions, plan);
           }
           this->WriteCoordinates(partitions);
           this->WriteCells(partitions);
-          this->WriteFields(partitions);
+          this->WriteFields(partitions, plan);
         }
         this->PutTime();
         this->Engine.PerformPuts();
@@ -3870,6 +4262,7 @@ struct FidesWriter::Impl
       }
     }
     std::vector<std::vector<PartitionInfo>> partitions(items.size());
+    std::vector<RankFields> fields(items.size());
     for (size_t i = 0; i < items.size(); ++i)
     {
       partitions[i] = WithData(items[i].Partitions);
@@ -3890,6 +4283,13 @@ struct FidesWriter::Impl
       {
         error =
           this->CheckEmptyBlocksSupported(partitions[i], "Collection item '" + items[i].Name + "'");
+      }
+      // An item that is not in the schema after the first step has no
+      // fields; with data, it is refused below (rule 2).
+      if (error.empty() && (first || this->DataSetTargets.count(items[i].Name) > 0))
+      {
+        error = this->CollectFields(
+          items[i].Name, partitions[i], "Collection item '" + items[i].Name + "'", fields[i]);
       }
     }
 
@@ -3927,17 +4327,19 @@ struct FidesWriter::Impl
         "ordered on all ranks.");
     }
     std::vector<long long> row;
-    row.reserve(items.size() * kDataSetRowWidth);
-    for (const auto& p : partitions)
+    std::vector<size_t> columns(items.size(), 0);
+    for (size_t i = 0; i < items.size(); ++i)
     {
-      this->AppendDataSetRow(p, row);
+      columns[i] = row.size();
+      this->AppendDataSetRow(
+        partitions[i], fields[i], first, this->NumberOfAgreedFields(items[i].Name), row);
     }
     const auto agreed = this->Agree(row);
     std::vector<DataSetPlan> plans(items.size());
     bool anyData = false;
     for (size_t i = 0; i < items.size(); ++i)
     {
-      plans[i] = ReadDataSetRow(agreed, kDataSetRowWidth * i);
+      plans[i] = ReadDataSetRow(agreed, columns[i], this->AgreedFields(items[i].Name));
       this->CheckDataSetRanksAgree(
         plans[i], partitions[i], "Collection item '" + items[i].Name + "'");
       anyData = anyData || plans[i].HasData;
@@ -3999,6 +4401,7 @@ struct FidesWriter::Impl
         {
           this->CheckPolyDataKindBlocks(
             plans[i], this->DataSetTargets.at(items[i].Name).Kinds, label);
+          this->CheckFieldsOnPartitions(plans[i], label);
         }
       }
       if (!anyData)
@@ -4008,7 +4411,10 @@ struct FidesWriter::Impl
     }
 
     // The schema's datasets[] entries: an item's body comes from the lowest
-    // rank with data for it. Two more collective calls, in the first step.
+    // rank with data for it. Two more collective calls, in the first step,
+    // which also give every rank each item's fields (see
+    // ShareFirstStepFields): the lowest rank with data for the item sends
+    // its fields, and when the ranks' fields differ, every rank does.
     std::vector<CollectionSchemaEntry> entries;
     fides::AssemblyNode prunedAssembly;
     if (first)
@@ -4037,14 +4443,18 @@ struct FidesWriter::Impl
           {
             rapidjson::Document body;
             body.SetObject();
+            // The fields are added to the body once they are agreed on.
             FillDataSetBody(SchemaPartition(partitions[i].front(), plans[i].Types),
-                            this->FieldsToWrite,
+                            nullptr,
                             this->SchemaHasTime(),
-                            this->WriteAll,
                             body.GetAllocator(),
                             body,
                             &plans[i].Types.Kinds);
             AppendToken(bodies, ToJSON(body));
+          }
+          if (roots[i] >= 0 && (roots[i] == this->Rank || plans[i].FieldsDiffer))
+          {
+            AppendToken(bodies, fields[i].Serialize());
           }
         }
       }
@@ -4088,14 +4498,32 @@ struct FidesWriter::Impl
         errors.push_back(NextToken(gathered[r], positions[r]));
       }
       this->ThrowGatheredError(errors);
+      // Each rank sent, per item in order, the body when it is the item's
+      // root, then the item's fields when it is its root or they differ.
       for (size_t i = 0; i < items.size(); ++i)
       {
         if (roots[i] < 0)
         {
           continue;
         }
-        const auto r = static_cast<size_t>(roots[i]);
-        entries.push_back({ items[i].Name, "data_set", NextToken(gathered[r], positions[r]) });
+        const auto root = static_cast<size_t>(roots[i]);
+        std::string body;
+        std::vector<std::string> itemFields;
+        for (size_t r = 0; r < gathered.size(); ++r)
+        {
+          if (r == root)
+          {
+            body = NextToken(gathered[r], positions[r]);
+          }
+          if (r == root || plans[i].FieldsDiffer)
+          {
+            itemFields.push_back(NextToken(gathered[r], positions[r]));
+          }
+        }
+        this->MergeFirstStepFields(
+          plans[i], fields[i], itemFields, "Collection item '" + items[i].Name + "'");
+        this->CheckFieldsOnPartitions(plans[i], "Collection item '" + items[i].Name + "'");
+        entries.push_back({ items[i].Name, "data_set", body, plans[i].Fields });
       }
       if (!dropped.empty() && this->Rank == 0)
       {
@@ -4121,6 +4549,7 @@ struct FidesWriter::Impl
         if (plans[i].HasData)
         {
           this->DataSetTargets[items[i].Name] = plans[i].Types;
+          this->DataSetFields[items[i].Name] = plans[i].Fields;
           if (!partitions[i].empty())
           {
             this->DataSetTargetsDefinedHere.insert(items[i].Name);
@@ -4148,7 +4577,7 @@ struct FidesWriter::Impl
           }
           this->WriteCoordinates(partitions[i]);
           this->WriteCells(partitions[i]);
-          this->WriteFields(partitions[i]);
+          this->WriteFields(partitions[i], plans[i]);
         });
       }
       this->ItemPrefix.clear();
@@ -4352,6 +4781,9 @@ struct FidesWriter::Impl
   // Coordinate and cell types of each data set target: "" for Write, the
   // item name for a collection item in the schema.
   std::map<std::string, DataSetTypes> DataSetTargets;
+  // The fields of each data set target, agreed among the partitions and
+  // ranks in its first step (see DataSetPlan::Fields).
+  std::map<std::string, std::vector<FieldDefinition>> DataSetFields;
   // Those of DataSetTargets for which this rank had data in their first
   // step, and so defined its variables (see CheckRankDefinedVariables).
   std::set<std::string> DataSetTargetsDefinedHere;
@@ -4455,11 +4887,6 @@ struct FidesWriter::Impl
   std::vector<double> OriginsBuffer;
   std::vector<double> SpacingsBuffer;
   std::vector<int64_t> StartBuffer;
-
-  // Field variable names
-  // Field variable names, per collection item ("" for Write).
-  std::map<std::string, std::vector<std::string>> PointFieldNames;
-  std::map<std::string, std::vector<std::string>> CellFieldNames;
 };
 
 // --- FidesWriter public API ---
@@ -4652,8 +5079,21 @@ std::string FidesWriter::GenerateSchema(const std::vector<PartitionInfo>& partit
   {
     return "{}";
   }
-  std::set<std::string> noFilter;
-  return GenerateSchemaJSON(partitions[0], noFilter, false, true);
+  // The fields of all partitions, as the first step of a write lists them.
+  RankFields fields;
+  std::string error = CollectFieldsOf(
+    partitions,
+    nullptr,
+    "FidesWriter::GenerateSchema",
+    [](const FieldInfo& f) {
+      return f.Association == FieldAssociation::Points || f.Association == FieldAssociation::Cells;
+    },
+    fields);
+  if (!error.empty())
+  {
+    throw std::runtime_error(error);
+  }
+  return GenerateSchemaJSON(partitions[0], fields.Fields);
 }
 
 } // namespace fides

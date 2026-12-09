@@ -46,6 +46,7 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -595,42 +596,63 @@ bool TestOnlyRefused(const std::string& engine)
   return ok;
 }
 
+/// A rectilinear partition of 3 x 2 x 2 points at x offset \c base. With
+/// \c noXBuffer, its x coordinates have no buffer, which no check of the
+/// writer looks at, but ADIOS2 refuses to put.
+fides::PartitionInfo Rectilinear(double base, bool noXBuffer)
+{
+  fides::PartitionInfo p;
+  p.Coordinates = fides::PartitionInfo::CoordType::Rectilinear;
+  p.Cells = fides::PartitionInfo::CellType::Structured;
+  auto axis = [](size_t n, double start) {
+    auto a = fides::AllocateRawArray<double>(n);
+    for (size_t i = 0; i < n; ++i)
+    {
+      a.GetWritePointer<double>()[i] = start + static_cast<double>(i);
+    }
+    return a;
+  };
+  p.XCoords = noXBuffer ? fides::RawArray(nullptr, 3, 1, fides::DataType::Float64) : axis(3, base);
+  p.YCoords = axis(2, 0.0);
+  p.ZCoords = axis(2, 0.0);
+  return p;
+}
+
 /// A first step that fails after its checks leaves a file without a usable
 /// schema. Every later BeginStep and write must then throw, on every rank,
 /// and Close and the destructor must still work. The failure here is
-/// ADIOS2's: a point field whose number of components differs between two
-/// partitions of a rank (in parallel the last rank only) is defined from the
-/// first partition, and ADIOS2 refuses the shape of the second when it is
-/// put.
+/// ADIOS2's: a partition of a rank (in parallel the last rank only) has x
+/// coordinates without a buffer, and ADIOS2 refuses to put them. Through
+/// FidesWriter, since VTK data always has a buffer. (This used to be a
+/// point field whose number of components differs between two partitions,
+/// which is now refused before anything is written.)
 bool TestFirstStepFailed(const std::string& engine)
 {
   const std::string label = "first step failed (" + engine + ")";
   const std::string filename = "test-write-step-error-first-failed-" + engine + ".bp";
   const std::string cannotContinue = "this file cannot be continued";
-  auto tets = []() {
-    if (!OddOneOut())
+  auto partitions = []() {
+    std::vector<fides::PartitionInfo> out{ Rectilinear(0.0, false) };
+    if (OddOneOut())
     {
-      return PDS({ Tet(0.0, false) });
+      out.push_back(Rectilinear(10.0, true));
     }
-    auto vectors = Tet(0.0, false);
-    vtkNew<vtkDoubleArray> temp;
-    temp->SetName("temp");
-    temp->SetNumberOfComponents(3);
-    temp->SetNumberOfTuples(4);
-    temp->FillValue(1.0);
-    vectors->GetPointData()->AddArray(temp);
-    return PDS({ Tet(0.0, false), vectors });
+    return out;
   };
   bool ok = true;
   for (const bool close : { true, false })
   {
     RemoveBP(filename);
-    auto writer = MakeWriter(filename, engine);
+#if FIDES_USE_MPI
+    auto writer = std::make_unique<fides::FidesWriter>(filename, MPI_COMM_WORLD, engine);
+#else
+    auto writer = std::make_unique<fides::FidesWriter>(filename, engine);
+#endif
     writer->BeginStep();
     std::string failure;
     try
     {
-      writer->Write(fides::VTKCollection(tets()));
+      writer->Write(partitions());
     }
     catch (const std::exception& e)
     {
@@ -638,22 +660,20 @@ bool TestFirstStepFailed(const std::string& engine)
     }
     if (failure.empty())
     {
-      // Older ADIOS2 versions accept the second shape, so there is nothing
-      // to test with them. (Every rank gets here together: the failure of
-      // a write is thrown on all ranks or on none.)
+      // Older ADIOS2 versions may accept the put, so there is nothing to
+      // test with them. (Every rank gets here together: the failure of a
+      // write is thrown on all ranks or on none.)
       writer->EndStep();
       writer->Close();
       if (Rank == 0)
       {
         std::cout << "TestFirstStepFailed (" << engine
-                  << ") skipped: this ADIOS2 accepts a field whose number of components differs "
-                     "between partitions"
-                  << std::endl;
+                  << ") skipped: this ADIOS2 puts an array without a buffer" << std::endl;
       }
       return AllRanks(ok);
     }
-    ok = Check(failure.find("temp") != std::string::npos,
-               label + ": first step: error does not mention 'temp': " + failure) &&
+    ok = Check(failure.find("null pointer") != std::string::npos,
+               label + ": first step: error does not mention 'null pointer': " + failure) &&
       ok;
     ok = Check(!writer->IsStepOpen(), label + ": the step is still open") && ok;
     for (int attempt = 0; attempt < 2; ++attempt)
@@ -662,9 +682,10 @@ bool TestFirstStepFailed(const std::string& engine)
         cgtest::Throws([&]() { writer->BeginStep(); }, cannotContinue, label + ": BeginStep") && ok;
       ok = Check(!writer->IsStepOpen(), label + ": BeginStep opened a step") && ok;
       ok =
-        cgtest::Throws([&]() { writer->Write(fides::VTKCollection(PDS({ Tet(100.0, false) }))); },
-                       cannotContinue,
-                       label + ": Write") &&
+        cgtest::Throws(
+          [&]() { writer->Write(std::vector<fides::PartitionInfo>{ Rectilinear(100.0, false) }); },
+          cannotContinue,
+          label + ": Write") &&
         ok;
     }
     if (close)
