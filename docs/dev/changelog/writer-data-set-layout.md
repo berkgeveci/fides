@@ -38,14 +38,26 @@ with the partitions on read.
   the same kinds of cells still work with BP4. On the read side, a
   `vtkPolyData` data set whose schema lists no kinds of cells (no
   partition had cells in the first step) reads back as `vtkPolyData`
-  partitions with their points.
+  partitions with their points. A partition with cells of a kind that have
+  no vertices put no block of that kind's connectivity; it now puts an
+  empty one (BP5 and SST only).
 - A single-type cell set names its cell shape in the schema. Single-type
   partitions without cells take no part in it, but some partition must
   have cells in the first step written; otherwise the write is refused.
-- The element type of the connectivity (and of the `vtkPolyData` offsets)
-  is that of the lowest MPI rank with such cells in the first step. Before,
-  each rank took it from its first partition, and one without cells took
-  `int64`, so connectivity of another element type was left out of the
-  file without an error.
+- The element types of the coordinates and of the connectivity (and of the
+  `vtkPolyData` offsets) are those of the lowest MPI rank with such arrays
+  in the first step (`int64` for a connectivity that no rank has then), and
+  every rank defines the variables with them, a rank without data included.
+  Every partition, on every rank and in every step, must have them: a write
+  with another one is refused on every rank, before anything is written.
+  The x, y and z coordinates of a rectilinear grid share one element type,
+  and the cell types and vertex counts of explicit cells must be `uint8`
+  and `int32` (VTK and Viskores give these). Before, each rank took the
+  element types from its first partition, and one without data took
+  `double` coordinates and `int64` connectivity; an array of another
+  element type was left out of the file without an error, so the blocks of
+  the next partitions shifted onto the earlier ones on read, and cell types
+  or vertex counts of another element type were written as the bytes of
+  their values.
 - A Viskores cell field without values (that of a partition without cells)
   is no longer dropped with a "skipping field" message.

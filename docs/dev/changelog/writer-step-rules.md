@@ -32,14 +32,18 @@ them all at the top of each write, before anything is defined or put. A
 - The first step fixes the kind of the file, the names and order of the
   collection items, and their structure (coordinate and cell types of a data
   set and the shape of the cells of a single-type cell set, the structure of
-  a cell grid). A later step without data on any rank follows the file's
-  write path.
-- A rank without data for a data set (or a data-set collection item) in its
-  first step is refused when it has data for it in a later step. Each rank
-  defines the variables of its own fields, coordinates and cells in the
-  first step, so such data used to be left out of the file without an error
-  (the rank's fields, and coordinates or cell arrays of an element type
-  other than the default).
+  a cell grid; for the kinds of polydata cells, the element types of the
+  arrays and the fields of a data set, see `writer-data-set-layout.md` and
+  `writer-data-set-fields.md`). A later step without data on any rank
+  follows the file's write path.
+- Every rank defines the variables of a data set (or a data-set collection
+  item) in its first step, a rank without data for it then included, with
+  the element types and fields agreed among the ranks; such a rank can
+  write data for it in a later step. Before, each rank defined the
+  variables of its own fields, coordinates and cells in the first step, so
+  such data was left out of the file without an error (the rank's fields,
+  and coordinates or cell arrays of an element type other than the
+  default).
 - The time of a step (`SetCurrentTime`) must be set on every MPI rank or on
   none; a step with a time on some ranks only is refused.
 - A collection item name must not be empty, nor have a `/` (the reader
@@ -59,10 +63,3 @@ them all at the top of each write, before anything is defined or put. A
   more.
 - The MPI ranks agree on a write with reductions (`MPI_Allreduce`), so what
   a rank sends and receives for it does not grow with the number of ranks.
-
-Not checked, and not changed here: for data sets, the writer does not compare
-the fields or the element types of the coordinate and cell arrays between
-partitions, ranks or steps. Each rank defines its variables from its first
-partition with data in the first step, and what differs from it (a field it
-does not have or that appears later, an array of another element type) may
-be left out of the file without an error. Cell grids are not affected.

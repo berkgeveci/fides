@@ -32,6 +32,7 @@
 #include <vtkCompositeDataSet.h>
 #include <vtkDataAssembly.h>
 #include <vtkDoubleArray.h>
+#include <vtkFloatArray.h>
 #include <vtkImageData.h>
 #include <vtkInformation.h>
 #include <vtkLogger.h>
@@ -158,6 +159,8 @@ struct Scenario
   /// Also read the steps back as Viskores data sets (data sets only, when
   /// Fides is built with Viskores).
   bool Viskores = false;
+  /// Float coordinates instead of double ones (except for images).
+  bool FloatPoints = false;
 };
 
 double Marker(size_t step, int rank)
@@ -233,21 +236,38 @@ vtkSmartPointer<vtkPartitionedDataSet> Build(const Scenario& s, const Target& t,
   {
     field = "time";
   }
+  // The points span x = m .. m + 1, where m is the value of the fields
+  // (see Describe).
+  const double m = Marker(step, Rank);
   vtkSmartPointer<vtkDataSet> ds;
   if (t.Kind == "img" || c == 'I')
   {
     auto img = vtkSmartPointer<vtkImageData>::New();
     img->SetDimensions(2, 2, 2);
+    img->SetOrigin(m, 0.0, 0.0);
     ds = img;
   }
   else if (t.Kind == "rg")
   {
     auto rg = vtkSmartPointer<vtkRectilinearGrid>::New();
     rg->SetDimensions(2, 2, 2);
-    vtkNew<vtkDoubleArray> axis;
-    axis->InsertNextValue(0.0);
-    axis->InsertNextValue(1.5);
-    rg->SetXCoordinates(axis);
+    vtkSmartPointer<vtkDataArray> x;
+    vtkSmartPointer<vtkDataArray> axis;
+    if (s.FloatPoints)
+    {
+      x = vtkSmartPointer<vtkFloatArray>::New();
+      axis = vtkSmartPointer<vtkFloatArray>::New();
+    }
+    else
+    {
+      x = vtkSmartPointer<vtkDoubleArray>::New();
+      axis = vtkSmartPointer<vtkDoubleArray>::New();
+    }
+    x->InsertNextTuple1(m);
+    x->InsertNextTuple1(m + 1.0);
+    axis->InsertNextTuple1(0.0);
+    axis->InsertNextTuple1(1.5);
+    rg->SetXCoordinates(x);
     rg->SetYCoordinates(axis);
     rg->SetZCoordinates(axis);
     ds = rg;
@@ -255,11 +275,18 @@ vtkSmartPointer<vtkPartitionedDataSet> Build(const Scenario& s, const Target& t,
   else
   {
     vtkNew<vtkPoints> pts;
-    pts->SetDataTypeToDouble();
-    pts->InsertNextPoint(0, 0, 0);
-    pts->InsertNextPoint(1, 0, 0);
-    pts->InsertNextPoint(0, 1, 0);
-    pts->InsertNextPoint(0, 0, 1);
+    if (s.FloatPoints)
+    {
+      pts->SetDataTypeToFloat();
+    }
+    else
+    {
+      pts->SetDataTypeToDouble();
+    }
+    pts->InsertNextPoint(m, 0, 0);
+    pts->InsertNextPoint(m + 1, 0, 0);
+    pts->InsertNextPoint(m, 1, 0);
+    pts->InsertNextPoint(m, 0, 1);
     vtkIdType ids[4] = { 0, 1, 2, 3 };
     if (t.Kind == "pd")
     {
@@ -425,6 +452,13 @@ std::string Describe(vtkPartitionedDataSet* pds)
             !AllValues(ds->GetCellData(), ds->GetNumberOfCells(), v + 0.5))
         {
           os << "!";
+        }
+        // The points span x = v .. v + 1 (see Build).
+        double bounds[6];
+        ds->GetBounds(bounds);
+        if (bounds[0] != v || bounds[1] != v + 1.0)
+        {
+          os << "@x" << bounds[0] << ".." << bounds[1];
         }
       }
       else
@@ -1419,26 +1453,42 @@ bool TestFieldGroups()
   return ok;
 }
 
-/// Each rank defines the variables of a data set target in the target's
-/// first step, from its own partitions, so a rank without data then cannot
-/// write data for it later: its fields would be dropped without a word.
-/// Such a write is refused, and the rank can stay empty.
+/// Every rank defines the variables of a data set target in the target's
+/// first step, with the element types and fields agreed among the ranks, so
+/// a rank without data then writes data for it later, and its partitions
+/// read back with their fields and points (see Describe), float ones too.
 bool TestRankWithoutDataInFirstStep()
 {
-  const std::string refused = "had none on it in the first step written";
   bool ok = true;
-  for (const std::string kind : { "img", "ug", "pd" })
+  for (const std::string kind : { "img", "rg", "ug", "pd" })
   {
-    ok = Run(Single(kind + " rank without data in the first step",
-                    kind,
-                    { "SSSS", "ESES" },
-                    { "", refused, "", refused })) &&
-      ok;
+    for (bool floatPoints : { false, true })
+    {
+      if (floatPoints && kind == "img")
+      {
+        continue;
+      }
+      const std::string label =
+        kind + (floatPoints ? " float" : "") + " rank without data in the first step";
+      auto s = Single(label, kind, { "SSSS", "ESES" });
+      s.FloatPoints = floatPoints;
+      ok = Run(s) && ok;
+      // The lowest rank with data in the first step is not rank 0.
+      s = Single(label + ", rank 0", kind, { "ESSE", "SSSS" });
+      s.FloatPoints = floatPoints;
+      ok = Run(s) && ok;
+    }
   }
-  ok = Run(Collection("item rank without data in the first step",
-                      { { "a", "img", { "SSS", "ESE" } }, { "b", "ug", { "SSS" } } },
-                      { "", refused })) &&
-    ok;
+  for (bool floatPoints : { false, true })
+  {
+    auto s = Collection(std::string("item rank without data in the first step") +
+                          (floatPoints ? " float" : ""),
+                        { { "a", "img", { "SSS", "ESE" } },
+                          { "b", "ug", { "SSS", "ESS" } },
+                          { "c", "pd", { "ESS", "SSE" } } });
+    s.FloatPoints = floatPoints;
+    ok = Run(s) && ok;
+  }
   return ok;
 }
 

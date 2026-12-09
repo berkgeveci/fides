@@ -3860,30 +3860,6 @@ struct FidesWriter::Impl
     return {};
   }
 
-  /// Each rank defines the ADIOS2 variables of a data set target in the
-  /// target's first step (see DefineVariables). The element types of the
-  /// cell arrays and the fields are agreed among the ranks, but each rank
-  /// takes the element type of the coordinates from its own first
-  /// partition, and a rank without data then assumes Float64, so
-  /// coordinates of another type that it would put in a later step would be
-  /// dropped without a word. Until the ranks agree on these variables, such
-  /// a write is refused. Local to the rank; returns the error. \c key is ""
-  /// for Write, the item name for a collection.
-  std::string CheckRankDefinedVariables(const std::string& key,
-                                        const std::vector<PartitionInfo>& partitions,
-                                        const std::string& label) const
-  {
-    if (partitions.empty() || this->DataSetTargets.count(key) == 0 ||
-        this->DataSetTargetsDefinedHere.count(key) > 0)
-    {
-      return {};
-    }
-    return label +
-      " has data on this MPI rank in this step, but had none on it in the first step written, "
-      "in which each rank defines the variables of its coordinates from its own partitions. A "
-      "rank that has no data for a data set in the first step cannot write data for it later.";
-  }
-
   /// Whether \c field is written (see DefineFieldVariables).
   bool IsWrittenField(const FieldInfo& field) const
   {
@@ -4101,10 +4077,6 @@ struct FidesWriter::Impl
     }
     if (error.empty())
     {
-      error = this->CheckRankDefinedVariables("", partitions, label);
-    }
-    if (error.empty())
-    {
       error = this->CheckEmptyBlocksSupported(partitions, label);
     }
     RankFields fields;
@@ -4160,10 +4132,6 @@ struct FidesWriter::Impl
     {
       this->DataSetTargets[""] = plan.Types;
       this->DataSetFields[""] = plan.Fields;
-      if (!partitions.empty())
-      {
-        this->DataSetTargetsDefinedHere.insert("");
-      }
     }
     this->RunPutPhase([&](std::string& putError) {
       Attempt(putError, [&]() {
@@ -4558,11 +4526,6 @@ struct FidesWriter::Impl
       }
       if (error.empty())
       {
-        error = this->CheckRankDefinedVariables(
-          items[i].Name, partitions[i], "Collection item '" + items[i].Name + "'");
-      }
-      if (error.empty())
-      {
         error =
           this->CheckEmptyBlocksSupported(partitions[i], "Collection item '" + items[i].Name + "'");
       }
@@ -4834,10 +4797,6 @@ struct FidesWriter::Impl
         {
           this->DataSetTargets[items[i].Name] = plans[i].Types;
           this->DataSetFields[items[i].Name] = plans[i].Fields;
-          if (!partitions[i].empty())
-          {
-            this->DataSetTargetsDefinedHere.insert(items[i].Name);
-          }
         }
       }
     }
@@ -5068,9 +5027,6 @@ struct FidesWriter::Impl
   // The fields of each data set target, agreed among the partitions and
   // ranks in its first step (see DataSetPlan::Fields).
   std::map<std::string, std::vector<FieldDefinition>> DataSetFields;
-  // Those of DataSetTargets for which this rank had data in their first
-  // step, and so defined its variables (see CheckRankDefinedVariables).
-  std::set<std::string> DataSetTargetsDefinedHere;
   // The items of a collection, in order.
   std::vector<std::string> CollectionItemNames;
   // Cell-grid structure agreed on when the variables were defined.

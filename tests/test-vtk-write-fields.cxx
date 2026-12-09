@@ -514,11 +514,23 @@ std::vector<Case> Cases()
                     "" });
   // The first partition has no data in the first step: the fields come
   // from the others, and its rank writes them later. With 3 ranks or more,
-  // rank 0 then has no data at all, and is refused data in a later step,
-  // since each rank still defines its coordinates from its own partitions.
+  // rank 0 then has no data at all; it defines the variables as the other
+  // ranks do, and its partition reads back with its points and fields.
   cases.push_back({ "first-partition-empty",
                     { { { NoPart(), Part(), Part() }, { Part(), Part(), Part() } } },
-                    Size >= 3 ? "had none on it in the first step written" : "" });
+                    "" });
+  // As above with float coordinates, which a rank without partitions in the
+  // first step must define as the others do (it used to define double ones,
+  // and its later coordinates were dropped).
+  PartSpec floatPart = Part();
+  floatPart.FloatPoints = true;
+  cases.push_back({ "first-partition-empty-float",
+                    { { { NoPart(), floatPart, floatPart },
+                        { floatPart, floatPart, floatPart },
+                        { floatPart, floatPart, floatPart } } },
+                    "",
+                    "BP5",
+                    true });
   // Coordinates of different element types cannot share one variable: in
   // one step on one rank (between its partitions), or on two ranks, and,
   // with three steps, against the first step on every number of ranks.

@@ -97,36 +97,40 @@ namespace fides
 ///    named after them, so in a step with a time (SetCurrentTime) a cell
 ///    grid may not have an array written to the variable "time" (an array
 ///    "time" without a group), which holds the step's time.
-/// 7. The structure is fixed by the first step, and is the same on every
-///    rank and in every partition. For a cell grid this is checked in full
-///    (cell types, attributes, function spaces, array names and element
-///    types). For a data set (or each collection item) the writer checks
-///    the coordinate and cell types and, for cells of a single type, the
-///    cell shape and the number of vertices per cell, which the schema
-///    names: partitions without cells take no part in it, but some
-///    partition must have cells in the data set's first step. For polydata,
-///    the schema lists the kinds of cells some partition on some rank has in
-///    the first step; a later step with cells of another kind is refused.
-///    The element types of the connectivity (and of the polydata offsets)
-///    are those of the lowest rank with such cells in the first step.
-///    The fields of a data set (each collection item has its own) are the
-///    point and cell fields that the field filter (SetWriteFields) lets
-///    through, of all its partitions on all ranks in its first step. A
-///    field is a name and an association (see rule 6), and has one element
-///    type and number of components on every partition and rank, in every
-///    step. A later step cannot add a field or change one.
-///    An empty array (the cell field of a partition without cells) defines
-///    its field too. In each step, a field on no partition is not written,
+/// 7. The structure of a target is fixed by its first step, and is the same
+///    on every rank and in every partition; the writer checks all of it, and
+///    refuses a step that differs. For a cell grid, it is the cell types,
+///    attributes, function spaces, array names and element types. For a
+///    data set (each collection item has its own), it is:
+///    - the coordinate and cell types;
+///    - for cells of a single type, the cell shape and the number of
+///      vertices per cell, which the schema names: partitions without cells
+///      take no part in it, but some partition must have cells in the data
+///      set's first step;
+///    - for polydata, the kinds of cells (verts, lines, polys, strips) that
+///      some partition on some rank has in the first step, which the schema
+///      lists; a later step with cells of another kind is refused;
+///    - the element types of the coordinate and cell arrays: those of the
+///      lowest rank with such arrays in the first step (int64 for a
+///      connectivity that no rank has then). The x, y and z coordinates of
+///      a rectilinear grid share one; the cell types and vertex counts of
+///      explicit cells are always uint8 and int32 (uniform coordinates have
+///      no arrays);
+///    - the fields: the point and cell fields that the field filter
+///      (SetWriteFields) lets through, of all its partitions on all ranks in
+///      its first step. A field is a name and an association (see rule 6),
+///      and has one element type and number of components on every
+///      partition and rank, in every step. A later step cannot add a field
+///      or change one. An empty array (the cell field of a partition without
+///      cells) defines its field too.
+///    Every rank defines the variables of a data set in its first step, a
+///    rank without data for it then included, so such a rank can write data
+///    for it later. In each step, a field on no partition is not written,
 ///    and reads back as absent; a partition with points (with cells, for a
 ///    cell field) without a field that other partitions have puts an empty
 ///    block of it, and reads back without it. Only the BP5 and SST engines
-///    read empty blocks back, so with other engines a field must be on
-///    every such partition or on none. Use BP5.
-///    The writer does not compare the element types of the coordinate
-///    arrays (see "Not checked" below). A rank defines the variables of its
-///    coordinates from its own partitions in the data set's first step, so
-///    a rank without data for it then is refused when it has data for it in
-///    a later step.
+///    read empty blocks back, so with other engines a field must be on every
+///    such partition or on none. Use BP5.
 /// 8. The number of partitions may change between steps, except for a cell
 ///    grid with any static attribute (SetStaticCellAttributes): the reader
 ///    reads static attributes once and reuses them by block index, so every
@@ -146,16 +150,6 @@ namespace fides
 /// agrees on them among the MPI ranks. Every write therefore makes
 /// collective MPI calls, refused or not: all ranks of the communicator must
 /// call it, a rank without partitions included.
-///
-/// Not checked: for a data-set target (a Write of data sets, or an item of
-/// WriteCollection; cell grids are not affected, their structure is agreed
-/// among the ranks), each rank defines the target's coordinate variables in
-/// the first step, from its first partition with data (the element types of
-/// the cell arrays, and the fields, are agreed, see rule 7). The writer
-/// does not compare the element types of the coordinate and cell arrays
-/// between partitions, ranks or steps. An array of an element type other
-/// than that of the first partition (or than the agreed one) may be left
-/// out of the file without an error.
 ///
 /// When a write (or ThrowIfAnyRankFailed / NegotiateWriteKind) throws, the
 /// writer ends the current step itself, on every MPI rank: IsStepOpen()
