@@ -626,8 +626,8 @@ bool TestStructureErrors()
                     false,
                     { "shape" });
          },
-         "cannot change or disappear between steps, but it has 2 partitions in this step and 1 in "
-         "the first",
+         "cannot change or disappear between steps, but this MPI rank has 2 partitions in this "
+         "step and had 1 in the first",
          "errors: partition count changed with a static shape") &&
     ok;
 

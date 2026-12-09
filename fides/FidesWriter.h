@@ -89,16 +89,22 @@ namespace fides
 ///    named after them, so in a step with a time (SetCurrentTime) a cell
 ///    grid may not have an array written to the variable "time" (an array
 ///    "time" without a group), which holds the step's time.
-/// 7. The structure is fixed by the first step: the coordinate and cell
-///    types of a data set (or of each collection item), the structure of a
-///    cell grid (cell types, attributes, function spaces, array names and
-///    element types).
-/// 8. The number of partitions (over all ranks) may change between steps,
-///    except for a cell grid with any static attribute
-///    (SetStaticCellAttributes): the reader reads static attributes once and
-///    reuses them by block index, so their partitions cannot change or
-///    disappear. Such a cell grid can therefore not be empty in a later step
-///    either, whether all or only some of its attributes are static.
+/// 7. The structure is fixed by the first step, and is the same on every
+///    rank and in every partition. For a cell grid this is checked in full
+///    (cell types, attributes, function spaces, array names and element
+///    types). For a data set (or each collection item) the writer checks
+///    the coordinate and cell types and, for cells of a single type, the
+///    cell shape and the number of vertices per cell; it does not compare
+///    the fields or the element types of the arrays (see "Not checked"
+///    below). A rank defines the variables of a data set from its own
+///    partitions in the data set's first step, so a rank without data for
+///    it then is refused when it has data for it in a later step.
+/// 8. The number of partitions may change between steps, except for a cell
+///    grid with any static attribute (SetStaticCellAttributes): the reader
+///    reads static attributes once and reuses them by block index, so every
+///    rank must keep the number of partitions it had in the first step.
+///    Such a cell grid can therefore not be empty in a later step either,
+///    whether all or only some of its attributes are static.
 /// 9. A refused write throws on every MPI rank, with the message of the
 ///    lowest rank that failed (the other ranks prefix it with
 ///    "MPI rank <r> failed: "). It leaves nothing in the file, and the
@@ -113,15 +119,17 @@ namespace fides
 /// collective MPI calls, refused or not: all ranks of the communicator must
 /// call it, a rank without partitions included.
 ///
-/// Known limitation: for a data-set target (a Write of data sets, or an
-/// item of WriteCollection; cell grids are not affected, their structure is
-/// agreed among the ranks), each rank defines the target's ADIOS2 variables
-/// in the first step from its own partitions. A rank without partitions
-/// with data in that step defines no field variables, and assumes Float64
-/// coordinates and the default element types of the cell arrays. When it
-/// gets data in a later step, its fields are not written, and neither are
-/// coordinates (its partitions then read back without points) or cell
-/// arrays of another element type. Nothing reports this.
+/// Not checked: for a data-set target (a Write of data sets, or an item of
+/// WriteCollection; cell grids are not affected, their structure is agreed
+/// among the ranks), each rank defines the target's ADIOS2 variables in the
+/// first step, from its first partition with data. The writer does not
+/// compare the fields (names, associations, element types, components) or
+/// the element types of the coordinate and cell arrays between partitions,
+/// ranks or steps, nor the kinds of cells of polydata between steps. What
+/// differs from that first partition may be left out of the file without
+/// an error: a field it does not have, or one that first appears in a later
+/// step; an array of another element type; polydata cells of a kind no rank
+/// had in the first step.
 ///
 /// When a write (or ThrowIfAnyRankFailed / NegotiateWriteKind) throws, the
 /// writer ends the current step itself, on every MPI rank: IsStepOpen()

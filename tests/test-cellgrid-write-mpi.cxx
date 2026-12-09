@@ -273,9 +273,30 @@ bool TestErrors(const std::string& engine)
          },
          -1,
          "",
-         "cannot change or disappear between steps, but it has 3 partitions in this step and 1 in "
-         "the first",
+         "cannot change or disappear between steps, but this MPI rank has 1 partitions in this "
+         "step and had 0 in the first",
          "errors: static shape with a changing partition count") &&
+    ok;
+
+  // Nor with a partition that moves to another rank: the number of
+  // partitions over all ranks stays the same, but the reader would reuse the
+  // static arrays of the first step's blocks.
+  ok = AllRanksThrow(
+         [&]() {
+           RemoveOnRankZero(filename);
+           WritePDS(filename,
+                    engine,
+                    { Rank() == 0 ? std::vector<cgtest::CellGridOptions>{ Options(0.0) }
+                                  : std::vector<cgtest::CellGridOptions>{},
+                      Rank() == 1 ? std::vector<cgtest::CellGridOptions>{ Options(0.0) }
+                                  : std::vector<cgtest::CellGridOptions>{} },
+                    { "shape" });
+         },
+         -1,
+         "",
+         "cannot change or disappear between steps, but this MPI rank has 0 partitions in this "
+         "step and had 1 in the first",
+         "errors: static shape with a partition that moves to another rank") &&
     ok;
 
   // Rank 2 writes a vtkImageData where the others write cell grids.

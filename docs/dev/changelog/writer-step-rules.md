@@ -15,8 +15,8 @@ them all at the top of each write, before anything is defined or put. A
   and SST, a step that would hold no variable at all is refused (ADIOS2
   cannot read such a BP4 step back; a step with a time value or another
   item's data is fine).
-- A cell grid with any static attribute keeps the partition count of its
-  first step, over all ranks: the reader reuses static attributes by block
+- A cell grid with any static attribute keeps, on every rank, the partition
+  count of its first step: the reader reuses static attributes by block
   index. It therefore cannot be empty in a later step either.
 - A partition has data when it has a point (data sets) or a cell (cell
   grids); partitions without data are dropped.
@@ -31,8 +31,17 @@ them all at the top of each write, before anything is defined or put. A
   read.
 - The first step fixes the kind of the file, the names and order of the
   collection items, and their structure (coordinate and cell types of a data
-  set, the structure of a cell grid). A later step without data on any rank
-  follows the file's write path.
+  set and the shape of the cells of a single-type cell set, the structure of
+  a cell grid). A later step without data on any rank follows the file's
+  write path.
+- A rank without data for a data set (or a data-set collection item) in its
+  first step is refused when it has data for it in a later step. Each rank
+  defines the variables of its own fields, coordinates and cells in the
+  first step, so such data used to be left out of the file without an error
+  (the rank's fields, and coordinates or cell arrays of an element type
+  other than the default).
+- The time of a step (`SetCurrentTime`) must be set on every MPI rank or on
+  none; a step with a time on some ranks only is refused.
 - A collection item name must not be empty, nor have a `/` (the reader
   accepts any non-empty name; an item's variables are `<item>/<variable>`,
   so with a `/` in item names two items could write one variable). Two
@@ -46,13 +55,15 @@ them all at the top of each write, before anything is defined or put. A
   as a VTK or Viskores extraction error, which used to leave the other ranks
   waiting in a collective call. `FidesWriter::ThrowIfAnyRankFailed` reports
   such a failure, and `FidesWriter::NegotiateWriteKind` takes one too.
-- The time of a step (`SetCurrentTime`) must be set on every MPI rank or on
-  none; a step with a time on some ranks only is refused.
 - The same rules apply without MPI; no check depends on an MPI build any
   more.
+- The MPI ranks agree on a write with reductions (`MPI_Allreduce`), so what
+  a rank sends and receives for it does not grow with the number of ranks.
 
-Known limitation, not changed here: a rank without data in a data-set
-target's first step defines that target's variables without knowing its
-fields or element types, so if it gets data in a later step, its fields (and
-coordinates or cell arrays of a type other than the default) are silently not
-written. Cell grids are not affected.
+Not checked, and not changed here: for data sets, the writer does not compare
+the fields or the element types of the coordinate and cell arrays between
+partitions, ranks or steps. Each rank defines its variables from its first
+partition with data in the first step, and what differs from it (a field it
+does not have or that appears later, an array of another element type,
+polydata cells of a kind no rank had in the first step) may be left out of
+the file without an error. Cell grids are not affected.

@@ -1419,6 +1419,29 @@ bool TestFieldGroups()
   return ok;
 }
 
+/// Each rank defines the variables of a data set target in the target's
+/// first step, from its own partitions, so a rank without data then cannot
+/// write data for it later: its fields would be dropped without a word.
+/// Such a write is refused, and the rank can stay empty.
+bool TestRankWithoutDataInFirstStep()
+{
+  const std::string refused = "had none on it in the first step written";
+  bool ok = true;
+  for (const std::string kind : { "img", "ug", "pd" })
+  {
+    ok = Run(Single(kind + " rank without data in the first step",
+                    kind,
+                    { "SSSS", "ESES" },
+                    { "", refused, "", refused })) &&
+      ok;
+  }
+  ok = Run(Collection("item rank without data in the first step",
+                      { { "a", "img", { "SSS", "ESE" } }, { "b", "ug", { "SSS" } } },
+                      { "", refused })) &&
+    ok;
+  return ok;
+}
+
 /// Rule 1, engines: BP4 cannot read a step without any variable (ADIOS2
 /// 2.13 crashes opening the file), so such a step is refused. A step in
 /// which another variable is written (another item, or the time) reads
@@ -1863,6 +1886,7 @@ int main(int argc, char** argv)
   ok = TestFieldNameClash() && ok;
   ok = TestFieldNames() && ok;
   ok = TestFieldGroups() && ok;
+  ok = TestRankWithoutDataInFirstStep() && ok;
   ok = TestDropPartitionsWithoutData() && ok;
   ok = TestAssemblyWithItemLeftOut() && ok;
   ok = TestAssemblyChecks() && ok;

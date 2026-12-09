@@ -839,9 +839,10 @@ fides::PartitionInfo Triangle(double base, fides::CellShape shape)
 }
 
 /// The schema body of a collection item is built on the lowest rank with
-/// data for it, between two collective calls. When that fails there (rank
-/// 0's partition has an unknown cell shape, which only the schema cannot
-/// describe), every rank must refuse the write, and nothing is written:
+/// data for it, between two collective calls. When that fails there (the
+/// partitions have an unknown cell shape, which only the schema cannot
+/// describe, and only rank 0 builds the body), every rank must refuse the
+/// write, and nothing is written:
 /// the other ranks used to wait in the next collective call forever while
 /// rank 0 unwound. Through FidesWriter, which takes any cell shape.
 bool TestSchemaBodyFails(const std::string& engine)
@@ -858,7 +859,7 @@ bool TestSchemaBodyFails(const std::string& engine)
 #endif
     // A cell shape that does not exist, on purpose: the schema body fails.
     // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
-    const auto bad = Rank == 0 ? static_cast<fides::CellShape>(42) : fides::CellShape::Triangle;
+    const auto bad = static_cast<fides::CellShape>(42);
     writer.BeginStep();
     ok = cgtest::Throws(
            [&]() {
@@ -908,6 +909,117 @@ bool TestSchemaBodyFails(const std::string& engine)
   if (Rank == 0 && ok)
   {
     std::cout << "TestSchemaBodyFails (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
+/// Rule 7: the schema names one cell shape for a single-type cell set, so
+/// the partitions of a write, the ranks and the steps must have the same.
+/// A refused step leaves nothing behind, and the writer stays usable.
+bool TestCellShape(const std::string& engine)
+{
+  const std::string label = "cell shape (" + engine + ")";
+  const std::string filename = "test-write-step-error-cell-shape-" + engine + ".bp";
+  RemoveBP(filename);
+  const auto triangle = fides::CellShape::Triangle;
+  // Not a shape of 3 vertices; the writer only compares.
+  const auto other = fides::CellShape::Quad;
+  bool ok = true;
+  {
+#if FIDES_USE_MPI
+    fides::FidesWriter writer(filename, MPI_COMM_WORLD, engine);
+#else
+    fides::FidesWriter writer(filename, engine);
+#endif
+    // Two partitions of one rank.
+    writer.BeginStep();
+    ok = cgtest::Throws(
+           [&]() {
+             if (OddOneOut())
+             {
+               writer.Write({ Triangle(0.0, triangle), Triangle(0.0, other) });
+             }
+             else
+             {
+               writer.Write({ Triangle(0.0, triangle) });
+             }
+           },
+           "All partitions must have cells of the same shape",
+           label + ": two partitions") &&
+      ok;
+    ok = Check(!writer.IsStepOpen(), label + ": the refused step is still open") && ok;
+    // Two ranks.
+    if (Size > 1)
+    {
+      writer.BeginStep();
+      ok =
+        cgtest::Throws([&]() { writer.Write({ Triangle(0.0, OddOneOut() ? other : triangle) }); },
+                       "all ranks must have cells of the same shape",
+                       label + ": two ranks") &&
+        ok;
+      writer.BeginStep();
+      ok =
+        cgtest::Throws(
+          [&]() {
+            writer.WriteCollection({ { "a", { Triangle(0.0, OddOneOut() ? other : triangle) } } });
+          },
+          "Collection item 'a': all ranks must have cells of the same shape",
+          label + ": two ranks, collection") &&
+        ok;
+    }
+    try
+    {
+      writer.BeginStep();
+      writer.Write({ Triangle(100.0, triangle) });
+      writer.EndStep();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": write threw: " + e.what()) && ok;
+    }
+    // Two steps.
+    writer.BeginStep();
+    ok = cgtest::Throws([&]() { writer.Write({ Triangle(200.0, other) }); },
+                        "the cell shape cannot change between steps",
+                        label + ": two steps") &&
+      ok;
+    try
+    {
+      writer.BeginStep();
+      writer.Write({ Triangle(300.0, triangle) });
+      writer.EndStep();
+      writer.Close();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": write threw: " + e.what()) && ok;
+    }
+  }
+  ok = AllRanks(ok);
+  auto expect = [&](double base) {
+    return [=](fides::DataContainer& c) {
+      auto pds = fides::GetAsVTKPDS(c);
+      bool result = Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
+                          label + ": expected one partition per rank");
+      for (unsigned int p = 0; result && p < pds->GetNumberOfPartitions(); ++p)
+      {
+        auto* grid = vtkDataSet::SafeDownCast(pds->GetPartition(p));
+        double x[3] = { 0, 0, 0 };
+        if (grid && grid->GetNumberOfPoints() == 3)
+        {
+          grid->GetPoint(0, x);
+        }
+        result = Check(grid && grid->GetNumberOfCells() == 1 && x[0] == base + p,
+                       label + ": partition " + std::to_string(p) + " mismatch") &&
+          result;
+      }
+      return result;
+    };
+  };
+  ok = CheckFile(filename, "unstructured_single", { expect(100.0), expect(300.0) }, label) && ok;
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestCellShape (" << engine << ") passed" << std::endl;
   }
   return ok;
 }
@@ -1004,6 +1116,7 @@ int main(int argc, char** argv)
     ok = TestNoWriteStep(engine) && ok;
     ok = TestTimeOfDroppedStep(engine) && ok;
     ok = TestSchemaBodyFails(engine) && ok;
+    ok = TestCellShape(engine) && ok;
     ok = TestTimeOnSomeRanks(engine) && ok;
   }
 
