@@ -64,6 +64,5 @@ Not checked, and not changed here: for data sets, the writer does not compare
 the fields or the element types of the coordinate and cell arrays between
 partitions, ranks or steps. Each rank defines its variables from its first
 partition with data in the first step, and what differs from it (a field it
-does not have or that appears later, an array of another element type,
-polydata cells of a kind no rank had in the first step) may be left out of
-the file without an error. Cell grids are not affected.
+does not have or that appears later, an array of another element type) may
+be left out of the file without an error. Cell grids are not affected.

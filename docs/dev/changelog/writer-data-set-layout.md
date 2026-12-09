@@ -17,19 +17,35 @@ with the partitions on read.
   are somewhat larger, since they store a type and a vertex count per cell.
 - **Partitions with points but no cells** (a `vtkUnstructuredGrid`, a
   Viskores `CellSetSingleType` or `CellSetExplicit`, or a `PartitionInfo` of
-  those cell types, without cells) are now written, with an empty block of each cell variable and
-  cell field, and read back with their points and no cells. Before, they
-  were refused (`PartitionInfo`, and VTK, which took such a grid for a
-  single-type one without connectivity), or failed in the Viskores
-  extraction (single-type). Only the BP5 and SST engines read empty blocks back, so
-  with other engines such a write is refused, on every MPI rank, with a
-  message saying to use BP5.
+  those cell types, without cells) are now written, with an empty block of
+  each cell variable and cell field, and read back with their points and no
+  cells. Before, they were refused (`PartitionInfo`, and VTK, which took
+  such a grid for a single-type one without connectivity), or failed in the
+  Viskores extraction (single-type). Only the BP5 and SST engines read
+  empty blocks back, so with other engines such a write is refused, on
+  every MPI rank, with a message saying to use BP5.
+- **`vtkPolyData`:** a partition without cells of some kind (verts, lines,
+  polys, strips) that other partitions have, or without any cells, put no
+  block of those variables (or of its cell fields), so the blocks no longer
+  lined up with the partitions and a partition read back another's cells or
+  cell fields; the schema also listed only the kinds of the first partition
+  on the lowest MPI rank, and cells of other kinds were left out of the
+  file. The schema now lists the kinds of all partitions on all ranks in
+  the first step written, and every partition writes a block of every kind
+  in it, empty when it has none (BP5 and SST only; refused on other
+  engines). A later step with cells of a kind the schema does not list is
+  refused, instead of being left out of the file. Partitions that all have
+  the same kinds of cells still work with BP4. On the read side, a
+  `vtkPolyData` data set whose schema lists no kinds of cells (no
+  partition had cells in the first step) reads back as `vtkPolyData`
+  partitions with their points.
 - A single-type cell set names its cell shape in the schema. Single-type
   partitions without cells take no part in it, but some partition must
   have cells in the first step written; otherwise the write is refused.
-- The element type of the connectivity is that of the lowest MPI rank with
-  cells in the first step. Before, each rank took it from its first
-  partition, and one without cells took `int64`, so connectivity of another
-  element type was left out of the file without an error.
+- The element type of the connectivity (and of the `vtkPolyData` offsets)
+  is that of the lowest MPI rank with such cells in the first step. Before,
+  each rank took it from its first partition, and one without cells took
+  `int64`, so connectivity of another element type was left out of the
+  file without an error.
 - A Viskores cell field without values (that of a partition without cells)
   is no longer dropped with a "skipping field" message.

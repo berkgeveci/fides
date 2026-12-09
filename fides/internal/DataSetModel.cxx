@@ -253,6 +253,17 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
     {
       builder.SetCellSet(dsTokens[i], cellSetTokens[i]);
     }
+    else
+    {
+      // A cell set with no blocks to read (a polydata schema that lists no
+      // kinds of cells) may still give the partition a cell set without
+      // cells.
+      const size_t none = this->Cells->CreateCellSetWithoutCells(builder);
+      if (none != OutputBuilder::InvalidToken)
+      {
+        builder.SetCellSet(dsTokens[i], none);
+      }
+    }
   }
 
   for (auto& field : activeFields)

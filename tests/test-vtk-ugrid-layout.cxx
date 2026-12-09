@@ -34,6 +34,7 @@
 #include <vtkPartitionedDataSetCollection.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
+#include <vtkPolyData.h>
 #include <vtkSmartPointer.h>
 #include <vtkUnstructuredGrid.h>
 
@@ -113,6 +114,9 @@ struct Spec
   // Build with SetCells(type, cells), which stores the cell types as a
   // vtkConstantArray instead of a byte array.
   bool OneTypeSetCells = false;
+  // Build a vtkPolyData; the cells must be in vtkPolyData's order (verts,
+  // lines, polys, strips).
+  bool PolyData = false;
 };
 
 Spec Tets(double offset)
@@ -160,8 +164,81 @@ Spec PointsOnly(double offset)
   return { 4, {}, offset };
 }
 
-vtkSmartPointer<vtkUnstructuredGrid> Build(const Spec& spec)
+Spec Poly(int numPoints, std::vector<Cell> cells, double offset)
 {
+  Spec spec{ numPoints, std::move(cells), offset };
+  spec.PolyData = true;
+  return spec;
+}
+
+Spec PolyTris(double offset)
+{
+  return Poly(5, { { VTK_TRIANGLE, { 0, 1, 2 } }, { VTK_TRIANGLE, { 2, 3, 4 } } }, offset);
+}
+
+Spec PolyLinesTris(double offset)
+{
+  return Poly(5, { { VTK_LINE, { 0, 1 } }, { VTK_TRIANGLE, { 2, 3, 4 } } }, offset);
+}
+
+Spec PolyVertsLinesStrips(double offset)
+{
+  return Poly(
+    6,
+    { { VTK_VERTEX, { 0 } }, { VTK_LINE, { 1, 2 } }, { VTK_TRIANGLE_STRIP, { 2, 3, 4, 5 } } },
+    offset);
+}
+
+Spec PolyPointsOnly(double offset)
+{
+  return Poly(4, {}, offset);
+}
+
+vtkSmartPointer<vtkPolyData> BuildPolyData(const Spec& spec)
+{
+  auto pd = vtkSmartPointer<vtkPolyData>::New();
+  vtkNew<vtkPoints> points;
+  vtkNew<vtkDoubleArray> pointField;
+  pointField->SetName("pt_val");
+  for (int i = 0; i < spec.NumPoints; ++i)
+  {
+    points->InsertNextPoint(static_cast<double>(i), spec.Offset, 0.0);
+    pointField->InsertNextValue(spec.Offset + i);
+  }
+  pd->SetPoints(points);
+  pd->GetPointData()->AddArray(pointField);
+
+  vtkNew<vtkCellArray> verts;
+  vtkNew<vtkCellArray> lines;
+  vtkNew<vtkCellArray> polys;
+  vtkNew<vtkCellArray> strips;
+  vtkNew<vtkDoubleArray> cellField;
+  cellField->SetName("cell_val");
+  cellField->SetNumberOfComponents(2);
+  for (size_t c = 0; c < spec.Cells.size(); ++c)
+  {
+    const auto& cell = spec.Cells[c];
+    vtkCellArray* target = cell.Type == VTK_VERTEX
+      ? verts.Get()
+      : cell.Type == VTK_LINE ? lines.Get()
+                              : cell.Type == VTK_TRIANGLE_STRIP ? strips.Get() : polys.Get();
+    target->InsertNextCell(static_cast<vtkIdType>(cell.Ids.size()), cell.Ids.data());
+    cellField->InsertNextTuple2(spec.Offset + static_cast<double>(c), -spec.Offset);
+  }
+  pd->SetVerts(verts);
+  pd->SetLines(lines);
+  pd->SetPolys(polys);
+  pd->SetStrips(strips);
+  pd->GetCellData()->AddArray(cellField);
+  return pd;
+}
+
+vtkSmartPointer<vtkDataSet> Build(const Spec& spec)
+{
+  if (spec.PolyData)
+  {
+    return BuildPolyData(spec);
+  }
   auto grid = vtkSmartPointer<vtkUnstructuredGrid>::New();
   vtkNew<vtkPoints> points;
   vtkNew<vtkDoubleArray> pointField;
@@ -295,8 +372,10 @@ std::vector<vtkIdType> ReadBackIds(const Cell& cell)
 
 bool CheckGrid(vtkDataObject* obj, const Spec& spec, const std::string& label)
 {
-  auto* grid = vtkUnstructuredGrid::SafeDownCast(obj);
-  if (!Check(grid != nullptr, label + ": not a vtkUnstructuredGrid"))
+  vtkDataSet* grid = spec.PolyData ? static_cast<vtkDataSet*>(vtkPolyData::SafeDownCast(obj))
+                                   : vtkUnstructuredGrid::SafeDownCast(obj);
+  if (!Check(grid != nullptr,
+             label + ": not a " + (spec.PolyData ? "vtkPolyData" : "vtkUnstructuredGrid")))
   {
     return false;
   }
@@ -612,6 +691,82 @@ bool TestBP4Refusal()
   return Report(ok, "TestBP4Refusal");
 }
 
+/// vtkPolyData partitions that lack some kinds of cells (verts, lines,
+/// polys, strips), or have none, write empty blocks for them on BP5, and
+/// read back as written. On BP4 such writes are refused; partitions with
+/// the same kinds of cells still work there.
+bool TestPolyData()
+{
+  const std::vector<std::vector<Spec>> oneStep{
+    { PolyPointsOnly(0), PolyTris(10), PolyLinesTris(20), PolyVertsLinesStrips(30) }
+  };
+  WritePDS("test-vtk-ugrid-layout-poly.bp", "BP5", oneStep);
+  bool ok = CheckPDSSteps("test-vtk-ugrid-layout-poly.bp", oneStep, "poly");
+
+  const std::vector<std::vector<Spec>> steps{
+    { PolyLinesTris(0), PolyVertsLinesStrips(10), PolyTris(20) },
+    { PolyTris(30), PolyPointsOnly(40) },
+    { PolyPointsOnly(50) },
+    { PolyVertsLinesStrips(60), PolyLinesTris(70) },
+  };
+  WritePDS("test-vtk-ugrid-layout-poly-steps.bp", "BP5", steps);
+  ok = CheckPDSSteps("test-vtk-ugrid-layout-poly-steps.bp", steps, "poly steps") && ok;
+
+  const std::vector<Items> items{
+    { { "p", { PolyPointsOnly(0), PolyTris(10), PolyLinesTris(20) } },
+      { "u", { Tets(30), PointsOnly(40), Hexes(50) } } },
+    { { "p", { PolyTris(60) } }, { "u", { Mixed(70) } } },
+  };
+  WritePDC("test-vtk-ugrid-layout-poly-pdc.bp", "BP5", items);
+  ok = CheckPDCSteps("test-vtk-ugrid-layout-poly-pdc.bp", items, "poly pdc") && ok;
+
+  const std::vector<std::vector<Spec>> noCells{
+    { PolyPointsOnly(0), PolyPointsOnly(10), PolyPointsOnly(20) }
+  };
+  WritePDS("test-vtk-ugrid-layout-poly-nocells.bp", "BP5", noCells);
+  ok = CheckPDSSteps("test-vtk-ugrid-layout-poly-nocells.bp", noCells, "poly no cells") && ok;
+
+  const std::vector<std::vector<Spec>> same{ { PolyTris(0), PolyTris(10), PolyTris(20) } };
+  WritePDS("test-vtk-ugrid-layout-poly-bp4.bp", "BP4", same);
+  ok = CheckPDSSteps("test-vtk-ugrid-layout-poly-bp4.bp", same, "poly bp4") && ok;
+
+  const std::string filename = "test-vtk-ugrid-layout-poly-errors.bp";
+  ok = ThrowsOnAllRanks(
+         [&]() {
+           WritePDS(filename, "BP4", { { PolyTris(0), PolyLinesTris(10), PolyTris(20) } });
+         },
+         "without polydata lines cells, which other partitions have",
+         "poly bp4 missing lines") &&
+    ok;
+  ok = ThrowsOnAllRanks(
+         [&]() {
+           WritePDS(filename, "BP4", { { PolyTris(0), PolyPointsOnly(10), PolyTris(20) } });
+         },
+         "has points but no cells, so it needs empty blocks",
+         "poly bp4 points only") &&
+    ok;
+  ok =
+    ThrowsOnAllRanks(
+      [&]() {
+        WritePDS(filename,
+                 "BP4",
+                 { { PolyLinesTris(0), PolyLinesTris(10), PolyLinesTris(20) }, { PolyTris(30) } });
+      },
+      "without polydata lines cells, which other partitions have",
+      "poly bp4 missing lines in a later step") &&
+    ok;
+  ok = ThrowsOnAllRanks(
+         [&]() {
+           WritePDS(filename,
+                    "BP5",
+                    { { PolyTris(0), PolyTris(10), PolyTris(20) }, { PolyLinesTris(30) } });
+         },
+         "has polydata lines cells in this step, but had none in the first step written",
+         "poly role added in a later step") &&
+    ok;
+  return Report(ok, "TestPolyData");
+}
+
 /// Partitions without cells streamed over SST, with either marshaling
 /// method. Serial only: the writer runs on its own thread, since its Open
 /// waits for the reader.
@@ -708,6 +863,7 @@ int main(int argc, char** argv)
     ok = TestPointsOnly() && ok;
     ok = TestCollection() && ok;
     ok = TestBP4Refusal() && ok;
+    ok = TestPolyData() && ok;
   }
 
 #if FIDES_USE_MPI

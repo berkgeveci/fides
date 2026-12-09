@@ -235,6 +235,11 @@ std::vector<size_t> CellSet::EmitTokens(const std::unordered_map<std::string, st
   return this->CellSetImpl->EmitTokens(paths, sources, selections, results, builder);
 }
 
+size_t CellSet::CreateCellSetWithoutCells(OutputBuilder& builder)
+{
+  return this->CellSetImpl->CreateCellSetWithoutCells(builder);
+}
+
 void CellSet::PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections)
 {
   this->CellSetImpl->PostRead(container, selections);
@@ -799,6 +804,18 @@ std::vector<size_t> CellSetPolyData::EmitTokens(
       vOC.first, vOC.second, lOC.first, lOC.second, pOC.first, pOC.second, sOC.first, sOC.second);
   }
   return cellSets;
+}
+
+size_t CellSetPolyData::CreateCellSetWithoutCells(OutputBuilder& builder)
+{
+  const size_t none = OutputBuilder::InvalidToken;
+  if (this->Verts.Present() || this->Lines.Present() || this->Polys.Present() ||
+      this->Strips.Present())
+  {
+    // The blocks of the kinds listed make the cell sets (see EmitTokens).
+    return none;
+  }
+  return builder.CreatePolyDataCellSet(none, none, none, none, none, none, none, none);
 }
 
 #if FIDES_USE_VISKORES

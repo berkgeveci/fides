@@ -586,14 +586,18 @@ std::string FieldVariableName(const FieldInfo& field)
 }
 
 /// Whether a partition without cells (of some kind) still puts a block of
-/// its cell variables and cell fields: an unstructured one does, so that
-/// the blocks of these variables pair with the partitions. (Structured
-/// cells have no cell variables.)
+/// its cell variables and cell fields: an unstructured or polydata one
+/// does, so that the blocks of these variables pair with the partitions.
+/// (Structured cells have no cell variables.)
 bool HasCellBlocks(const PartitionInfo& p)
 {
   return p.Cells == PartitionInfo::CellType::SingleType ||
-    p.Cells == PartitionInfo::CellType::Explicit;
+    p.Cells == PartitionInfo::CellType::Explicit || p.Cells == PartitionInfo::CellType::PolyData;
 }
+
+/// The kinds of polydata cells, in the order of vtkPolyData's cell arrays
+/// (see GetPolyDataRole), and the prefixes of their variables.
+constexpr std::array<const char*, 4> kPolyDataKinds = { "verts", "lines", "polys", "strips" };
 
 /// Fill a schema body object with coordinate_system + cell_set + fields
 /// (+ step_variable when hasTime). The variable references are bare; on
@@ -604,7 +608,8 @@ void FillDataSetBody(const PartitionInfo& info,
                      bool hasTime,
                      bool writeAll,
                      rapidjson::Document::AllocatorType& alloc,
-                     rapidjson::Value& body)
+                     rapidjson::Value& body,
+                     const std::array<bool, 4>* polyDataKinds = nullptr)
 {
   // coordinate_system
   if (info.Coordinates == PartitionInfo::CoordType::Uniform)
@@ -658,10 +663,15 @@ void FillDataSetBody(const PartitionInfo& info,
       roleKeyVal.SetString(roleKey, alloc);
       cellSetObj.AddMember(roleKeyVal, roleObj, alloc);
     };
-    addRole("verts", info.PolyDataVertsOffsets.IsValid());
-    addRole("lines", info.PolyDataLinesOffsets.IsValid());
-    addRole("polys", info.PolyDataPolysOffsets.IsValid());
-    addRole("strips", info.PolyDataStripsOffsets.IsValid());
+    // \c polyDataKinds, when given, are the kinds agreed among all
+    // partitions, some of which \c info may not have.
+    auto has = [&](size_t kind, const RawArray& offsets) {
+      return polyDataKinds ? (*polyDataKinds)[kind] : offsets.IsValid();
+    };
+    addRole("verts", has(0, info.PolyDataVertsOffsets));
+    addRole("lines", has(1, info.PolyDataLinesOffsets));
+    addRole("polys", has(2, info.PolyDataPolysOffsets));
+    addRole("strips", has(3, info.PolyDataStripsOffsets));
 
     body.AddMember("cell_set", cellSetObj, alloc);
   }
@@ -721,7 +731,8 @@ void FillDataSetBody(const PartitionInfo& info,
 std::string GenerateSchemaJSON(const PartitionInfo& info,
                                const std::set<std::string>& fieldsToWrite,
                                bool hasTime = false,
-                               bool writeAll = true)
+                               bool writeAll = true,
+                               const std::array<bool, 4>* polyDataKinds = nullptr)
 {
   rapidjson::Document doc;
   doc.SetObject();
@@ -748,7 +759,7 @@ std::string GenerateSchemaJSON(const PartitionInfo& info,
   }
   inner.AddMember("step_information", stepInfo, alloc);
 
-  FillDataSetBody(info, fieldsToWrite, hasTime, writeAll, alloc, inner);
+  FillDataSetBody(info, fieldsToWrite, hasTime, writeAll, alloc, inner, polyDataKinds);
 
   doc.AddMember("Fides_Generated", inner, alloc);
 
@@ -1806,14 +1817,6 @@ struct FidesWriter::Impl
         auto ref = GetPolyDataRole(p, r);
         role.LocalOffsets += ref.Offsets.NumValues;
         role.LocalConn += ref.Connectivity.NumValues;
-        if (ref.Offsets.IsValid())
-        {
-          role.OffsetsType = ref.Offsets.Type;
-        }
-        if (ref.Connectivity.IsValid())
-        {
-          role.ConnType = ref.Connectivity.Type;
-        }
       }
       rankCounts[static_cast<size_t>(this->Rank) * kRoles * 2 + r * 2 + 0] = role.LocalOffsets;
       rankCounts[static_cast<size_t>(this->Rank) * kRoles * 2 + r * 2 + 1] = role.LocalConn;
@@ -1883,7 +1886,7 @@ struct FidesWriter::Impl
     }
     else if (this->GlobalCellType == PartitionInfo::CellType::PolyData)
     {
-      this->DefinePolyDataVariables(rep);
+      this->DefinePolyDataVariables(rep, plan);
     }
 
     // Define field variables
@@ -1988,7 +1991,7 @@ struct FidesWriter::Impl
     DefineVariable(this->IO, this->PrefixedName("connectivity"), connType, shape, offset, count);
   }
 
-  void DefinePolyDataVariables(const PartitionInfo* rep)
+  void DefinePolyDataVariables(const PartitionInfo* rep, const DataSetPlan& plan)
   {
     DataType coordType =
       (rep && rep->ExplicitCoords.IsValid()) ? rep->ExplicitCoords.Type : DataType::Float64;
@@ -1998,24 +2001,26 @@ struct FidesWriter::Impl
     std::vector<size_t> count = { this->LocalPoints, 3 };
     DefineVariable(this->IO, this->PrefixedName("coordinates"), coordType, shape, offset, count);
 
-    // Define two 1-D streams per role, but only when the role has any
-    // cells globally; this lets readers detect "no cells of this kind"
-    // by the absence of the variable.
-    for (const auto& role : this->PolyDataRoles)
+    // Define two 1-D streams per kind of cells, but only for the kinds
+    // some partition has (agreed among the ranks, with the element types of
+    // the lowest rank that has them); the reader takes the absence of the
+    // variables for "no cells of this kind".
+    for (size_t r = 0; r < this->PolyDataRoles.size(); ++r)
     {
-      if (role.TotalOffsets == 0)
+      if (!plan.Types.Kinds[r])
       {
         continue;
       }
+      const auto& role = this->PolyDataRoles[r];
       DefineVariable(this->IO,
                      this->PrefixedName(role.Name + "_offsets"),
-                     role.OffsetsType,
+                     plan.KindOffsets[r],
                      { role.TotalOffsets },
                      { role.OffsetsRankStart },
                      { role.LocalOffsets });
       DefineVariable(this->IO,
                      this->PrefixedName(role.Name + "_connectivity"),
-                     role.ConnType,
+                     plan.KindConnectivity[r],
                      { role.TotalConn },
                      { role.ConnRankStart },
                      { role.LocalConn });
@@ -2119,7 +2124,8 @@ struct FidesWriter::Impl
       std::string schema = GenerateSchemaJSON(SchemaPartition(partitions[0], types),
                                               this->FieldsToWrite,
                                               this->SchemaHasTime(),
-                                              this->WriteAll);
+                                              this->WriteAll,
+                                              &types.Kinds);
       this->IO.DefineAttribute<std::string>("fides/schema", schema);
 
       // Also write the data model type as an attribute
@@ -2407,8 +2413,9 @@ struct FidesWriter::Impl
   {
     // Per-role write. Each role has its own running offset into the
     // global offsets+connectivity streams; we advance them as we walk
-    // partitions on this rank. Skip roles with zero global cells (no
-    // variable was defined for them).
+    // partitions on this rank. Every partition puts a block of each kind of
+    // cells in the schema, empty when it has no cells of that kind, so that
+    // blocks pair with partitions by position; other kinds have no variable.
     constexpr int kRoles = 4;
     std::array<size_t, kRoles> offsetsCursor;
     std::array<size_t, kRoles> connCursor;
@@ -2417,36 +2424,49 @@ struct FidesWriter::Impl
       offsetsCursor[r] = this->PolyDataRoles[r].OffsetsRankStart;
       connCursor[r] = this->PolyDataRoles[r].ConnRankStart;
     }
+    const auto& kinds = this->DataSetTargets.at(this->ItemPrefix).Kinds;
 
     for (const auto& p : partitions)
     {
       for (int r = 0; r < kRoles; r++)
       {
-        if (this->PolyDataRoles[r].TotalOffsets == 0)
+        const auto& role = this->PolyDataRoles[r];
+        if (!kinds[static_cast<size_t>(r)])
         {
           continue;
         }
         auto ref = GetPolyDataRole(p, r);
-        if (ref.Offsets.IsValid())
+        if (!ref.Offsets.IsValid())
         {
-          const size_t n = ref.Offsets.NumValues;
-          PutRawArray(this->IO,
-                      this->Engine,
-                      this->PrefixedName(this->PolyDataRoles[r].Name + "_offsets"),
-                      ref.Offsets,
-                      { this->PolyDataRoles[r].TotalOffsets },
-                      { offsetsCursor[r] },
-                      { n });
-          offsetsCursor[r] += n;
+          PutEmptyBlock(this->IO,
+                        this->Engine,
+                        this->PrefixedName(role.Name + "_offsets"),
+                        role.TotalOffsets,
+                        offsetsCursor[r]);
+          PutEmptyBlock(this->IO,
+                        this->Engine,
+                        this->PrefixedName(role.Name + "_connectivity"),
+                        role.TotalConn,
+                        connCursor[r]);
+          continue;
         }
+        const size_t nOffsets = ref.Offsets.NumValues;
+        PutRawArray(this->IO,
+                    this->Engine,
+                    this->PrefixedName(role.Name + "_offsets"),
+                    ref.Offsets,
+                    { role.TotalOffsets },
+                    { offsetsCursor[r] },
+                    { nOffsets });
+        offsetsCursor[r] += nOffsets;
         if (ref.Connectivity.IsValid())
         {
           const size_t n = ref.Connectivity.NumValues;
           PutRawArray(this->IO,
                       this->Engine,
-                      this->PrefixedName(this->PolyDataRoles[r].Name + "_connectivity"),
+                      this->PrefixedName(role.Name + "_connectivity"),
                       ref.Connectivity,
-                      { this->PolyDataRoles[r].TotalConn },
+                      { role.TotalConn },
                       { connCursor[r] },
                       { n });
           connCursor[r] += n;
@@ -2924,8 +2944,8 @@ struct FidesWriter::Impl
   // --- Data sets ---
 
   /// What rule 7 fixes for a data set target in its first step: the
-  /// coordinate and cell types, and the shape of the cells of a single-type
-  /// cell set, which the schema names.
+  /// coordinate and cell types, the shape of the cells of a single-type
+  /// cell set, and the kinds of cells of polydata, which the schema names.
   struct DataSetTypes
   {
     PartitionInfo::CoordType Coordinates = PartitionInfo::CoordType::Uniform;
@@ -2933,6 +2953,9 @@ struct FidesWriter::Impl
     /// Of a single-type cell set with cells; VertsPerCell is 0 otherwise.
     long long Shape = 0;
     long long VertsPerCell = 0;
+    /// Of polydata: the kinds of cells (see kPolyDataKinds) some partition
+    /// has, on any rank.
+    std::array<bool, 4> Kinds{};
 
     std::string ToString() const
     {
@@ -2991,6 +3014,16 @@ struct FidesWriter::Impl
     /// cells). A rank without cells has none of its own, and every rank
     /// defines the variable, in the target's first step.
     DataType Connectivity = DataType::Int64;
+    /// Of polydata, per kind of cells: the element types of the offsets and
+    /// connectivity of the lowest rank that has such cells (Int64 when none
+    /// has), and the lowest rank with a partition without them (or -1).
+    std::array<DataType, 4> KindOffsets{
+      { DataType::Int64, DataType::Int64, DataType::Int64, DataType::Int64 }
+    };
+    std::array<DataType, 4> KindConnectivity{
+      { DataType::Int64, DataType::Int64, DataType::Int64, DataType::Int64 }
+    };
+    std::array<int, 4> LacksKind{ { -1, -1, -1, -1 } };
   };
 
   /// \c rep, the partition the schema of a data set target is written from,
@@ -3036,7 +3069,10 @@ struct FidesWriter::Impl
     kShape = 5,           // AppendValue: single-type cell shape (with cells)
     kVertsPerCell = 7,    // AppendValue: single-type vertices per cell
     kConnectivity = 9,    // RankPayload: connectivity element type
-    kDataSetRowWidth = 10 // the number of entries
+    kKinds = 10,          // 4 RankPayload: has polydata cells of a kind, and
+                          //   the element types of its offsets and connectivity
+    kLacksKind = 14,      // 4 RankIf: a polydata partition without cells of a kind
+    kDataSetRowWidth = 18 // the number of entries
   };
 
   /// This rank's row entries for a data set target (see DataSetColumn).
@@ -3053,6 +3089,41 @@ struct FidesWriter::Impl
     DataType conn = DataType::Int64;
     const bool hasConn = ConnectivityTypeOf(partitions, conn);
     row.push_back(this->RankPayload(hasConn, static_cast<long long>(conn)));
+    // The kinds of polydata cells are merged (a maximum of RankIf-like
+    // entries is "some rank has"), not compared: each partition puts an
+    // empty block of the kinds it lacks.
+    std::array<long long, 4> kinds;
+    std::array<long long, 4> lacks;
+    for (int r = 0; r < 4; ++r)
+    {
+      const RawArray* offsets = nullptr;
+      const RawArray* conns = nullptr;
+      bool lack = false;
+      for (const auto& p : partitions)
+      {
+        if (p.Cells != PartitionInfo::CellType::PolyData)
+        {
+          continue;
+        }
+        auto ref = GetPolyDataRole(p, r);
+        if (!ref.Offsets.IsValid())
+        {
+          lack = true;
+        }
+        else if (!offsets)
+        {
+          offsets = &ref.Offsets;
+          conns = &ref.Connectivity;
+        }
+      }
+      const long long payload = offsets
+        ? static_cast<long long>(offsets->Type) * 16 + static_cast<long long>(conns->Type)
+        : 0;
+      kinds[static_cast<size_t>(r)] = this->RankPayload(offsets != nullptr, payload);
+      lacks[static_cast<size_t>(r)] = this->RankIf(lack);
+    }
+    row.insert(row.end(), kinds.begin(), kinds.end());
+    row.insert(row.end(), lacks.begin(), lacks.end());
   }
 
   /// Read a data set target's agreement off the agreed row (its entries
@@ -3081,6 +3152,17 @@ struct FidesWriter::Impl
     if (conn >= 0)
     {
       plan.Connectivity = static_cast<DataType>(conn);
+    }
+    for (size_t r = 0; r < 4; ++r)
+    {
+      const long long types = LowestRankPayload(agreed[column + kKinds + r]);
+      plan.Types.Kinds[r] = types >= 0;
+      if (types >= 0)
+      {
+        plan.KindOffsets[r] = static_cast<DataType>(types / 16);
+        plan.KindConnectivity[r] = static_cast<DataType>(types % 16);
+      }
+      plan.LacksKind[r] = LowestRank(agreed[column + kLacksKind + r]);
     }
     return plan;
   }
@@ -3181,6 +3263,47 @@ struct FidesWriter::Impl
                                " in the first step written. The schema is written once, so the "
                                "cell shape cannot change between steps.");
     }
+    for (size_t r = 0; r < 4; ++r)
+    {
+      if (plan.Types.Kinds[r] && !it->second.Kinds[r])
+      {
+        throw std::runtime_error(
+          label + " has polydata " + kPolyDataKinds[r] +
+          " cells in this step, but had none in the first step written. The schema is written "
+          "once, and lists only the kinds of polydata cells (verts, lines, polys, strips) that "
+          "some partition had in the first step.");
+      }
+    }
+  }
+
+  /// A polydata partition without cells of a kind the schema lists puts an
+  /// empty block of its variables (see WritePolyDataCells), which only some
+  /// engines read back (see EngineReadsEmptyBlocks). \c kinds are those of
+  /// the schema. Identical on every rank. (A partition without any cells is
+  /// refused before, by CheckEmptyBlocksSupported.)
+  void CheckPolyDataKindBlocks(const DataSetPlan& plan,
+                               const std::array<bool, 4>& kinds,
+                               const std::string& label) const
+  {
+    if (!plan.HasData || this->EngineReadsEmptyBlocks())
+    {
+      return;
+    }
+    for (size_t r = 0; r < 4; ++r)
+    {
+      if (kinds[r] && plan.LacksKind[r] >= 0)
+      {
+        throw std::runtime_error(
+          label + " has a partition without polydata " + kPolyDataKinds[r] +
+          " cells, which other partitions have (the first on MPI rank " +
+          std::to_string(plan.LacksKind[r]) + "), so it needs empty blocks of the " +
+          kPolyDataKinds[r] +
+          " variables. Only the BP5 and SST engines read empty blocks back, and this file is "
+          "written with the " +
+          this->Engine.Type() +
+          " engine. Use BP5, or give every partition cells of the same kinds.");
+      }
+    }
   }
 
   /// Rule 7, in a data set target's first step: the schema names the cell
@@ -3201,8 +3324,8 @@ struct FidesWriter::Impl
       "cells in the first step, or use an explicit cell set.");
   }
 
-  /// A single-type or explicit partition with points but no cells puts an
-  /// empty block of each of its cell variables and cell fields (see
+  /// An unstructured or polydata partition with points but no cells puts
+  /// an empty block of each of its cell variables and cell fields (see
   /// WriteCells and WriteFields), which only some engines read back (see
   /// EngineReadsEmptyBlocks). Local to the rank; returns the error.
   std::string CheckEmptyBlocksSupported(const std::vector<PartitionInfo>& partitions,
@@ -3353,6 +3476,8 @@ struct FidesWriter::Impl
       CheckFirstStepShape(plan, label);
     }
     this->CheckDataSetTypes("", plan, label);
+    this->CheckPolyDataKindBlocks(
+      plan, first ? plan.Types.Kinds : this->DataSetTargets.at("").Kinds, label);
 
     // (d) Define and put. Laying out the blocks is collective but leaves
     // nothing in the file, so it comes before the step is committed.
@@ -3833,7 +3958,9 @@ struct FidesWriter::Impl
       }
       for (size_t i = 0; i < items.size(); ++i)
       {
-        CheckFirstStepShape(plans[i], "Collection item '" + items[i].Name + "'");
+        const std::string label = "Collection item '" + items[i].Name + "'";
+        CheckFirstStepShape(plans[i], label);
+        this->CheckPolyDataKindBlocks(plans[i], plans[i].Types.Kinds, label);
       }
     }
     else
@@ -3868,6 +3995,11 @@ struct FidesWriter::Impl
                                    "with data in the first step, so this item must stay empty.");
         }
         this->CheckDataSetTypes(items[i].Name, plans[i], label);
+        if (plans[i].HasData)
+        {
+          this->CheckPolyDataKindBlocks(
+            plans[i], this->DataSetTargets.at(items[i].Name).Kinds, label);
+        }
       }
       if (!anyData)
       {
@@ -3910,7 +4042,8 @@ struct FidesWriter::Impl
                             this->SchemaHasTime(),
                             this->WriteAll,
                             body.GetAllocator(),
-                            body);
+                            body,
+                            &plans[i].Types.Kinds);
             AppendToken(bodies, ToJSON(body));
           }
         }
@@ -4298,8 +4431,8 @@ struct FidesWriter::Impl
   size_t CellOffset = 0;
 
   // Polydata-specific. One (offsets, connectivity) stream per vtkPolyData
-  // cell-array role. Empty roles -- those with zero global cells across
-  // all ranks -- get no ADIOS2 variable defined.
+  // cell-array role. Roles that no partition had in the first step -- the
+  // kinds of cells the schema does not list -- get no ADIOS2 variable.
   struct PolyDataRoleTotals
   {
     std::string Name;        // "verts", "lines", "polys", "strips"
@@ -4309,14 +4442,12 @@ struct FidesWriter::Impl
     size_t TotalConn = 0;    // global connectivity count summed across ranks
     size_t OffsetsRankStart = 0;
     size_t ConnRankStart = 0;
-    DataType OffsetsType = DataType::Int64;
-    DataType ConnType = DataType::Int64;
   };
   std::array<PolyDataRoleTotals, 4> PolyDataRoles = {
-    PolyDataRoleTotals{ "verts", 0, 0, 0, 0, 0, 0, DataType::Int64, DataType::Int64 },
-    PolyDataRoleTotals{ "lines", 0, 0, 0, 0, 0, 0, DataType::Int64, DataType::Int64 },
-    PolyDataRoleTotals{ "polys", 0, 0, 0, 0, 0, 0, DataType::Int64, DataType::Int64 },
-    PolyDataRoleTotals{ "strips", 0, 0, 0, 0, 0, 0, DataType::Int64, DataType::Int64 }
+    PolyDataRoleTotals{ kPolyDataKinds[0], 0, 0, 0, 0, 0, 0 },
+    PolyDataRoleTotals{ kPolyDataKinds[1], 0, 0, 0, 0, 0, 0 },
+    PolyDataRoleTotals{ kPolyDataKinds[2], 0, 0, 0, 0, 0, 0 },
+    PolyDataRoleTotals{ kPolyDataKinds[3], 0, 0, 0, 0, 0, 0 }
   };
 
   // Buffers for uniform/rectilinear writes
