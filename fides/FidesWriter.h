@@ -116,9 +116,12 @@ namespace fides
 ///    type and number of components on every partition and rank, in every
 ///    step. A later step cannot add a field or change one.
 ///    An empty array (the cell field of a partition without cells) defines
-///    its field too. In each step, a field must be on every partition with
-///    points (with cells, for a cell field) or on none; a field on none is
-///    not written in that step, and reads back as absent.
+///    its field too. In each step, a field on no partition is not written,
+///    and reads back as absent; a partition with points (with cells, for a
+///    cell field) without a field that other partitions have puts an empty
+///    block of it, and reads back without it. Only the BP5 and SST engines
+///    read empty blocks back, so with other engines a field must be on
+///    every such partition or on none. Use BP5.
 ///    The writer does not compare the element types of the coordinate
 ///    arrays (see "Not checked" below). A rank defines the variables of its
 ///    coordinates from its own partitions in the data set's first step, so

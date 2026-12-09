@@ -1651,9 +1651,9 @@ bool TestWriteDataContainer()
 
 // --------------------------------------------------------------------------
 // Fields that differ between partitions. The reader pairs the blocks of a
-// field with the partitions by position, so a field must be on every
-// partition or on none: a field dropped from every partition reads back as
-// absent, and one missing from some partitions is refused.
+// field with the partitions by position. On BP5 a partition without a field
+// gets an empty block and reads back without it; other engines cannot read
+// empty blocks back, so there a field must be on every partition or on none.
 // (test-vtk-write-fields covers the rules in full, also under MPI.)
 // --------------------------------------------------------------------------
 bool TestFieldsAcrossPartitions()
@@ -1691,31 +1691,21 @@ bool TestFieldsAcrossPartitions()
     }
     writer.Close();
   };
-  auto throws = [&](const std::string& label,
-                    const std::string& engine,
-                    const std::vector<std::vector<bool>>& steps,
-                    const std::string& error) {
-    try
-    {
-      write("test-viskores-write-fields-error.bp", engine, steps);
-    }
-    catch (const std::exception& e)
-    {
-      return Check(std::string(e.what()).find(error) != std::string::npos,
-                   label + ": unexpected error: " + e.what());
-    }
-    return Check(false, label + ": expected an error");
+  bool result = true;
+  try
+  {
+    write("test-viskores-write-fields-bp4.bp", "BP4", { { false, true } });
+    result = Check(false, "fields: a partial field should be refused on BP4");
+  }
+  catch (const std::exception& e)
+  {
+    result = Check(std::string(e.what()).find("Use BP5") != std::string::npos,
+                   std::string("fields: unexpected error on BP4: ") + e.what());
+  }
+
+  const std::vector<std::vector<bool>> steps{
+    { true, true }, { false, false }, { false, true }, { true, false }
   };
-
-  bool result = throws(
-    "fields: missing from partition 0 in the first step", "BP5", { { false, true } }, "or on none");
-  result = throws("fields: missing from partition 0 in a later step",
-                  "BP5",
-                  { { true, true }, { false, true } },
-                  "or on none") &&
-    result;
-
-  const std::vector<std::vector<bool>> steps{ { true, true }, { false, false }, { true, true } };
   const std::string filename = "test-viskores-write-fields.bp";
   write(filename, "BP5", steps);
   fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
@@ -1724,7 +1714,7 @@ bool TestFieldsAcrossPartitions()
   reader.ReadMetaData(paths);
   // Read the steps out of order: a random-access read must not take a field
   // from another step.
-  for (size_t step : { 1, 0, 2 })
+  for (size_t step : { 3, 1, 0, 2 })
   {
     fides::metadata::MetaData selections;
     selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));

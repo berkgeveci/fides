@@ -28,8 +28,11 @@ The writer now:
   two partitions or ranks;
 - refuses, in a later step, a field that was not in the first step, or that
   changed since;
-- refuses a step in which a field is on some partitions with points (with
-  cells, for a cell field) but not on others. A field on no partition in a
+- writes, in every step, an empty block of a field for each partition with
+  points (with cells, for a cell field) without it, so that a field on only
+  some partitions reads back on those and not on the others. Only the BP5
+  and SST engines read empty blocks back; with other engines such a step is
+  refused, with a message saying to use BP5. A field on no partition in a
   step is not written, and reads back as absent in that step, as before.
 
 These refusals are thrown on every MPI rank together, before anything is

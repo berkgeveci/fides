@@ -11,8 +11,9 @@
 // Fields that differ between the partitions, MPI ranks and steps of a
 // data-set write. The reader pairs the blocks of a field with the
 // partitions by position, so the writer agrees on the fields in the first
-// step, refuses fields that are added or changed later, and refuses a step
-// in which a field is on some partitions but not on others. Runs serially
+// step, refuses fields that are added or changed later, and puts an empty
+// block of a field for each partition without it (BP5; other engines refuse
+// such a step). Runs serially
 // and under MPI (partition i of a step goes to rank i % size), for each
 // data-set type, as a partitioned dataset and as a collection item.
 
@@ -45,6 +46,7 @@
 #include <mpi.h>
 #endif
 
+#include <algorithm>
 #include <filesystem>
 #include <functional>
 #include <iostream>
@@ -239,7 +241,9 @@ std::string Signature(vtkDataObject* obj)
   os << ds->GetClassName() << " npts=" << ds->GetNumberOfPoints()
      << " ncells=" << ds->GetNumberOfCells() << " xmin=" << bounds[0];
   auto fields = [&](vtkFieldData* fd, const char* tag) {
-    os << " " << tag << "{";
+    // In name order: the order of the arrays is that of the fields in the
+    // schema, which need not be that of a partition.
+    std::vector<std::string> entries;
     for (int i = 0; i < fd->GetNumberOfArrays(); ++i)
     {
       auto* a = fd->GetArray(i);
@@ -258,8 +262,16 @@ std::string Signature(vtkDataObject* obj)
           sum += a->GetComponent(t, c) * (t + 1) * (c + 1);
         }
       }
-      os << a->GetName() << ":" << a->GetNumberOfTuples() << "x" << a->GetNumberOfComponents()
-         << ":" << sum << ";";
+      std::ostringstream entry;
+      entry << a->GetName() << ":" << a->GetNumberOfTuples() << "x" << a->GetNumberOfComponents()
+            << ":" << sum << ";";
+      entries.push_back(entry.str());
+    }
+    std::sort(entries.begin(), entries.end());
+    os << " " << tag << "{";
+    for (const auto& entry : entries)
+    {
+      os << entry;
     }
     os << "}";
   };
@@ -465,7 +477,7 @@ bool RunCase(const Case& c, const std::string& kind, bool collection)
 
 std::vector<Case> Cases()
 {
-  const std::string notOnAll = "or on none";
+  const std::string notOnAll = "Use BP5, or put the field on every partition";
   const std::string conflict = "must have the same element type and number of components";
   PartSpec floatPF = Part();
   floatPF.PointFieldAsFloat = true;
@@ -496,9 +508,10 @@ std::vector<Case> Cases()
                     { { { NoPart(), Part(), Part() }, { Part(), Part(), Part() } } },
                     Size >= 3 ? "had none on it in the first step written" : "" });
   // A field missing from some partitions, in the first step or a later
-  // one, is refused. A point field and a cell field with one name are two
-  // fields, so "pf" on the cells of one partition and on the points of the
-  // others is both.
+  // one: those partitions read back without it on BP5, and the write is
+  // refused on BP4, which cannot read back the empty blocks this needs. A
+  // point field and a cell field with one name are two fields, so "pf" on
+  // the cells of one partition and on the points of the others is both.
   const std::vector<Case> partial{
     { "missing-first-step-last", { { { Part(), Part(), Part(false) } } }, "" },
     { "missing-first-step-first", { { { Part(false), Part(), Part() } } }, "" },
@@ -511,6 +524,8 @@ std::vector<Case> Cases()
   };
   for (Case c : partial)
   {
+    cases.push_back(c);
+    c.Engine = "BP4";
     c.Error = notOnAll;
     cases.push_back(c);
   }
@@ -539,10 +554,14 @@ std::vector<Case> CollectionCases()
         { { Part(false, true), Part(false, true) }, { Part(false, true), Part(false, true) } } },
       "" });
   // A field missing from a partition of the second item only.
-  cases.push_back({ "item-missing-field",
-                    { { { Part(), Part() }, { Part(), Part() } },
-                      { { Part(), Part() }, { Part(), Part(false) } } },
-                    "Collection item 'itemb': the point field 'pf'" });
+  Case missing{ "item-missing-field",
+                { { { Part(), Part() }, { Part(), Part() } },
+                  { { Part(), Part() }, { Part(), Part(false) } } },
+                "" };
+  cases.push_back(missing);
+  missing.Engine = "BP4";
+  missing.Error = "Collection item 'itemb': the point field 'pf'";
+  cases.push_back(missing);
   // A field may have different definitions in different items.
   PartSpec floatPF = Part();
   floatPF.PointFieldAsFloat = true;
@@ -554,8 +573,8 @@ std::vector<Case> CollectionCases()
 }
 
 /// Partitions with points but no cells (unstructured grids and poly data)
-/// put empty blocks of the cell variables and cell fields; they take no
-/// part in whether a cell field is on every partition with cells.
+/// put empty blocks of the cell variables and cell fields; partial fields
+/// put empty blocks too.
 std::vector<Case> NoCellsCases(const std::string& kind)
 {
   PartSpec noCells = Part();
@@ -564,9 +583,8 @@ std::vector<Case> NoCellsCases(const std::string& kind)
   noCellsNoPF.PointField = false;
   std::vector<Case> cases;
   cases.push_back({ "no-cells", { { { noCells, Part() }, { Part(), noCells } } }, "" });
-  cases.push_back({ "no-cells-partial",
-                    { { { noCellsNoPF, Part(true, false) }, { Part(), noCells } } },
-                    "the point field 'pf' is on some partitions" });
+  cases.push_back(
+    { "no-cells-partial", { { { noCellsNoPF, Part(true, false) }, { Part(), noCells } } }, "" });
   if (kind == "unstructured")
   {
     // The first step has no cells anywhere, but its empty cell field

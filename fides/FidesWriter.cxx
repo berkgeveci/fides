@@ -159,11 +159,11 @@ bool PutEmptyTypedBlock(adios2::IO& io,
 }
 
 /// Put an empty block of the global variable \c name, for a partition that
-/// has none of its values (a partition with points but no cells, or without
-/// cells of one polydata kind), so that the variable keeps one block per
-/// partition: the reader pairs blocks with partitions by position. The
-/// element type is the one the variable was defined with, which the
-/// partition may not know. Only the BP5 and SST engines read such a block
+/// has none of its values (a partition with points but no cells, without
+/// cells of one polydata kind, or without a field that other partitions
+/// have), so that the variable keeps one block per partition: the reader
+/// pairs blocks with partitions by position. The element type is the one
+/// the variable was defined with, which the partition may not know. Only the BP5 and SST engines read such a block
 /// back (see EngineReadsEmptyBlocks).
 void PutEmptyBlock(adios2::IO& io,
                    adios2::Engine& engine,
@@ -2714,8 +2714,9 @@ struct FidesWriter::Impl
   /// Put a block of each agreed field (\c plan.Fields) for each partition,
   /// so that the blocks pair with the partitions on read. A field that no
   /// partition on any rank has in this step is not written: it reads back
-  /// as absent. CheckFieldsOnPartitions has made sure that the others are
-  /// on every partition with points (with cells, for a cell field).
+  /// as absent. A partition without a field that others have puts an empty
+  /// block of it, and reads back without it (CheckFieldsOnPartitions allows
+  /// this only on engines that read empty blocks back).
   void WriteFields(const std::vector<PartitionInfo>& partitions, const DataSetPlan& plan)
   {
     for (size_t k = 0; k < plan.Fields.size(); ++k)
@@ -2745,13 +2746,12 @@ struct FidesWriter::Impl
         auto f = std::find_if(p.Fields.begin(), p.Fields.end(), [&](const FieldInfo& candidate) {
           return field.SameField(candidate) && candidate.Data.IsValid();
         });
+        const size_t nComp = static_cast<size_t>(field.NumComponents);
         if (f == p.Fields.end())
         {
-          throw std::runtime_error("FidesWriter: a partition has no values of " + field.Label() +
-                                   ", which other partitions have.");
+          PutEmptyBlock(this->IO, this->Engine, name, total, start);
         }
-        const size_t nComp = static_cast<size_t>(field.NumComponents);
-        if (nComp == 1)
+        else if (nComp == 1)
         {
           PutRawArray(this->IO, this->Engine, name, f->Data, { total }, { start }, { n });
         }
@@ -3660,8 +3660,10 @@ struct FidesWriter::Impl
   // the field variables are written once, in the target's first step, from
   // the fields of all partitions of all ranks then; later steps may not add
   // or change a field. In every step, a field on no partition is not
-  // written (it reads back as absent), and a field must otherwise be on
-  // every partition with points (with cells, for a cell field).
+  // written (it reads back as absent), and a field on some partitions gets
+  // an empty block on the others, which read back without it. Only BP5 and
+  // SST read empty blocks back, so with other engines a field must be on
+  // every partition with points (with cells, for a cell field) or on none.
 
   /// This rank's fields of a data set target (see CollectFieldsOf): in the
   /// target's first step (\c key not yet a target) those of its
@@ -3762,11 +3764,17 @@ struct FidesWriter::Impl
     this->MergeFirstStepFields(plan, mine, gathered, label);
   }
 
-  /// A field must be on every partition with points (with cells, for a
-  /// cell field), or on none: the reader pairs the blocks of a field with
-  /// the partitions by position. Identical on every rank.
+  /// A partition with points (with cells, for a cell field) without a
+  /// field that other partitions have in the step puts an empty block of it
+  /// (see WriteFields), which only some engines read back (see
+  /// EngineReadsEmptyBlocks); with other engines, a field must be on every
+  /// such partition or on none. Identical on every rank.
   void CheckFieldsOnPartitions(const DataSetPlan& plan, const std::string& label) const
   {
+    if (this->EngineReadsEmptyBlocks())
+    {
+      return;
+    }
     for (size_t k = 0; k < plan.Fields.size(); ++k)
     {
       if (plan.FieldOn[k] < 0 || plan.FieldOff[k] < 0)
@@ -3781,8 +3789,9 @@ struct FidesWriter::Impl
         : " but not on others";
       throw std::runtime_error(
         label + ": " + field.Label() + " is on some partitions with " + elements + where +
-        " in this step. The reader pairs the blocks of a field with the partitions by position, "
-        "so a field must be on every partition with " +
+        " in this step, so the others need empty blocks of it. Only the BP5 and SST engines read "
+        "empty blocks back, and this file is written with the " +
+        this->Engine.Type() + " engine. Use BP5, or put the field on every partition with " +
         elements + " or on none.");
     }
   }
