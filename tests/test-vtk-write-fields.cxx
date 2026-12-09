@@ -101,6 +101,7 @@ struct PartSpec
   bool PointFieldOnCells = false; // write "pf" as a cell field instead (a
                                   // different field: its variable is cells/pf)
   bool NoCells = false;           // points only (unstructured and poly data)
+  bool FloatPoints = false;       // float coordinates instead of double
 };
 
 PartSpec Part(bool pf = true, bool cf = true)
@@ -121,7 +122,10 @@ PartSpec NoPart()
 /// Per step, the partitions of one item (or of the partitioned dataset).
 using ItemSteps = std::vector<std::vector<PartSpec>>;
 
-vtkSmartPointer<vtkDataSet> BuildGeometry(const std::string& kind, double offset, bool noCells)
+vtkSmartPointer<vtkDataSet> BuildGeometry(const std::string& kind,
+                                          double offset,
+                                          bool noCells,
+                                          bool floatPoints)
 {
   if (kind == "image")
   {
@@ -131,7 +135,14 @@ vtkSmartPointer<vtkDataSet> BuildGeometry(const std::string& kind, double offset
     return image;
   }
   vtkNew<vtkPoints> points;
-  points->SetDataTypeToDouble();
+  if (floatPoints)
+  {
+    points->SetDataTypeToFloat();
+  }
+  else
+  {
+    points->SetDataTypeToDouble();
+  }
   if (kind == "structured")
   {
     auto grid = vtkSmartPointer<vtkStructuredGrid>::New();
@@ -180,7 +191,7 @@ vtkSmartPointer<vtkDataSet> BuildGeometry(const std::string& kind, double offset
 
 vtkSmartPointer<vtkDataSet> Build(const std::string& kind, const PartSpec& spec, double offset)
 {
-  auto ds = BuildGeometry(kind, offset, spec.NoCells);
+  auto ds = BuildGeometry(kind, offset, spec.NoCells, spec.FloatPoints);
   if (spec.PointField)
   {
     const vtkIdType n = spec.PointFieldOnCells ? ds->GetNumberOfCells() : ds->GetNumberOfPoints();
@@ -286,6 +297,7 @@ struct Case
   std::vector<ItemSteps> Items; // a partitioned dataset uses only the first
   std::string Error;            // expected error, empty when the write succeeds
   std::string Engine = "BP5";
+  bool NeedsExplicitPoints = false; // not for vtkImageData
 };
 
 /// This rank's partitions of one step of an item, and the signatures of
@@ -507,6 +519,21 @@ std::vector<Case> Cases()
   cases.push_back({ "first-partition-empty",
                     { { { NoPart(), Part(), Part() }, { Part(), Part(), Part() } } },
                     Size >= 3 ? "had none on it in the first step written" : "" });
+  // Coordinates of different element types cannot share one variable: in
+  // one step on one rank (between its partitions), or on two ranks, and,
+  // with three steps, against the first step on every number of ranks.
+  PartSpec floatPoints = Part();
+  floatPoints.FloatPoints = true;
+  cases.push_back({ "mixed-point-types",
+                    { { { Part(), Part() }, { Part(), floatPoints } } },
+                    "must use the same element type",
+                    "BP5",
+                    true });
+  cases.push_back({ "point-type-changed-later",
+                    { { { Part(), Part() }, { floatPoints, floatPoints } } },
+                    "in the first step written",
+                    "BP5",
+                    true });
   // A field missing from some partitions, in the first step or a later
   // one: those partitions read back without it on BP5, and the write is
   // refused on BP4, which cannot read back the empty blocks this needs. A
@@ -613,6 +640,10 @@ int main(int argc, char** argv)
   {
     for (const auto& c : Cases())
     {
+      if (c.NeedsExplicitPoints && kind == "image")
+      {
+        continue;
+      }
       ok = RunCase(c, kind, false) && ok;
       ok = RunCase(c, kind, true) && ok;
     }

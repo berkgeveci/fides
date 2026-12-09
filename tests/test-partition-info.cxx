@@ -232,8 +232,8 @@ fides::PartitionInfo MakeUnstructuredExplicitPartition()
   p.ExplicitCoords = coords;
 
   // Cell types: triangle (5) and quad (9) using VTK cell type IDs
-  auto cellTypes = fides::AllocateRawArray<int32_t>(2);
-  int32_t* ct = cellTypes.GetWritePointer<int32_t>();
+  auto cellTypes = fides::AllocateRawArray<uint8_t>(2);
+  uint8_t* ct = cellTypes.GetWritePointer<uint8_t>();
   ct[0] = 5; // VTK_TRIANGLE
   ct[1] = 9; // VTK_QUAD
   p.ExplicitCellTypes = cellTypes;
@@ -919,6 +919,112 @@ int TestInvalidPartitions()
   return 0;
 }
 
+// Write \c steps, one Write per step; the step \c refused (and only it)
+// must throw, with a message that mentions \c message.
+bool ExpectStepRefused(const std::string& label,
+                       const std::vector<std::vector<fides::PartitionInfo>>& steps,
+                       size_t refused,
+                       const std::string& message)
+{
+  const std::string fname = "test-pi-array-types-" + label + ".bp";
+  fides::FidesWriter writer(fname);
+  bool ok = true;
+  for (size_t s = 0; s < steps.size(); ++s)
+  {
+    std::string error;
+    try
+    {
+      writer.BeginStep();
+      writer.Write(steps[s]);
+      writer.EndStep();
+    }
+    catch (const std::exception& e)
+    {
+      error = e.what();
+    }
+    if (s == refused && error.find(message) == std::string::npos)
+    {
+      std::cerr << "FAIL TestArrayTypes(" << label << "): step " << s
+                << " expected an error mentioning '" << message << "', got '" << error << "'\n";
+      ok = false;
+    }
+    else if (s != refused && !error.empty())
+    {
+      std::cerr << "FAIL TestArrayTypes(" << label << "): step " << s << " threw: " << error
+                << "\n";
+      ok = false;
+    }
+  }
+  writer.Close();
+  return ok;
+}
+
+// The coordinate and cell arrays of a data set have one element type in
+// every partition and step: their variables are defined once, and a put of
+// another element type would be dropped by ADIOS2.
+int TestArrayTypes()
+{
+  const std::string same = "must use the same element type";
+  auto toInt32 = [](const fides::RawArray& in) {
+    auto out = fides::AllocateRawArray<int32_t>(in.NumValues);
+    for (size_t i = 0; i < in.NumValues; ++i)
+    {
+      out.GetWritePointer<int32_t>()[i] = static_cast<int32_t>(in.GetPointer<int64_t>()[i]);
+    }
+    return out;
+  };
+  auto toDouble = [](const fides::RawArray& in) {
+    auto out = fides::AllocateRawArray<double>(in.NumValues, in.NumComponents);
+    const size_t n = in.NumValues * static_cast<size_t>(in.NumComponents);
+    for (size_t i = 0; i < n; ++i)
+    {
+      out.GetWritePointer<double>()[i] = in.GetPointer<float>()[i];
+    }
+    return out;
+  };
+  bool ok = true;
+
+  const auto single = MakeUnstructuredSinglePartition();
+  auto single32 = single;
+  single32.SingleTypeConnectivity = toInt32(single.SingleTypeConnectivity);
+  // Between the partitions of a step, and against the first step.
+  ok = ExpectStepRefused("connectivity-partitions", { { single, single32 } }, 0, same) && ok;
+  ok = ExpectStepRefused("connectivity-later", { { single }, { single32 } }, 1, same) && ok;
+  auto singleDouble = single;
+  singleDouble.ExplicitCoords = toDouble(single.ExplicitCoords);
+  ok = ExpectStepRefused("coordinates-later", { { single }, { singleDouble } }, 1, same) && ok;
+  // The same types in every step are written.
+  ok = ExpectStepRefused("same-types", { { single32 }, { single32, single32 } }, 99, "") && ok;
+
+  // The x, y and z coordinates of a rectilinear grid share one element
+  // type, in the schema.
+  auto rect = MakeRectilinearPartition();
+  rect.YCoords = toDouble(rect.YCoords);
+  ok = ExpectStepRefused("rectilinear-axes", { { rect } }, 0, same) && ok;
+  auto rectDouble = MakeRectilinearPartition();
+  rectDouble.XCoords = toDouble(rectDouble.XCoords);
+  rectDouble.YCoords = toDouble(rectDouble.YCoords);
+  rectDouble.ZCoords = toDouble(rectDouble.ZCoords);
+  ok = ExpectStepRefused(
+         "rectilinear-later", { { MakeRectilinearPartition() }, { rectDouble } }, 1, same) &&
+    ok;
+
+  // The cell types of explicit cells are uint8.
+  auto explicitCells = MakeUnstructuredExplicitPartition();
+  auto cellTypes32 = fides::AllocateRawArray<int32_t>(2);
+  cellTypes32.GetWritePointer<int32_t>()[0] = 5;
+  cellTypes32.GetWritePointer<int32_t>()[1] = 9;
+  explicitCells.ExplicitCellTypes = cellTypes32;
+  ok = ExpectStepRefused("explicit-cell-types", { { explicitCells } }, 0, "must be uint8") && ok;
+
+  if (!ok)
+  {
+    return 1;
+  }
+  std::cout << "PASS TestArrayTypes\n";
+  return 0;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -937,6 +1043,7 @@ int main(int argc, char** argv)
   ret += TestWriteReadRoundTrip();
   ret += TestInvalidPartitions();
   ret += TestPointsWithoutCells();
+  ret += TestArrayTypes();
 
 #if FIDES_USE_MPI
   MPI_Finalize();

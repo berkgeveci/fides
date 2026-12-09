@@ -63,7 +63,12 @@ namespace fides
 namespace
 {
 
-/// Helper: write a typed buffer to ADIOS with selection.
+/// Helper: write a typed buffer to ADIOS with selection. Throws when the
+/// variable is not defined with element type \c T: dropping the block would
+/// shift the blocks of the later partitions onto the earlier ones on read.
+/// The planning phase checks the element types of every array before
+/// anything is put (see CheckArrayTypesOf and CheckArrayTypesAgreed), so
+/// this is only a guard.
 template <typename T>
 void PutTypedArray(adios2::IO& io,
                    adios2::Engine& engine,
@@ -76,7 +81,12 @@ void PutTypedArray(adios2::IO& io,
   auto var = io.InquireVariable<T>(name);
   if (!var)
   {
-    return;
+    const std::string defined = io.VariableType(name);
+    throw std::runtime_error("FidesWriter: cannot put an array of element type " +
+                             adios2::GetType<T>() + " to the variable '" + name + "', which " +
+                             (defined.empty() ? std::string("is not defined")
+                                              : "is defined with element type " + defined) +
+                             ".");
   }
   var.SetShape(shape);
   adios2::Box<adios2::Dims> sel(offset, count);
@@ -673,6 +683,12 @@ bool HasCellBlocks(const PartitionInfo& p)
 /// The kinds of polydata cells, in the order of vtkPolyData's cell arrays
 /// (see GetPolyDataRole), and the prefixes of their variables.
 constexpr std::array<const char*, 4> kPolyDataKinds = { "verts", "lines", "polys", "strips" };
+
+/// The element types of the variables of the cell types and of the number
+/// of vertices per cell of explicit cells, fixed by the writer (they are
+/// those of VTK and Viskores). A partition's arrays must have them.
+constexpr DataType kExplicitCellTypes = DataType::UInt8;
+constexpr DataType kExplicitNumVerts = DataType::Int32;
 
 /// Fill a schema body object with coordinate_system + cell_set + fields
 /// (+ step_variable when hasTime). The variable references are bare; on
@@ -2129,11 +2145,13 @@ struct FidesWriter::Impl
     }
   }
 
-  /// Define the variables of a data set target in its first step. The
-  /// element types of the cell arrays come from \c plan, agreed among the
-  /// ranks, since a rank (or a partition) without cells has none of its own,
-  /// and so do the fields; the coordinates come from this rank's first
-  /// partition.
+  /// Define the variables of a data set target in its first step, on every
+  /// rank, a rank without partitions included: it may write to them in a
+  /// later step. The element types of the coordinate and cell arrays, and
+  /// the fields, come from \c plan, agreed among the ranks (those of the
+  /// lowest rank with such arrays), since a rank (or a partition) without
+  /// them has none of its own; CheckArrayTypesOf and CheckArrayTypesAgreed
+  /// hold every partition, on every rank and in every step, to them.
   void DefineVariables(const std::vector<PartitionInfo>& partitions, const DataSetPlan& plan)
   {
     if (partitions.empty() && this->TotalNumberOfDataSets == 0)
@@ -2141,32 +2159,30 @@ struct FidesWriter::Impl
       return;
     }
 
-    // Get a representative partition (from any rank that has one)
-    const PartitionInfo* rep = partitions.empty() ? nullptr : partitions.data();
-
+    const DataSetTypes& types = plan.Types;
     if (this->GlobalCoordType == PartitionInfo::CoordType::Uniform)
     {
       this->DefineUniformVariables();
     }
     else if (this->GlobalCoordType == PartitionInfo::CoordType::Rectilinear)
     {
-      this->DefineRectilinearVariables(rep);
+      this->DefineRectilinearVariables(types.CoordinateArrays);
     }
     else if (this->GlobalCellType == PartitionInfo::CellType::Structured)
     {
-      this->DefineStructuredExplicitVariables(rep);
+      this->DefineStructuredExplicitVariables(types.CoordinateArrays);
     }
     else if (this->GlobalCellType == PartitionInfo::CellType::SingleType)
     {
-      this->DefineSingleTypeVariables(rep, plan.Connectivity);
+      this->DefineSingleTypeVariables(types.CoordinateArrays, types.Connectivity);
     }
     else if (this->GlobalCellType == PartitionInfo::CellType::Explicit)
     {
-      this->DefineExplicitVariables(rep, plan.Connectivity);
+      this->DefineExplicitVariables(types.CoordinateArrays, types.Connectivity);
     }
     else if (this->GlobalCellType == PartitionInfo::CellType::PolyData)
     {
-      this->DefinePolyDataVariables(rep, plan);
+      this->DefinePolyDataVariables(types);
     }
 
     // Define field variables
@@ -2185,11 +2201,9 @@ struct FidesWriter::Impl
     this->IO.DefineVariable<int64_t>(this->PrefixedName("start"), shape, offset, size);
   }
 
-  void DefineStructuredExplicitVariables(const PartitionInfo* rep)
+  void DefineStructuredExplicitVariables(DataType coordType)
   {
     // Coordinates: Nx3
-    DataType coordType =
-      (rep && rep->ExplicitCoords.IsValid()) ? rep->ExplicitCoords.Type : DataType::Float64;
     std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
     std::vector<size_t> offset = { this->CoordOffset, 0 };
     std::vector<size_t> count = { this->LocalPoints, 3 };
@@ -2202,7 +2216,7 @@ struct FidesWriter::Impl
     this->IO.DefineVariable<size_t>(this->PrefixedName("dims"), shape, offset, count);
   }
 
-  void DefineRectilinearVariables(const PartitionInfo* rep)
+  void DefineRectilinearVariables(DataType coordType)
   {
     std::vector<size_t> shape, offset, size;
 
@@ -2210,8 +2224,6 @@ struct FidesWriter::Impl
     offset = { 3 * this->DataSetOffset };
     size = { 3 * this->NumberOfDataSets };
     this->IO.DefineVariable<size_t>(this->PrefixedName("dims"), shape, offset, size);
-
-    DataType coordType = (rep && rep->XCoords.IsValid()) ? rep->XCoords.Type : DataType::Float64;
 
     shape = { this->TotalXCoords };
     offset = { this->XCoordsOffset };
@@ -2229,11 +2241,9 @@ struct FidesWriter::Impl
     DefineVariable(this->IO, this->PrefixedName("z_array"), coordType, shape, offset, size);
   }
 
-  void DefineSingleTypeVariables(const PartitionInfo* rep, DataType connType)
+  void DefineSingleTypeVariables(DataType coordType, DataType connType)
   {
     // Coordinates: Nx3
-    DataType coordType =
-      (rep && rep->ExplicitCoords.IsValid()) ? rep->ExplicitCoords.Type : DataType::Float64;
     std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
     std::vector<size_t> offset = { this->CoordOffset, 0 };
     std::vector<size_t> count = { this->LocalPoints, 3 };
@@ -2246,24 +2256,27 @@ struct FidesWriter::Impl
     DefineVariable(this->IO, this->PrefixedName("connectivity"), connType, shape, offset, count);
   }
 
-  void DefineExplicitVariables(const PartitionInfo* rep, DataType connType)
+  /// The cell types and vertex counts of explicit cells are always uint8
+  /// and int32 (see kExplicitCellTypes); the connectivity is agreed.
+  void DefineExplicitVariables(DataType coordType, DataType connType)
   {
-    DataType coordType =
-      (rep && rep->ExplicitCoords.IsValid()) ? rep->ExplicitCoords.Type : DataType::Float64;
-
     std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
     std::vector<size_t> offset = { this->CoordOffset, 0 };
     std::vector<size_t> count = { this->LocalPoints, 3 };
     DefineVariable(this->IO, this->PrefixedName("coordinates"), coordType, shape, offset, count);
 
-    this->IO.DefineVariable<uint8_t>(this->PrefixedName("cell_types"),
-                                     { this->TotalExplicitCells },
-                                     { this->CellOffset },
-                                     { this->LocalCells });
-    this->IO.DefineVariable<int32_t>(this->PrefixedName("num_verts"),
-                                     { this->TotalExplicitCells },
-                                     { this->CellOffset },
-                                     { this->LocalCells });
+    DefineVariable(this->IO,
+                   this->PrefixedName("cell_types"),
+                   kExplicitCellTypes,
+                   { this->TotalExplicitCells },
+                   { this->CellOffset },
+                   { this->LocalCells });
+    DefineVariable(this->IO,
+                   this->PrefixedName("num_verts"),
+                   kExplicitNumVerts,
+                   { this->TotalExplicitCells },
+                   { this->CellOffset },
+                   { this->LocalCells });
 
     shape = { this->TotalExplicitConns };
     offset = { this->ConnOffset };
@@ -2271,15 +2284,13 @@ struct FidesWriter::Impl
     DefineVariable(this->IO, this->PrefixedName("connectivity"), connType, shape, offset, count);
   }
 
-  void DefinePolyDataVariables(const PartitionInfo* rep, const DataSetPlan& plan)
+  void DefinePolyDataVariables(const DataSetTypes& types)
   {
-    DataType coordType =
-      (rep && rep->ExplicitCoords.IsValid()) ? rep->ExplicitCoords.Type : DataType::Float64;
-
     std::vector<size_t> shape = { this->TotalNumberOfCoords, 3 };
     std::vector<size_t> offset = { this->CoordOffset, 0 };
     std::vector<size_t> count = { this->LocalPoints, 3 };
-    DefineVariable(this->IO, this->PrefixedName("coordinates"), coordType, shape, offset, count);
+    DefineVariable(
+      this->IO, this->PrefixedName("coordinates"), types.CoordinateArrays, shape, offset, count);
 
     // Define two 1-D streams per kind of cells, but only for the kinds
     // some partition has (agreed among the ranks, with the element types of
@@ -2287,20 +2298,20 @@ struct FidesWriter::Impl
     // variables for "no cells of this kind".
     for (size_t r = 0; r < this->PolyDataRoles.size(); ++r)
     {
-      if (!plan.Types.Kinds[r])
+      if (!types.Kinds[r])
       {
         continue;
       }
       const auto& role = this->PolyDataRoles[r];
       DefineVariable(this->IO,
                      this->PrefixedName(role.Name + "_offsets"),
-                     plan.KindOffsets[r],
+                     types.KindOffsets[r],
                      { role.TotalOffsets },
                      { role.OffsetsRankStart },
                      { role.LocalOffsets });
       DefineVariable(this->IO,
                      this->PrefixedName(role.Name + "_connectivity"),
-                     plan.KindConnectivity[r],
+                     types.KindConnectivity[r],
                      { role.TotalConn },
                      { role.ConnRankStart },
                      { role.LocalConn });
@@ -2581,12 +2592,6 @@ struct FidesWriter::Impl
     size_t cellOff = this->CellOffset;
     size_t connOff = this->ConnOffset;
 
-    auto shapesVar = this->IO.InquireVariable<uint8_t>(this->PrefixedName("cell_types"));
-    auto vertsVar = this->IO.InquireVariable<int32_t>(this->PrefixedName("num_verts"));
-
-    shapesVar.SetShape({ this->TotalExplicitCells });
-    vertsVar.SetShape({ this->TotalExplicitCells });
-
     for (const auto& p : partitions)
     {
       size_t nCells = p.NumberOfCells();
@@ -2611,35 +2616,31 @@ struct FidesWriter::Impl
         continue;
       }
 
-      // Cell types
-      if (p.ExplicitCellTypes.IsValid())
-      {
-        adios2::Box<adios2::Dims> sel({ cellOff }, { nCells });
-        shapesVar.SetSelection(sel);
-        this->Engine.Put<uint8_t>(shapesVar, p.ExplicitCellTypes.GetPointer<uint8_t>());
-      }
-
-      // Num verts
-      if (p.ExplicitNumVerts.IsValid())
-      {
-        adios2::Box<adios2::Dims> sel({ cellOff }, { nCells });
-        vertsVar.SetSelection(sel);
-        this->Engine.Put<int32_t>(vertsVar, p.ExplicitNumVerts.GetPointer<int32_t>());
-      }
-
-      // Connectivity
-      if (p.ExplicitConnectivity.IsValid())
-      {
-        size_t nConns = p.ExplicitConnectivity.NumValues;
-        PutRawArray(this->IO,
-                    this->Engine,
-                    this->PrefixedName("connectivity"),
-                    p.ExplicitConnectivity,
-                    { this->TotalExplicitConns },
-                    { connOff },
-                    { nConns });
-        connOff += nConns;
-      }
+      // A partition with cells has one cell type and one vertex count per
+      // cell, and connectivity (ValidatePartitionInfo).
+      PutRawArray(this->IO,
+                  this->Engine,
+                  this->PrefixedName("cell_types"),
+                  p.ExplicitCellTypes,
+                  { this->TotalExplicitCells },
+                  { cellOff },
+                  { nCells });
+      PutRawArray(this->IO,
+                  this->Engine,
+                  this->PrefixedName("num_verts"),
+                  p.ExplicitNumVerts,
+                  { this->TotalExplicitCells },
+                  { cellOff },
+                  { nCells });
+      const size_t nConns = p.ExplicitConnectivity.NumValues;
+      PutRawArray(this->IO,
+                  this->Engine,
+                  this->PrefixedName("connectivity"),
+                  p.ExplicitConnectivity,
+                  { this->TotalExplicitConns },
+                  { connOff },
+                  { nConns });
+      connOff += nConns;
 
       cellOff += nCells;
     }
@@ -2695,18 +2696,26 @@ struct FidesWriter::Impl
                     { offsetsCursor[r] },
                     { nOffsets });
         offsetsCursor[r] += nOffsets;
-        if (ref.Connectivity.IsValid())
+        // Cells without vertices have offsets but no connectivity; the
+        // variable still gets a block for the partition.
+        if (!ref.Connectivity.IsValid())
         {
-          const size_t n = ref.Connectivity.NumValues;
-          PutRawArray(this->IO,
-                      this->Engine,
-                      this->PrefixedName(role.Name + "_connectivity"),
-                      ref.Connectivity,
-                      { role.TotalConn },
-                      { connCursor[r] },
-                      { n });
-          connCursor[r] += n;
+          PutEmptyBlock(this->IO,
+                        this->Engine,
+                        this->PrefixedName(role.Name + "_connectivity"),
+                        role.TotalConn,
+                        connCursor[r]);
+          continue;
         }
+        const size_t n = ref.Connectivity.NumValues;
+        PutRawArray(this->IO,
+                    this->Engine,
+                    this->PrefixedName(role.Name + "_connectivity"),
+                    ref.Connectivity,
+                    { role.TotalConn },
+                    { connCursor[r] },
+                    { n });
+        connCursor[r] += n;
       }
     }
   }
@@ -3134,9 +3143,74 @@ struct FidesWriter::Impl
 
   // --- Data sets ---
 
+  /// The arrays of a data set partition whose variables are defined with an
+  /// element type agreed among the ranks in the target's first step (see
+  /// DataSetTypes), each in a column of DataSetPlan::HighestType. Those of
+  /// a column all go to one variable, or, for rectilinear coordinates, to
+  /// three variables of one element type. The other variables of a data set
+  /// have fixed element types: uniform coordinates and dims, and the cell
+  /// types and vertex counts of explicit cells (see kExplicitCellTypes).
+  enum ArrayColumn : size_t
+  {
+    kCoordinateArrays = 0,       // explicit coordinates, or rectilinear x, y and z
+    kConnectivityArray = 1,      // of a single-type or explicit cell set
+    kKindOffsetsArrays = 2,      // 4: of each kind of polydata cells
+    kKindConnectivityArrays = 6, // 4: of each kind of polydata cells
+    kArrays = 10
+  };
+
+  /// One array of a partition (see ArrayColumn).
+  struct TypedArray
+  {
+    size_t Column;
+    std::string Name;
+    const RawArray* Array;
+  };
+
+  /// The arrays of \c p with values, by ArrayColumn.
+  static std::vector<TypedArray> ArraysOf(const PartitionInfo& p)
+  {
+    std::vector<TypedArray> arrays;
+    if (p.Coordinates == PartitionInfo::CoordType::Rectilinear)
+    {
+      arrays = { { kCoordinateArrays, "x coordinates", &p.XCoords },
+                 { kCoordinateArrays, "y coordinates", &p.YCoords },
+                 { kCoordinateArrays, "z coordinates", &p.ZCoords } };
+    }
+    else if (p.Coordinates == PartitionInfo::CoordType::Explicit)
+    {
+      arrays = { { kCoordinateArrays, "coordinates", &p.ExplicitCoords } };
+    }
+    if (p.Cells == PartitionInfo::CellType::SingleType)
+    {
+      arrays.push_back({ kConnectivityArray, "connectivity", &p.SingleTypeConnectivity });
+    }
+    else if (p.Cells == PartitionInfo::CellType::Explicit)
+    {
+      arrays.push_back({ kConnectivityArray, "connectivity", &p.ExplicitConnectivity });
+    }
+    else if (p.Cells == PartitionInfo::CellType::PolyData)
+    {
+      for (size_t r = 0; r < 4; ++r)
+      {
+        auto ref = GetPolyDataRole(p, static_cast<int>(r));
+        const std::string kind = std::string("polydata ") + kPolyDataKinds[r];
+        arrays.push_back({ kKindOffsetsArrays + r, kind + " offsets", &ref.Offsets });
+        arrays.push_back(
+          { kKindConnectivityArrays + r, kind + " connectivity", &ref.Connectivity });
+      }
+    }
+    arrays.erase(std::remove_if(arrays.begin(),
+                                arrays.end(),
+                                [](const TypedArray& a) { return !a.Array->IsValid(); }),
+                 arrays.end());
+    return arrays;
+  }
+
   /// What rule 7 fixes for a data set target in its first step: the
   /// coordinate and cell types, the shape of the cells of a single-type
-  /// cell set, and the kinds of cells of polydata, which the schema names.
+  /// cell set, and the kinds of cells of polydata, which the schema names,
+  /// and the element types its variables are defined with.
   struct DataSetTypes
   {
     PartitionInfo::CoordType Coordinates = PartitionInfo::CoordType::Uniform;
@@ -3147,6 +3221,21 @@ struct FidesWriter::Impl
     /// Of polydata: the kinds of cells (see kPolyDataKinds) some partition
     /// has, on any rank.
     std::array<bool, 4> Kinds{};
+    /// The element types of the arrays (see ArraysOf), those of the lowest
+    /// rank with such an array. The rank with data first has coordinates
+    /// (of uniform coordinates, Float64 stands for none). The connectivity
+    /// of a single-type or explicit cell set is that of the lowest rank
+    /// with cells (Int64 when none has), and so are, per kind of polydata
+    /// cells, the offsets and connectivity of the lowest rank with such
+    /// cells (Int64 when none has).
+    DataType CoordinateArrays = DataType::Float64;
+    DataType Connectivity = DataType::Int64;
+    std::array<DataType, 4> KindOffsets{
+      { DataType::Int64, DataType::Int64, DataType::Int64, DataType::Int64 }
+    };
+    std::array<DataType, 4> KindConnectivity{
+      { DataType::Int64, DataType::Int64, DataType::Int64, DataType::Int64 }
+    };
 
     std::string ToString() const
     {
@@ -3200,21 +3289,17 @@ struct FidesWriter::Impl
     DataSetTypes Types;
     /// The ranks with data do not have the same types (or cell shape).
     bool Differs = false;
-    /// The element type of the connectivity of a single-type or explicit
-    /// cell set: that of the lowest rank with cells (Int64 when no rank has
-    /// cells). A rank without cells has none of its own, and every rank
-    /// defines the variable, in the target's first step.
-    DataType Connectivity = DataType::Int64;
-    /// Of polydata, per kind of cells: the element types of the offsets and
-    /// connectivity of the lowest rank that has such cells (Int64 when none
-    /// has), and the lowest rank with a partition without them (or -1).
-    std::array<DataType, 4> KindOffsets{
-      { DataType::Int64, DataType::Int64, DataType::Int64, DataType::Int64 }
-    };
-    std::array<DataType, 4> KindConnectivity{
-      { DataType::Int64, DataType::Int64, DataType::Int64, DataType::Int64 }
-    };
+    /// Of polydata, per kind of cells: the lowest rank with a partition
+    /// without them, or -1.
     std::array<int, 4> LacksKind{ { -1, -1, -1, -1 } };
+    /// Per array of ArrayColumn: the largest and the smallest element type
+    /// that the ranks with such an array have, or -1 when none has. A rank
+    /// without the array (without data, or without cells) has no element
+    /// type of its own, and every rank defines its variable, in the target's
+    /// first step, with that of the lowest rank with it (see DataSetTypes);
+    /// every rank that has it must have that one (CheckArrayTypesAgreed).
+    std::array<long long, kArrays> HighestType{};
+    std::array<long long, kArrays> LowestType{};
     /// The fields of the target: in its first step, those of all
     /// partitions of all ranks (see ShareFirstStepFields), later those of
     /// its first step. Per field, the lowest rank with a partition that has
@@ -3244,28 +3329,31 @@ struct FidesWriter::Impl
     return out;
   }
 
-  /// The element type of the connectivity of \c partitions: that of the
-  /// first single-type or explicit partition with cells, or none.
-  static bool ConnectivityTypeOf(const std::vector<PartitionInfo>& partitions, DataType& type)
+  /// This rank's element type of each array of ArrayColumn: that of its
+  /// first partition with such an array (they all have the same one, see
+  /// CheckArrayTypesOf), or -1 when it has none.
+  static std::array<long long, kArrays> ArrayTypesOf(const std::vector<PartitionInfo>& partitions)
   {
+    std::array<long long, kArrays> types;
+    types.fill(-1);
     for (const auto& p : partitions)
     {
-      const RawArray* conn = p.Cells == PartitionInfo::CellType::SingleType
-        ? &p.SingleTypeConnectivity
-        : p.Cells == PartitionInfo::CellType::Explicit ? &p.ExplicitConnectivity : nullptr;
-      if (conn && conn->IsValid())
+      for (const auto& array : ArraysOf(p))
       {
-        type = conn->Type;
-        return true;
+        if (types[array.Column] < 0)
+        {
+          types[array.Column] = static_cast<long long>(array.Array->Type);
+        }
       }
     }
-    return false;
+    return types;
   }
 
   /// The entries of a data set target in the row of Agree, from its first
   /// column: AppendValue pairs of the types that must agree (rule 7), then
-  /// the RankIf and RankPayload entries. After the target's first step,
-  /// two RankIf entries per field of the first step follow them.
+  /// the RankIf and RankPayload entries, then an AppendValue pair of the
+  /// element type of each array of ArrayColumn. After the target's first
+  /// step, two RankIf entries per field of the first step follow them.
   enum DataSetColumn : size_t
   {
     kHasData = 0,          // RankIf: has data
@@ -3279,11 +3367,14 @@ struct FidesWriter::Impl
     kLacksKind = 14,       // 4 RankIf: a polydata partition without cells of a kind
     kFieldsHash = 18,      // AppendValue: hash of the rank's fields (first step)
     kWithoutData = 20,     // RankIf: has no data (first step)
-    kDataSetRowWidth = 21, // the number of entries before those of the fields
+    kCoordinateType = 21,  // RankPayload: coordinate element type
+    kArrayTypes = 22,      // kArrays AppendValue: element type of each ArrayColumn
+    kDataSetRowWidth = 42, // the number of entries before those of the fields
     kFieldOn = 0,          // per field, from kDataSetRowWidth + 2 * field: RankIf,
                            //   a partition has values of it
     kFieldOff = 1          //   RankIf, a partition with points (cells) has none
   };
+  static_assert(kArrayTypes + 2 * kArrays == kDataSetRowWidth, "row layout");
 
   /// The number of entries of a data set target with \c numFields fields
   /// of its first step in the row of Agree.
@@ -3306,41 +3397,30 @@ struct FidesWriter::Impl
     AppendValue(row, has, static_cast<long long>(types.Cells));
     AppendValue(row, types.VertsPerCell > 0, types.Shape);
     AppendValue(row, types.VertsPerCell > 0, types.VertsPerCell);
-    DataType conn = DataType::Int64;
-    const bool hasConn = ConnectivityTypeOf(partitions, conn);
-    row.push_back(this->RankPayload(hasConn, static_cast<long long>(conn)));
+    const auto arrayTypes = ArrayTypesOf(partitions);
+    const long long conn = arrayTypes[kConnectivityArray];
+    row.push_back(this->RankPayload(conn >= 0, conn));
     // The kinds of polydata cells are merged (a maximum of RankIf-like
     // entries is "some rank has"), not compared: each partition puts an
     // empty block of the kinds it lacks.
     std::array<long long, 4> kinds;
     std::array<long long, 4> lacks;
-    for (int r = 0; r < 4; ++r)
+    for (size_t r = 0; r < 4; ++r)
     {
-      const RawArray* offsets = nullptr;
-      const RawArray* conns = nullptr;
       bool lack = false;
       for (const auto& p : partitions)
       {
-        if (p.Cells != PartitionInfo::CellType::PolyData)
-        {
-          continue;
-        }
-        auto ref = GetPolyDataRole(p, r);
-        if (!ref.Offsets.IsValid())
-        {
-          lack = true;
-        }
-        else if (!offsets)
-        {
-          offsets = &ref.Offsets;
-          conns = &ref.Connectivity;
-        }
+        lack = lack ||
+          (p.Cells == PartitionInfo::CellType::PolyData &&
+           !GetPolyDataRole(p, static_cast<int>(r)).Offsets.IsValid());
       }
-      const long long payload = offsets
-        ? static_cast<long long>(offsets->Type) * 16 + static_cast<long long>(conns->Type)
-        : 0;
-      kinds[static_cast<size_t>(r)] = this->RankPayload(offsets != nullptr, payload);
-      lacks[static_cast<size_t>(r)] = this->RankIf(lack);
+      // Cells without vertices have offsets but no connectivity.
+      const long long offsets = arrayTypes[kKindOffsetsArrays + r];
+      const long long conns = arrayTypes[kKindConnectivityArrays + r];
+      const long long payload =
+        offsets * 16 + (conns >= 0 ? conns : static_cast<long long>(DataType::Int64));
+      kinds[r] = this->RankPayload(offsets >= 0, payload);
+      lacks[r] = this->RankIf(lack);
     }
     row.insert(row.end(), kinds.begin(), kinds.end());
     row.insert(row.end(), lacks.begin(), lacks.end());
@@ -3348,6 +3428,15 @@ struct FidesWriter::Impl
     // the same fields, which they then hold already (ShareFirstStepFields).
     AppendValue(row, first && has, first ? HashValue(fields.Serialize()) : 0);
     row.push_back(this->RankIf(first && !has));
+    // The element types of the arrays: that of the lowest rank with
+    // coordinates defines their variables, and all ranks must have the same
+    // ones (CheckArrayTypesAgreed).
+    const long long coords = arrayTypes[kCoordinateArrays];
+    row.push_back(this->RankPayload(coords >= 0, coords));
+    for (size_t a = 0; a < kArrays; ++a)
+    {
+      AppendValue(row, arrayTypes[a] >= 0, arrayTypes[a]);
+    }
     // Later, whether each field of the first step is on some partition, and
     // missing from some.
     for (size_t k = 0; k < numFields; ++k)
@@ -3366,6 +3455,8 @@ struct FidesWriter::Impl
                                     const std::vector<FieldDefinition>* fields)
   {
     DataSetPlan plan;
+    plan.HighestType.fill(-1);
+    plan.LowestType.fill(-1);
     plan.Root = LowestRank(agreed[column + kHasData]);
     plan.HasData = plan.Root >= 0;
     if (fields)
@@ -3395,10 +3486,15 @@ struct FidesWriter::Impl
       plan.Types.Shape = agreed[column + kShape];
       plan.Types.VertsPerCell = agreed[column + kVertsPerCell];
     }
+    const long long coords = LowestRankPayload(agreed[column + kCoordinateType]);
+    if (coords >= 0)
+    {
+      plan.Types.CoordinateArrays = static_cast<DataType>(coords);
+    }
     const long long conn = LowestRankPayload(agreed[column + kConnectivity]);
     if (conn >= 0)
     {
-      plan.Connectivity = static_cast<DataType>(conn);
+      plan.Types.Connectivity = static_cast<DataType>(conn);
     }
     for (size_t r = 0; r < 4; ++r)
     {
@@ -3406,10 +3502,16 @@ struct FidesWriter::Impl
       plan.Types.Kinds[r] = types >= 0;
       if (types >= 0)
       {
-        plan.KindOffsets[r] = static_cast<DataType>(types / 16);
-        plan.KindConnectivity[r] = static_cast<DataType>(types % 16);
+        plan.Types.KindOffsets[r] = static_cast<DataType>(types / 16);
+        plan.Types.KindConnectivity[r] = static_cast<DataType>(types % 16);
       }
       plan.LacksKind[r] = LowestRank(agreed[column + kLacksKind + r]);
+    }
+    for (size_t a = 0; a < kArrays; ++a)
+    {
+      const size_t c = column + kArrayTypes + 2 * a;
+      plan.HighestType[a] = agreed[c] == kNone ? -1 : agreed[c];
+      plan.LowestType[a] = agreed[c] == kNone ? -1 : -agreed[c + 1];
     }
     return plan;
   }
@@ -3523,6 +3625,156 @@ struct FidesWriter::Impl
     }
   }
 
+  /// The element type, as ArrayTypesOf gives it, of the variable of each
+  /// array of ArrayColumn as \c types defines it.
+  static long long DefinedType(const DataSetTypes& types, size_t column)
+  {
+    if (column == kCoordinateArrays)
+    {
+      return static_cast<long long>(types.CoordinateArrays);
+    }
+    if (column == kConnectivityArray)
+    {
+      return static_cast<long long>(types.Connectivity);
+    }
+    if (column < kKindConnectivityArrays)
+    {
+      return static_cast<long long>(types.KindOffsets[column - kKindOffsetsArrays]);
+    }
+    return static_cast<long long>(types.KindConnectivity[column - kKindConnectivityArrays]);
+  }
+
+  /// The name of the arrays of \c column in messages.
+  static std::string ArrayName(size_t column)
+  {
+    if (column == kCoordinateArrays)
+    {
+      return "coordinates";
+    }
+    if (column == kConnectivityArray)
+    {
+      return "connectivity";
+    }
+    if (column < kKindConnectivityArrays)
+    {
+      return std::string("polydata ") + kPolyDataKinds[column - kKindOffsetsArrays] + " offsets";
+    }
+    return std::string("polydata ") + kPolyDataKinds[column - kKindConnectivityArrays] +
+      " connectivity";
+  }
+
+  static std::string TypeName(long long type)
+  {
+    return ConvertDataTypeToString(static_cast<DataType>(type));
+  }
+
+  /// The element types of the coordinate and cell arrays, within this
+  /// rank's \c partitions: each array of ArrayColumn has the same element
+  /// type in every partition (the x, y and z coordinates of a rectilinear
+  /// grid too, which have one element type in the schema), and the cell
+  /// types and vertex counts of explicit cells have the fixed ones (see
+  /// kExplicitCellTypes). CheckArrayTypesAgreed compares them among the
+  /// ranks and with the first step. Local to the rank; returns the error.
+  std::string CheckArrayTypesOf(const std::vector<PartitionInfo>& partitions,
+                                const std::string& label) const
+  {
+    std::array<long long, kArrays> firstType;
+    firstType.fill(-1);
+    std::array<std::string, kArrays> firstName;
+    std::array<size_t, kArrays> firstIndex{};
+    for (size_t i = 0; i < partitions.size(); ++i)
+    {
+      const auto& p = partitions[i];
+      const std::string where = label + ", partition " + std::to_string(i) +
+        (this->NumRanks > 1 ? " on MPI rank " + std::to_string(this->Rank) : std::string());
+      for (const auto& array : ArraysOf(p))
+      {
+        const size_t c = array.Column;
+        const auto type = static_cast<long long>(array.Array->Type);
+        if (firstType[c] < 0)
+        {
+          firstType[c] = type;
+          firstName[c] = array.Name;
+          firstIndex[c] = i;
+        }
+        else if (firstType[c] != type)
+        {
+          return where + ": the " + array.Name + " have elements of type " + TypeName(type) +
+            ", but the " + firstName[c] + " of partition " + std::to_string(firstIndex[c]) +
+            " have " + TypeName(firstType[c]) + "." + kSameElementType;
+        }
+      }
+      if (p.Cells == PartitionInfo::CellType::Explicit && p.NumberOfCells() > 0)
+      {
+        for (const auto& [array, type, name] :
+             { std::make_tuple(&p.ExplicitCellTypes, kExplicitCellTypes, "cell types"),
+               std::make_tuple(&p.ExplicitNumVerts, kExplicitNumVerts, "vertex counts") })
+        {
+          if (array->Type != type)
+          {
+            return where + ": the " + name + " of its explicit cells have elements of type " +
+              ConvertDataTypeToString(array->Type) + ", but they must be " +
+              ConvertDataTypeToString(type) + ".";
+          }
+        }
+      }
+    }
+    return {};
+  }
+
+  /// What every message about the element type of an array ends with.
+  static constexpr const char* kSameElementType = " Every partition, on every rank and in every "
+                                                  "step, must use the same element type for it.";
+
+  /// The element types of the coordinate and cell arrays among the ranks
+  /// (each rank's partitions agree, see CheckArrayTypesOf): every rank that
+  /// has an array of ArrayColumn must have the element type of the others,
+  /// and, after the target's first step, that of its variable (see
+  /// DataSetTypes), which the first step defined. \c key is "" for Write,
+  /// the item name for a collection. Identical on every rank.
+  void CheckArrayTypesAgreed(const std::string& key,
+                             const DataSetPlan& plan,
+                             const std::string& label) const
+  {
+    auto it = this->DataSetTargets.find(key);
+    const DataSetTypes* defined = it == this->DataSetTargets.end() ? nullptr : &it->second;
+    for (size_t c = 0; c < kArrays; ++c)
+    {
+      const long long type = plan.HighestType[c];
+      if (type < 0)
+      {
+        continue;
+      }
+      if (plan.LowestType[c] != type)
+      {
+        throw std::runtime_error(label + ": the MPI ranks have " + ArrayName(c) +
+                                 " of different element types (" + TypeName(plan.LowestType[c]) +
+                                 " and " + TypeName(type) + ")." + kSameElementType);
+      }
+      if (!defined || DefinedType(*defined, c) == type)
+      {
+        continue;
+      }
+      // A kind of polydata cells that the first step did not have is
+      // refused by CheckDataSetTypes.
+      if (c >= kKindOffsetsArrays)
+      {
+        const size_t r =
+          c < kKindConnectivityArrays ? c - kKindOffsetsArrays : c - kKindConnectivityArrays;
+        if (!defined->Kinds[r])
+        {
+          continue;
+        }
+      }
+      throw std::runtime_error(
+        label + " has " + ArrayName(c) + " of element type " + TypeName(type) +
+        " in this step, but its variable was defined with " + TypeName(DefinedType(*defined, c)) +
+        " in the first step written (that of the lowest MPI rank with such "
+        "an array then, or int64 when there was none)." +
+        kSameElementType);
+    }
+  }
+
   /// A polydata partition without cells of a kind the schema lists puts an
   /// empty block of its variables (see WritePolyDataCells), which only some
   /// engines read back (see EngineReadsEmptyBlocks). \c kinds are those of
@@ -3591,6 +3843,18 @@ struct FidesWriter::Impl
           "fields. Only the BP5 and SST engines read empty blocks back, and this file is written "
           "with the " +
           this->Engine.Type() + " engine. Use BP5, or leave out partitions without cells.";
+      }
+      for (int r = 0; partitions[i].Cells == PartitionInfo::CellType::PolyData && r < 4; ++r)
+      {
+        auto ref = GetPolyDataRole(partitions[i], r);
+        if (ref.Offsets.IsValid() && !ref.Connectivity.IsValid())
+        {
+          return label + ", partition " + std::to_string(i) + ": has polydata " +
+            kPolyDataKinds[static_cast<size_t>(r)] +
+            " cells without vertices, so it needs an empty block of their connectivity. Only the "
+            "BP5 and SST engines read empty blocks back, and this file is written with the " +
+            this->Engine.Type() + " engine. Use BP5.";
+        }
       }
     }
     return {};
@@ -3833,6 +4097,10 @@ struct FidesWriter::Impl
     }
     if (error.empty())
     {
+      error = this->CheckArrayTypesOf(partitions, label);
+    }
+    if (error.empty())
+    {
       error = this->CheckRankDefinedVariables("", partitions, label);
     }
     if (error.empty())
@@ -3871,6 +4139,7 @@ struct FidesWriter::Impl
       CheckFirstStepShape(plan, label);
     }
     this->CheckDataSetTypes("", plan, label);
+    this->CheckArrayTypesAgreed("", plan, label);
     this->CheckPolyDataKindBlocks(
       plan, first ? plan.Types.Kinds : this->DataSetTargets.at("").Kinds, label);
     if (first)
@@ -4285,6 +4554,10 @@ struct FidesWriter::Impl
       }
       if (error.empty())
       {
+        error = this->CheckArrayTypesOf(partitions[i], "Collection item '" + items[i].Name + "'");
+      }
+      if (error.empty())
+      {
         error = this->CheckRankDefinedVariables(
           items[i].Name, partitions[i], "Collection item '" + items[i].Name + "'");
       }
@@ -4371,6 +4644,7 @@ struct FidesWriter::Impl
       {
         const std::string label = "Collection item '" + items[i].Name + "'";
         CheckFirstStepShape(plans[i], label);
+        this->CheckArrayTypesAgreed(items[i].Name, plans[i], label);
         this->CheckPolyDataKindBlocks(plans[i], plans[i].Types.Kinds, label);
       }
     }
@@ -4406,6 +4680,7 @@ struct FidesWriter::Impl
                                    "with data in the first step, so this item must stay empty.");
         }
         this->CheckDataSetTypes(items[i].Name, plans[i], label);
+        this->CheckArrayTypesAgreed(items[i].Name, plans[i], label);
         if (plans[i].HasData)
         {
           this->CheckPolyDataKindBlocks(
