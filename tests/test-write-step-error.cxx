@@ -912,6 +912,73 @@ bool TestSchemaBodyFails(const std::string& engine)
   return ok;
 }
 
+/// The ranks must agree on whether a step has a time: every rank writes it
+/// and the checks depend on it. With BP4, a step without data is refused
+/// unless it has a time, and the ranks that had set one used to go on while
+/// the others threw, and then waited for them forever.
+bool TestTimeOnSomeRanks(const std::string& engine)
+{
+  if (Size == 1)
+  {
+    return true;
+  }
+  const std::string label = "time on some ranks (" + engine + ")";
+  const std::string filename = "test-write-step-error-time-some-ranks-" + engine + ".bp";
+  const std::string refused = "SetCurrentTime() was called on some MPI ranks only";
+  RemoveBP(filename);
+  bool ok = true;
+  {
+#if FIDES_USE_MPI
+    fides::FidesWriter writer(filename, MPI_COMM_WORLD, engine);
+#else
+    fides::FidesWriter writer(filename, engine);
+#endif
+    const auto triangle = fides::CellShape::Triangle;
+    auto withTime = [&](double t) {
+      writer.BeginStep();
+      if (Rank == 0)
+      {
+        writer.SetCurrentTime(t);
+      }
+    };
+    withTime(0.0);
+    ok = cgtest::Throws(
+           [&]() { writer.Write({ Triangle(0.0, triangle) }); }, refused, label + ": first step") &&
+      ok;
+    ok = Check(!writer.IsStepOpen(), label + ": the refused step is still open") && ok;
+    try
+    {
+      writer.BeginStep();
+      writer.Write({ Triangle(100.0, triangle) });
+      writer.EndStep();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": write threw: " + e.what()) && ok;
+    }
+    // A later step without data.
+    withTime(1.0);
+    ok = cgtest::Throws([&]() { writer.Write(std::vector<fides::PartitionInfo>{}); },
+                        refused,
+                        label + ": step without data") &&
+      ok;
+    try
+    {
+      writer.Close();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": Close threw: " + e.what()) && ok;
+    }
+  }
+  ok = AllRanks(ok);
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestTimeOnSomeRanks (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -937,6 +1004,7 @@ int main(int argc, char** argv)
     ok = TestNoWriteStep(engine) && ok;
     ok = TestTimeOfDroppedStep(engine) && ok;
     ok = TestSchemaBodyFails(engine) && ok;
+    ok = TestTimeOnSomeRanks(engine) && ok;
   }
 
 #if FIDES_USE_MPI

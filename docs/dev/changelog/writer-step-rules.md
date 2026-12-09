@@ -46,6 +46,8 @@ them all at the top of each write, before anything is defined or put. A
   as a VTK or Viskores extraction error, which used to leave the other ranks
   waiting in a collective call. `FidesWriter::ThrowIfAnyRankFailed` reports
   such a failure, and `FidesWriter::NegotiateWriteKind` takes one too.
+- The time of a step (`SetCurrentTime`) must be set on every MPI rank or on
+  none; a step with a time on some ranks only is refused.
 - The same rules apply without MPI; no check depends on an MPI build any
   more.
 

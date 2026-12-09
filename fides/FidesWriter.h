@@ -105,6 +105,8 @@ namespace fides
 ///    writer stays usable: the step is ended, and later steps can be
 ///    written (see below).
 /// 10. Without MPI, or without a communicator, the same rules apply.
+/// 11. The time of a step (SetCurrentTime) is set on every rank, or on none.
+///     The ranks are expected to set the same value; this is not checked.
 ///
 /// Every write checks these rules before it defines or puts anything, and
 /// agrees on them among the MPI ranks. Every write therefore makes
@@ -255,6 +257,7 @@ public:
   /// as a step-scoped ADIOS2 scalar variable named "time". A data-set field
   /// may be named "time" (its variable is "points/time" or "cells/time"); a
   /// cell-grid array written to the variable "time" is refused (see rule 6).
+  /// With MPI, every rank must set the time of a step, or none (rule 11).
   void SetCurrentTime(double t);
 
   /// Set the field filter. Only fields whose names are in this set will be

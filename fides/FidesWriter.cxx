@@ -2488,6 +2488,24 @@ struct FidesWriter::Impl
     return width == 0 ? 0 : rows.size() / width;
   }
 
+  /// The time of a step is written, and named in the schema, by every rank,
+  /// and decides what the checks of a write do (CheckStepWithoutVariables,
+  /// CheckTimeName), so the ranks must agree on whether the step has one.
+  /// \c column is where each rank put whether it has a time (TimeSet).
+  /// Identical on every rank.
+  static void CheckTimeAgreed(const std::vector<long long>& rows, size_t width, size_t column)
+  {
+    for (size_t r = 1; r < NumberOfRows(rows, width); ++r)
+    {
+      if (rows[r * width + column] != rows[column])
+      {
+        throw std::runtime_error(
+          "FidesWriter: SetCurrentTime() was called on some MPI ranks only for this step. Every "
+          "rank must set the time of a step, or none.");
+      }
+    }
+  }
+
   /// Throw on every rank when a row of \c rows says its rank failed. The
   /// lowest such rank throws \c localError, and broadcasts it so that the
   /// others throw "MPI rank <r> failed: <its message>". All ranks see the
@@ -2867,11 +2885,12 @@ struct FidesWriter::Impl
     }
 
     // (b) One collective call.
-    std::vector<long long> row{ error.empty() ? 0 : 1 };
+    std::vector<long long> row{ error.empty() ? 0 : 1, this->TimeSet ? 1 : 0 };
     AppendDataSetRow(partitions, row);
     const auto rows = this->GatherRows(row);
     this->ThrowIfRowsFailed(rows, row.size(), error);
-    const DataSetPlan plan = ReadDataSetRows(rows, row.size(), 1, label);
+    CheckTimeAgreed(rows, row.size(), 1);
+    const DataSetPlan plan = ReadDataSetRows(rows, row.size(), 2, label);
 
     // (c) Against the first step.
     const bool first = this->FileKind == Kind::None;
@@ -3040,14 +3059,16 @@ struct FidesWriter::Impl
     }
 
     // (b) One collective call: failures, who has data, partition counts.
-    const auto rows =
-      this->GatherRows({ error.empty() ? 0 : 1, static_cast<long long>(local.Written.size()) });
-    this->ThrowIfRowsFailed(rows, 2, error);
+    const auto rows = this->GatherRows({ error.empty() ? 0 : 1,
+                                         static_cast<long long>(local.Written.size()),
+                                         this->TimeSet ? 1 : 0 });
+    this->ThrowIfRowsFailed(rows, 3, error);
+    CheckTimeAgreed(rows, 3, 2);
     int root = -1;
     size_t total = 0;
-    for (size_t r = 0; r < NumberOfRows(rows, 2); ++r)
+    for (size_t r = 0; r < NumberOfRows(rows, 3); ++r)
     {
-      const auto count = static_cast<size_t>(rows[r * 2 + 1]);
+      const auto count = static_cast<size_t>(rows[r * 3 + 1]);
       if (count > 0 && root < 0)
       {
         root = static_cast<int>(r);
@@ -3302,21 +3323,22 @@ struct FidesWriter::Impl
       names += item.Name;
       names += '\0'; // separator makes the hash sensitive to order
     }
-    const auto header =
-      this->GatherRows({ error.empty() ? 0 : 1,
-                         static_cast<long long>(items.size()),
-                         static_cast<long long>(std::hash<std::string>{}(names)) });
-    this->ThrowIfRowsFailed(header, 3, error);
-    for (size_t r = 1; r < NumberOfRows(header, 3); ++r)
+    const auto header = this->GatherRows({ error.empty() ? 0 : 1,
+                                           static_cast<long long>(items.size()),
+                                           static_cast<long long>(std::hash<std::string>{}(names)),
+                                           this->TimeSet ? 1 : 0 });
+    this->ThrowIfRowsFailed(header, 4, error);
+    CheckTimeAgreed(header, 4, 3);
+    for (size_t r = 1; r < NumberOfRows(header, 4); ++r)
     {
-      if (header[r * 3 + 1] != header[1])
+      if (header[r * 4 + 1] != header[1])
       {
         throw std::runtime_error(
           "WriteCollection: item count differs across ranks (" + std::to_string(header[1]) +
-          " on rank 0, " + std::to_string(header[r * 3 + 1]) + " on rank " + std::to_string(r) +
+          " on rank 0, " + std::to_string(header[r * 4 + 1]) + " on rank " + std::to_string(r) +
           "). vtkPartitionedDataSetCollection structure must be identical on all ranks.");
       }
-      if (header[r * 3 + 2] != header[2])
+      if (header[r * 4 + 2] != header[2])
       {
         throw std::runtime_error(
           "WriteCollection: item names or order differ across ranks. "
