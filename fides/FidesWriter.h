@@ -68,6 +68,12 @@ namespace fides
 ///    lists items of the collection, each at most once.
 /// 3. A data set partition has data when it has at least one point, a cell
 ///    grid partition when it has cells. Partitions without data are dropped.
+///    A single-type or explicit data set partition with points but no cells
+///    is written, with an empty block of each of its cell variables and
+///    cell fields, so that the blocks of every variable pair with the
+///    partitions; it reads back with its points and no cells. Only the BP5
+///    and SST engines read empty blocks back, so with other engines such a
+///    partition is refused. Use BP5.
 /// 4. A first step in which no target has data is refused.
 /// 5. The kind of the file (data sets, cell grid, collection) is fixed by
 ///    the first step; a step without data takes the file's write path.
@@ -94,11 +100,15 @@ namespace fides
 ///    (cell types, attributes, function spaces, array names and element
 ///    types). For a data set (or each collection item) the writer checks
 ///    the coordinate and cell types and, for cells of a single type, the
-///    cell shape and the number of vertices per cell; it does not compare
-///    the fields or the element types of the arrays (see "Not checked"
-///    below). A rank defines the variables of a data set from its own
-///    partitions in the data set's first step, so a rank without data for
-///    it then is refused when it has data for it in a later step.
+///    cell shape and the number of vertices per cell, which the schema
+///    names: partitions without cells take no part in it, but some
+///    partition must have cells in the data set's first step. The element
+///    type of the connectivity is that of the lowest rank with cells in the
+///    first step. The writer does not compare the fields or the element
+///    types of the arrays (see "Not checked" below). A rank defines the
+///    variables of its coordinates and fields from its own partitions in
+///    the data set's first step, so a rank without data for it then is
+///    refused when it has data for it in a later step.
 /// 8. The number of partitions may change between steps, except for a cell
 ///    grid with any static attribute (SetStaticCellAttributes): the reader
 ///    reads static attributes once and reuses them by block index, so every
@@ -121,15 +131,17 @@ namespace fides
 ///
 /// Not checked: for a data-set target (a Write of data sets, or an item of
 /// WriteCollection; cell grids are not affected, their structure is agreed
-/// among the ranks), each rank defines the target's ADIOS2 variables in the
-/// first step, from its first partition with data. The writer does not
-/// compare the fields (names, associations, element types, components) or
-/// the element types of the coordinate and cell arrays between partitions,
-/// ranks or steps, nor the kinds of cells of polydata between steps. What
-/// differs from that first partition may be left out of the file without
-/// an error: a field it does not have, or one that first appears in a later
-/// step; an array of another element type; polydata cells of a kind no rank
-/// had in the first step.
+/// among the ranks), each rank defines the target's coordinate and field
+/// variables in the first step, from its first partition with data (the
+/// element types of the cell arrays are agreed, see rule 7). The writer
+/// does not compare the fields (names, associations, element types,
+/// components) or the element types of the coordinate and cell arrays
+/// between partitions, ranks or steps, nor the kinds of cells of polydata
+/// between steps. What differs from that first partition (or from the
+/// agreed element type) may be left out of the file without an error: a
+/// field it does not have, or one that first appears in a later step; an
+/// array of another element type; polydata cells of a kind no rank had in
+/// the first step.
 ///
 /// When a write (or ThrowIfAnyRankFailed / NegotiateWriteKind) throws, the
 /// writer ends the current step itself, on every MPI rank: IsStepOpen()

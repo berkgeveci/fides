@@ -153,32 +153,35 @@ RawArray WrapFlatArray(const viskores::cont::UnknownArrayHandle& handle, int num
   return WrapBasicArray<T>(componentsArray, numComponents);
 }
 
-/// Extract a Viskores field's data into a RawArray, dispatching over the
+/// Extract a Viskores field's data into \c result, dispatching over the
 /// supported primitive types via FIDES_FOREACH_ATTRIBUTE_PRIMITIVE_STDTYPE_1ARG.
-RawArray ExtractFieldArray(const viskores::cont::Field& field)
+/// Returns false for an unsupported type. A field without values (a cell
+/// field of a partition without cells) is extracted as an empty array.
+bool ExtractFieldArray(const viskores::cont::Field& field, RawArray& result)
 {
   const auto& handle = field.GetData();
   int numComponents = static_cast<int>(handle.GetNumberOfComponentsFlat());
   if (numComponents <= 0)
   {
-    return RawArray();
+    return false;
   }
 
-  RawArray result;
-#define FIDES_TRY_EXTRACT(T)                                \
-  if (!result.IsValid() && handle.IsBaseComponentType<T>()) \
-  {                                                         \
-    result = WrapFlatArray<T>(handle, numComponents);       \
+  bool extracted = false;
+#define FIDES_TRY_EXTRACT(T)                          \
+  if (!extracted && handle.IsBaseComponentType<T>())  \
+  {                                                   \
+    result = WrapFlatArray<T>(handle, numComponents); \
+    extracted = true;                                 \
   }
   FIDES_FOREACH_ATTRIBUTE_PRIMITIVE_STDTYPE_1ARG(FIDES_TRY_EXTRACT)
 #undef FIDES_TRY_EXTRACT
 
-  if (!result.IsValid())
+  if (!extracted)
   {
     std::cerr << "FidesDataSetWriter: skipping field '" << field.GetName()
               << "': unsupported component type" << std::endl;
   }
-  return result;
+  return extracted;
 }
 
 /// Extract a Viskores coordinate system as an Nx3 explicit RawArray.
@@ -314,9 +317,14 @@ PartitionInfo ExtractPartition(const viskores::cont::DataSet& ds,
   {
     pi.Cells = PartitionInfo::CellType::SingleType;
     auto cs = cellSet.AsCellSet<SingleType>();
-    viskores::UInt8 shape = cs.GetCellShape(0);
-    pi.SingleCellShape = internal::ConvertCellShapeFromViskores(shape);
-    pi.VertsPerCell = cs.GetNumberOfPointsInCell(0);
+    // Without cells there is no shape to read; the writer takes it from the
+    // other partitions.
+    if (cs.GetNumberOfCells() > 0)
+    {
+      viskores::UInt8 shape = cs.GetCellShape(0);
+      pi.SingleCellShape = internal::ConvertCellShapeFromViskores(shape);
+      pi.VertsPerCell = cs.GetNumberOfPointsInCell(0);
+    }
 
     const auto& conn = cs.GetConnectivityArray(viskores::TopologyElementTagCell{},
                                                viskores::TopologyElementTagPoint{});
@@ -389,8 +397,8 @@ PartitionInfo ExtractPartition(const viskores::cont::DataSet& ds,
       continue;
     }
 
-    RawArray data = ExtractFieldArray(field);
-    if (!data.IsValid())
+    RawArray data;
+    if (!ExtractFieldArray(field, data))
     {
       continue;
     }

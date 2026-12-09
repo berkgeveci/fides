@@ -130,6 +130,63 @@ void PutRawArray(adios2::IO& io,
   }
 }
 
+/// Put an empty block of an already-defined global variable of element type
+/// \c T at \c offset in its first dimension, whose global size is \c total,
+/// keeping its other dimensions (the components). Returns false when the
+/// variable is not defined with that type.
+template <typename T>
+bool PutEmptyTypedBlock(adios2::IO& io,
+                        adios2::Engine& engine,
+                        const std::string& name,
+                        size_t total,
+                        size_t offset)
+{
+  auto var = io.InquireVariable<T>(name);
+  if (!var)
+  {
+    return false;
+  }
+  adios2::Dims shape = var.Shape();
+  adios2::Dims start(shape.size(), 0);
+  adios2::Dims count = var.Count();
+  shape[0] = total;
+  start[0] = offset;
+  count[0] = 0;
+  var.SetShape(shape);
+  var.SetSelection({ start, count });
+  engine.Put<T>(var, static_cast<const T*>(nullptr));
+  return true;
+}
+
+/// Put an empty block of the global variable \c name, for a partition that
+/// has none of its values (a partition with points but no cells, or without
+/// cells of one polydata kind), so that the variable keeps one block per
+/// partition: the reader pairs blocks with partitions by position. The
+/// element type is the one the variable was defined with, which the
+/// partition may not know. Only the BP5 and SST engines read such a block
+/// back (see EngineReadsEmptyBlocks).
+void PutEmptyBlock(adios2::IO& io,
+                   adios2::Engine& engine,
+                   const std::string& name,
+                   size_t total,
+                   size_t offset)
+{
+  const bool put = PutEmptyTypedBlock<float>(io, engine, name, total, offset) ||
+    PutEmptyTypedBlock<double>(io, engine, name, total, offset) ||
+    PutEmptyTypedBlock<int8_t>(io, engine, name, total, offset) ||
+    PutEmptyTypedBlock<int16_t>(io, engine, name, total, offset) ||
+    PutEmptyTypedBlock<int32_t>(io, engine, name, total, offset) ||
+    PutEmptyTypedBlock<int64_t>(io, engine, name, total, offset) ||
+    PutEmptyTypedBlock<uint8_t>(io, engine, name, total, offset) ||
+    PutEmptyTypedBlock<uint16_t>(io, engine, name, total, offset) ||
+    PutEmptyTypedBlock<uint32_t>(io, engine, name, total, offset) ||
+    PutEmptyTypedBlock<uint64_t>(io, engine, name, total, offset);
+  if (!put)
+  {
+    throw std::runtime_error("FidesWriter: variable '" + name + "' is not defined.");
+  }
+}
+
 /// Define an ADIOS variable based on DataType.
 template <typename T>
 void DefineTypedVariable(adios2::IO& io,
@@ -361,12 +418,8 @@ void ValidatePartitionInfo(const PartitionInfo& info)
     {
       throw std::runtime_error("Explicit/SingleType partition requires non-empty ExplicitCoords.");
     }
-    if (info.SingleTypeConnectivity.NumValues == 0)
-    {
-      throw std::runtime_error(
-        "Explicit/SingleType partition requires non-empty SingleTypeConnectivity.");
-    }
-    if (info.VertsPerCell <= 0)
+    // Empty connectivity is a partition with points but no cells.
+    if (info.SingleTypeConnectivity.NumValues > 0 && info.VertsPerCell <= 0)
     {
       throw std::runtime_error("Explicit/SingleType partition requires VertsPerCell > 0.");
     }
@@ -378,15 +431,13 @@ void ValidatePartitionInfo(const PartitionInfo& info)
     {
       throw std::runtime_error("Explicit/Explicit partition requires non-empty ExplicitCoords.");
     }
-    if (info.ExplicitCellTypes.NumValues == 0)
+    // Empty ExplicitCellTypes is a partition with points but no cells.
+    if (info.ExplicitNumVerts.NumValues != info.ExplicitCellTypes.NumValues)
     {
-      throw std::runtime_error("Explicit/Explicit partition requires non-empty ExplicitCellTypes.");
+      throw std::runtime_error(
+        "Explicit/Explicit partition requires one ExplicitNumVerts value per cell.");
     }
-    if (info.ExplicitNumVerts.NumValues == 0)
-    {
-      throw std::runtime_error("Explicit/Explicit partition requires non-empty ExplicitNumVerts.");
-    }
-    if (info.ExplicitConnectivity.NumValues == 0)
+    if (info.ExplicitCellTypes.NumValues > 0 && info.ExplicitConnectivity.NumValues == 0)
     {
       throw std::runtime_error(
         "Explicit/Explicit partition requires non-empty ExplicitConnectivity.");
@@ -532,6 +583,16 @@ std::string CheckDataSetPartitions(const std::vector<PartitionInfo>& partitions,
 std::string FieldVariableName(const FieldInfo& field)
 {
   return (field.Association == FieldAssociation::Points ? "points/" : "cells/") + field.Name;
+}
+
+/// Whether a partition without cells (of some kind) still puts a block of
+/// its cell variables and cell fields: an unstructured one does, so that
+/// the blocks of these variables pair with the partitions. (Structured
+/// cells have no cell variables.)
+bool HasCellBlocks(const PartitionInfo& p)
+{
+  return p.Cells == PartitionInfo::CellType::SingleType ||
+    p.Cells == PartitionInfo::CellType::Explicit;
 }
 
 /// Fill a schema body object with coordinate_system + cell_set + fields
@@ -1438,6 +1499,10 @@ struct FidesWriter::Impl
     this->EngineOpen = true;
   }
 
+  // Defined with the planning phase below.
+  struct DataSetTypes;
+  struct DataSetPlan;
+
   /// Prefix an ADIOS2 variable name with the current collection item's
   /// name (the variable group). Empty prefix (single-dataset write) leaves
   /// the name bare, so legacy output is byte-identical.
@@ -1782,7 +1847,11 @@ struct FidesWriter::Impl
     }
   }
 
-  void DefineVariables(const std::vector<PartitionInfo>& partitions)
+  /// Define the variables of a data set target in its first step. The
+  /// element types of the cell arrays come from \c plan, agreed among the
+  /// ranks, since a rank (or a partition) without cells has none of its own;
+  /// the coordinates and fields come from this rank's first partition.
+  void DefineVariables(const std::vector<PartitionInfo>& partitions, const DataSetPlan& plan)
   {
     if (partitions.empty() && this->TotalNumberOfDataSets == 0)
     {
@@ -1806,11 +1875,11 @@ struct FidesWriter::Impl
     }
     else if (this->GlobalCellType == PartitionInfo::CellType::SingleType)
     {
-      this->DefineSingleTypeVariables(rep);
+      this->DefineSingleTypeVariables(rep, plan.Connectivity);
     }
     else if (this->GlobalCellType == PartitionInfo::CellType::Explicit)
     {
-      this->DefineExplicitVariables(rep);
+      this->DefineExplicitVariables(rep, plan.Connectivity);
     }
     else if (this->GlobalCellType == PartitionInfo::CellType::PolyData)
     {
@@ -1877,7 +1946,7 @@ struct FidesWriter::Impl
     DefineVariable(this->IO, this->PrefixedName("z_array"), coordType, shape, offset, size);
   }
 
-  void DefineSingleTypeVariables(const PartitionInfo* rep)
+  void DefineSingleTypeVariables(const PartitionInfo* rep, DataType connType)
   {
     // Coordinates: Nx3
     DataType coordType =
@@ -1888,16 +1957,13 @@ struct FidesWriter::Impl
     DefineVariable(this->IO, this->PrefixedName("coordinates"), coordType, shape, offset, count);
 
     // Connectivity
-    DataType connType = (rep && rep->SingleTypeConnectivity.IsValid())
-      ? rep->SingleTypeConnectivity.Type
-      : DataType::Int64;
     shape = { this->TotalNumberOfConnIds };
     offset = { this->ConnOffset };
     count = { this->LocalConns };
     DefineVariable(this->IO, this->PrefixedName("connectivity"), connType, shape, offset, count);
   }
 
-  void DefineExplicitVariables(const PartitionInfo* rep)
+  void DefineExplicitVariables(const PartitionInfo* rep, DataType connType)
   {
     DataType coordType =
       (rep && rep->ExplicitCoords.IsValid()) ? rep->ExplicitCoords.Type : DataType::Float64;
@@ -1916,9 +1982,6 @@ struct FidesWriter::Impl
                                      { this->CellOffset },
                                      { this->LocalCells });
 
-    DataType connType = (rep && rep->ExplicitConnectivity.IsValid())
-      ? rep->ExplicitConnectivity.Type
-      : DataType::Int64;
     shape = { this->TotalExplicitConns };
     offset = { this->ConnOffset };
     count = { this->LocalConns };
@@ -2038,7 +2101,7 @@ struct FidesWriter::Impl
     }
   }
 
-  void WriteSchema(const std::vector<PartitionInfo>& partitions)
+  void WriteSchema(const std::vector<PartitionInfo>& partitions, const DataSetTypes& types)
   {
     // Find first rank that has data
     int rankWithDS = 0;
@@ -2053,8 +2116,10 @@ struct FidesWriter::Impl
 
     if (this->Rank == rankWithDS && !partitions.empty())
     {
-      std::string schema = GenerateSchemaJSON(
-        partitions[0], this->FieldsToWrite, this->SchemaHasTime(), this->WriteAll);
+      std::string schema = GenerateSchemaJSON(SchemaPartition(partitions[0], types),
+                                              this->FieldsToWrite,
+                                              this->SchemaHasTime(),
+                                              this->WriteAll);
       this->IO.DefineAttribute<std::string>("fides/schema", schema);
 
       // Also write the data model type as an attribute
@@ -2247,8 +2312,14 @@ struct FidesWriter::Impl
     size_t connOff = this->ConnOffset;
     for (const auto& p : partitions)
     {
+      // A partition with points but no cells.
       if (!p.SingleTypeConnectivity.IsValid())
       {
+        PutEmptyBlock(this->IO,
+                      this->Engine,
+                      this->PrefixedName("connectivity"),
+                      this->TotalNumberOfConnIds,
+                      connOff);
         continue;
       }
       size_t n = p.SingleTypeConnectivity.NumValues;
@@ -2277,8 +2348,24 @@ struct FidesWriter::Impl
     for (const auto& p : partitions)
     {
       size_t nCells = p.NumberOfCells();
+      // A partition with points but no cells.
       if (nCells == 0)
       {
+        PutEmptyBlock(this->IO,
+                      this->Engine,
+                      this->PrefixedName("cell_types"),
+                      this->TotalExplicitCells,
+                      cellOff);
+        PutEmptyBlock(this->IO,
+                      this->Engine,
+                      this->PrefixedName("num_verts"),
+                      this->TotalExplicitCells,
+                      cellOff);
+        PutEmptyBlock(this->IO,
+                      this->Engine,
+                      this->PrefixedName("connectivity"),
+                      this->TotalExplicitConns,
+                      connOff);
         continue;
       }
 
@@ -2421,6 +2508,16 @@ struct FidesWriter::Impl
         size_t nCells = p.NumberOfCells();
         if (nCells == 0)
         {
+          // An unstructured partition with points but no cells puts an
+          // empty block, as it does for its cell variables.
+          if (HasCellBlocks(p))
+          {
+            PutEmptyBlock(this->IO,
+                          this->Engine,
+                          this->PrefixedName("cells/" + varName),
+                          this->TotalNumberOfCells,
+                          cellsOff);
+          }
           continue;
         }
 
@@ -2526,6 +2623,25 @@ struct FidesWriter::Impl
   static int LowestRank(long long agreed)
   {
     return agreed == kNone ? -1 : static_cast<int>(-agreed);
+  }
+
+  /// The values a RankPayload entry carries are 0 .. kPayloads - 1.
+  static constexpr long long kPayloads = 256;
+
+  /// A row entry that agrees to the \c payload of the lowest rank for which
+  /// \c has holds (see LowestRankPayload): the maximum of -rank * kPayloads
+  /// + payload is that of the lowest rank. Like RankIf, it also tells
+  /// whether any rank has one.
+  long long RankPayload(bool has, long long payload) const
+  {
+    return has ? -static_cast<long long>(this->Rank) * kPayloads + payload : kNone;
+  }
+
+  /// The payload of the lowest rank that set a RankPayload entry, or -1
+  /// when none did.
+  static long long LowestRankPayload(long long agreed)
+  {
+    return agreed == kNone ? -1 : ((agreed % kPayloads) + kPayloads) % kPayloads;
   }
 
   /// Two row entries by which the ranks find out whether those that have a
@@ -2773,6 +2889,15 @@ struct FidesWriter::Impl
       "once, from the first step, so the first step must have data.");
   }
 
+  /// Whether the engine reads back what BP4 cannot: a block without
+  /// elements, and a step without variables. As far as we know, only BP5
+  /// and SST do. Identical on every rank.
+  bool EngineReadsEmptyBlocks() const
+  {
+    const std::string type = this->Engine.Type();
+    return type == "BP5Writer" || type == "SstWriter";
+  }
+
   /// Rule 1, engines: a step in which the writer puts no variable at all
   /// cannot be read back from a BP4 file (ADIOS2 crashes opening it), nor,
   /// as far as we know, from engines other than BP5 and SST. \c label names
@@ -2783,8 +2908,7 @@ struct FidesWriter::Impl
     {
       return; // the "time" variable is put
     }
-    const std::string type = this->Engine.Type();
-    if (type == "BP5Writer" || type == "SstWriter")
+    if (this->EngineReadsEmptyBlocks())
     {
       return;
     }
@@ -2792,7 +2916,7 @@ struct FidesWriter::Impl
       label +
       " has no data on any MPI rank in this step, so the step would hold no variable. "
       "The " +
-      type +
+      this->Engine.Type() +
       " engine cannot read such a step back; use the BP5 engine to write steps without data "
       "(or set a time for the step).");
   }
@@ -2862,13 +2986,60 @@ struct FidesWriter::Impl
     DataSetTypes Types;
     /// The ranks with data do not have the same types (or cell shape).
     bool Differs = false;
+    /// The element type of the connectivity of a single-type or explicit
+    /// cell set: that of the lowest rank with cells (Int64 when no rank has
+    /// cells). A rank without cells has none of its own, and every rank
+    /// defines the variable, in the target's first step.
+    DataType Connectivity = DataType::Int64;
   };
 
-  /// The number of row entries of a data set target.
-  static constexpr size_t kDataSetRowWidth = 9;
+  /// \c rep, the partition the schema of a data set target is written from,
+  /// with what the ranks agreed on in \c types that \c rep may not have: the
+  /// cell shape of a single-type cell set (\c rep may have no cells).
+  static PartitionInfo SchemaPartition(const PartitionInfo& rep, const DataSetTypes& types)
+  {
+    PartitionInfo out = rep;
+    if (types.VertsPerCell > 0)
+    {
+      out.SingleCellShape = static_cast<CellShape>(types.Shape);
+      out.VertsPerCell = static_cast<int64_t>(types.VertsPerCell);
+    }
+    return out;
+  }
 
-  /// This rank's row entries for a data set target: has data, coordinate
-  /// type, cell type, cell shape, vertices per cell.
+  /// The element type of the connectivity of \c partitions: that of the
+  /// first single-type or explicit partition with cells, or none.
+  static bool ConnectivityTypeOf(const std::vector<PartitionInfo>& partitions, DataType& type)
+  {
+    for (const auto& p : partitions)
+    {
+      const RawArray* conn = p.Cells == PartitionInfo::CellType::SingleType
+        ? &p.SingleTypeConnectivity
+        : p.Cells == PartitionInfo::CellType::Explicit ? &p.ExplicitConnectivity : nullptr;
+      if (conn && conn->IsValid())
+      {
+        type = conn->Type;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// The entries of a data set target in the row of Agree, from its first
+  /// column: AppendValue pairs of the types that must agree (rule 7), then
+  /// the RankIf and RankPayload entries.
+  enum DataSetColumn : size_t
+  {
+    kHasData = 0,         // RankIf: has data
+    kCoordinates = 1,     // AppendValue: coordinate type
+    kCells = 3,           // AppendValue: cell type
+    kShape = 5,           // AppendValue: single-type cell shape (with cells)
+    kVertsPerCell = 7,    // AppendValue: single-type vertices per cell
+    kConnectivity = 9,    // RankPayload: connectivity element type
+    kDataSetRowWidth = 10 // the number of entries
+  };
+
+  /// This rank's row entries for a data set target (see DataSetColumn).
   void AppendDataSetRow(const std::vector<PartitionInfo>& partitions,
                         std::vector<long long>& row) const
   {
@@ -2879,6 +3050,9 @@ struct FidesWriter::Impl
     AppendValue(row, has, static_cast<long long>(types.Cells));
     AppendValue(row, types.VertsPerCell > 0, types.Shape);
     AppendValue(row, types.VertsPerCell > 0, types.VertsPerCell);
+    DataType conn = DataType::Int64;
+    const bool hasConn = ConnectivityTypeOf(partitions, conn);
+    row.push_back(this->RankPayload(hasConn, static_cast<long long>(conn)));
   }
 
   /// Read a data set target's agreement off the agreed row (its entries
@@ -2886,22 +3060,27 @@ struct FidesWriter::Impl
   static DataSetPlan ReadDataSetRow(const std::vector<long long>& agreed, size_t column)
   {
     DataSetPlan plan;
-    plan.Root = LowestRank(agreed[column]);
+    plan.Root = LowestRank(agreed[column + kHasData]);
     plan.HasData = plan.Root >= 0;
     if (!plan.HasData)
     {
       return plan;
     }
-    for (size_t c = column + 1; c < column + kDataSetRowWidth; c += 2)
+    for (size_t c : { kCoordinates, kCells, kShape, kVertsPerCell })
     {
-      plan.Differs = plan.Differs || !SameValue(agreed, c);
+      plan.Differs = plan.Differs || !SameValue(agreed, column + c);
     }
-    plan.Types.Coordinates = static_cast<PartitionInfo::CoordType>(agreed[column + 1]);
-    plan.Types.Cells = static_cast<PartitionInfo::CellType>(agreed[column + 3]);
-    if (agreed[column + 5] != kNone)
+    plan.Types.Coordinates = static_cast<PartitionInfo::CoordType>(agreed[column + kCoordinates]);
+    plan.Types.Cells = static_cast<PartitionInfo::CellType>(agreed[column + kCells]);
+    if (agreed[column + kShape] != kNone)
     {
-      plan.Types.Shape = agreed[column + 5];
-      plan.Types.VertsPerCell = agreed[column + 7];
+      plan.Types.Shape = agreed[column + kShape];
+      plan.Types.VertsPerCell = agreed[column + kVertsPerCell];
+    }
+    const long long conn = LowestRankPayload(agreed[column + kConnectivity]);
+    if (conn >= 0)
+    {
+      plan.Connectivity = static_cast<DataType>(conn);
     }
     return plan;
   }
@@ -3004,15 +3183,58 @@ struct FidesWriter::Impl
     }
   }
 
+  /// Rule 7, in a data set target's first step: the schema names the cell
+  /// shape of a single-type cell set, so some partition must have cells
+  /// then. (Single-type partitions without cells take no part in the shape:
+  /// see TypesOf.) Identical on every rank.
+  static void CheckFirstStepShape(const DataSetPlan& plan, const std::string& label)
+  {
+    if (!plan.HasData || plan.Types.Cells != PartitionInfo::CellType::SingleType ||
+        plan.Types.VertsPerCell > 0)
+    {
+      return;
+    }
+    throw std::runtime_error(
+      label +
+      " is written with a single-type cell set but has no cells on any MPI rank in the first "
+      "step written, so the cell shape, which the schema names, is unknown. Give some partition "
+      "cells in the first step, or use an explicit cell set.");
+  }
+
+  /// A single-type or explicit partition with points but no cells puts an
+  /// empty block of each of its cell variables and cell fields (see
+  /// WriteCells and WriteFields), which only some engines read back (see
+  /// EngineReadsEmptyBlocks). Local to the rank; returns the error.
+  std::string CheckEmptyBlocksSupported(const std::vector<PartitionInfo>& partitions,
+                                        const std::string& label) const
+  {
+    if (this->EngineReadsEmptyBlocks())
+    {
+      return {};
+    }
+    for (size_t i = 0; i < partitions.size(); ++i)
+    {
+      if (HasCellBlocks(partitions[i]) && partitions[i].NumberOfCells() == 0)
+      {
+        return label + ", partition " + std::to_string(i) +
+          ": has points but no cells, so it needs empty blocks of its cell variables and cell "
+          "fields. Only the BP5 and SST engines read empty blocks back, and this file is written "
+          "with the " +
+          this->Engine.Type() + " engine. Use BP5, or leave out partitions without cells.";
+      }
+    }
+    return {};
+  }
+
   /// Each rank defines the ADIOS2 variables of a data set target in the
   /// target's first step, from its own partitions (see DefineVariables). A
   /// rank without data then defines no field variables, and assumes Float64
-  /// coordinates and the default element types of the cell arrays, so what
-  /// it would put in a later step would be dropped without a word, and the
-  /// fields of the other ranks would read back with a gap. Until the ranks
-  /// agree on these variables, such a write is refused. Local to the rank;
-  /// returns the error. \c key is "" for Write, the item name for a
-  /// collection.
+  /// coordinates (only the element types of the cell arrays are agreed
+  /// among the ranks), so what it would put in a later step would be
+  /// dropped without a word, and the fields of the other ranks would read
+  /// back with a gap. Until the ranks agree on these variables, such a
+  /// write is refused. Local to the rank; returns the error. \c key is ""
+  /// for Write, the item name for a collection.
   std::string CheckRankDefinedVariables(const std::string& key,
                                         const std::vector<PartitionInfo>& partitions,
                                         const std::string& label) const
@@ -3100,6 +3322,10 @@ struct FidesWriter::Impl
     {
       error = this->CheckRankDefinedVariables("", partitions, label);
     }
+    if (error.empty())
+    {
+      error = this->CheckEmptyBlocksSupported(partitions, label);
+    }
 
     // (b) One collective call.
     std::vector<long long> row{ this->RankIf(!error.empty()) };
@@ -3121,6 +3347,10 @@ struct FidesWriter::Impl
         ThrowFirstStepWithoutData(label);
       }
       this->CheckStepWithoutVariables(label);
+    }
+    if (first)
+    {
+      CheckFirstStepShape(plan, label);
     }
     this->CheckDataSetTypes("", plan, label);
 
@@ -3146,8 +3376,8 @@ struct FidesWriter::Impl
         {
           if (first)
           {
-            this->DefineVariables(partitions);
-            this->WriteSchema(partitions);
+            this->DefineVariables(partitions, plan);
+            this->WriteSchema(partitions, plan.Types);
           }
           this->WriteCoordinates(partitions);
           this->WriteCells(partitions);
@@ -3531,6 +3761,11 @@ struct FidesWriter::Impl
         error = this->CheckRankDefinedVariables(
           items[i].Name, partitions[i], "Collection item '" + items[i].Name + "'");
       }
+      if (error.empty())
+      {
+        error =
+          this->CheckEmptyBlocksSupported(partitions[i], "Collection item '" + items[i].Name + "'");
+      }
     }
 
     // (b) Two collective calls. The first agrees on failures, on the time
@@ -3595,6 +3830,10 @@ struct FidesWriter::Impl
       if (!anyData)
       {
         ThrowFirstStepWithoutData("The collection (no item)");
+      }
+      for (size_t i = 0; i < items.size(); ++i)
+      {
+        CheckFirstStepShape(plans[i], "Collection item '" + items[i].Name + "'");
       }
     }
     else
@@ -3666,7 +3905,7 @@ struct FidesWriter::Impl
           {
             rapidjson::Document body;
             body.SetObject();
-            FillDataSetBody(partitions[i].front(),
+            FillDataSetBody(SchemaPartition(partitions[i].front(), plans[i].Types),
                             this->FieldsToWrite,
                             this->SchemaHasTime(),
                             this->WriteAll,
@@ -3772,7 +4011,7 @@ struct FidesWriter::Impl
         Attempt(putError, [&]() {
           if (first)
           {
-            this->DefineVariables(partitions[i]);
+            this->DefineVariables(partitions[i], plans[i]);
           }
           this->WriteCoordinates(partitions[i]);
           this->WriteCells(partitions[i]);

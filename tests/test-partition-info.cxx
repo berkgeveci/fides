@@ -605,6 +605,105 @@ int TestWriteReadRoundTrip()
   return 0;
 }
 
+// A single-type or explicit partition with points but no cells, written
+// first, before a partition whose connectivity is int32: the connectivity
+// variable takes the element type of the partition with cells, and the
+// partition without cells puts an empty block of each cell variable, so that
+// blocks pair with partitions.
+int CheckPointsWithoutCells(const std::string& label,
+                            fides::PartitionInfo withCells,
+                            const std::vector<std::string>& cellVariables,
+                            adios2::ADIOS& adios)
+{
+  fides::PartitionInfo pointsOnly;
+  pointsOnly.Coordinates = fides::PartitionInfo::CoordType::Explicit;
+  pointsOnly.Cells = withCells.Cells;
+  pointsOnly.ExplicitCoords = withCells.ExplicitCoords;
+  pointsOnly.Fields = withCells.Fields;
+
+  const std::string fname = "test-pi-points-without-cells-" + label + ".bp";
+  {
+    fides::FidesWriter writer(fname);
+    writer.BeginStep();
+    writer.Write({ pointsOnly, withCells });
+    writer.EndStep();
+    writer.Close();
+  }
+
+  auto io = adios.DeclareIO("read-points-without-cells-" + label);
+  auto engine = io.Open(fname, adios2::Mode::ReadRandomAccess);
+  int ret = 0;
+  if (io.VariableType("connectivity") != "int32_t")
+  {
+    std::cerr << "FAIL TestPointsWithoutCells(" << label << "): connectivity is '"
+              << io.VariableType("connectivity") << "', expected int32_t\n";
+    ret = 1;
+  }
+  for (const auto& name : cellVariables)
+  {
+    auto check = [&](auto var) {
+      if (!var)
+      {
+        std::cerr << "FAIL TestPointsWithoutCells(" << label << "): no variable " << name << "\n";
+        return 1;
+      }
+      auto blocks = engine.BlocksInfo(var, 0);
+      if (blocks.size() != 2 || blocks[0].Count[0] != 0 || blocks[1].Count[0] == 0)
+      {
+        std::cerr << "FAIL TestPointsWithoutCells(" << label << "): " << name
+                  << " does not have an empty block and then a full one\n";
+        return 1;
+      }
+      return 0;
+    };
+    const std::string type = io.VariableType(name);
+    if (type == "uint8_t")
+    {
+      ret += check(io.InquireVariable<uint8_t>(name));
+    }
+    else
+    {
+      ret += check(io.InquireVariable<int32_t>(name));
+    }
+  }
+  engine.Close();
+  return ret;
+}
+
+int TestPointsWithoutCells()
+{
+#if FIDES_USE_MPI
+  adios2::ADIOS adios(MPI_COMM_SELF);
+#else
+  adios2::ADIOS adios;
+#endif
+  auto toInt32 = [](const fides::RawArray& in) {
+    auto out = fides::AllocateRawArray<int32_t>(in.NumValues);
+    for (size_t i = 0; i < in.NumValues; ++i)
+    {
+      out.GetWritePointer<int32_t>()[i] = static_cast<int32_t>(in.GetPointer<int64_t>()[i]);
+    }
+    return out;
+  };
+  int ret = 0;
+  {
+    auto p = MakeUnstructuredSinglePartition();
+    p.SingleTypeConnectivity = toInt32(p.SingleTypeConnectivity);
+    ret += CheckPointsWithoutCells("single", p, { "connectivity" }, adios);
+  }
+  {
+    auto p = MakeUnstructuredExplicitPartition();
+    p.ExplicitConnectivity = toInt32(p.ExplicitConnectivity);
+    ret +=
+      CheckPointsWithoutCells("explicit", p, { "connectivity", "cell_types", "num_verts" }, adios);
+  }
+  if (ret == 0)
+  {
+    std::cout << "PASS TestPointsWithoutCells\n";
+  }
+  return ret;
+}
+
 // Helper: attempt to write a partition and expect a std::runtime_error.
 bool ExpectWriteThrows(const std::string& label, fides::PartitionInfo& p)
 {
@@ -694,7 +793,9 @@ int TestInvalidPartitions()
     }
   }
 
-  // SingleType with coords but empty connectivity
+  // SingleType with coords but empty connectivity: a partition with points
+  // but no cells, which is refused because no partition has cells in the
+  // first step, so the cell shape the schema names is unknown.
   {
     fides::PartitionInfo p;
     p.Coordinates = fides::PartitionInfo::CoordType::Explicit;
@@ -736,13 +837,16 @@ int TestInvalidPartitions()
     }
   }
 
-  // Explicit cells with coords but empty cell types
+  // Explicit cells with coords and num verts but empty cell types. (Coords
+  // without any cell arrays are a partition with points but no cells.)
   {
     fides::PartitionInfo p;
     p.Coordinates = fides::PartitionInfo::CoordType::Explicit;
     p.Cells = fides::PartitionInfo::CellType::Explicit;
     auto coords = fides::AllocateRawArray<float>(5, 3);
     p.ExplicitCoords = coords;
+    auto numVerts = fides::AllocateRawArray<int32_t>(2);
+    p.ExplicitNumVerts = numVerts;
     // ExplicitCellTypes is empty
     if (!ExpectWriteThrows("explicit-cells-empty-cell-types", p))
     {
@@ -832,6 +936,7 @@ int main(int argc, char** argv)
   ret += TestGenerateSchema();
   ret += TestWriteReadRoundTrip();
   ret += TestInvalidPartitions();
+  ret += TestPointsWithoutCells();
 
 #if FIDES_USE_MPI
   MPI_Finalize();
