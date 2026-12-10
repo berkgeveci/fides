@@ -23,6 +23,7 @@
 #include <vtkDataArray.h>
 #include <vtkDataArrayRange.h>
 #include <vtkDataSet.h>
+#include <vtkDataSetAttributes.h>
 #include <vtkImageData.h>
 #include <vtkPartitionedDataSet.h>
 #include <vtkPointData.h>
@@ -384,13 +385,37 @@ void ExtractFields(vtkDataSet* ds,
 
 } // end anon namespace
 
-/// Build a CellGridPartitionInfo::RoleArray for one (role, array) entry.
-/// The group is the vtkCellGrid array-group the array belongs to (looked
-/// up via the precomputed \c arrayLocations map); the name is the
-/// vtkDataArray's own name. Zero-copy via WrapVTKArray. Returns false
-/// (leaving \c out untouched) when the entry is not a vtkDataArray.
-bool BuildRoleArray(vtkAbstractArray* array,
+/// Build a CellGridPartitionInfo::RoleArray for one (role, array) entry
+/// of cell type \c cellType. The group is the vtkCellGrid array-group the
+/// array belongs to (looked up via the precomputed \c arrayLocations map),
+/// except that an array in the group of another cell type is named under
+/// \c cellType. The name is the vtkDataArray's own name. Zero-copy via
+/// WrapVTKArray. Returns false (leaving \c out untouched) when the entry is
+/// not a vtkDataArray.
+///
+/// The group becomes part of the ADIOS2 variable name, and the ADIOS2
+/// attributes that hold the variable names are shared by the cell-grid
+/// items of a collection. vtkUnstructuredGridToCellGrid gives the cell
+/// types of a grid one shared array per cell- or point-data array, which
+/// \c arrayLocations (vtkCellGrid::MapArrayLocations) places in the group of
+/// just one of them (which one depends on hash order), while a grid with
+/// only one of those cell types has it in that type's group. Naming the
+/// array after the role's own cell type makes the name independent of hash
+/// order and of the other cell types of the grid. The cost: a shared array
+/// is written, and read back, once per cell type that uses it.
+///
+/// The array keeps its own group when the new name would be taken by
+/// another array: one of that name in the cell type's own group (the same
+/// array there is fine; the converter adds a shared array to the group of
+/// every cell type using it), or one already renamed to it in this
+/// partition (\c renamed, which maps the new variable names to their
+/// arrays). One variable must hold one array: the writer puts each
+/// variable name once per partition.
+bool BuildRoleArray(vtkCellGrid* cg,
+                    vtkStringToken cellType,
+                    vtkAbstractArray* array,
                     const std::unordered_map<vtkAbstractArray*, vtkStringToken>& arrayLocations,
+                    std::unordered_map<std::string, vtkAbstractArray*>& renamed,
                     CellGridPartitionInfo::RoleArray& out)
 {
   auto* arr = vtkDataArray::SafeDownCast(array);
@@ -406,6 +431,19 @@ bool BuildRoleArray(vtkAbstractArray* array,
   if (locIt != arrayLocations.end())
   {
     out.Group = locIt->second.Data();
+    if (arr->GetName() && locIt->second != cellType && cg->GetCellType(locIt->second) != nullptr)
+    {
+      auto* typeGroup = cg->FindAttributes(cellType);
+      auto* sameName = typeGroup ? typeGroup->GetAbstractArray(arr->GetName()) : nullptr;
+      const std::string varName = std::string(cellType.Data()) + "/" + arr->GetName();
+      auto taken = renamed.find(varName);
+      if ((sameName == nullptr || sameName == arr) &&
+          (taken == renamed.end() || taken->second == arr))
+      {
+        out.Group = cellType.Data();
+        renamed[varName] = arr;
+      }
+    }
   }
   out.Data = WrapVTKArray(arr);
   return true;
@@ -438,6 +476,9 @@ CellGridPartitionInfo ExtractCellGridPartition(vtkCellGrid* cg)
   // (attribute, cell-type) pair queries it.
   std::unordered_map<vtkAbstractArray*, vtkStringToken> arrayLocations;
   cg->MapArrayLocations(arrayLocations);
+  // Variable names given to arrays named after another cell type than the
+  // one whose group holds them (see BuildRoleArray).
+  std::unordered_map<std::string, vtkAbstractArray*> renamed;
 
   auto attrs = cg->GetCellAttributeList();
   vtkCellAttribute* shapeAttr = cg->GetShapeAttribute();
@@ -483,7 +524,7 @@ CellGridPartitionInfo ExtractCellGridPartition(vtkCellGrid* cg)
           continue;
         }
         CellGridPartitionInfo::RoleArray roleArray;
-        if (BuildRoleArray(rolePair.second, arrayLocations, roleArray))
+        if (BuildRoleArray(cg, ctToken, rolePair.second, arrayLocations, renamed, roleArray))
         {
           perType.Roles[rolePair.first.Data()] = std::move(roleArray);
         }
@@ -502,7 +543,7 @@ CellGridPartitionInfo ExtractCellGridPartition(vtkCellGrid* cg)
           if (spec.NodalGhostMarks)
           {
             CellGridPartitionInfo::RoleArray ghost;
-            if (BuildRoleArray(spec.NodalGhostMarks, arrayLocations, ghost))
+            if (BuildRoleArray(cg, ctToken, spec.NodalGhostMarks, arrayLocations, renamed, ghost))
             {
               if (ghost.ArrayName.empty())
               {

@@ -49,3 +49,24 @@ cell-grid item of a collection (it reported none), and a cell-grid file in
 which a variable has a different number of blocks than the others is refused
 with an error naming the variable. Blocks are paired with partitions by
 position, so such a file used to read with arrays on the wrong partitions.
+
+An array that a `vtkCellGrid` shares between cell types is now written under
+each cell type that uses it: the role of a cell attribute on cell type `T`
+names the variable `<item>/T/<array>` (`T/<array>` outside a collection) even
+when `vtkCellGrid` places the array in the group of another cell type.
+`vtkUnstructuredGridToCellGrid`, which ParaView's "Convert To Cell Grid" runs,
+gives a grid with several cell types one array per cell- or point-data field,
+shared by its cell types and placed in the group of just one of them, and which
+one depends on hash order; a grid with one cell type has the array in that
+type's group. The variable names, which the shared attributes
+`<attribute>/<cell type>/<role>` hold, therefore differed between such grids,
+and a collection with a hexahedra-only item next to an item with hexahedra and
+tetrahedra (or a tetrahedra-only one, depending on hash order) was refused
+because the items defined `<attribute>/<cell type>/values` differently. Now
+they agree, and the names no longer depend on hash order. The cost: a shared
+array is written, and read back, once per cell type that uses it, and the grid
+read back holds a copy of it in each of those cell types' groups instead of
+one shared array. Arrays outside the cell-type groups, such as the points, are
+still written once. An array keeps its group when another array already has
+its name in the cell type's group. The partitions of one cell grid, or of one
+cell-grid item, must still all have the same cell types.

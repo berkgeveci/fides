@@ -10,7 +10,9 @@
 
 // Shared helpers for the vtkCellGrid write tests: build small DG cell
 // grids whose values encode where they came from (cell type, cell, offset),
-// and check a grid read back against the options it was built from.
+// and check a grid read back against the options it was built from; build
+// grids with vtkUnstructuredGridToCellGrid, and check a grid read back
+// against the grid written.
 
 #ifndef tests_CellGridTestUtils_H
 #define tests_CellGridTestUtils_H
@@ -19,20 +21,28 @@
 #include <fides/DataSetReader.h>
 
 #include <vtkCellAttribute.h>
+#include <vtkCellData.h>
 #include <vtkCellGrid.h>
 #include <vtkCellMetadata.h>
+#include <vtkCellType.h>
 #include <vtkDataArray.h>
 #include <vtkDataSetAttributes.h>
 #include <vtkDoubleArray.h>
 #include <vtkFiltersCellGrid.h>
 #include <vtkFloatArray.h>
 #include <vtkIOCellGrid.h>
+#include <vtkNew.h>
 #include <vtkPartitionedDataSet.h>
 #include <vtkPartitionedDataSetCollection.h>
+#include <vtkPointData.h>
+#include <vtkPoints.h>
 #include <vtkSmartPointer.h>
 #include <vtkStringToken.h>
 #include <vtkTypeInt32Array.h>
+#include <vtkUnstructuredGrid.h>
+#include <vtkUnstructuredGridToCellGrid.h>
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <functional>
@@ -382,6 +392,163 @@ inline size_t NumberOfBlocks(const std::string& filename, const std::string& ite
     return 0;
   }
   return md.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS()).NumberOfItems;
+}
+
+/// A vtkCellGrid as vtkUnstructuredGridToCellGrid makes one, which is what
+/// ParaView's "Convert To Cell Grid" gives the writer: one cube per
+/// character of \c kinds, along x from \c x0, as a hexahedron ('h') or as
+/// six tetrahedra ('t'), with a point array "pointwave" and a cell array
+/// "cellvalue". Unlike the grids of BuildCellGrid, a grid with both cell
+/// types keeps one array of each field for all its cells, shared by its
+/// cell types.
+inline vtkSmartPointer<vtkCellGrid> ConvertedGrid(const std::string& kinds, double x0)
+{
+  static const double corners[8][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 },
+                                        { 0, 0, 1 }, { 1, 0, 1 }, { 1, 1, 1 }, { 0, 1, 1 } };
+  static const vtkIdType tets[6][4] = { { 0, 1, 2, 6 }, { 0, 2, 3, 6 }, { 0, 3, 7, 6 },
+                                        { 0, 7, 4, 6 }, { 0, 4, 5, 6 }, { 0, 5, 1, 6 } };
+  vtkNew<vtkPoints> points;
+  vtkNew<vtkUnstructuredGrid> grid;
+  vtkNew<vtkDoubleArray> pointwave;
+  pointwave->SetName("pointwave");
+  vtkNew<vtkDoubleArray> cellvalue;
+  cellvalue->SetName("cellvalue");
+  for (size_t c = 0; c < kinds.size(); ++c)
+  {
+    vtkIdType ids[8];
+    for (int k = 0; k < 8; ++k)
+    {
+      const double x = x0 + 2.0 * static_cast<double>(c) + corners[k][0];
+      ids[k] = points->InsertNextPoint(x, corners[k][1], corners[k][2]);
+      pointwave->InsertNextValue(x + 0.1 * corners[k][1] + 0.01 * corners[k][2]);
+    }
+    if (kinds[c] == 'h')
+    {
+      grid->InsertNextCell(VTK_HEXAHEDRON, 8, ids);
+      cellvalue->InsertNextValue(x0 + static_cast<double>(cellvalue->GetNumberOfTuples()));
+      continue;
+    }
+    for (const auto& tet : tets)
+    {
+      const vtkIdType tetIds[4] = { ids[tet[0]], ids[tet[1]], ids[tet[2]], ids[tet[3]] };
+      grid->InsertNextCell(VTK_TETRA, 4, tetIds);
+      cellvalue->InsertNextValue(x0 + static_cast<double>(cellvalue->GetNumberOfTuples()));
+    }
+  }
+  grid->SetPoints(points);
+  grid->GetPointData()->AddArray(pointwave);
+  grid->GetCellData()->AddArray(cellvalue);
+
+  vtkNew<vtkUnstructuredGridToCellGrid> convert;
+  convert->SetInputDataObject(0, grid);
+  convert->Update();
+  auto* pdc = vtkPartitionedDataSetCollection::SafeDownCast(convert->GetOutputDataObject(0));
+  auto* pds =
+    pdc && pdc->GetNumberOfPartitionedDataSets() > 0 ? pdc->GetPartitionedDataSet(0) : nullptr;
+  return vtkCellGrid::SafeDownCast(pds ? pds->GetPartitionAsDataObject(0) : nullptr);
+}
+
+/// Check that \c readObject is the cell grid \c written: the same cell types
+/// and cell counts, the same cell attributes with the same ranges, and for
+/// each cell attribute and cell type the same roles, each with an array of
+/// the values of the array the written attribute uses there. Arrays are
+/// compared through the attributes, not through the array groups: the
+/// writer names an array a vtkCellGrid shares between cell types after each
+/// cell type using it, so the grid read back holds a copy of it in the group
+/// of each of those cell types, whichever groups the written grid held it in.
+inline bool SameCellGrid(vtkCellGrid* written, vtkDataObject* readObject, const std::string& where)
+{
+  auto* read = vtkCellGrid::SafeDownCast(readObject);
+  if (!Check(read != nullptr, where + ": not a vtkCellGrid"))
+  {
+    return false;
+  }
+  bool ok = true;
+  auto types = written->GetCellTypes();
+  auto readTypes = read->GetCellTypes();
+  std::sort(types.begin(), types.end());
+  std::sort(readTypes.begin(), readTypes.end());
+  if (!Check(types == readTypes, where + ": cell types differ from those written"))
+  {
+    return false;
+  }
+  for (const auto& type : types)
+  {
+    const auto cells = written->GetCellType(vtkStringToken(type))->GetNumberOfCells();
+    const auto readCells = read->GetCellType(vtkStringToken(type))->GetNumberOfCells();
+    ok = Check(cells == readCells,
+               where + ": wrote " + std::to_string(cells) + " cells of " + type + ", read " +
+                 std::to_string(readCells)) &&
+      ok;
+  }
+  const auto attributes = written->GetCellAttributeList();
+  ok = Check(attributes.size() == read->GetCellAttributeList().size(),
+             where + ": wrote " + std::to_string(attributes.size()) + " cell attributes, read " +
+               std::to_string(read->GetCellAttributeList().size())) &&
+    ok;
+  size_t compared = 0;
+  for (const auto& attribute : attributes)
+  {
+    const std::string name = attribute->GetName().Data();
+    auto* readAttribute = read->GetCellAttributeByName(name);
+    if (!Check(readAttribute != nullptr, where + ": cell attribute '" + name + "' was not read"))
+    {
+      ok = false;
+      continue;
+    }
+    double range[2] = { 0.0, 0.0 };
+    double readRange[2] = { 1.0, -1.0 };
+    written->GetCellAttributeRange(attribute, 0, range, true);
+    read->GetCellAttributeRange(readAttribute, 0, readRange, true);
+    ok =
+      Check(std::abs(range[0] - readRange[0]) < 1e-12 && std::abs(range[1] - readRange[1]) < 1e-12,
+            where + ": cell attribute '" + name + "' has range [" + std::to_string(readRange[0]) +
+              ", " + std::to_string(readRange[1]) + "], wrote [" + std::to_string(range[0]) + ", " +
+              std::to_string(range[1]) + "]") &&
+      ok;
+    for (const auto& type : types)
+    {
+      const auto info = attribute->GetCellTypeInfo(vtkStringToken(type));
+      const auto readInfo = readAttribute->GetCellTypeInfo(vtkStringToken(type));
+      ok = Check(info.ArraysByRole.size() == readInfo.ArraysByRole.size(),
+                 where + ": cell attribute '" + name + "' on " + type + " has " +
+                   std::to_string(readInfo.ArraysByRole.size()) + " roles, wrote " +
+                   std::to_string(info.ArraysByRole.size())) &&
+        ok;
+      for (const auto& [role, array] : info.ArraysByRole)
+      {
+        const std::string what =
+          where + ": role '" + role.Data() + "' of '" + name + "' on " + type;
+        auto* writtenArray = vtkDataArray::SafeDownCast(array);
+        auto it = readInfo.ArraysByRole.find(role);
+        auto* readArray =
+          it == readInfo.ArraysByRole.end() ? nullptr : vtkDataArray::SafeDownCast(it->second);
+        if (!Check(writtenArray && readArray &&
+                     readArray->GetNumberOfTuples() == writtenArray->GetNumberOfTuples() &&
+                     readArray->GetNumberOfComponents() == writtenArray->GetNumberOfComponents(),
+                   what + " was not read with the size written"))
+        {
+          ok = false;
+          continue;
+        }
+        bool same = true;
+        for (vtkIdType t = 0; t < readArray->GetNumberOfTuples(); ++t)
+        {
+          for (int c = 0; c < readArray->GetNumberOfComponents(); ++c)
+          {
+            same = same && readArray->GetComponent(t, c) == writtenArray->GetComponent(t, c);
+          }
+        }
+        ok = Check(same, what + " does not have the values written") && ok;
+        ++compared;
+      }
+    }
+  }
+  // At least the points, a connectivity and the two fields.
+  ok =
+    Check(compared >= 4, where + ": only " + std::to_string(compared) + " arrays were compared") &&
+    ok;
+  return ok;
 }
 
 } // namespace cgtest

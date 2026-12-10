@@ -11,7 +11,8 @@
 // MPI tests (3 ranks) for vtkCellGrid writes, for the BP4 and BP5 engines:
 // partitioned datasets with empty ranks (including rank 0), several
 // partitions per rank and ranks that only get data in a later step;
-// collections of cell-grid and data-set items spread over the ranks; and
+// collections of cell-grid and data-set items spread over the ranks, also of
+// grids made by vtkUnstructuredGridToCellGrid; and
 // mismatches that must fail on every rank rather than leave some waiting.
 // Files are read back on rank 0 without MPI.
 
@@ -726,6 +727,136 @@ bool TestStaticItem(const std::string& engine)
   return ok;
 }
 
+/// One partition made by cgtest::ConvertedGrid: its cubes and x offset.
+struct Converted
+{
+  std::string Kinds;
+  double X0;
+};
+
+/// Grids made by vtkUnstructuredGridToCellGrid in a collection spread over
+/// the ranks: an item of hexes, an item of tets, and an item with both, in
+/// which the two cell types share each field's array. The writer names such
+/// an array after each cell type using it, so the three items define the
+/// attributes they share alike, and the partitions of the item with both,
+/// on any rank, agree on their variable names whichever cell type's group
+/// VTK places the shared array in. Every partition of an item has the same
+/// cell types. Each step is read back on rank 0 by random access and
+/// compared with the same grids built there.
+bool TestConvertedCollection(const std::string& engine)
+{
+  const int rank = Rank();
+  const std::string filename = "test-cellgrid-write-mpi-converted-" + engine + ".bp";
+  const std::string where = "converted collection (" + engine + ")";
+  RemoveOnRankZero(filename);
+  struct Item
+  {
+    std::string Name;
+    std::vector<std::vector<std::vector<Converted>>> Parts; // [step][rank][partition]
+  };
+  const std::vector<Item> items{
+    { "hexes", { { { { "hh", 0.0 } }, {}, { { "h", 10.0 } } }, { {}, { { "hhh", 20.0 } }, {} } } },
+    { "tets", { { {}, { { "t", 30.0 } }, { { "tt", 40.0 } } }, { { { "t", 50.0 } }, {}, {} } } },
+    { "mix",
+      { { { { "ht", 100.0 } }, { { "th", 110.0 }, { "hht", 120.0 } }, {} },
+        { {}, { { "tth", 130.0 } }, { { "htt", 140.0 }, { "th", 150.0 } } } } },
+  };
+  auto build = [](const std::vector<Converted>& parts) {
+    std::vector<vtkSmartPointer<vtkCellGrid>> grids;
+    for (const auto& c : parts)
+    {
+      grids.push_back(cgtest::ConvertedGrid(c.Kinds, c.X0));
+    }
+    return grids;
+  };
+  const size_t steps = items[0].Parts.size();
+
+  bool ok = true;
+  try
+  {
+    fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+    for (size_t step = 0; step < steps; ++step)
+    {
+      std::vector<std::pair<std::string, vtkSmartPointer<vtkPartitionedDataSet>>> pdcItems;
+      for (const auto& item : items)
+      {
+        pdcItems.emplace_back(item.Name,
+                              cgtest::MakePDS(build(item.Parts[step][static_cast<size_t>(rank)])));
+      }
+      writer.BeginStep();
+      writer.WriteCollection(MakePDC(pdcItems));
+      writer.EndStep();
+    }
+    writer.Close();
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false, where + " on rank " + std::to_string(rank) + ": write threw " + e.what());
+  }
+  ok = AllRanks(ok);
+  MPI_Barrier(MPI_COMM_WORLD);
+  if (!ok)
+  {
+    return false;
+  }
+
+  ok = OnRankZero([&]() {
+    bool result = true;
+    try
+    {
+      for (size_t step = 0; step < steps; ++step)
+      {
+        const std::string at = where + ": step " + std::to_string(step);
+        fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+        auto md = reader.ReadMetaData(cgtest::Paths(filename));
+        md.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
+        auto c = reader.ReadDataSet(cgtest::Paths(filename), md, fides::DataSetType::VTK);
+        auto pdc = fides::GetAsVTKPDC(*c);
+        if (!Check(pdc && pdc->GetNumberOfPartitionedDataSets() == items.size(),
+                   at + ": expected " + std::to_string(items.size()) + " items"))
+        {
+          return false;
+        }
+        for (unsigned int i = 0; i < items.size(); ++i)
+        {
+          const std::string label = at + " item '" + items[i].Name + "'";
+          std::vector<vtkSmartPointer<vtkCellGrid>> expected;
+          for (const auto& parts : items[i].Parts[step])
+          {
+            const auto grids = build(parts);
+            expected.insert(expected.end(), grids.begin(), grids.end());
+          }
+          auto* pds = pdc->GetPartitionedDataSet(i);
+          if (!Check(pds && pds->GetNumberOfPartitions() == expected.size(),
+                     label + ": expected " + std::to_string(expected.size()) + " partitions"))
+          {
+            result = false;
+            continue;
+          }
+          for (unsigned int p = 0; p < expected.size(); ++p)
+          {
+            result = cgtest::SameCellGrid(expected[p],
+                                          pds->GetPartitionAsDataObject(p),
+                                          label + " partition " + std::to_string(p)) &&
+              result;
+          }
+        }
+      }
+    }
+    catch (const std::exception& e)
+    {
+      result = Check(false, where + ": read threw " + e.what());
+    }
+    return result;
+  });
+
+  if (rank == 0 && ok)
+  {
+    std::cout << "TestConvertedCollection (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
 /// Failures that only one rank can see, found before the writer's first
 /// collective call, must still reach every rank. Rank 1 mixes a data set
 /// and a cell grid, which the VTK extraction rejects; rank 2 mixes two
@@ -852,6 +983,7 @@ int main(int argc, char** argv)
     ok = TestLocalErrors(engine) && ok;
     ok = TestCollection(engine) && ok;
     ok = TestStaticItem(engine) && ok;
+    ok = TestConvertedCollection(engine) && ok;
   }
 
   ok = AllRanks(ok);
