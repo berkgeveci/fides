@@ -146,6 +146,10 @@ namespace fides
 /// 10. Without MPI, or without a communicator, the same rules apply.
 /// 11. The time of a step (SetCurrentTime) is set on every rank, or on none.
 ///     The ranks are expected to set the same value; this is not checked.
+///     Set a time in every step of a file, or in none: this is not checked
+///     either, and a file with times in some steps only has fewer times
+///     than steps, and a schema that names the time variable only when the
+///     first step has one.
 /// 12. A step takes one write. A second write in a step is refused (it
 ///     would put a second set of blocks to the variables of the first), and
 ///     ends the step, which keeps what the first write put.
