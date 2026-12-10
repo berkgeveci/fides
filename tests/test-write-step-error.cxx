@@ -24,6 +24,7 @@
 #include <fides/FidesDataSetWriter.h>
 #include <fides/FidesWriter.h>
 
+#include <vtkCellArray.h>
 #include <vtkCellType.h>
 #include <vtkCompositeDataSet.h>
 #include <vtkDoubleArray.h>
@@ -35,6 +36,7 @@
 #include <vtkPartitionedDataSetCollection.h>
 #include <vtkPointData.h>
 #include <vtkPoints.h>
+#include <vtkPolyData.h>
 #include <vtkUnstructuredGrid.h>
 
 #include <adios2.h>
@@ -1343,6 +1345,186 @@ bool TestPartitionArrays(const std::string& engine)
   return ok;
 }
 
+/// A polydata partition of 3 points whose polys are \c cells cells without
+/// vertices (and so without connectivity), or one triangle with an int32
+/// connectivity when \c cells is 0.
+fides::PartitionInfo Polys(size_t cells)
+{
+  fides::PartitionInfo p = Triangle(0.0, fides::CellShape::Triangle);
+  p.Cells = fides::PartitionInfo::CellType::PolyData;
+  p.SingleTypeConnectivity = fides::RawArray();
+  p.VertsPerCell = 0;
+  p.PolyDataPolysOffsets = fides::AllocateRawArray<int64_t>(cells > 0 ? cells + 1 : 2);
+  int64_t* offsets = p.PolyDataPolysOffsets.GetWritePointer<int64_t>();
+  for (size_t i = 0; i <= cells; ++i)
+  {
+    offsets[i] = 0;
+  }
+  if (cells == 0)
+  {
+    offsets[1] = 3;
+    p.PolyDataPolysConnectivity = fides::AllocateRawArray<int32_t>(3);
+    int32_t* conn = p.PolyDataPolysConnectivity.GetWritePointer<int32_t>();
+    conn[0] = 0;
+    conn[1] = 1;
+    conn[2] = 2;
+  }
+  return p;
+}
+
+/// The element type of \c variable in \c filename, and its number of
+/// blocks in each step. Rank 0 only.
+std::string TypeAndBlocks(const std::string& filename, const std::string& variable)
+{
+  try
+  {
+    adios2::ADIOS adios;
+    adios2::IO io = adios.DeclareIO("check-blocks");
+    adios2::Engine engine = io.Open(filename, adios2::Mode::ReadRandomAccess);
+    std::string out = io.VariableType(variable);
+    auto count = [&](auto var) {
+      for (size_t step = 0; var && step < engine.Steps(); ++step)
+      {
+        out += " " + std::to_string(engine.BlocksInfo(var, step).size());
+      }
+    };
+    count(io.InquireVariable<int32_t>(variable));
+    count(io.InquireVariable<int64_t>(variable));
+    engine.Close();
+    return out;
+  }
+  catch (const std::exception& e)
+  {
+    return e.what();
+  }
+}
+
+/// Rule 7: a polydata connectivity has the element type of the lowest rank
+/// with such an array in the first step. A rank whose cells of that kind
+/// have no vertices has no such array, and takes no part in it, though it
+/// is the lowest rank with cells of the kind: here the first partition
+/// (the lowest rank) has two polys without vertices, the last (the last
+/// rank) a triangle with an int32 connectivity, and the ranks in between
+/// have no data; the two swap in the second step. When no rank has a
+/// connectivity in the first step it is int64, and an int32 one is refused
+/// later. BP5 only: a partition with cells but no connectivity puts an
+/// empty block, which BP4 cannot read back.
+bool TestPolyDataConnectivityType()
+{
+  const std::string label = "polydata connectivity type";
+  const std::string filename = "test-write-step-error-polys.bp";
+  const std::string later = "test-write-step-error-polys-later.bp";
+  RemoveBP(filename);
+  RemoveBP(later);
+  auto partitions = [](bool swap) {
+    std::vector<fides::PartitionInfo> out;
+    const bool lowest = Rank == 0;
+    const bool last = Rank == Size - 1;
+    if (swap ? last : lowest)
+    {
+      out.push_back(Polys(2));
+    }
+    if (swap ? lowest : last)
+    {
+      out.insert(swap ? out.begin() : out.end(), Polys(0));
+    }
+    return out;
+  };
+  bool ok = true;
+  try
+  {
+#if FIDES_USE_MPI
+    fides::FidesWriter writer(filename, MPI_COMM_WORLD, "BP5");
+#else
+    fides::FidesWriter writer(filename, "BP5");
+#endif
+    for (const bool swap : { false, true })
+    {
+      writer.BeginStep();
+      writer.Write(partitions(swap));
+      writer.EndStep();
+    }
+    writer.Close();
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false, label + ": write threw: " + e.what()) && ok;
+  }
+  {
+#if FIDES_USE_MPI
+    fides::FidesWriter writer(later, MPI_COMM_WORLD, "BP5");
+#else
+    fides::FidesWriter writer(later, "BP5");
+#endif
+    try
+    {
+      writer.BeginStep();
+      writer.Write({ Polys(2) });
+      writer.EndStep();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": write threw: " + e.what()) && ok;
+    }
+    writer.BeginStep();
+    ok = cgtest::Throws([&]() { writer.Write({ OddOneOut() ? Polys(0) : Polys(2) }); },
+                        "int64_t in the first step written",
+                        label + ": int32 connectivity in a later step") &&
+      ok;
+    try
+    {
+      writer.Close();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": Close threw: " + e.what()) && ok;
+    }
+  }
+  ok = AllRanks(ok);
+  Barrier();
+  if (Rank == 0)
+  {
+    const std::string got = TypeAndBlocks(filename, "polys_connectivity");
+    ok = Check(got == "int32_t 2 2", label + ": polys_connectivity is '" + got + "'") && ok;
+    const std::string offsets = TypeAndBlocks(filename, "polys_offsets");
+    ok = Check(offsets == "int64_t 2 2", label + ": polys_offsets is '" + offsets + "'") && ok;
+    std::string model;
+    ok = Check(StepsInFile(later, model) == 1, label + ": the refused step is in the file") && ok;
+  }
+  auto expect = [&](bool swap) {
+    return [=](fides::DataContainer& c) {
+      auto pds = fides::GetAsVTKPDS(c);
+      if (!Check(pds && pds->GetNumberOfPartitions() == 2, label + ": expected 2 partitions"))
+      {
+        return false;
+      }
+      // The triangle is in the last partition, and in the first once
+      // swapped. (The reader gives a kind without connectivity no cells, so
+      // the polys without vertices do not come back.)
+      bool result = true;
+      for (unsigned int p = 0; p < 2; ++p)
+      {
+        const bool triangle = (p == 1) != swap;
+        auto* poly = vtkPolyData::SafeDownCast(pds->GetPartition(p));
+        result = Check(poly && poly->GetNumberOfPoints() == 3 &&
+                         (!triangle ||
+                          (poly->GetNumberOfPolys() == 1 &&
+                           poly->GetPolys()->GetNumberOfConnectivityIds() == 3)),
+                       label + ": partition " + std::to_string(p) + " mismatch") &&
+          result;
+      }
+      return result;
+    };
+  };
+  ok = CheckFile(filename, "polydata", { expect(false), expect(true) }, label) && ok;
+  RemoveBP(later);
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestPolyDataConnectivityType passed" << std::endl;
+  }
+  return ok;
+}
+
 /// The ranks must agree on whether a step has a time: every rank writes it
 /// and the checks depend on it. With BP4, a step without data is refused
 /// unless it has a time, and the ranks that had set one used to go on while
@@ -1440,6 +1622,7 @@ int main(int argc, char** argv)
     ok = TestOneWritePerStep(engine) && ok;
     ok = TestPartitionArrays(engine) && ok;
   }
+  ok = TestPolyDataConnectivityType() && ok;
 
 #if FIDES_USE_MPI
   MPI_Finalize();
