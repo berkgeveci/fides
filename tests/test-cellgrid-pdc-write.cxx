@@ -16,8 +16,9 @@
 // lists its own cell types. Covers items with the same and with different
 // cell types and attributes, a collection mixing a data-set item with
 // cell-grid items and an assembly, several steps, item kinds, static
-// attributes, field selection, and the collections the writer refuses (see
-// the write rules in FidesWriter.h). Runs serially, also in a build without
+// attributes, field selection, grids made by vtkUnstructuredGridToCellGrid,
+// block selections on items with different partition counts, and the
+// collections the writer refuses (see the write rules in FidesWriter.h). Runs serially, also in a build without
 // MPI; test-write-step-rules and test-cellgrid-write-mpi cover the same rules
 // on several ranks.
 
@@ -32,6 +33,11 @@
 
 #include <adios2.h>
 
+#include <vtkCellAttribute.h>
+#include <vtkCellData.h>
+#include <vtkCellGrid.h>
+#include <vtkCellMetadata.h>
+#include <vtkCellType.h>
 #include <vtkCompositeDataSet.h>
 #include <vtkDataAssembly.h>
 #include <vtkDoubleArray.h>
@@ -41,6 +47,9 @@
 #include <vtkPartitionedDataSet.h>
 #include <vtkPartitionedDataSetCollection.h>
 #include <vtkPointData.h>
+#include <vtkPoints.h>
+#include <vtkUnstructuredGrid.h>
+#include <vtkUnstructuredGridToCellGrid.h>
 
 #if FIDES_USE_MPI
 #include <mpi.h>
@@ -934,6 +943,400 @@ bool TestFieldSelection()
   return Report(ok, "TestFieldSelection");
 }
 
+/// A vtkCellGrid as vtkUnstructuredGridToCellGrid makes one, which is what
+/// ParaView's "Convert To Cell Grid" gives the writer: one cube per
+/// character of \c kinds, along x from \c x0, as a hexahedron ('h') or as
+/// six tetrahedra ('t'), with a point array "pointwave" and a cell array
+/// "cellvalue". Unlike the grids of BuildCellGrid, a grid with both cell
+/// types keeps one array of each field for all its cells, in the array
+/// group of one of its cell types.
+vtkSmartPointer<vtkCellGrid> ConvertedGrid(const std::string& kinds, double x0)
+{
+  static const double corners[8][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 1, 1, 0 }, { 0, 1, 0 },
+                                        { 0, 0, 1 }, { 1, 0, 1 }, { 1, 1, 1 }, { 0, 1, 1 } };
+  static const vtkIdType tets[6][4] = { { 0, 1, 2, 6 }, { 0, 2, 3, 6 }, { 0, 3, 7, 6 },
+                                        { 0, 7, 4, 6 }, { 0, 4, 5, 6 }, { 0, 5, 1, 6 } };
+  vtkNew<vtkPoints> points;
+  vtkNew<vtkUnstructuredGrid> grid;
+  vtkNew<vtkDoubleArray> pointwave;
+  pointwave->SetName("pointwave");
+  vtkNew<vtkDoubleArray> cellvalue;
+  cellvalue->SetName("cellvalue");
+  for (size_t c = 0; c < kinds.size(); ++c)
+  {
+    vtkIdType ids[8];
+    for (int k = 0; k < 8; ++k)
+    {
+      const double x = x0 + 2.0 * static_cast<double>(c) + corners[k][0];
+      ids[k] = points->InsertNextPoint(x, corners[k][1], corners[k][2]);
+      pointwave->InsertNextValue(x + 0.1 * corners[k][1] + 0.01 * corners[k][2]);
+    }
+    if (kinds[c] == 'h')
+    {
+      grid->InsertNextCell(VTK_HEXAHEDRON, 8, ids);
+      cellvalue->InsertNextValue(x0 + static_cast<double>(cellvalue->GetNumberOfTuples()));
+      continue;
+    }
+    for (const auto& tet : tets)
+    {
+      const vtkIdType tetIds[4] = { ids[tet[0]], ids[tet[1]], ids[tet[2]], ids[tet[3]] };
+      grid->InsertNextCell(VTK_TETRA, 4, tetIds);
+      cellvalue->InsertNextValue(x0 + static_cast<double>(cellvalue->GetNumberOfTuples()));
+    }
+  }
+  grid->SetPoints(points);
+  grid->GetPointData()->AddArray(pointwave);
+  grid->GetCellData()->AddArray(cellvalue);
+
+  vtkNew<vtkUnstructuredGridToCellGrid> convert;
+  convert->SetInputDataObject(0, grid);
+  convert->Update();
+  auto* pdc = vtkPartitionedDataSetCollection::SafeDownCast(convert->GetOutputDataObject(0));
+  auto* pds =
+    pdc && pdc->GetNumberOfPartitionedDataSets() > 0 ? pdc->GetPartitionedDataSet(0) : nullptr;
+  return vtkCellGrid::SafeDownCast(pds ? pds->GetPartitionAsDataObject(0) : nullptr);
+}
+
+/// Check that \c readObject is the cell grid \c written: the same cell types
+/// and cell counts, the same cell attributes with the same ranges, and
+/// arrays with the values of the written arrays of the same group and name.
+bool SameCellGrid(vtkCellGrid* written, vtkDataObject* readObject, const std::string& where)
+{
+  auto* read = vtkCellGrid::SafeDownCast(readObject);
+  if (!Check(read != nullptr, where + ": not a vtkCellGrid"))
+  {
+    return false;
+  }
+  bool ok = true;
+  auto types = written->GetCellTypes();
+  auto readTypes = read->GetCellTypes();
+  std::sort(types.begin(), types.end());
+  std::sort(readTypes.begin(), readTypes.end());
+  if (!Check(types == readTypes, where + ": cell types differ from those written"))
+  {
+    return false;
+  }
+  for (const auto& type : types)
+  {
+    const auto cells = written->GetCellType(vtkStringToken(type))->GetNumberOfCells();
+    const auto readCells = read->GetCellType(vtkStringToken(type))->GetNumberOfCells();
+    ok = Check(cells == readCells,
+               where + ": wrote " + std::to_string(cells) + " cells of " + type + ", read " +
+                 std::to_string(readCells)) &&
+      ok;
+  }
+  const auto attributes = written->GetCellAttributeList();
+  ok = Check(attributes.size() == read->GetCellAttributeList().size(),
+             where + ": wrote " + std::to_string(attributes.size()) + " cell attributes, read " +
+               std::to_string(read->GetCellAttributeList().size())) &&
+    ok;
+  for (const auto& attribute : attributes)
+  {
+    const std::string name = attribute->GetName().Data();
+    auto* readAttribute = read->GetCellAttributeByName(name);
+    if (!Check(readAttribute != nullptr, where + ": cell attribute '" + name + "' was not read"))
+    {
+      ok = false;
+      continue;
+    }
+    double range[2] = { 0.0, 0.0 };
+    double readRange[2] = { 1.0, -1.0 };
+    written->GetCellAttributeRange(attribute, 0, range, true);
+    read->GetCellAttributeRange(readAttribute, 0, readRange, true);
+    ok =
+      Check(std::abs(range[0] - readRange[0]) < 1e-12 && std::abs(range[1] - readRange[1]) < 1e-12,
+            where + ": cell attribute '" + name + "' has range [" + std::to_string(readRange[0]) +
+              ", " + std::to_string(readRange[1]) + "], wrote [" + std::to_string(range[0]) + ", " +
+              std::to_string(range[1]) + "]") &&
+      ok;
+  }
+  size_t compared = 0;
+  for (const auto& [group, arrays] : read->GetArrayGroups())
+  {
+    auto* writtenArrays = written->FindAttributes(group);
+    for (int i = 0; i < arrays->GetNumberOfArrays(); ++i)
+    {
+      auto* array = arrays->GetArray(i);
+      if (!array || !array->GetName())
+      {
+        continue;
+      }
+      const std::string name = array->GetName();
+      auto* writtenArray = writtenArrays ? writtenArrays->GetArray(name.c_str()) : nullptr;
+      if (!Check(writtenArray && writtenArray->GetNumberOfTuples() == array->GetNumberOfTuples() &&
+                   writtenArray->GetNumberOfComponents() == array->GetNumberOfComponents(),
+                 where + ": array '" + name + "' was not written with this group and size"))
+      {
+        ok = false;
+        continue;
+      }
+      bool same = true;
+      for (vtkIdType t = 0; t < array->GetNumberOfTuples(); ++t)
+      {
+        for (int c = 0; c < array->GetNumberOfComponents(); ++c)
+        {
+          same = same && array->GetComponent(t, c) == writtenArray->GetComponent(t, c);
+        }
+      }
+      ok = Check(same, where + ": array '" + name + "' does not have the values written") && ok;
+      ++compared;
+    }
+  }
+  // At least the points, a connectivity and the two fields.
+  ok =
+    Check(compared >= 4, where + ": only " + std::to_string(compared) + " arrays were read") && ok;
+  return ok;
+}
+
+/// Whether the cell attributes two cell-grid partitions have in common name
+/// the same arrays for the cell types they have in common. Two items of a
+/// collection must (rule 7): the ADIOS2 attributes that name the arrays are
+/// not prefixed by the item name.
+bool SameArrayNames(const fides::CellGridPartitionInfo& a, const fides::CellGridPartitionInfo& b)
+{
+  for (const auto& attribute : a.Attributes)
+  {
+    for (const auto& other : b.Attributes)
+    {
+      if (other.Name != attribute.Name)
+      {
+        continue;
+      }
+      for (const auto& perType : attribute.PerCellType)
+      {
+        for (const auto& otherPerType : other.PerCellType)
+        {
+          if (otherPerType.CellTypeName != perType.CellTypeName)
+          {
+            continue;
+          }
+          for (const auto& [role, array] : perType.Roles)
+          {
+            auto it = otherPerType.Roles.find(role);
+            if (it != otherPerType.Roles.end() &&
+                (it->second.Group != array.Group || it->second.ArrayName != array.ArrayName))
+            {
+              return false;
+            }
+          }
+        }
+      }
+    }
+  }
+  return true;
+}
+
+/// Grids made by vtkUnstructuredGridToCellGrid, as ParaView passes them.
+/// Items of one cell type each, and items with both cell types, are written
+/// and read back. An item of one cell type next to an item with both is
+/// written only when the two name their arrays alike: the grid with both
+/// cell types keeps each field in one array, in the group of one of its cell
+/// types, so it names the arrays of the other cell type differently than a
+/// grid of that cell type alone does, and the writer refuses the pair
+/// (rule 7). Which cell type that is depends on VTK, so the test reads it
+/// off the partitions the writer gets, and checks that the writer refuses
+/// exactly the pairs that differ and stays usable.
+bool TestConvertedGrids()
+{
+  const std::string filename = "test-cellgrid-pdc-converted.bp";
+  bool ok = true;
+  auto hexes = ConvertedGrid("hhh", 0.0);
+  auto tets = ConvertedGrid("tt", 10.0);
+  auto mix = ConvertedGrid("hthh", 20.0);
+  auto mix2 = ConvertedGrid("tht", 40.0);
+  if (!Check(hexes && tets && mix && mix2, "converted grids: the conversion gave no cell grid"))
+  {
+    return Report(false, "TestConvertedGrids");
+  }
+
+  struct Named
+  {
+    std::string Name;
+    std::vector<vtkSmartPointer<vtkCellGrid>> Grids;
+  };
+  auto run = [&](const std::string& label, const std::vector<Named>& items) {
+    // The first partition of each item, as the writer gets it.
+    std::vector<fides::CellGridPartitionInfo> infos;
+    std::vector<Item> pdcItems;
+    for (const auto& item : items)
+    {
+      pdcItems.push_back({ item.Name, cgtest::MakePDS(item.Grids) });
+      infos.push_back(fides::ExtractVTKPartitions(pdcItems.back().Partitions, {}).CellGrids.at(0));
+    }
+    bool compatible = true;
+    for (size_t i = 0; i < infos.size(); ++i)
+    {
+      for (size_t j = i + 1; j < infos.size(); ++j)
+      {
+        compatible = compatible && SameArrayNames(infos[i], infos[j]);
+      }
+    }
+    // A refused first step leaves nothing: the second, with the first item
+    // alone, becomes the file's first.
+    auto errors = WriteSteps(filename, { MakePDC(pdcItems), MakePDC({ pdcItems.front() }) });
+    std::cout << "  " << label << ": " << (compatible ? "written" : "refused") << std::endl;
+    bool good = true;
+    if (compatible)
+    {
+      good = Check(errors[0].empty(), label + ": write threw: " + errors[0]);
+      good = Check(!errors[1].empty(), label + ": a step with fewer items was written") && good;
+    }
+    else
+    {
+      good = CheckErrors(errors, { "cannot share a file" }, label);
+      good = Check(errors[0].find("/values' is ") != std::string::npos,
+                   label + ": the refusal does not name the arrays that differ: " + errors[0]) &&
+        good;
+    }
+    try
+    {
+      auto container = cgtest::ReadVTK(filename);
+      auto pdc = fides::GetAsVTKPDC(*container);
+      const size_t count = compatible ? items.size() : 1;
+      if (!Check(pdc && pdc->GetNumberOfPartitionedDataSets() == count,
+                 label + ": expected " + std::to_string(count) + " items"))
+      {
+        return false;
+      }
+      for (unsigned int i = 0; i < count; ++i)
+      {
+        auto* pds = pdc->GetPartitionedDataSet(i);
+        const std::string where = label + " item '" + items[i].Name + "'";
+        if (!Check(pds && pds->GetNumberOfPartitions() == items[i].Grids.size(),
+                   where + ": wrong number of partitions"))
+        {
+          good = false;
+          continue;
+        }
+        for (unsigned int p = 0; p < items[i].Grids.size(); ++p)
+        {
+          good = SameCellGrid(items[i].Grids[p],
+                              pds->GetPartitionAsDataObject(p),
+                              where + " partition " + std::to_string(p)) &&
+            good;
+        }
+      }
+    }
+    catch (const std::exception& e)
+    {
+      good = Check(false, label + ": read threw " + e.what());
+    }
+    return good;
+  };
+
+  ok =
+    run("converted grids: hexes and tets", { { "hexes", { hexes } }, { "tets", { tets } } }) && ok;
+  ok = run("converted grids: two items with both cell types",
+           { { "mix", { mix } }, { "mix2", { mix2 } } }) &&
+    ok;
+  ok = run("converted grids: hexes next to both cell types",
+           { { "hexes", { hexes } }, { "mix", { mix } } }) &&
+    ok;
+  ok = run("converted grids: tets next to both cell types",
+           { { "tets", { tets } }, { "mix", { mix } } }) &&
+    ok;
+  cgtest::RemoveBP(filename);
+  return Report(ok, "TestConvertedGrids");
+}
+
+/// Block selections on a collection whose items have different numbers of
+/// partitions. The blocks of an item are its own partitions, so a reader
+/// that splits the partitions of each item (among MPI ranks, say) selects
+/// the item and its blocks together; ReadMetaData gives each item's count.
+/// A block selection without an item selection applies to every item, and
+/// is refused, not read short, when an item has no such block.
+bool TestBlockSelection()
+{
+  const std::string filename = "test-cellgrid-pdc-blocks.bp";
+  const std::vector<cgtest::CellGridOptions> three{ Grid(0.0), Grid(10.0), Grid(20.0) };
+  const std::vector<cgtest::CellGridOptions> two{ Grid(100.0, { "vtkDGTet" }),
+                                                  Grid(110.0, { "vtkDGTet" }) };
+  auto errors = WriteSteps(
+    filename,
+    { MakePDC(
+      { { "three", GridPDS(three) }, { "two", GridPDS(two) }, { "img", ImagePDS(4.0) } }) });
+  bool ok = CheckErrors(errors, {}, "block selection");
+  ok = Check(cgtest::NumberOfBlocks(filename, "three") == 3 &&
+               cgtest::NumberOfBlocks(filename, "two") == 2 &&
+               cgtest::NumberOfBlocks(filename, "img") == 1,
+             "block selection: ReadMetaData must report 3, 2 and 1 blocks") &&
+    ok;
+
+  auto read = [&](const std::vector<std::string>& items, const std::vector<size_t>& blocks) {
+    fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+    fides::metadata::MetaData selections;
+    if (!items.empty())
+    {
+      std::vector<fides::metadata::String> names(items.begin(), items.end());
+      selections.Set(fides::keys::DATASET_SELECTION(),
+                     fides::metadata::Vector<fides::metadata::String>(names));
+    }
+    selections.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>(blocks));
+    return reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
+  };
+  auto pick = [](const std::vector<cgtest::CellGridOptions>& all,
+                 const std::vector<size_t>& blocks) {
+    std::vector<cgtest::CellGridOptions> out;
+    for (const size_t b : blocks)
+    {
+      out.push_back(all[b]);
+    }
+    return out;
+  };
+
+  // Every way to give one or two readers the blocks of one item.
+  const std::vector<std::pair<std::string, std::vector<size_t>>> cases{
+    { "three", { 0 } },       { "three", { 2 } }, { "three", { 1, 2 } },
+    { "three", { 0, 1, 2 } }, { "two", { 1 } },   { "two", { 0, 1 } }
+  };
+  for (const auto& [item, blocks] : cases)
+  {
+    std::string label = "block selection: '" + item + "' blocks";
+    for (const size_t b : blocks)
+    {
+      label += " " + std::to_string(b);
+    }
+    try
+    {
+      auto container = read({ item }, blocks);
+      ok =
+        CheckItems(*container, { { item, pick(item == "three" ? three : two, blocks) } }, label) &&
+        ok;
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": read threw " + e.what()) && ok;
+    }
+  }
+
+  // Without an item selection, a block every item has is read from each.
+  try
+  {
+    auto container = read({}, { 0 });
+    ok = CheckItems(*container,
+                    { { "three", { three[0] } }, { "two", { two[0] } }, { "img", {}, { 4.0 } } },
+                    "block selection: block 0 of every item") &&
+      ok;
+  }
+  catch (const std::exception& e)
+  {
+    ok =
+      Check(false, std::string("block selection: block 0 of every item: read threw ") + e.what());
+  }
+  // A block only some items have is refused: the selection applies to every
+  // item, and reading the others short would lose partitions silently.
+  ok = cgtest::Throws([&]() { read({}, { 2 }); },
+                      "block",
+                      "block selection: block 2 without an item selection") &&
+    ok;
+  ok = cgtest::Throws([&]() { read({ "two" }, { 2 }); },
+                      "block",
+                      "block selection: block 2 of an item with 2 blocks") &&
+    ok;
+  cgtest::RemoveBP(filename);
+  return Report(ok, "TestBlockSelection");
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -954,6 +1357,8 @@ int main(int argc, char** argv)
   ok = TestItemKindChange() && ok;
   ok = TestStatic() && ok;
   ok = TestFieldSelection() && ok;
+  ok = TestConvertedGrids() && ok;
+  ok = TestBlockSelection() && ok;
 
 #if FIDES_USE_MPI
   MPI_Finalize();
