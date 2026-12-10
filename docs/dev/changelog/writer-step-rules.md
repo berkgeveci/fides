@@ -66,6 +66,10 @@ them all at the top of each write, before anything is defined or put. A
   ADIOS2 after the step had started, a field was put with as many values as
   the partition has points or cells whatever its length, and an unknown
   cell shape through `Write` left a step without a schema in the file.
+- A collection of uniform, rectilinear or structured items written with an
+  engine that defers puts to the end of the step (BP4) got the dimensions,
+  origins and spacings of its last item for all of them. Each item now gets
+  its own.
 - A refused write throws on every MPI rank, with the message of the lowest
   rank that failed. This includes failures that only one rank can see, such
   as a VTK or Viskores extraction error, which used to leave the other ranks

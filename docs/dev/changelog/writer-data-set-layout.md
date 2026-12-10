@@ -52,7 +52,13 @@ with the partitions on read.
   with another one is refused on every rank, before anything is written.
   The x, y and z coordinates of a rectilinear grid share one element type,
   and the cell types and vertex counts of explicit cells must be `uint8`
-  and `int32` (VTK and Viskores give these). Before, each rank took the
+  and `int32` (VTK and Viskores give these). With VTK this concerns
+  `vtkCellArray`, which stores its offsets and connectivity as 32-bit or
+  64-bit integers, each cell array choosing for itself: unstructured grids
+  or polydata whose cell arrays do not have the same storage in every
+  partition, on every rank and in every step are refused (convert them to
+  one storage first, with `vtkCellArray::ConvertTo64BitStorage`, say).
+  Before, each rank took the
   element types from its first partition, and one without data took
   `double` coordinates and `int64` connectivity; an array of another
   element type was left out of the file without an error, so the blocks of
