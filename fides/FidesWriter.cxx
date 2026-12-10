@@ -3048,14 +3048,21 @@ struct FidesWriter::Impl
   }
 
   /// The checks every write makes first, on what all ranks share: a step
-  /// is open, and the write has the kind the file's first step fixed (rule
-  /// 5). Identical on every rank, so all throw or none.
+  /// is open, nothing was written in it yet (a second write would put a
+  /// second set of blocks to the same variables), and the write has the
+  /// kind the file's first step fixed (rule 5). Identical on every rank, so
+  /// all throw or none.
   void CheckWriteKind(Kind kind) const
   {
     this->ThrowIfFirstStepFailed();
     if (!this->InStep)
     {
       throw std::logic_error("BeginStep() must be called before Write().");
+    }
+    if (this->EngineInStep)
+    {
+      throw std::logic_error("FidesWriter: this step was already written. A step takes one "
+                             "write: call EndStep() and BeginStep() before the next.");
     }
     if (this->FileKind != Kind::None && this->FileKind != kind)
     {
@@ -4985,9 +4992,10 @@ struct FidesWriter::Impl
     this->StepAbandoned = true;
     if (this->EngineInStep)
     {
-      // What an earlier write of this step put, or what this one put
-      // before failing after CommitStep, cannot be taken back: ADIOS2 has
-      // no way to drop a step, and closing the engine commits it too.
+      // What the write of this step put (before a second one was refused,
+      // or before it failed itself after CommitStep) cannot be taken back:
+      // ADIOS2 has no way to drop a step, and closing the engine commits it
+      // too.
       // Ending it now keeps the writer usable.
       this->EngineInStep = false;
       try

@@ -54,6 +54,9 @@ them all at the top of each write, before anything is defined or put. A
   variable `time` (an array `time` without a group). Such writes used to
   fail in ADIOS2 after the step had started, or to write a file the reader
   refuses.
+- A step takes one write. A second `Write` or `WriteCollection` in a step
+  is refused; it used to put a second set of blocks to the variables of the
+  first, which the reader cannot pair with the partitions.
 - A refused write throws on every MPI rank, with the message of the lowest
   rank that failed. This includes failures that only one rank can see, such
   as a VTK or Viskores extraction error, which used to leave the other ranks

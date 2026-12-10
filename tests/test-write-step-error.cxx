@@ -1055,6 +1055,112 @@ bool TestCellShape(const std::string& engine)
   return ok;
 }
 
+/// A step takes one write: a second one in the same step would put a
+/// second set of blocks to the same variables, so it is refused, on every
+/// rank. The step ends with what the first write put.
+bool TestOneWritePerStep(const std::string& engine)
+{
+  const std::string label = "one write per step (" + engine + ")";
+  const std::string filename = "test-write-step-error-one-write-" + engine + ".bp";
+  RemoveBP(filename);
+  const auto triangle = fides::CellShape::Triangle;
+  const std::string already = "this step was already written";
+  bool ok = true;
+  {
+#if FIDES_USE_MPI
+    fides::FidesWriter writer(filename, MPI_COMM_WORLD, engine);
+#else
+    fides::FidesWriter writer(filename, engine);
+#endif
+    try
+    {
+      writer.BeginStep();
+      writer.Write({ Triangle(100.0, triangle) });
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": write threw: " + e.what()) && ok;
+    }
+    ok = cgtest::Throws(
+           [&]() { writer.Write({ Triangle(200.0, triangle) }); }, already, label + ": Write") &&
+      ok;
+    ok = Check(!writer.IsStepOpen(), label + ": the refused step is still open") && ok;
+    try
+    {
+      writer.BeginStep();
+      writer.Write({ Triangle(300.0, triangle) });
+      writer.EndStep();
+      writer.Close();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": write threw: " + e.what()) && ok;
+    }
+  }
+  {
+    // A collection, and a write that is refused for its own reasons too.
+    const std::string collection = "test-write-step-error-one-write-pdc-" + engine + ".bp";
+    RemoveBP(collection);
+#if FIDES_USE_MPI
+    fides::FidesWriter writer(collection, MPI_COMM_WORLD, engine);
+#else
+    fides::FidesWriter writer(collection, engine);
+#endif
+    try
+    {
+      writer.BeginStep();
+      writer.WriteCollection({ { "a", { Triangle(0.0, triangle) } } });
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": collection write threw: " + e.what()) && ok;
+    }
+    ok = cgtest::Throws(
+           [&]() {
+             writer.WriteCollection({ { "b", { Triangle(0.0, triangle) } } });
+           },
+           already,
+           label + ": WriteCollection") &&
+      ok;
+    try
+    {
+      writer.Close();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": Close threw: " + e.what()) && ok;
+    }
+    RemoveBP(collection);
+  }
+  ok = AllRanks(ok);
+  auto expect = [&](double base) {
+    return [=](fides::DataContainer& c) {
+      auto pds = fides::GetAsVTKPDS(c);
+      bool result = Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
+                          label + ": expected one partition per rank");
+      for (unsigned int p = 0; result && p < pds->GetNumberOfPartitions(); ++p)
+      {
+        auto* grid = vtkDataSet::SafeDownCast(pds->GetPartition(p));
+        double x[3] = { 0, 0, 0 };
+        if (grid && grid->GetNumberOfPoints() == 3)
+        {
+          grid->GetPoint(0, x);
+        }
+        result = Check(grid && grid->GetNumberOfCells() == 1 && x[0] == base + p,
+                       label + ": partition " + std::to_string(p) + " mismatch") &&
+          result;
+      }
+      return result;
+    };
+  };
+  ok = CheckFile(filename, "unstructured_single", { expect(100.0), expect(300.0) }, label) && ok;
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestOneWritePerStep (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
 /// The ranks must agree on whether a step has a time: every rank writes it
 /// and the checks depend on it. With BP4, a step without data is refused
 /// unless it has a time, and the ranks that had set one used to go on while
@@ -1149,6 +1255,7 @@ int main(int argc, char** argv)
     ok = TestSchemaBodyFails(engine) && ok;
     ok = TestCellShape(engine) && ok;
     ok = TestTimeOnSomeRanks(engine) && ok;
+    ok = TestOneWritePerStep(engine) && ok;
   }
 
 #if FIDES_USE_MPI

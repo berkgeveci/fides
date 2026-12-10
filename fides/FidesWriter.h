@@ -145,6 +145,9 @@ namespace fides
 /// 10. Without MPI, or without a communicator, the same rules apply.
 /// 11. The time of a step (SetCurrentTime) is set on every rank, or on none.
 ///     The ranks are expected to set the same value; this is not checked.
+/// 12. A step takes one write. A second write in a step is refused (it
+///     would put a second set of blocks to the variables of the first), and
+///     ends the step, which keeps what the first write put.
 ///
 /// Every write checks these rules before it defines or puts anything, and
 /// agrees on them among the MPI ranks. Every write therefore makes
@@ -157,9 +160,10 @@ namespace fides
 /// as usual. A write refused by the checks above leaves nothing in the
 /// file, so its step is dropped (the file's steps are those written, and a
 /// refused first step does not fix the schema). ADIOS2 cannot drop a step
-/// once data has been put to it, so what earlier writes of the same step
-/// put is kept, and so is a step that fails after the checks (on an ADIOS2
-/// error, say), with whatever was put before the failure. When that step
+/// once data has been put to it, so the step of a second write (rule 12)
+/// is kept as the first write left it, and so is a step that fails after
+/// the checks (on an ADIOS2 error, say), with whatever was put before the
+/// failure. When that step
 /// is the file's first, the schema was not written with it, so the file
 /// cannot be continued: every later BeginStep() and write throws, on every
 /// MPI rank, while Close() and the destructor still work. When the ADIOS2
