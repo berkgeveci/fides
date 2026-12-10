@@ -165,6 +165,15 @@ add_test(NAME test-cellgrid-pdc-write
 )
 fides_test_workdir(test-cellgrid-pdc-write)
 
+add_executable(test-pdc-item-blocks test-pdc-item-blocks.cxx)
+target_compile_definitions(test-pdc-item-blocks PRIVATE ${MPI_DEFS})
+target_link_libraries(test-pdc-item-blocks PRIVATE fides VTK::CommonCore
+  VTK::CommonDataModel VTK::FiltersCellGrid VTK::IOCellGrid ${MPI_LIBS})
+add_test(NAME test-pdc-item-blocks
+  COMMAND test-pdc-item-blocks
+)
+fides_test_workdir(test-pdc-item-blocks)
+
 # The writer's step rules (FidesWriter.h), without a communicator here and
 # on 3 ranks below.
 add_executable(test-write-step-rules test-write-step-rules.cxx)

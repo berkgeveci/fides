@@ -17,10 +17,11 @@
 // cell types and attributes, a collection mixing a data-set item with
 // cell-grid items and an assembly, several steps, item kinds, static
 // attributes, field selection, grids made by vtkUnstructuredGridToCellGrid,
-// block selections on items with different partition counts, and the
-// collections the writer refuses (see the write rules in FidesWriter.h). Runs serially, also in a build without
-// MPI; test-write-step-rules and test-cellgrid-write-mpi cover the same rules
-// on several ranks.
+// block selections on items with different partition counts (shared and per
+// item, with DATASET_BLOCK_SELECTION), and the collections the writer
+// refuses (see the write rules in FidesWriter.h). Runs serially, also in a
+// build without MPI; test-write-step-rules and test-cellgrid-write-mpi cover
+// the same rules on several ranks.
 
 #include "CellGridTestUtils.h"
 
@@ -1245,6 +1246,10 @@ bool TestConvertedGrids()
 /// the item and its blocks together; ReadMetaData gives each item's count.
 /// A block selection without an item selection applies to every item, and
 /// is refused, not read short, when an item has no such block.
+/// DATASET_BLOCK_SELECTION selects the blocks of each item in one read: an
+/// item reads the blocks of its entry (none for an empty entry), and an item
+/// without an entry falls back to BLOCK_SELECTION, or to all of its blocks
+/// when that is not set. A block an item does not have is refused there too.
 bool TestBlockSelection()
 {
   const std::string filename = "test-cellgrid-pdc-blocks.bp";
@@ -1332,6 +1337,106 @@ bool TestBlockSelection()
   ok = cgtest::Throws([&]() { read({ "two" }, { 2 }); },
                       "block",
                       "block selection: block 2 of an item with 2 blocks") &&
+    ok;
+
+  // Per-item block selections (DATASET_BLOCK_SELECTION), without an item
+  // selection: each item reads the blocks of its entry, an item without an
+  // entry those of BLOCK_SELECTION when it is set, all of its blocks
+  // otherwise.
+  using BlockMap = fides::metadata::Map<std::string, std::vector<size_t>>;
+  auto readPerItem = [&](const BlockMap& perItem,
+                         const std::optional<std::vector<size_t>>& shared) {
+    fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::DATASET_BLOCK_SELECTION(), perItem);
+    if (shared)
+    {
+      selections.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>(*shared));
+    }
+    return reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
+  };
+  struct PerItemCase
+  {
+    std::string Label;
+    BlockMap PerItem;
+    std::optional<std::vector<size_t>> Shared;
+    ExpectedStep Expected;
+  };
+  const std::vector<PerItemCase> perItemCases{
+    { "per item: 'three' 0 2, 'two' 1, 'img' all",
+      BlockMap({ { "three", { 0, 2 } }, { "two", { 1 } } }),
+      std::nullopt,
+      { { "three", pick(three, { 0, 2 }) }, { "two", pick(two, { 1 }) }, { "img", {}, { 4.0 } } } },
+    { "per item: no blocks of 'three'",
+      BlockMap({ { "three", {} }, { "two", { 0, 1 } } }),
+      std::nullopt,
+      { { "three", {} }, { "two", two }, { "img", {}, { 4.0 } } } },
+    { "per item: no blocks of 'two' or 'img'",
+      BlockMap({ { "three", { 1 } }, { "two", {} }, { "img", {} } }),
+      std::nullopt,
+      { { "three", pick(three, { 1 }) }, { "two", {} }, { "img", {} } } },
+    { "per item: 'three' 1 2, the others block 0 of BLOCK_SELECTION",
+      BlockMap({ { "three", { 1, 2 } } }),
+      std::vector<size_t>{ 0 },
+      { { "three", pick(three, { 1, 2 }) }, { "two", pick(two, { 0 }) }, { "img", {}, { 4.0 } } } },
+    // An entry overrides BLOCK_SELECTION, which no item could read whole.
+    { "per item: entries for items without block 2 of BLOCK_SELECTION",
+      BlockMap({ { "two", { 0 } }, { "img", { 0 } } }),
+      std::vector<size_t>{ 2 },
+      { { "three", pick(three, { 2 }) }, { "two", pick(two, { 0 }) }, { "img", {}, { 4.0 } } } },
+  };
+  for (const auto& c : perItemCases)
+  {
+    const std::string label = "block selection: " + c.Label;
+    try
+    {
+      auto container = readPerItem(c.PerItem, c.Shared);
+      ok = CheckItems(*container, c.Expected, label) && ok;
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": read threw " + e.what()) && ok;
+    }
+  }
+  // With an item selection, the entries of the items not selected are
+  // ignored, even one with a block its item does not have.
+  try
+  {
+    fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::DATASET_SELECTION(),
+                   fides::metadata::Vector<fides::metadata::String>(
+                     std::vector<fides::metadata::String>{ fides::metadata::String("two") }));
+    selections.Set(fides::keys::DATASET_BLOCK_SELECTION(),
+                   BlockMap({ { "two", { 1 } }, { "img", { 5 } } }));
+    auto container =
+      reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
+    ok = CheckItems(*container,
+                    { { "two", pick(two, { 1 }) } },
+                    "block selection: per item with an item selection") &&
+      ok;
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false,
+               std::string("block selection: per item with an item selection: read threw ") +
+                 e.what()) &&
+      ok;
+  }
+  // A block an item does not have is refused in an entry as well.
+  ok = cgtest::Throws(
+         [&]() {
+           readPerItem(BlockMap({ { "two", { 2 } } }), std::nullopt);
+         },
+         "block",
+         "block selection: per item: block 2 of 'two'") &&
+    ok;
+  ok = cgtest::Throws(
+         [&]() {
+           readPerItem(BlockMap({ { "img", { 1 } } }), std::nullopt);
+         },
+         "block",
+         "block selection: per item: block 1 of 'img'") &&
     ok;
   cgtest::RemoveBP(filename);
   return Report(ok, "TestBlockSelection");

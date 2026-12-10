@@ -54,6 +54,11 @@ KeyType DATASET_SELECTION()
   return reinterpret_cast<KeyType>(&DATASET_SELECTION);
 }
 
+KeyType DATASET_BLOCK_SELECTION()
+{
+  return reinterpret_cast<KeyType>(&DATASET_BLOCK_SELECTION);
+}
+
 KeyType TIME_VALUE()
 {
   return reinterpret_cast<KeyType>(&TIME_VALUE);

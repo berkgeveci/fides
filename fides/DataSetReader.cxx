@@ -1247,6 +1247,24 @@ public:
     sel.Set(fides::keys::FIELDS(), filtered);
   }
 
+  /// Resolve the block selection of item \c name: its DATASET_BLOCK_SELECTION
+  /// entry if there is one, the shared BLOCK_SELECTION (if any) otherwise.
+  static void SelectItemBlocks(fides::metadata::MetaData& sel, const std::string& name)
+  {
+    if (!sel.Has(fides::keys::DATASET_BLOCK_SELECTION()))
+    {
+      return;
+    }
+    using BlockMap = fides::metadata::Map<std::string, std::vector<size_t>>;
+    const auto& perItem = sel.Get<BlockMap>(fides::keys::DATASET_BLOCK_SELECTION()).Data;
+    auto it = perItem.find(name);
+    if (it != perItem.end())
+    {
+      sel.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>(it->second));
+    }
+    sel.Remove(fides::keys::DATASET_BLOCK_SELECTION());
+  }
+
   void ReadDataSetInternal(const std::unordered_map<std::string, std::string>& paths,
                            const fides::metadata::MetaData& selections,
                            fides::OutputBuilder& builder)
@@ -1283,6 +1301,7 @@ public:
         fides::metadata::MetaData perDataset = selections;
         perDataset.Remove(fides::keys::DATASET_SELECTION());
         perDataset.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(ds.Name));
+        SelectItemBlocks(perDataset, ds.Name);
         this->FilterFieldsForModel(perDataset, *ds.Model);
         ds.Model->Read(paths, this->DataSources, perDataset, builder);
       }
@@ -1313,6 +1332,7 @@ public:
           fides::metadata::MetaData perGroup = selections;
           perGroup.Remove(fides::keys::DATASET_SELECTION());
           perGroup.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(g));
+          SelectItemBlocks(perGroup, g);
           model.Read(paths, this->DataSources, perGroup, builder);
         }
         return;
@@ -1320,7 +1340,19 @@ public:
     }
 
     // Legacy single read (one group or fewer, or an explicit
-    // GROUP_SELECTION). Byte-identical to the pre-PDC path.
+    // GROUP_SELECTION). Byte-identical to the pre-PDC path, except that a
+    // DATASET_BLOCK_SELECTION entry for the selected group applies.
+    if (selections.Has(fides::keys::DATASET_BLOCK_SELECTION()))
+    {
+      fides::metadata::MetaData single = selections;
+      SelectItemBlocks(
+        single,
+        selections.Has(fides::keys::GROUP_SELECTION())
+          ? selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data
+          : std::string{});
+      model.Read(paths, this->DataSources, single, builder);
+      return;
+    }
     model.Read(paths, this->DataSources, selections, builder);
   }
 
