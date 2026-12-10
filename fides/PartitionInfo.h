@@ -277,11 +277,16 @@ struct FIDES_EXPORT AssemblyNode
 };
 
 /// One named item of a multi-dataset (PDC) write: the item name (which
-/// becomes the ADIOS variable group prefix) and its partitions.
+/// becomes the ADIOS variable group prefix) and its partitions. An item
+/// holds data-set partitions (\c Partitions) or cell-grid partitions
+/// (\c CellGrids), not both; a collection may mix items of both kinds. An
+/// item keeps its kind on every MPI rank and in every step (a rank or step
+/// without partitions for it leaves both empty).
 struct FIDES_EXPORT CollectionItem
 {
   std::string Name;
   std::vector<PartitionInfo> Partitions;
+  std::vector<CellGridPartitionInfo> CellGrids{};
 };
 
 } // namespace fides

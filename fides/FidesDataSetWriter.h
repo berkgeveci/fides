@@ -111,8 +111,10 @@ public:
   /// vtkPartitionedDataSetCollection. Each partitioned dataset becomes a
   /// named item (name from its NAME() metadata, else dataset_<i>), and the
   /// PDC's vtkDataAssembly subtrees (other than the auto-names subtree)
-  /// are serialized into the schema. See FidesWriter::WriteCollection
-  /// for the per-item disk-amplification note.
+  /// are serialized into the schema. A partitioned dataset of vtkCellGrids
+  /// becomes a cell-grid item; one partitioned dataset may not mix
+  /// vtkCellGrids with other data sets. See FidesWriter::WriteCollection
+  /// for the cell-grid items and the per-item disk-amplification note.
   void WriteCollection(const fides::VTKPDC& pdc);
 
   /// Write a multi-dataset (PDC) collection from parallel name + Viskores

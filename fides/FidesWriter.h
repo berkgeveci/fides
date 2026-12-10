@@ -86,7 +86,10 @@ namespace fides
 ///    and with the values its cell fields have for them.
 /// 4. A first step in which no target has data is refused.
 /// 5. The kind of the file (data sets, cell grid, collection) is fixed by
-///    the first step; a step without data takes the file's write path.
+///    the first step; a step without data takes the file's write path. So
+///    is the kind of each collection item in the schema (data sets or cell
+///    grid), on all MPI ranks: an item holds one kind on every rank that
+///    has data for it, and keeps it in every later step.
 /// 6. The names and order of collection items are fixed by the first step.
 ///    An item name may be any non-empty string without a '/' (the reader
 ///    accepts any non-empty name): an item's variables are named
@@ -107,9 +110,18 @@ namespace fides
 ///    "time" without a group), which holds the step's time.
 /// 7. The structure of a target is fixed by its first step, and is the same
 ///    on every rank and in every partition; the writer checks all of it, and
-///    refuses a step that differs. For a cell grid, it is the cell types,
-///    attributes, function spaces, array names and element types. For a
-///    data set (each collection item has its own), it is:
+///    refuses a step that differs. For a cell grid (each cell-grid
+///    collection item has its own), it is the cell types, attributes,
+///    function spaces, array names and element types. In a collection, the
+///    ADIOS2 attributes that describe a cell grid's structure are written
+///    once for the file and are not prefixed by the item name (only its
+///    variables are), so cell-grid items that have the same cell attribute
+///    on the same cell type must define it identically, and an item may not
+///    have a cell attribute and cell type for which another item defines a
+///    key it lacks: the reader would read that key for both items. Every
+///    rank defines the variables of every cell-grid item in the first step,
+///    so a rank without data for it then can write it later. For a data set
+///    (each data-set collection item has its own), it is:
 ///    - the coordinate and cell types;
 ///    - for cells of a single type, the cell shape and the number of
 ///      vertices per cell, which the schema names: partitions without cells
@@ -140,12 +152,14 @@ namespace fides
 ///    read empty blocks back, so with other engines a field must be on every
 ///    such partition or on none. Use BP5.
 /// 8. The number of partitions may change between steps, except for a cell
-///    grid with any static attribute (SetStaticCellAttributes): the reader
-///    reads static attributes once and reuses them by block index, so every
-///    rank must keep the number of partitions it had in the first step.
-///    Such a cell grid can therefore not be empty in a later step either,
-///    whether all or only some of its attributes are static. Every rank
-///    gives the same names to SetStaticCellAttributes.
+///    grid (or a cell-grid collection item, each on its own) with any static
+///    attribute (SetStaticCellAttributes): the reader reads static
+///    attributes once and reuses them by block index, so every rank must
+///    keep the number of partitions it had in the first step, a rank
+///    without data then included. Such a cell grid can therefore not be
+///    empty in a later step either, whether all or only some of its
+///    attributes are static. Every rank gives the same names to
+///    SetStaticCellAttributes.
 /// 9. A refused write throws on every MPI rank, with the message of the
 ///    lowest rank that failed (the other ranks prefix it with
 ///    "MPI rank <r> failed: "). It leaves nothing in the file, and the
@@ -270,8 +284,16 @@ public:
   /// collection path is single-kind: it cannot be mixed with either of
   /// the Write overloads on the same engine.
   ///
-  /// Items hold data-set partitions; vtkCellGrid items are not supported
-  /// yet (FidesDataSetWriter refuses them).
+  /// An item holds data-set partitions or cell-grid partitions (see
+  /// CollectionItem), and a collection may mix both kinds of items. A
+  /// cell-grid item is written as Write(std::vector<CellGridPartitionInfo>)
+  /// writes a cell grid, with its variables under the item name; the
+  /// ADIOS2 attributes describing the structure of the cell-grid items are
+  /// shared by all of them, and each item's schema entry lists its own cell
+  /// types. Items with the same cell attribute on the same cell type must
+  /// therefore define it identically (rule 7). Under MPI this call is
+  /// collective, and a rank without partitions must still call it, with
+  /// the same item names.
   ///
   /// File-size note: write-side array deduplication is not implemented.
   /// Each item's coordinates and cells are serialized to their own

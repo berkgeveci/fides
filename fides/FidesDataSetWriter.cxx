@@ -241,17 +241,12 @@ void FidesDataSetWriter::WriteCollection(const fides::VTKPDC& pdc)
       {
         item.Name = p->GetMetaData(i)->Get(vtkCompositeDataSet::NAME());
       }
+      // ExtractVTKPartitions throws if a partitioned dataset mixes data
+      // sets and cell grids, so the item gets one kind (or none, when this
+      // rank has no partitions of it).
       auto extraction = fides::ExtractVTKPartitions(p->GetPartitionedDataSet(i), fields);
-      // WriteCollection only carries data-set items; collections of cell
-      // grids are a separate (not yet implemented) feature. Reject them
-      // rather than silently dropping the cell grids.
-      if (!extraction.CellGrids.empty())
-      {
-        throw std::runtime_error("WriteCollection: dataset '" + item.Name +
-                                 "' contains vtkCellGrid partitions; multi-item PDCs containing "
-                                 "cellgrids are not yet supported.");
-      }
       item.Partitions = std::move(extraction.DataSets);
+      item.CellGrids = std::move(extraction.CellGrids);
       slotToName.push_back(item.Name);
       items.push_back(std::move(item));
     }
@@ -312,7 +307,10 @@ void FidesDataSetWriter::WriteCollection(const std::vector<std::string>& names,
     items.reserve(datasets.size());
     for (size_t i = 0; i < datasets.size(); ++i)
     {
-      items.push_back({ names[i], fides::ExtractViskoresPartitions(datasets[i], fields) });
+      fides::CollectionItem item;
+      item.Name = names[i];
+      item.Partitions = fides::ExtractViskoresPartitions(datasets[i], fields);
+      items.push_back(std::move(item));
     }
   }
   catch (const std::exception& e)

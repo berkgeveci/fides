@@ -154,6 +154,17 @@ add_test(NAME test-vtk-cellgrid-write
 )
 fides_test_workdir(test-vtk-cellgrid-write)
 
+# vtkCellGrid items in collections, serially (test-write-step-rules and
+# test-cellgrid-write-mpi cover them on several ranks).
+add_executable(test-cellgrid-pdc-write test-cellgrid-pdc-write.cxx)
+target_compile_definitions(test-cellgrid-pdc-write PRIVATE ${MPI_DEFS})
+target_link_libraries(test-cellgrid-pdc-write PRIVATE fides adios2::adios2 VTK::CommonCore
+  VTK::CommonDataModel VTK::FiltersCellGrid VTK::IOCellGrid ${MPI_LIBS})
+add_test(NAME test-cellgrid-pdc-write
+  COMMAND test-cellgrid-pdc-write
+)
+fides_test_workdir(test-cellgrid-pdc-write)
+
 # The writer's step rules (FidesWriter.h), without a communicator here and
 # on 3 ranks below.
 add_executable(test-write-step-rules test-write-step-rules.cxx)
