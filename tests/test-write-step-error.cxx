@@ -859,13 +859,12 @@ fides::PartitionInfo Triangle(double base, fides::CellShape shape)
   return p;
 }
 
-/// The schema body of a collection item is built on the lowest rank with
-/// data for it, between two collective calls. When that fails there (the
-/// partitions have an unknown cell shape, which only the schema cannot
-/// describe, and only rank 0 builds the body), every rank must refuse the
-/// write, and nothing is written:
-/// the other ranks used to wait in the next collective call forever while
-/// rank 0 unwound. Through FidesWriter, which takes any cell shape.
+/// A cell shape the schema cannot name is refused by every rank before
+/// anything is written, for a collection item as for Write (TestCellShape),
+/// and the writer stays usable. (The ranks of a collection used to find out
+/// when the lowest rank with data built the item's schema body, between two
+/// collective calls, and the others waited in the next one forever.)
+/// Through FidesWriter, which takes any cell shape.
 bool TestSchemaBodyFails(const std::string& engine)
 {
   const std::string label = "schema body fails (" + engine + ")";
@@ -878,7 +877,7 @@ bool TestSchemaBodyFails(const std::string& engine)
 #else
     fides::FidesWriter writer(filename, engine);
 #endif
-    // A cell shape that does not exist, on purpose: the schema body fails.
+    // A cell shape that does not exist, on purpose.
     // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     const auto bad = static_cast<fides::CellShape>(42);
     writer.BeginStep();
@@ -886,7 +885,7 @@ bool TestSchemaBodyFails(const std::string& engine)
            [&]() {
              writer.WriteCollection({ { "a", { Triangle(0.0, bad) } } });
            },
-           "Unknown CellShape",
+           "unknown SingleCellShape",
            label + ": refused step") &&
       ok;
     ok = Check(!writer.IsStepOpen(), label + ": the refused step is still open") && ok;
@@ -967,6 +966,17 @@ bool TestCellShape(const std::string& engine)
            },
            "All partitions must have cells of the same shape",
            label + ": two partitions") &&
+      ok;
+    ok = Check(!writer.IsStepOpen(), label + ": the refused step is still open") && ok;
+    // A shape that does not exist, on one rank: the schema cannot name it,
+    // and the step used to be in the file, without a schema, by the time
+    // that was found out.
+    // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+    const auto bad = static_cast<fides::CellShape>(42);
+    writer.BeginStep();
+    ok = cgtest::Throws([&]() { writer.Write({ Triangle(0.0, OddOneOut() ? bad : triangle) }); },
+                        "unknown SingleCellShape",
+                        label + ": unknown shape") &&
       ok;
     ok = Check(!writer.IsStepOpen(), label + ": the refused step is still open") && ok;
     // Two ranks.

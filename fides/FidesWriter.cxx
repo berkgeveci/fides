@@ -433,6 +433,16 @@ void ValidatePartitionInfo(const PartitionInfo& info)
     {
       throw std::runtime_error("Explicit/SingleType partition requires VertsPerCell > 0.");
     }
+    // The schema names the cell shape, also when the partition has no cells.
+    try
+    {
+      ConvertCellShapeToString(info.SingleCellShape);
+    }
+    catch (const std::exception&)
+    {
+      throw std::runtime_error("Explicit/SingleType partition has an unknown SingleCellShape (" +
+                               std::to_string(static_cast<long long>(info.SingleCellShape)) + ").");
+    }
   }
   else if (info.Coordinates == PartitionInfo::CoordType::Explicit &&
            info.Cells == PartitionInfo::CellType::Explicit)
@@ -4664,10 +4674,10 @@ struct FidesWriter::Impl
           leftOut.insert(items[i].Name); // rule 2: left out of the schema
         }
       }
-      // Building a body can fail on its rank alone (an unknown cell shape,
-      // say). The error goes first in what the rank sends, so that the
-      // ranks agree on it in the same collective call, before anything is
-      // written, instead of leaving the others waiting in it.
+      // Building a body can fail on its rank alone. The error goes first in
+      // what the rank sends, so that the ranks agree on it in the same
+      // collective call, before anything is written, instead of leaving the
+      // others waiting in it.
       std::string bodies;
       std::string bodyError;
       try
