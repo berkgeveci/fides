@@ -4800,8 +4800,22 @@ struct FidesWriter::Impl
           bodyError = CheckAssembly(*assembly, declared);
         }
       }
+      // The schema, with the assembly, is one attribute that every rank
+      // defines, and which rank's the file keeps depends on the engine. The
+      // assembly names items, which are the same on every rank, so the
+      // ranks must pass the same one (or none): each sends its own, after
+      // its error.
+      std::string assemblyText;
+      if (assembly)
+      {
+        rapidjson::Document tree;
+        tree.SetObject();
+        AppendAssemblyJSON(*assembly, tree.GetAllocator(), tree);
+        assemblyText = ToJSON(tree);
+      }
       std::string mine;
       AppendToken(mine, bodyError);
+      AppendToken(mine, assemblyText);
       mine += bodies;
       const auto gathered = this->GatherStrings(mine);
       std::vector<size_t> positions(gathered.size(), 0);
@@ -4812,6 +4826,26 @@ struct FidesWriter::Impl
         errors.push_back(NextToken(gathered[r], positions[r]));
       }
       this->ThrowGatheredError(errors);
+      // Every rank compares the same strings, so all throw or none.
+      std::string firstAssembly;
+      for (size_t r = 0; r < gathered.size(); ++r)
+      {
+        const std::string other = NextToken(gathered[r], positions[r]);
+        if (r == 0)
+        {
+          firstAssembly = other;
+        }
+        else if (other != firstAssembly)
+        {
+          const auto describe = [](const std::string& text) {
+            return text.empty() ? std::string("none") : text;
+          };
+          throw std::runtime_error("WriteCollection: the assembly differs between MPI rank 0 (" +
+                                   describe(firstAssembly) + ") and rank " + std::to_string(r) +
+                                   " (" + describe(other) +
+                                   "). Every rank must pass the same assembly, or none.");
+        }
+      }
       // Each rank sent, per item in order, the body when it is the item's
       // root, then the item's fields when it is its root or they differ.
       for (size_t i = 0; i < items.size(); ++i)

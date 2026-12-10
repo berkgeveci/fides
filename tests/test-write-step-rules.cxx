@@ -1706,6 +1706,31 @@ bool TestAssemblyChecks()
       }
       ok = Check(!writer->IsStepOpen(), label + ": the refused step is still open") && ok;
     }
+    // Every rank passes the same assembly, or none: the schema is one
+    // attribute that all ranks define, and which rank's the file keeps
+    // depends on the engine.
+    if (Size > 1)
+    {
+      const auto mine = tree("node" + std::to_string(Rank == Size - 1 ? 1 : 0), { "a" });
+      for (const fides::AssemblyNode* given :
+           { &mine, Rank == 0 ? &mine : nullptr, Rank == Size - 1 ? &mine : nullptr })
+      {
+        writer->BeginStep();
+        try
+        {
+          writer->WriteCollection(items, given);
+          ok = Check(false, label + ": assemblies that differ between ranks not refused") && ok;
+        }
+        catch (const std::exception& e)
+        {
+          ok = Check(std::string(e.what()).find("the assembly differs between MPI rank 0") !=
+                       std::string::npos,
+                     label + ": unexpected error: " + e.what()) &&
+            ok;
+        }
+        ok = Check(!writer->IsStepOpen(), label + ": the refused step is still open") && ok;
+      }
+    }
     // "data" is a legal node name: VTK reserves only "dataset".
     auto good = tree("data", { "a", "b", "b" });
     good.Children.emplace_back();

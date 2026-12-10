@@ -28,7 +28,9 @@ them all at the top of each write, before anything is defined or put. A
   pass the reader's other checks (valid node names other than the reader's
   own `__fides_auto_names`, and items of the collection, each at most once
   per node); before, such an assembly was written and the file could not be
-  read.
+  read. Every rank must pass the same assembly, or none: the file kept
+  that of one rank, which one depending on the engine (with BP5 an assembly
+  passed on rank 0 only was lost).
 - The first step fixes the kind of the file, the names and order of the
   collection items, and their structure (coordinate and cell types of a data
   set and the shape of the cells of a single-type cell set, the structure of

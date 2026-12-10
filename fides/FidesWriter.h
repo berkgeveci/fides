@@ -65,7 +65,8 @@ namespace fides
 ///    assembly in the first step (it is not written later) must pass the
 ///    reader's checks: a node name, when given, is a valid vtkDataAssembly
 ///    node name other than fides::kAutoNamesAssemblySubtree, and a node
-///    lists items of the collection, each at most once.
+///    lists items of the collection, each at most once. Every rank passes
+///    the same assembly, or none.
 /// 3. A data set partition has data when it has at least one point, a cell
 ///    grid partition when it has cells. Partitions without data are dropped.
 ///    A single-type, explicit or polydata partition with points but no
