@@ -2412,10 +2412,10 @@ struct FidesWriter::Impl
       originVar.SetSelection(sel);
       spacingVar.SetSelection(sel);
       startVar.SetSelection(sel);
-      this->Engine.Put<size_t>(dimsVar, &this->DimsBuffer[i * 3]);
-      this->Engine.Put<double>(originVar, &this->OriginsBuffer[i * 3]);
-      this->Engine.Put<double>(spacingVar, &this->SpacingsBuffer[i * 3]);
-      this->Engine.Put<int64_t>(startVar, &this->StartBuffer[i * 3]);
+      this->Engine.Put<size_t>(dimsVar, &this->DimsBuffer[i * 3], adios2::Mode::Sync);
+      this->Engine.Put<double>(originVar, &this->OriginsBuffer[i * 3], adios2::Mode::Sync);
+      this->Engine.Put<double>(spacingVar, &this->SpacingsBuffer[i * 3], adios2::Mode::Sync);
+      this->Engine.Put<int64_t>(startVar, &this->StartBuffer[i * 3], adios2::Mode::Sync);
     }
   }
 
@@ -2465,7 +2465,7 @@ struct FidesWriter::Impl
       this->DimsBuffer[i * 3 + 0] = nx;
       this->DimsBuffer[i * 3 + 1] = ny;
       this->DimsBuffer[i * 3 + 2] = nz;
-      this->Engine.Put<size_t>(dimsVar, &this->DimsBuffer[i * 3]);
+      this->Engine.Put<size_t>(dimsVar, &this->DimsBuffer[i * 3], adios2::Mode::Sync);
 
       xcOff += nx;
       ycOff += ny;
@@ -2511,7 +2511,7 @@ struct FidesWriter::Impl
 
       adios2::Box<adios2::Dims> sel({ i * 3 + (3 * this->DataSetOffset) }, { 3 });
       dimsVar.SetSelection(sel);
-      this->Engine.Put<size_t>(dimsVar, &this->DimsBuffer[i * 3]);
+      this->Engine.Put<size_t>(dimsVar, &this->DimsBuffer[i * 3], adios2::Mode::Sync);
     }
   }
 
@@ -5108,7 +5108,10 @@ struct FidesWriter::Impl
     PolyDataRoleTotals{ kPolyDataKinds[3], 0, 0, 0, 0, 0, 0 }
   };
 
-  // Buffers for uniform/rectilinear writes
+  // Buffers for uniform/rectilinear writes. They are reused by every
+  // collection item of a step, so what is put from them is put with
+  // Mode::Sync: a deferred put would still point into them at PerformPuts,
+  // after a later item has resized and overwritten them.
   std::vector<size_t> DimsBuffer;
   std::vector<double> OriginsBuffer;
   std::vector<double> SpacingsBuffer;
