@@ -148,6 +148,12 @@ namespace fides
 /// 12. A step takes one write. A second write in a step is refused (it
 ///     would put a second set of blocks to the variables of the first), and
 ///     ends the step, which keeps what the first write put.
+/// 13. The arrays of a data set partition are put as they are, so the
+///     writer refuses, as any other write it refuses, an array or a field
+///     with values (NumValues > 0) but no buffer, explicit coordinates
+///     that do not have 3 components, a field with values that does not
+///     have one per point (or per cell) of its partition, and a single-type
+///     cell shape the schema has no name for.
 ///
 /// Every write checks these rules before it defines or puts anything, and
 /// agrees on them among the MPI ranks. Every write therefore makes

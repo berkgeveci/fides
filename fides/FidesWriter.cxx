@@ -392,6 +392,52 @@ std::string CellGridVariableName(const std::string& group, const std::string& na
 /// Validate that a PartitionInfo has the required fields for its type combination.
 void ValidatePartitionInfo(const PartitionInfo& info)
 {
+  // An array that says it has values must have the buffer they are put from.
+  auto requireBuffer = [](const RawArray& array, const char* name) {
+    if (array.NumValues > 0 && !array.Data)
+    {
+      throw std::runtime_error(std::string("The ") + name + " of a partition have " +
+                               std::to_string(array.NumValues) + " values but no data buffer.");
+    }
+  };
+  if (info.Coordinates == PartitionInfo::CoordType::Rectilinear)
+  {
+    requireBuffer(info.XCoords, "XCoords");
+    requireBuffer(info.YCoords, "YCoords");
+    requireBuffer(info.ZCoords, "ZCoords");
+  }
+  else if (info.Coordinates == PartitionInfo::CoordType::Explicit)
+  {
+    requireBuffer(info.ExplicitCoords, "ExplicitCoords");
+    // They are put as NumValues points of 3 coordinates each.
+    if (info.ExplicitCoords.NumValues > 0 && info.ExplicitCoords.NumComponents != 3)
+    {
+      throw std::runtime_error("The ExplicitCoords of a partition must have 3 components, not " +
+                               std::to_string(info.ExplicitCoords.NumComponents) + ".");
+    }
+  }
+  if (info.Cells == PartitionInfo::CellType::SingleType)
+  {
+    requireBuffer(info.SingleTypeConnectivity, "SingleTypeConnectivity");
+  }
+  else if (info.Cells == PartitionInfo::CellType::Explicit)
+  {
+    requireBuffer(info.ExplicitCellTypes, "ExplicitCellTypes");
+    requireBuffer(info.ExplicitNumVerts, "ExplicitNumVerts");
+    requireBuffer(info.ExplicitConnectivity, "ExplicitConnectivity");
+  }
+  else if (info.Cells == PartitionInfo::CellType::PolyData)
+  {
+    requireBuffer(info.PolyDataVertsOffsets, "PolyDataVertsOffsets");
+    requireBuffer(info.PolyDataVertsConnectivity, "PolyDataVertsConnectivity");
+    requireBuffer(info.PolyDataLinesOffsets, "PolyDataLinesOffsets");
+    requireBuffer(info.PolyDataLinesConnectivity, "PolyDataLinesConnectivity");
+    requireBuffer(info.PolyDataPolysOffsets, "PolyDataPolysOffsets");
+    requireBuffer(info.PolyDataPolysConnectivity, "PolyDataPolysConnectivity");
+    requireBuffer(info.PolyDataStripsOffsets, "PolyDataStripsOffsets");
+    requireBuffer(info.PolyDataStripsConnectivity, "PolyDataStripsConnectivity");
+  }
+
   if (info.Coordinates == PartitionInfo::CoordType::Uniform &&
       info.Cells == PartitionInfo::CellType::Structured)
   {
@@ -1253,12 +1299,28 @@ std::string CollectFieldsOf(const std::vector<PartitionInfo>& partitions,
     out.HasCells = out.HasCells || p.NumberOfCells() > 0;
     for (const auto& f : p.Fields)
     {
-      // A field without a buffer for its values is not written.
-      if (!written(f) || (!f.Data.IsValid() && f.Data.NumValues > 0))
+      if (!written(f))
       {
         continue;
       }
       const FieldDefinition def = FieldDefinition::Of(f);
+      // A field with values has one per point (or cell) of its partition,
+      // which is how many are put, and the buffer they are put from.
+      if (f.Data.NumValues > 0)
+      {
+        const size_t elements = NumberOfElements(p, f.Association);
+        if (!f.Data.Data)
+        {
+          return label + ": " + def.Label() + " has " + std::to_string(f.Data.NumValues) +
+            " values but no data buffer on partition " + std::to_string(i) + ".";
+        }
+        if (f.Data.NumValues != elements)
+        {
+          return label + ": " + def.Label() + " has " + std::to_string(f.Data.NumValues) +
+            " values on partition " + std::to_string(i) + ", which has " +
+            std::to_string(elements) + (def.OnPoints() ? " points." : " cells.");
+        }
+      }
       auto it = std::find_if(out.Fields.begin(),
                              out.Fields.end(),
                              [&](const FieldDefinition& known) { return known.SameField(def); });

@@ -596,10 +596,8 @@ bool TestOnlyRefused(const std::string& engine)
   return ok;
 }
 
-/// A rectilinear partition of 3 x 2 x 2 points at x offset \c base. With
-/// \c noXBuffer, its x coordinates have no buffer, which no check of the
-/// writer looks at, but ADIOS2 refuses to put.
-fides::PartitionInfo Rectilinear(double base, bool noXBuffer)
+/// A rectilinear partition of 3 x 2 x 2 points, starting at \c base in x.
+fides::PartitionInfo Rectilinear(double base)
 {
   fides::PartitionInfo p;
   p.Coordinates = fides::PartitionInfo::CoordType::Rectilinear;
@@ -612,30 +610,70 @@ fides::PartitionInfo Rectilinear(double base, bool noXBuffer)
     }
     return a;
   };
-  p.XCoords = noXBuffer ? fides::RawArray(nullptr, 3, 1, fides::DataType::Float64) : axis(3, base);
+  p.XCoords = axis(3, base);
   p.YCoords = axis(2, 0.0);
   p.ZCoords = axis(2, 0.0);
+  return p;
+}
+
+/// A cell-grid partition of one tetrahedron. With \c noBuffer, the values
+/// of its shape attribute have no buffer, which no check of the writer
+/// looks at (those of a data set's arrays are checked), but ADIOS2 refuses
+/// to put.
+fides::CellGridPartitionInfo OneTet(bool noBuffer)
+{
+  fides::CellGridPartitionInfo p;
+  p.CellTypes = { { "vtkDGTet", "tetrahedron" } };
+  fides::CellGridPartitionInfo::AttributePerType perType;
+  perType.CellTypeName = "vtkDGTet";
+  perType.FunctionSpace = "HGRAD";
+  perType.Basis = "C";
+  perType.DOFSharing = "points";
+  auto conn = fides::AllocateRawArray<int64_t>(4);
+  for (size_t i = 0; i < 4; ++i)
+  {
+    conn.GetWritePointer<int64_t>()[i] = static_cast<int64_t>(i);
+  }
+  auto values = fides::AllocateRawArray<double>(4, 3);
+  for (size_t i = 0; i < 12; ++i)
+  {
+    values.GetWritePointer<double>()[i] = static_cast<double>(i % 5);
+  }
+  if (noBuffer)
+  {
+    values = fides::RawArray(nullptr, 4, 3, fides::DataType::Float64);
+  }
+  perType.Roles["connectivity"] = { "vtkDGTet", "conn", conn };
+  perType.Roles["values"] = { "coordinates", "points", values };
+  fides::CellGridPartitionInfo::Attribute shape;
+  shape.Name = "shape";
+  shape.Space = "ℝ³";
+  shape.Components = 3;
+  shape.IsShape = true;
+  shape.PerCellType = { perType };
+  p.Attributes = { shape };
   return p;
 }
 
 /// A first step that fails after its checks leaves a file without a usable
 /// schema. Every later BeginStep and write must then throw, on every rank,
 /// and Close and the destructor must still work. The failure here is
-/// ADIOS2's: a partition of a rank (in parallel the last rank only) has x
-/// coordinates without a buffer, and ADIOS2 refuses to put them. Through
-/// FidesWriter, since VTK data always has a buffer. (This used to be a
-/// point field whose number of components differs between two partitions,
-/// which is now refused before anything is written.)
+/// ADIOS2's: a cell-grid partition of a rank (in parallel the last rank
+/// only) has an array without a buffer, and ADIOS2 refuses to put it.
+/// Through FidesWriter, since VTK data always has a buffer. (This used to
+/// be a data set array without a buffer, and before that a point field
+/// whose number of components differs between two partitions; both are now
+/// refused before anything is written.)
 bool TestFirstStepFailed(const std::string& engine)
 {
   const std::string label = "first step failed (" + engine + ")";
   const std::string filename = "test-write-step-error-first-failed-" + engine + ".bp";
   const std::string cannotContinue = "this file cannot be continued";
   auto partitions = []() {
-    std::vector<fides::PartitionInfo> out{ Rectilinear(0.0, false) };
+    std::vector<fides::CellGridPartitionInfo> out{ OneTet(false) };
     if (OddOneOut())
     {
-      out.push_back(Rectilinear(10.0, true));
+      out.push_back(OneTet(true));
     }
     return out;
   };
@@ -681,11 +719,10 @@ bool TestFirstStepFailed(const std::string& engine)
       ok =
         cgtest::Throws([&]() { writer->BeginStep(); }, cannotContinue, label + ": BeginStep") && ok;
       ok = Check(!writer->IsStepOpen(), label + ": BeginStep opened a step") && ok;
-      ok =
-        cgtest::Throws(
-          [&]() { writer->Write(std::vector<fides::PartitionInfo>{ Rectilinear(100.0, false) }); },
-          cannotContinue,
-          label + ": Write") &&
+      ok = cgtest::Throws(
+             [&]() { writer->Write(std::vector<fides::PartitionInfo>{ Rectilinear(100.0) }); },
+             cannotContinue,
+             label + ": Write") &&
         ok;
     }
     if (close)
@@ -1161,6 +1198,151 @@ bool TestOneWritePerStep(const std::string& engine)
   return ok;
 }
 
+/// A point field of \c values values (one per point of Triangle when 3)
+/// and \c components components, without a buffer when \c noBuffer.
+fides::FieldInfo PointField(size_t values, int components = 1, bool noBuffer = false)
+{
+  fides::FieldInfo field;
+  field.Name = "density";
+  field.Association = fides::FieldAssociation::Points;
+  field.Data = fides::AllocateRawArray<double>(values, components);
+  double* d = field.Data.GetWritePointer<double>();
+  for (size_t i = 0; i < values * static_cast<size_t>(components); ++i)
+  {
+    d[i] = static_cast<double>(i);
+  }
+  if (noBuffer)
+  {
+    field.Data = fides::RawArray(nullptr, values, components, fides::DataType::Float64);
+  }
+  return field;
+}
+
+/// The arrays of a partition are put as they are, so those that would be
+/// put wrongly are refused, on every rank, before anything is written: an
+/// array or a field with values but no buffer (they used to be left out
+/// without a word, or to fail in ADIOS2 after the step had started),
+/// explicit coordinates that do not have 3 components (they are put as 3
+/// per point), and a field that does not have one value per point or cell
+/// (as many are put as the partition has points or cells).
+bool TestPartitionArrays(const std::string& engine)
+{
+  const std::string label = "partition arrays (" + engine + ")";
+  const std::string filename = "test-write-step-error-arrays-" + engine + ".bp";
+  RemoveBP(filename);
+  const auto triangle = fides::CellShape::Triangle;
+  using Change = std::function<void(fides::PartitionInfo&)>;
+  const std::vector<std::pair<Change, std::string>> refused = {
+    { [](fides::PartitionInfo& p) {
+       p.ExplicitCoords = fides::RawArray(nullptr, 3, 3, fides::DataType::Float64);
+     },
+      "ExplicitCoords of a partition have 3 values but no data buffer" },
+    { [](fides::PartitionInfo& p) {
+       p.SingleTypeConnectivity = fides::RawArray(nullptr, 3, 1, fides::DataType::Int64);
+     },
+      "SingleTypeConnectivity of a partition have 3 values but no data buffer" },
+    { [](fides::PartitionInfo& p) { p.ExplicitCoords = fides::AllocateRawArray<double>(3, 2); },
+      "must have 3 components, not 2" },
+    { [](fides::PartitionInfo& p) { p.Fields = { PointField(3, 1, true) }; },
+      "the point field 'density' has 3 values but no data buffer on partition 0" },
+    { [](fides::PartitionInfo& p) { p.Fields = { PointField(2) }; },
+      "the point field 'density' has 2 values on partition 0, which has 3 points" },
+    { [](fides::PartitionInfo& p) { p.Fields = { PointField(4) }; },
+      "the point field 'density' has 4 values on partition 0, which has 3 points" },
+  };
+  bool ok = true;
+  {
+#if FIDES_USE_MPI
+    fides::FidesWriter writer(filename, MPI_COMM_WORLD, engine);
+#else
+    fides::FidesWriter writer(filename, engine);
+#endif
+    auto good = [&](double base) {
+      auto p = Triangle(base, triangle);
+      p.Fields = { PointField(3) };
+      return p;
+    };
+    // In the first step, and against the fields of the first step.
+    for (const bool first : { true, false })
+    {
+      for (size_t i = 0; i < refused.size(); ++i)
+      {
+        auto p = good(0.0);
+        if (OddOneOut())
+        {
+          refused[i].first(p);
+        }
+        writer.BeginStep();
+        ok = cgtest::Throws([&]() { writer.Write({ p }); },
+                            refused[i].second,
+                            label + ": case " + std::to_string(i)) &&
+          ok;
+        ok = Check(!writer.IsStepOpen(), label + ": the refused step is still open") && ok;
+      }
+      writer.BeginStep();
+      ok = cgtest::Throws(
+             [&]() {
+               auto p = good(0.0);
+               if (OddOneOut())
+               {
+                 refused[0].first(p);
+               }
+               writer.WriteCollection({ { "a", { p } } });
+             },
+             first ? refused[0].second : "cannot mix",
+             label + ": collection") &&
+        ok;
+      try
+      {
+        writer.BeginStep();
+        writer.Write({ good(first ? 100.0 : 200.0) });
+        writer.EndStep();
+      }
+      catch (const std::exception& e)
+      {
+        ok = Check(false, label + ": write threw: " + e.what()) && ok;
+      }
+    }
+    try
+    {
+      writer.Close();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": Close threw: " + e.what()) && ok;
+    }
+  }
+  ok = AllRanks(ok);
+  auto expect = [&](double base) {
+    return [=](fides::DataContainer& c) {
+      auto pds = fides::GetAsVTKPDS(c);
+      bool result = Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
+                          label + ": expected one partition per rank");
+      for (unsigned int p = 0; result && p < pds->GetNumberOfPartitions(); ++p)
+      {
+        auto* grid = vtkDataSet::SafeDownCast(pds->GetPartition(p));
+        auto* density = grid ? grid->GetPointData()->GetArray("density") : nullptr;
+        double x[3] = { 0, 0, 0 };
+        if (grid && grid->GetNumberOfPoints() == 3)
+        {
+          grid->GetPoint(0, x);
+        }
+        result = Check(grid && grid->GetNumberOfCells() == 1 && x[0] == base + p && density &&
+                         density->GetNumberOfTuples() == 3 && density->GetComponent(2, 0) == 2.0,
+                       label + ": partition " + std::to_string(p) + " mismatch") &&
+          result;
+      }
+      return result;
+    };
+  };
+  ok = CheckFile(filename, "unstructured_single", { expect(100.0), expect(200.0) }, label) && ok;
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestPartitionArrays (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
 /// The ranks must agree on whether a step has a time: every rank writes it
 /// and the checks depend on it. With BP4, a step without data is refused
 /// unless it has a time, and the ranks that had set one used to go on while
@@ -1256,6 +1438,7 @@ int main(int argc, char** argv)
     ok = TestCellShape(engine) && ok;
     ok = TestTimeOnSomeRanks(engine) && ok;
     ok = TestOneWritePerStep(engine) && ok;
+    ok = TestPartitionArrays(engine) && ok;
   }
 
 #if FIDES_USE_MPI

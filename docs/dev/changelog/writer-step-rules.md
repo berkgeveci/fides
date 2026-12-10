@@ -57,6 +57,15 @@ them all at the top of each write, before anything is defined or put. A
 - A step takes one write. A second `Write` or `WriteCollection` in a step
   is refused; it used to put a second set of blocks to the variables of the
   first, which the reader cannot pair with the partitions.
+- The arrays of a data set partition are checked with the rest: an array or
+  a field with values but no data buffer, explicit coordinates that do not
+  have 3 components, a field with values that does not have one per point
+  (or cell) of its partition, and a single-type cell shape the schema has
+  no name for are refused before anything is written. Before, an array
+  without a buffer was left out of the file without an error or failed in
+  ADIOS2 after the step had started, a field was put with as many values as
+  the partition has points or cells whatever its length, and an unknown
+  cell shape through `Write` left a step without a schema in the file.
 - A refused write throws on every MPI rank, with the message of the lowest
   rank that failed. This includes failures that only one rank can see, such
   as a VTK or Viskores extraction error, which used to leave the other ranks
