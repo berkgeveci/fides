@@ -35,8 +35,11 @@ ExternalDataRegistry::~ExternalDataRegistry() = default;
 
 ExternalDataRegistry& ExternalDataRegistry::Instance()
 {
-  static ExternalDataRegistry registry;
-  return registry;
+  // Intentionally leaked: tokens can be unregistered after static destructors
+  // have run (e.g. ParaView destroys a vtkFidesReader holding Conduit nodes
+  // during exit), and locking a destroyed mutex then aborts the process.
+  static auto* registry = new ExternalDataRegistry;
+  return *registry;
 }
 
 std::string ExternalDataRegistry::Register(std::shared_ptr<fides::DataContainer> data)
