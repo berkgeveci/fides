@@ -218,10 +218,19 @@ vtkSmartPointer<vtkPolyData> BuildPolyData(const Spec& spec)
   for (size_t c = 0; c < spec.Cells.size(); ++c)
   {
     const auto& cell = spec.Cells[c];
-    vtkCellArray* target = cell.Type == VTK_VERTEX
-      ? verts.Get()
-      : cell.Type == VTK_LINE ? lines.Get()
-                              : cell.Type == VTK_TRIANGLE_STRIP ? strips.Get() : polys.Get();
+    vtkCellArray* target = polys.Get();
+    if (cell.Type == VTK_VERTEX)
+    {
+      target = verts.Get();
+    }
+    else if (cell.Type == VTK_LINE)
+    {
+      target = lines.Get();
+    }
+    else if (cell.Type == VTK_TRIANGLE_STRIP)
+    {
+      target = strips.Get();
+    }
     target->InsertNextCell(static_cast<vtkIdType>(cell.Ids.size()), cell.Ids.data());
     cellField->InsertNextTuple2(spec.Offset + static_cast<double>(c), -spec.Offset);
   }
@@ -352,7 +361,15 @@ void WritePDC(const std::string& filename,
 
 int ReadBackType(int type)
 {
-  return type == VTK_VOXEL ? VTK_HEXAHEDRON : type == VTK_PIXEL ? VTK_QUAD : type;
+  if (type == VTK_VOXEL)
+  {
+    return VTK_HEXAHEDRON;
+  }
+  if (type == VTK_PIXEL)
+  {
+    return VTK_QUAD;
+  }
+  return type;
 }
 
 std::vector<vtkIdType> ReadBackIds(const Cell& cell)

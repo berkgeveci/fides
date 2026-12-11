@@ -271,8 +271,16 @@ void ExtractUnstructuredCells(vtkUnstructuredGrid* ugrid, PartitionInfo& pi)
   uint8_t* newTypePtr = newTypes.GetWritePointer<uint8_t>();
   for (vtkIdType c = 0; c < nCells; c++)
   {
-    const unsigned char t = typePtr[c];
-    newTypePtr[c] = t == VTK_VOXEL ? VTK_HEXAHEDRON : t == VTK_PIXEL ? VTK_QUAD : t;
+    unsigned char t = typePtr[c];
+    if (t == VTK_VOXEL)
+    {
+      t = VTK_HEXAHEDRON;
+    }
+    else if (t == VTK_PIXEL)
+    {
+      t = VTK_QUAD;
+    }
+    newTypePtr[c] = t;
   }
 
   RawArray newConn;

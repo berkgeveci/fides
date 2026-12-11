@@ -317,7 +317,8 @@ bool CheckPartition(const viskores::cont::DataSet& ds, const Spec& spec, const s
     bool same = true;
     for (auto v : ids)
     {
-      same = same && at < expectedConn.size() && v == expectedConn[at++];
+      same = same && at < expectedConn.size() && v == expectedConn[at];
+      ++at;
     }
     ok = Check(same, label + ": wrong points of cell " + std::to_string(c)) && ok;
   }
@@ -464,22 +465,18 @@ bool TestRoundTrip()
       { "e", { ExplicitNoCells(30), ExplicitMixed(40), ExplicitTets(50) } } },
   };
   WritePDC("test-viskores-ugrid-layout-pdc.bp", "BP5", items);
-  ok = CheckSteps(
-         "test-viskores-ugrid-layout-pdc.bp",
-         items.size(),
-         [&](fides::DataContainer& c, size_t step, const std::string& where) {
-           auto pdc = fides::GetAsViskoresCollection(c);
-           bool good = Check(pdc.size() == 2, where + ": wrong items");
-           for (size_t i = 0; good && i < 2; ++i)
-           {
-             good = CheckPartitions(
-                      pdc[i], items[step][i].second, where + " item " + items[step][i].first) &&
-               good;
-           }
-           return good;
-         },
-         "pdc") &&
-    ok;
+  auto checkItems = [&](fides::DataContainer& c, size_t step, const std::string& where) {
+    auto pdc = fides::GetAsViskoresCollection(c);
+    bool good = Check(pdc.size() == 2, where + ": wrong items");
+    for (size_t i = 0; good && i < 2; ++i)
+    {
+      good =
+        CheckPartitions(pdc[i], items[step][i].second, where + " item " + items[step][i].first) &&
+        good;
+    }
+    return good;
+  };
+  ok = CheckSteps("test-viskores-ugrid-layout-pdc.bp", items.size(), checkItems, "pdc") && ok;
   return Report(ok, "TestRoundTrip");
 }
 
