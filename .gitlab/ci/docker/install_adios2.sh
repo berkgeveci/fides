@@ -4,7 +4,7 @@ set -x
 set -x
 
 readonly adios_repo="https://github.com/ornladios/ADIOS2"
-readonly adios_commit="v2.10.1"
+readonly adios_commit="v2.10.2"
 
 readonly adios_root="$HOME/adios"
 readonly adios_src="$adios_root/src"
