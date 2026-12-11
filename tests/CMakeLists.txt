@@ -45,6 +45,13 @@ target_link_libraries(test-fides-writer-features PRIVATE fides adios2::adios2 ${
 add_test(NAME test-fides-writer-features
   COMMAND test-fides-writer-features)
 
+add_executable(test-multiblock-read test-multiblock-read.cxx)
+target_compile_definitions(test-multiblock-read PRIVATE ${MPI_DEFS})
+target_link_libraries(test-multiblock-read PRIVATE fides fides_rapidjson adios2::adios2 ${MPI_LIBS})
+add_test(NAME test-multiblock-read
+  COMMAND test-multiblock-read)
+fides_test_workdir(test-multiblock-read)
+
 add_executable(test-array-block-min-max test-array-block-min-max.cxx)
 target_compile_definitions(test-array-block-min-max PRIVATE ${MPI_DEFS})
 target_link_libraries(test-array-block-min-max PRIVATE fides fides_rapidjson adios2::adios2 ${MPI_LIBS})
