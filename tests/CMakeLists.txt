@@ -159,6 +159,19 @@ if(FIDES_USE_MPI)
   fides_test_workdir(test-write-step-rules-mpi)
 endif()
 
+# A refused write leaves the writer usable and no step in the file, also
+# when DataSetWriter's front end fails on one rank.
+fides_add_ir_test(test-write-step-error WORKDIR)
+if(FIDES_USE_MPI)
+  add_test(NAME test-write-step-error-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-write-step-error>
+  )
+  # A collective mismatch shows up as a hang, not a failure.
+  set_tests_properties(test-write-step-error-mpi PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-write-step-error-mpi)
+endif()
+
 add_executable(test-partition-info test-partition-info.cxx)
 target_compile_definitions(test-partition-info PRIVATE ${MPI_DEFS})
 target_link_libraries(test-partition-info PRIVATE fides adios2::adios2 ${MPI_LIBS})
@@ -433,6 +446,5 @@ endif()
 # Their sources stay in the tree, unregistered, until they are ported to the
 # IR (fides::io::DataSetWriter / ReadDataSet returning an OutputBuilder):
 #   test-cellgrid-missing-types (also -sst)
-#   test-write-step-error (also -mpi)
 
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)
