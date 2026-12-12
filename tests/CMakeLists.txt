@@ -122,6 +122,26 @@ if(FIDES_USE_MPI)
   endforeach()
 endif()
 
+# Unstructured and polydata partitions whose cells differ, or that have
+# points but no cells, serially, on 3 ranks and over SST.
+fides_add_ir_test(test-ugrid-layout WORKDIR)
+if(ADIOS2_HAVE_SST)
+  add_test(NAME test-ugrid-layout-sst
+    COMMAND test-ugrid-layout sst
+  )
+  set_tests_properties(test-ugrid-layout-sst PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-ugrid-layout-sst)
+endif()
+if(FIDES_USE_MPI)
+  add_test(NAME test-ugrid-layout-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-ugrid-layout>
+  )
+  # A collective mismatch shows up as a hang, not a failure.
+  set_tests_properties(test-ugrid-layout-mpi PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-ugrid-layout-mpi)
+endif()
+
 add_executable(test-partition-info test-partition-info.cxx)
 target_compile_definitions(test-partition-info PRIVATE ${MPI_DEFS})
 target_link_libraries(test-partition-info PRIVATE fides adios2::adios2 ${MPI_LIBS})
@@ -396,7 +416,6 @@ endif()
 # Their sources stay in the tree, unregistered, until they are ported to the
 # IR (fides::io::DataSetWriter / ReadDataSet returning an OutputBuilder):
 #   test-cellgrid-missing-types (also -sst)
-#   test-vtk-ugrid-layout (also -sst, -mpi)
 #   test-write-step-error (also -mpi)
 #   test-write-step-rules (also -mpi)
 
