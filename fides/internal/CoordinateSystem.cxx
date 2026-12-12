@@ -96,8 +96,9 @@ void CoordinateSystem::WrapArrays(const conduit::Node& arrays, conduit::Node& bl
   // Coordinate arrays (uniform, rectilinear, composite, fusion) emit a
   // complete coordinate_system node with a "type". A plain array
   // ("array_type": "basic") emits only its values: wrap it as the "array"
-  // coordinate system. A block whose buffer was invalid stays empty and
-  // yields no coordinate system.
+  // coordinate system. An empty block of the file is a typed zero-length
+  // leaf, so it yields a coordinate system without points; a block without
+  // a buffer stays empty and yields no coordinate system.
   for (conduit::index_t i = 0; i < arrays.number_of_children(); ++i)
   {
     const conduit::Node& src = arrays.child(i);

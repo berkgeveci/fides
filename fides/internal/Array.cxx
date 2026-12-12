@@ -407,7 +407,9 @@ void ArrayBasic::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
 namespace
 {
 /// One IR node per block carrying the block's buffer under \c values.
-/// An invalid buffer leaves the block node empty; the consumer skips it.
+/// An empty block (a typed empty buffer) is a typed zero-length leaf, so the
+/// block keeps the children of its siblings; a buffer without a type leaves
+/// the block node empty, and the consumer skips it.
 void EmitValues(const std::vector<fides::RawArray>& rawArrays,
                 OutputBuilder& builder,
                 conduit::Node& blocks)

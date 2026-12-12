@@ -516,7 +516,11 @@ void CellSetPolyData::Emit(const std::unordered_map<std::string, std::string>& /
   {
     conduit::Node& cells = blocks.append();
     cells["type"] = "polydata";
-    // A role is present only when both of its arrays are.
+    // A role is present only when both of its arrays have values. An empty
+    // block of a kind's connectivity is how the writer puts a kind that the
+    // partition has no cells of (offsets [0]), so such a kind is absent from
+    // the partition (rule 3 of the write rules, fides/internal/FidesWriter.h);
+    // cells without vertices therefore do not read back.
     auto emitRole = [&](const Role& role, const char* name) {
       if (!role.Present() || i >= role.OffsetsArrays.size() || i >= role.ConnArrays.size() ||
           !role.OffsetsArrays[i].IsValid() || !role.ConnArrays[i].IsValid())

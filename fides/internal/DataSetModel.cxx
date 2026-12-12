@@ -11,6 +11,7 @@
 #include <fides/internal/DataSetModel.h>
 
 #include <fides/Keys.h>
+#include <fides/OutputBuilder.h>
 #include <fides/internal/CellSet.h>
 #include <fides/internal/CoordinateSystem.h>
 #include <fides/internal/Field.h>
@@ -43,6 +44,41 @@ const rapidjson::Value& FindAndReturnObject(const rapidjson::Value& root, const 
     throw std::runtime_error(name + " is expected to be an object.");
   }
   return val;
+}
+
+/// Whether the cell set of \c partition is known to have no cells: none,
+/// or a single-type, explicit or polydata cell set whose arrays are empty
+/// or absent. Structured and fusion cell sets are taken to have cells.
+bool HasNoCells(const fides::OutputBuilder& builder, const conduit::Node& partition)
+{
+  if (!partition.has_child("cell_set"))
+  {
+    return true;
+  }
+  const conduit::Node& cells = partition["cell_set"];
+  const std::string type = cells.has_child("type") ? cells["type"].as_string() : std::string();
+  if (type == "single_type")
+  {
+    return !fides::BufferFromNode(builder, cells, "connectivity").IsValid();
+  }
+  if (type == "explicit")
+  {
+    return !cells.has_path("cell_types/constant") &&
+      !fides::BufferFromNode(builder, cells, "cell_types").IsValid();
+  }
+  if (type == "polydata")
+  {
+    // The reader emits only the kinds with cells (see CellSetPolyData::Emit).
+    for (const char* kind : { "verts", "lines", "polys", "strips" })
+    {
+      if (cells.has_child(kind))
+      {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
 }
 
 }
@@ -329,8 +365,22 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
     const conduit::index_t nFields = std::min(nPartitions, fieldBlocks.number_of_children());
     for (conduit::index_t i = 0; i < nFields; i++)
     {
-      // A block whose buffer was invalid carries no values: no field.
-      if (!fieldBlocks[i].has_child("values"))
+      // A block without values (no buffer, or an empty block of the file)
+      // gives the partition no field: the writer puts an empty block for a
+      // partition without a field that others have, so an empty block reads
+      // back as absent. The exception is a cell field on a partition without
+      // cells, where an empty block is the field's one value per cell: it is
+      // kept as a typed empty field, so that its element type and component
+      // count survive a read (a file whose first step has no cells would
+      // otherwise lose the field from its schema when written again).
+      const fides::Buffer values = fides::BufferFromNode(builder, fieldBlocks[i], "values");
+      if (!values.HasType())
+      {
+        continue;
+      }
+      if (!values.IsValid() &&
+          (field->Association != fides::FieldAssociation::Cells ||
+           !HasNoCells(builder, *partitions[static_cast<size_t>(i)])))
       {
         continue;
       }
