@@ -11,7 +11,8 @@
 // Helpers for tests of the reader's and the writer's rules that build data
 // sets in the IR by hand (docs/dev/ir.md) and check what a read returns:
 //   - MPI: the rank and size of MPI_COMM_WORLD, agreement of a result over
-//     the ranks, a DataSetWriter on the world communicator;
+//     the ranks, rank 0's result on every rank, a DataSetWriter on the
+//     world communicator (or without one on a single rank);
 //   - building: uniform, rectilinear and curvilinear (structured) partitions,
 //     explicit points with single-type, explicit or polydata cells, fields;
 //   - reading: items by name, fields by name and association, the points,
@@ -116,15 +117,34 @@ inline void RemoveBPOnRank0(const std::string& filename)
   Barrier();
 }
 
-/// A DataSetWriter on MPI_COMM_WORLD (without a communicator without MPI).
-inline std::unique_ptr<fides::io::DataSetWriter> MakeWriter(const std::string& filename,
-                                                            const std::string& engine = "BP5")
+/// Rank 0's \c ok, on every rank (collective).
+inline bool FromRank0(bool ok)
 {
 #if FIDES_USE_MPI
-  return std::make_unique<fides::io::DataSetWriter>(filename, MPI_COMM_WORLD, engine);
+  int value = ok ? 1 : 0;
+  MPI_Bcast(&value, 1, MPI_INT, 0, MPI_COMM_WORLD);
+  return value == 1;
 #else
-  return std::make_unique<fides::io::DataSetWriter>(filename, engine);
+  return ok;
 #endif
+}
+
+/// A DataSetWriter on MPI_COMM_WORLD (without a communicator without MPI).
+/// With \c serialWithoutComm, a run on one rank creates it without a
+/// communicator too, as a build without MPI does.
+inline std::unique_ptr<fides::io::DataSetWriter> MakeWriter(const std::string& filename,
+                                                            const std::string& engine = "BP5",
+                                                            bool serialWithoutComm = false)
+{
+#if FIDES_USE_MPI
+  if (!serialWithoutComm || Size() > 1)
+  {
+    return std::make_unique<fides::io::DataSetWriter>(filename, MPI_COMM_WORLD, engine);
+  }
+#else
+  (void)serialWithoutComm;
+#endif
+  return std::make_unique<fides::io::DataSetWriter>(filename, engine);
 }
 
 /// \c fn must throw on every rank, with a message containing \c expected

@@ -142,6 +142,23 @@ if(FIDES_USE_MPI)
   fides_test_workdir(test-ugrid-layout-mpi)
 endif()
 
+# The writer's step rules (fides/internal/FidesWriter.h), without a
+# communicator here and on 3 ranks below.
+fides_add_ir_test(test-write-step-rules WORKDIR)
+if(FIDES_USE_VISKORES)
+  # Reads some files back through fides::ToViskores too.
+  target_link_libraries(test-write-step-rules PRIVATE ${TEST_DEP_LIBS})
+endif()
+if(FIDES_USE_MPI)
+  add_test(NAME test-write-step-rules-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-write-step-rules>
+  )
+  # A collective mismatch shows up as a hang, not a failure.
+  set_tests_properties(test-write-step-rules-mpi PROPERTIES TIMEOUT 300)
+  fides_test_workdir(test-write-step-rules-mpi)
+endif()
+
 add_executable(test-partition-info test-partition-info.cxx)
 target_compile_definitions(test-partition-info PRIVATE ${MPI_DEFS})
 target_link_libraries(test-partition-info PRIVATE fides adios2::adios2 ${MPI_LIBS})
@@ -417,6 +434,5 @@ endif()
 # IR (fides::io::DataSetWriter / ReadDataSet returning an OutputBuilder):
 #   test-cellgrid-missing-types (also -sst)
 #   test-write-step-error (also -mpi)
-#   test-write-step-rules (also -mpi)
 
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)
