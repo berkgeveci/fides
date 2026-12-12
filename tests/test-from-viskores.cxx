@@ -14,9 +14,13 @@
 
 #include "TestUtilities.h"
 
+#include <fides/DataSetReader.h>
+#include <fides/DataSetWriter.h>
+#include <fides/MetaData.h>
 #include <fides/OutputBuilder.h>
 #include <fides/viskores/Adapter.h>
 
+#include <viskores/cont/ArrayCopy.h>
 #include <viskores/cont/ArrayHandle.h>
 #include <viskores/cont/ArrayHandleBasic.h>
 #include <viskores/cont/ArrayHandleCartesianProduct.h>
@@ -40,6 +44,7 @@
 #include <cstring>
 #include <iostream>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace
@@ -541,6 +546,156 @@ bool TestStridedTriplesToViskores()
 
 } // anonymous namespace
 
+// --- FromViskores -> DataSetWriter (BP5) -> DataSetReader -> ToViskores --
+
+/// Three points at x offset \c x; with \c cells, one triangle on them
+/// (single-type or explicit). Fields: the point field "pf" everywhere, the
+/// cell field "cf" (no values without cells), the point field "only0" and
+/// the whole-dataset field "summary" when asked for.
+viskores::cont::DataSet TriangleOrPoints(double x,
+                                         bool cells,
+                                         bool singleType,
+                                         bool only0,
+                                         bool summary)
+{
+  viskores::cont::DataSet ds;
+  const auto fx = static_cast<viskores::FloatDefault>(x);
+  std::vector<viskores::Vec3f> points{ { fx, 0, 0 }, { fx + 1, 0, 0 }, { fx, 1, 0 } };
+  ds.AddCoordinateSystem(viskores::cont::CoordinateSystem(
+    "coords", viskores::cont::make_ArrayHandle(points, viskores::CopyFlag::On)));
+  const std::vector<viskores::Id> connVec =
+    cells ? std::vector<viskores::Id>{ 0, 1, 2 } : std::vector<viskores::Id>{};
+  auto conn = viskores::cont::make_ArrayHandle(connVec, viskores::CopyFlag::On);
+  if (singleType)
+  {
+    viskores::cont::CellSetSingleType<> cellSet;
+    cellSet.Fill(3, viskores::CELL_SHAPE_TRIANGLE, 3, conn);
+    ds.SetCellSet(cellSet);
+  }
+  else
+  {
+    const std::vector<viskores::UInt8> shapes = cells
+      ? std::vector<viskores::UInt8>{ viskores::CELL_SHAPE_TRIANGLE }
+      : std::vector<viskores::UInt8>{};
+    const std::vector<viskores::Id> offsets =
+      cells ? std::vector<viskores::Id>{ 0, 3 } : std::vector<viskores::Id>{ 0 };
+    viskores::cont::CellSetExplicit<> cellSet;
+    cellSet.Fill(3,
+                 viskores::cont::make_ArrayHandle(shapes, viskores::CopyFlag::On),
+                 conn,
+                 viskores::cont::make_ArrayHandle(offsets, viskores::CopyFlag::On));
+    ds.SetCellSet(cellSet);
+  }
+  ds.AddPointField("pf", std::vector<viskores::Float64>{ x + 1, x + 2, x + 3 });
+  ds.AddCellField("cf",
+                  cells ? std::vector<viskores::Float32>{ 7.f } : std::vector<viskores::Float32>{});
+  if (only0)
+  {
+    ds.AddPointField("only0", std::vector<viskores::Float64>{ 4., 5., 6. });
+  }
+  if (summary)
+  {
+    ds.AddField(viskores::cont::make_Field("summary",
+                                           viskores::cont::Field::Association::WholeDataSet,
+                                           std::vector<viskores::Int32>{ 42, 43 },
+                                           viskores::CopyFlag::On));
+  }
+  return ds;
+}
+
+/// The values of a field as doubles, or an empty vector when it is absent.
+bool FieldValues(const viskores::cont::DataSet& ds,
+                 const std::string& name,
+                 viskores::cont::Field::Association association,
+                 std::vector<double>& values)
+{
+  values.clear();
+  if (!ds.HasField(name, association))
+  {
+    return false;
+  }
+  viskores::cont::ArrayHandle<viskores::Float64> converted;
+  viskores::cont::ArrayCopyShallowIfPossible(ds.GetField(name, association).GetData(), converted);
+  auto portal = converted.ReadPortal();
+  for (viskores::Id i = 0; i < portal.GetNumberOfValues(); ++i)
+  {
+    values.push_back(portal.Get(i));
+  }
+  return true;
+}
+
+/// FromViskores -> DataSetWriter (BP5) -> DataSetReader -> ToViskores of a
+/// partitioned data set whose second partition has points but no cells,
+/// with a point field on the first partition only and a whole-dataset field
+/// on the second only. The partition without cells reads back with its
+/// points and no cells; its empty cell field reads back as an empty field;
+/// the fields that one partition lacks read back on the other only (write
+/// rules 3 and 7 in fides/internal/FidesWriter.h). Viskores has no polydata
+/// cell set, so FromViskores never records one; the polydata case is in
+/// test-ir-writer-roundtrip.
+bool TestPointsWithoutCellsRoundTrip()
+{
+  bool ok = true;
+  for (const bool singleType : { true, false })
+  {
+    const std::string label =
+      std::string("viskores round trip (") + (singleType ? "single" : "explicit") + ")";
+    viskores::cont::PartitionedDataSet pds;
+    pds.AppendPartition(TriangleOrPoints(0., true, singleType, true, false));
+    pds.AppendPartition(TriangleOrPoints(10., false, singleType, false, true));
+
+    fides::OutputBuilder ir;
+    fides::FromViskores(pds, ir);
+    const std::string fname =
+      std::string("from-viskores-no-cells-") + (singleType ? "single" : "explicit") + ".bp";
+    fides_test::RemoveBP(fname);
+    {
+      fides::io::DataSetWriter writer(fname, "BP5");
+      writer.BeginStep();
+      writer.Write(ir);
+      writer.EndStep();
+      writer.Close();
+    }
+    fides::io::DataSetReader reader(fname, fides::io::DataSetReader::DataModelInput::BPFile);
+    const std::unordered_map<std::string, std::string> paths{ { "source", fname } };
+    auto back = reader.ReadDataSet(paths, fides::metadata::MetaData());
+    const viskores::cont::PartitionedDataSet out = fides::ToViskores(*back);
+    if (!Check(out.GetNumberOfPartitions() == 2, label + ": two partitions"))
+    {
+      ok = false;
+      continue;
+    }
+    using Assoc = viskores::cont::Field::Association;
+    std::vector<double> v;
+    for (viskores::Id p = 0; p < 2; ++p)
+    {
+      const std::string where = label + " partition " + std::to_string(p);
+      const viskores::cont::DataSet& ds = out.GetPartition(p);
+      const double x = 10. * static_cast<double>(p);
+      ok &= Check(ds.GetNumberOfPoints() == 3, where + ": 3 points");
+      ok &= Check(ds.GetNumberOfCells() == (p == 0 ? 1 : 0), where + ": cells");
+      ok &= Check(FieldValues(ds, "pf", Assoc::Points, v) &&
+                    v == std::vector<double>{ x + 1, x + 2, x + 3 },
+                  where + ": pf");
+      ok &= Check(FieldValues(ds, "cf", Assoc::Cells, v) &&
+                    v == (p == 0 ? std::vector<double>{ 7. } : std::vector<double>{}),
+                  where + ": cf (empty on the partition without cells)");
+      const bool hasOnly0 = FieldValues(ds, "only0", Assoc::Points, v);
+      ok &= Check(hasOnly0 == (p == 0), where + ": only0 on partition 0 only");
+      ok &= Check(!hasOnly0 || v == std::vector<double>{ 4., 5., 6. }, where + ": only0 values");
+      const bool hasSummary = FieldValues(ds, "summary", Assoc::WholeDataSet, v);
+      ok &= Check(hasSummary == (p == 1), where + ": summary on partition 1 only");
+      ok &= Check(!hasSummary || v == std::vector<double>{ 42., 43. }, where + ": summary values");
+    }
+    if (singleType)
+    {
+      ok &= Check(out.GetPartition(1).GetCellSet().IsType<viskores::cont::CellSetSingleType<>>(),
+                  label + ": the partition without cells is single-type");
+    }
+  }
+  return ok;
+}
+
 int main(int argc, char* argv[])
 {
 #if FIDES_USE_MPI
@@ -561,6 +716,7 @@ int main(int argc, char* argv[])
   ok &= TestStructuredStart();
   ok &= TestRectilinearDoubleAndFlatVectors();
   ok &= TestStridedTriplesToViskores();
+  ok &= TestPointsWithoutCellsRoundTrip();
 #if FIDES_USE_MPI
   MPI_Finalize();
 #endif

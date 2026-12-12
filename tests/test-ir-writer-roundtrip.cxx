@@ -386,6 +386,295 @@ bool TestPolyData()
   return ok;
 }
 
+// --- Partitions without cells, fields on some partitions only ------------
+
+const conduit::Node* FindField(const conduit::Node& part,
+                               const std::string& name,
+                               const std::string& association)
+{
+  if (!part.has_child("fields"))
+  {
+    return nullptr;
+  }
+  for (conduit::index_t k = 0; k < part["fields"].number_of_children(); ++k)
+  {
+    const conduit::Node& f = part["fields"][k];
+    if (f["name"].as_string() == name && f["association"].as_string() == association)
+    {
+      return &f;
+    }
+  }
+  return nullptr;
+}
+
+void AddField(fides::OutputBuilder& b,
+              conduit::Node& part,
+              const std::string& name,
+              fides::FieldAssociation association,
+              const fides::Buffer& values)
+{
+  conduit::Node& field = part["fields"].append();
+  field["name"] = name;
+  field["association"] = fides::FieldAssociationToString(association);
+  b.BindBuffer(field, "values", values);
+}
+
+/// A leaf that is a typed zero-length leaf of \c type.
+bool IsTypedEmpty(const fides::OutputBuilder& ir,
+                  const conduit::Node& parent,
+                  const std::string& key,
+                  fides::DataType type,
+                  const std::string& label)
+{
+  if (!Check(parent.has_child(key), label + ": " + key + " is missing"))
+  {
+    return false;
+  }
+  const fides::Buffer b = fides::BufferFromNode(ir, parent, key);
+  return Check(b.IsTypedEmpty() && b.Type == type, label + ": " + key + " is typed empty");
+}
+
+/// Triangle points of a partition at x offset \c x.
+std::vector<double> TrianglePoints(double x)
+{
+  return { x, 0., 0., x + 1., 0., 0., x, 1., 0. };
+}
+
+enum class CellKind
+{
+  SingleType,
+  Explicit,
+  PolyData
+};
+
+/// Partition 0 has a triangle, partition 1 the same three points and no
+/// cells. Both have the point field "pf"; partition 0 has the cell field
+/// "cf" with its one value, partition 1 has it as a typed empty array (the
+/// cell field of a partition without cells), and only partition 0 has the
+/// point field "only0", only partition 1 the whole-dataset field "summary".
+void BuildPointsWithoutCells(fides::OutputBuilder& b, CellKind kind)
+{
+  conduit::Node& item = b.AddItem();
+  for (int p = 0; p < 2; ++p)
+  {
+    conduit::Node& part = b.AddPartition(item);
+    const bool cells = p == 0;
+    part["coordinate_system/type"] = "array";
+    b.BindBuffer(part["coordinate_system"], "values", WrapVec(TrianglePoints(10. * p), 3));
+    conduit::Node& cs = part["cell_set"];
+    const std::vector<int64_t> conn =
+      cells ? std::vector<int64_t>{ 0, 1, 2 } : std::vector<int64_t>{};
+    switch (kind)
+    {
+      case CellKind::SingleType:
+        cs["type"] = "single_type";
+        if (cells)
+        {
+          // A cell set without cells leaves out its shape (as FromViskores
+          // does).
+          cs["shape"] = "triangle";
+          cs["verts_per_cell"] = static_cast<conduit::int32>(3);
+        }
+        b.BindBuffer(cs, "connectivity", WrapVec(conn));
+        break;
+      case CellKind::Explicit:
+        cs["type"] = "explicit";
+        b.BindBuffer(
+          cs, "cell_types", WrapVec(cells ? std::vector<uint8_t>{ 5 } : std::vector<uint8_t>{}));
+        b.BindBuffer(cs,
+                     "number_of_vertices",
+                     WrapVec(cells ? std::vector<int32_t>{ 3 } : std::vector<int32_t>{}));
+        b.BindBuffer(cs, "connectivity", WrapVec(conn));
+        break;
+      case CellKind::PolyData:
+        cs["type"] = "polydata";
+        if (cells)
+        {
+          b.BindBuffer(cs["polys"], "offsets", WrapVec(std::vector<int64_t>{ 0, 3 }));
+          b.BindBuffer(cs["polys"], "connectivity", WrapVec(conn));
+        }
+        break;
+    }
+    AddField(b,
+             part,
+             "pf",
+             fides::FieldAssociation::Points,
+             WrapVec(std::vector<double>{ 1. + p, 2. + p, 3. + p }));
+    AddField(b,
+             part,
+             "cf",
+             fides::FieldAssociation::Cells,
+             WrapVec(cells ? std::vector<float>{ 7.f } : std::vector<float>{}));
+    if (p == 0)
+    {
+      AddField(b,
+               part,
+               "only0",
+               fides::FieldAssociation::Points,
+               WrapVec(std::vector<double>{ 4., 5., 6. }));
+    }
+    else
+    {
+      AddField(b,
+               part,
+               "summary",
+               fides::FieldAssociation::WholeDataSet,
+               WrapVec(std::vector<int32_t>{ 42, 43 }));
+    }
+  }
+}
+
+bool CheckPointsWithoutCells(const fides::OutputBuilder& ir,
+                             CellKind kind,
+                             const std::string& label)
+{
+  const conduit::Node& root = ir.GetOutputNode();
+  if (!Check(root.has_path("items") && root["items"][0]["partitions"].number_of_children() == 2,
+             label + ": two partitions"))
+  {
+    return false;
+  }
+  bool ok = true;
+  for (int p = 0; p < 2; ++p)
+  {
+    const std::string where = label + " partition " + std::to_string(p);
+    const conduit::Node& part = Part(ir, 0, p);
+    const bool cells = p == 0;
+    ok &= SameValues(fides::BufferFromNode(ir, part["coordinate_system"], "values"),
+                     TrianglePoints(10. * p),
+                     where + ": points");
+    const conduit::Node& cs = part["cell_set"];
+    switch (kind)
+    {
+      case CellKind::SingleType:
+        ok &= Check(cs["type"].as_string() == "single_type", where + ": single_type");
+        // The schema names the shape, so it comes back on both partitions.
+        ok &= Check(cs.has_child("shape") && cs["shape"].as_string() == "triangle",
+                    where + ": the shape of the schema");
+        ok &= cells ? SameValues(fides::BufferFromNode(ir, cs, "connectivity"),
+                                 std::vector<int64_t>{ 0, 1, 2 },
+                                 where + ": connectivity")
+                    : IsTypedEmpty(ir, cs, "connectivity", fides::DataType::Int64, where);
+        break;
+      case CellKind::Explicit:
+        ok &= Check(cs["type"].as_string() == "explicit", where + ": explicit");
+        if (cells)
+        {
+          ok &= SameValues(fides::BufferFromNode(ir, cs, "cell_types"),
+                           std::vector<uint8_t>{ 5 },
+                           where + ": cell_types");
+        }
+        else
+        {
+          ok &= IsTypedEmpty(ir, cs, "cell_types", fides::DataType::UInt8, where);
+          ok &= IsTypedEmpty(ir, cs, "number_of_vertices", fides::DataType::Int32, where);
+          ok &= IsTypedEmpty(ir, cs, "connectivity", fides::DataType::Int64, where);
+        }
+        break;
+      case CellKind::PolyData:
+        ok &= Check(cs["type"].as_string() == "polydata", where + ": polydata");
+        ok &= Check(cs.has_child("polys") == cells && !cs.has_child("verts") &&
+                      !cs.has_child("lines") && !cs.has_child("strips"),
+                    where + ": the kinds with cells");
+        break;
+    }
+    const conduit::Node* pf = FindField(part, "pf", "points");
+    ok &= Check(pf != nullptr, where + ": pf") &&
+      SameValues(fides::BufferFromNode(ir, *pf, "values"),
+                 std::vector<double>{ 1. + p, 2. + p, 3. + p },
+                 where + ": pf");
+    const conduit::Node* cf = FindField(part, "cf", "cells");
+    if (cells)
+    {
+      ok &= Check(cf != nullptr, where + ": cf") &&
+        SameValues(fides::BufferFromNode(ir, *cf, "values"), std::vector<float>{ 7.f }, where);
+    }
+    else
+    {
+      // The cell field of a partition without cells: typed empty, kept.
+      ok &= Check(cf != nullptr, where + ": cf on the partition without cells") &&
+        IsTypedEmpty(ir, *cf, "values", fides::DataType::Float32, where + " cf");
+    }
+    const conduit::Node* only0 = FindField(part, "only0", "points");
+    ok &= Check((only0 != nullptr) == (p == 0), where + ": only0 only on partition 0");
+    if (only0)
+    {
+      ok &= SameValues(
+        fides::BufferFromNode(ir, *only0, "values"), std::vector<double>{ 4., 5., 6. }, where);
+    }
+    const conduit::Node* summary = FindField(part, "summary", "whole_dataset");
+    ok &= Check((summary != nullptr) == (p == 1), where + ": summary only on partition 1");
+    if (summary)
+    {
+      ok &= SameValues(
+        fides::BufferFromNode(ir, *summary, "values"), std::vector<int32_t>{ 42, 43 }, where);
+    }
+  }
+  return ok;
+}
+
+// IR -> BP5 -> IR, then that IR written and read once more: partitions
+// without cells and fields on some partitions only (write rules 3 and 7 in
+// fides/internal/FidesWriter.h) read back as the rules say, twice.
+bool TestPointsWithoutCells()
+{
+  bool ok = true;
+  const std::pair<CellKind, std::string> kinds[] = { { CellKind::SingleType, "single" },
+                                                     { CellKind::Explicit, "explicit" },
+                                                     { CellKind::PolyData, "polydata" } };
+  for (const auto& [kind, name] : kinds)
+  {
+    const std::string label = "no cells (" + name + ")";
+    fides::OutputBuilder b;
+    BuildPointsWithoutCells(b, kind);
+    auto back = WriteAndReadBack("ir-writer-no-cells-" + name + ".bp", b);
+    ok &= CheckPointsWithoutCells(*back, kind, label);
+    auto again = WriteAndReadBack("ir-writer-no-cells-" + name + "-again.bp", *back);
+    ok &= CheckPointsWithoutCells(*again, kind, label + ", written again");
+  }
+
+  // A cell field on the only partition, which has no cells: the typed empty
+  // array defines the field in the schema, but no partition has values of
+  // it, so no variable is written and it reads back as absent (rule 7, "a
+  // field on no partition is not written"). The partition itself reads back
+  // with its points and typed empty cell arrays, and so does that IR when
+  // written again.
+  {
+    fides::OutputBuilder b;
+    conduit::Node& part = b.AddPartition(b.AddItem());
+    part["coordinate_system/type"] = "array";
+    b.BindBuffer(part["coordinate_system"], "values", WrapVec(TrianglePoints(0.), 3));
+    part["cell_set/type"] = "explicit";
+    b.BindBuffer(
+      part["cell_set"], "cell_types", fides::Buffer(nullptr, 0, 1, fides::DataType::UInt8));
+    b.BindBuffer(
+      part["cell_set"], "number_of_vertices", fides::Buffer(nullptr, 0, 1, fides::DataType::Int32));
+    b.BindBuffer(
+      part["cell_set"], "connectivity", fides::Buffer(nullptr, 0, 1, fides::DataType::Int64));
+    AddField(b,
+             part,
+             "cvec",
+             fides::FieldAssociation::Cells,
+             fides::Buffer(nullptr, 0, 3, fides::DataType::Float64));
+    auto check = [&](const fides::OutputBuilder& ir, const std::string& label) {
+      const conduit::Node& p = Part(ir, 0, 0);
+      bool good = Check(FindField(p, "cvec", "cells") == nullptr,
+                        label + ": a field on no partition reads back as absent");
+      good &= SameValues(fides::BufferFromNode(ir, p["coordinate_system"], "values"),
+                         TrianglePoints(0.),
+                         label + ": points");
+      good &= IsTypedEmpty(ir, p["cell_set"], "cell_types", fides::DataType::UInt8, label);
+      good &= IsTypedEmpty(ir, p["cell_set"], "connectivity", fides::DataType::Int64, label);
+      return good;
+    };
+    auto back = WriteAndReadBack("ir-writer-no-cells-only.bp", b);
+    ok &= check(*back, "no cells anywhere");
+    auto again = WriteAndReadBack("ir-writer-no-cells-only-again.bp", *back);
+    ok &= check(*again, "no cells anywhere, written again");
+  }
+  return ok;
+}
+
 bool TestCollection()
 {
   bool ok = true;
@@ -533,6 +822,7 @@ int main(int argc, char** argv)
     ok &= TestSingleType();
     ok &= TestExplicit();
     ok &= TestPolyData();
+    ok &= TestPointsWithoutCells();
     ok &= TestCollection();
     ok &= TestSchemaAndErrors();
   }

@@ -370,9 +370,9 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
       // partition without a field that others have, so an empty block reads
       // back as absent. The exception is a cell field on a partition without
       // cells, where an empty block is the field's one value per cell: it is
-      // kept as a typed empty field, so that its element type and component
-      // count survive a read (a file whose first step has no cells would
-      // otherwise lose the field from its schema when written again).
+      // kept as a typed empty field, so that the partition reads back with
+      // the fields it was written with (and ToViskores gives it an empty
+      // cell field, as FromViskores recorded it).
       const fides::Buffer values = fides::BufferFromNode(builder, fieldBlocks[i], "values");
       if (!values.HasType())
       {
