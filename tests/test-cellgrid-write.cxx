@@ -386,9 +386,10 @@ void WritePDS(const std::string& filename,
               const std::vector<std::vector<cgir::CellGridOptions>>& steps,
               const std::set<std::string>* fields = nullptr,
               bool withTime = false,
-              const std::set<std::string>& staticAttributes = {})
+              const std::set<std::string>& staticAttributes = {},
+              const std::string& engine = "BP5")
 {
-  fides::io::DataSetWriter writer(filename);
+  fides::io::DataSetWriter writer(filename, engine);
   if (fields)
   {
     writer.SetWriteFields(*fields);
@@ -594,9 +595,52 @@ bool TestStructureErrors()
   twoTypes.CellTypes = { "vtkDGHex", "vtkDGTet" };
   cgir::CellGridOptions noTets = twoTypes;
   noTets.CellCounts = { 2, 0 };
-  expectThrow({ { twoTypes, noTets } },
-              "must have cells of every cell type",
-              "errors: partition without cells of a registered cell type");
+  // A partition with a cell type registered without cells puts empty blocks
+  // of that type's variables (rule 3 of the write rules): only BP5 and SST
+  // read them back, so BP4 refuses the write, and BP5 writes it, the
+  // partition reading back without the cell type.
+  RemoveBP(filename);
+  ok = cgir::Throws(
+         [&]() {
+           WritePDS(filename, { { twoTypes, noTets } }, nullptr, false, {}, "BP4");
+         },
+         "Only the BP5 and SST engines read empty blocks back",
+         "errors: partition without cells of a registered cell type (BP4)") &&
+    ok;
+  {
+    RemoveBP(filename);
+    const std::string label = "partition without cells of a registered cell type (BP5)";
+    std::string error;
+    try
+    {
+      WritePDS(filename, { { twoTypes, noTets } });
+    }
+    catch (const std::exception& e)
+    {
+      error = e.what();
+    }
+    if (Check(error.empty(), label + ": written: " + error))
+    {
+      auto ir = cgir::ReadIR(filename);
+      const conduit::Node& items = cgir::Items(*ir);
+      cgir::CellGridOptions hexOnly = twoTypes;
+      hexOnly.CellTypes = { "vtkDGHex" };
+      if (Check(items.number_of_children() == 1 && cgir::NumberOfPartitions(items[0]) == 2,
+                label + ": expected 1 item of 2 partitions"))
+      {
+        ok = cgir::CheckCellGrid(*ir, items[0]["partitions"][0], twoTypes, label + " 0") && ok;
+        ok = cgir::CheckCellGrid(*ir, items[0]["partitions"][1], hexOnly, label + " 1") && ok;
+      }
+      else
+      {
+        ok = false;
+      }
+    }
+    else
+    {
+      ok = false;
+    }
+  }
 
   cgir::CellGridOptions more = base;
   more.Scalars = { "scalar0", "scalar1" };

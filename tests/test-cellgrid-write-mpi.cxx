@@ -265,15 +265,60 @@ bool TestErrors(const std::string& engine)
                      "errors: element type differs on rank 2") &&
     ok;
 
-  // A partition only rank 1 can see is invalid.
+  // A partition on rank 1 has a cell type registered without cells. It
+  // puts empty blocks of that type's variables (rule 3 of the write rules),
+  // which only BP5 and SST read back: BP4 refuses the write on every rank,
+  // BP5 writes it, and the partition reads back without the cell type.
   cgir::CellGridOptions noTets = Options(0.0);
   noTets.CellCounts = { 2, 0 };
-  ok = AllRanksThrow(writeWith(Rank() == 1 ? noTets : Options(0.0)),
-                     1,
-                     "must have cells of every cell type",
-                     "invalid partitions on another MPI rank",
-                     "errors: invalid partition on rank 1") &&
-    ok;
+  if (engine == "BP4")
+  {
+    ok = AllRanksThrow(writeWith(Rank() == 1 ? noTets : Options(0.0)),
+                       1,
+                       "Only the BP5 and SST engines read empty blocks back",
+                       "MPI rank 1 failed: ",
+                       "errors: invalid partition on rank 1") &&
+      ok;
+  }
+  else
+  {
+    const std::string label = "errors: invalid partition on rank 1 (" + engine + ")";
+    std::string error;
+    try
+    {
+      writeWith(Rank() == 1 ? noTets : Options(0.0))();
+    }
+    catch (const std::exception& e)
+    {
+      error = e.what();
+    }
+    ok = AllRanks(Check(error.empty(),
+                        label + ": written on rank " + std::to_string(Rank()) + ": " + error)) &&
+      ok;
+    MPI_Barrier(MPI_COMM_WORLD);
+    ok = OnRankZero([&]() {
+           auto ir = cgir::ReadIR(filename);
+           const conduit::Node& items = cgir::Items(*ir);
+           if (!Check(items.number_of_children() == 1 && cgir::NumberOfPartitions(items[0]) == 3,
+                      label + ": expected 1 item of 3 partitions"))
+           {
+             return false;
+           }
+           cgir::CellGridOptions hexOnly = Options(0.0);
+           hexOnly.CellTypes = { "vtkDGHex" };
+           bool good = true;
+           for (conduit::index_t r = 0; r < 3; ++r)
+           {
+             good = cgir::CheckCellGrid(*ir,
+                                        items[0]["partitions"][r],
+                                        r == 1 ? hexOnly : Options(0.0),
+                                        label + " partition " + std::to_string(r)) &&
+               good;
+           }
+           return good;
+         }) &&
+      ok;
+  }
 
   // A static shape cannot be combined with ranks that only get data later.
   ok = AllRanksThrow(

@@ -461,41 +461,84 @@ bool TestPolyDataRolesDifferAcrossRanks()
 // different kinds of data, a hang). Every rank must get an exception.
 bool TestRanksMustAgree()
 {
-  auto throwsOnEveryRank = [](const std::string& fname, const fides::OutputBuilder& b) {
-    PrepareFile(fname);
-    bool threw = false;
-    try
-    {
-      fides::io::DataSetWriter writer(fname, MPI_COMM_WORLD);
-      writer.BeginStep();
-      writer.Write(b);
-      writer.EndStep();
-      writer.Close();
-    }
-    catch (const std::runtime_error&)
-    {
-      threw = true;
-    }
-    MPI_Barrier(MPI_COMM_WORLD);
-    const bool all = OnEveryRank(threw);
-    if (Rank() == 0)
-    {
-      RemoveBP(fname);
-    }
-    return all;
-  };
+  auto throwsOnEveryRank =
+    [](const std::string& fname, const fides::OutputBuilder& b, const std::string& engine = "BP5") {
+      PrepareFile(fname);
+      bool threw = false;
+      try
+      {
+        fides::io::DataSetWriter writer(fname, MPI_COMM_WORLD, engine);
+        writer.BeginStep();
+        writer.Write(b);
+        writer.EndStep();
+        writer.Close();
+      }
+      catch (const std::runtime_error&)
+      {
+        threw = true;
+      }
+      MPI_Barrier(MPI_COMM_WORLD);
+      const bool all = OnEveryRank(threw);
+      if (Rank() == 0)
+      {
+        RemoveBP(fname);
+      }
+      return all;
+    };
 
   bool ok = true;
   {
-    // Rank 0 carries a field the others do not have.
+    // Rank 0 carries a field the others do not have. The fields of a data
+    // set are those of all its partitions on all ranks (rule 7 of the write
+    // rules): the other ranks put an empty block of it, which only BP5 and
+    // SST read back. With BP4 the write is refused on every rank; with BP5
+    // it is written, and only rank 0's partition reads back with the field.
     fides::OutputBuilder b;
-    conduit::Node& part = AddTriangleBlock(b, b.AddItem(), 0.0);
+    conduit::Node& part = AddTriangleBlock(b, b.AddItem(), 100.0 * Rank());
     if (Rank() == 0)
     {
       AddField(b, part, "only_rank0", fides::FieldAssociation::Points, Ramp(4, 0.0, 1.0));
     }
-    ok &= Check(throwsOnEveryRank("ir-write-mpi-disagree-fields.bp", b),
-                "agree: different field lists rejected on every rank");
+    const std::string fname = "ir-write-mpi-disagree-fields.bp";
+    ok &= Check(throwsOnEveryRank(fname, b, "BP4"),
+                "agree: different field lists rejected on every rank (BP4)");
+    PrepareFile(fname);
+    std::string error;
+    try
+    {
+      CollectiveWrite(fname, b);
+    }
+    catch (const std::runtime_error& e)
+    {
+      error = e.what();
+    }
+    ok &= Check(OnEveryRank(error.empty()),
+                "agree: different field lists written on every rank (BP5): " + error);
+    bool readOk = true;
+    if (Rank() == 0 && error.empty())
+    {
+      auto ir = ReadOnRankZero(fname);
+      const conduit::Node& parts = ir->GetOutputNode()["items"][0]["partitions"];
+      readOk &= Check(parts.number_of_children() == Size(),
+                      "agree: different field lists: one partition per rank");
+      for (conduit::index_t r = 0; readOk && r < parts.number_of_children(); ++r)
+      {
+        const std::string label = "agree: different field lists: partition " + std::to_string(r);
+        if (r == 0)
+        {
+          readOk &= FieldEquals(*ir, parts[r], "only_rank0", Ramp(4, 0.0, 1.0), label);
+        }
+        else
+        {
+          readOk &= Check(FindField(parts[r], "only_rank0") == nullptr,
+                          label + ": reads back without the field");
+        }
+        readOk &= FieldEquals(
+          *ir, parts[r], "velocity", Ramp(4, 100.0 * static_cast<double>(r), 10.0), label);
+      }
+      RemoveBP(fname);
+    }
+    ok &= Check(Agree(readOk), "agree: different field lists read back as the rules say");
   }
   {
     // The same field, float64 on rank 0 and float32 elsewhere.

@@ -12,9 +12,10 @@
 // non-zero / negative block extents, multi-step writes with per-step time
 // and step selection on read, multi-block outputs with partitions of
 // different sizes, point and cell fields side by side, the field-filter
-// configuration (SetWriteFields / SetWriteAllFields) and the rejection of
-// mixed-shape items and empty partitions. The basic per-shape round trips live in
-// test-ir-writer-roundtrip.
+// configuration (SetWriteFields / SetWriteAllFields), the rejection of
+// mixed-shape items, and partitions without points (dropped) or without a
+// field others have (empty blocks, BP5 only). The basic per-shape round
+// trips live in test-ir-writer-roundtrip.
 
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
@@ -507,9 +508,9 @@ bool TestMixedShapesRejected()
 }
 
 // --------------------------------------------------------------------------
-// Empty partitions are the producer's responsibility to skip (FromViskores
-// and VTK's extractor both do). A partition without geometry reaching the
-// writer is an error, not silent output.
+// A partition without points has no data, and the writer drops it (rule 3
+// of the write rules in fides/internal/FidesWriter.h), with every engine:
+// it puts no block, so the partitions after it keep their own blocks.
 // --------------------------------------------------------------------------
 bool TestEmptyPartitionRejected()
 {
@@ -524,24 +525,51 @@ bool TestEmptyPartitionRejected()
   empty["cell_set/shape"] = "triangle";
   empty["cell_set/verts_per_cell"] = static_cast<conduit::int32>(3);
   b.BindBuffer(empty["cell_set"], "connectivity", WrapVec(std::vector<int64_t>{}));
+  AddField(b, empty, "value", fides::FieldAssociation::Points, {});
   AddTriangleBlock(b, item, 2, 5.0, 100.0);
+  ok &= Check(empty["coordinate_system"].has_child("values") &&
+                empty["cell_set"].has_child("connectivity"),
+              "empty: the empty arrays are typed zero-length leaves of the IR");
 
   const std::string fname = "ir-write-empty-partition.bp";
-  RemoveBP(fname);
-  bool threw = false;
-  try
+  for (const std::string engine : { "BP5", "BP4" })
   {
-    fides::io::DataSetWriter writer(fname);
-    writer.BeginStep();
-    writer.Write(b);
-    writer.EndStep();
-    writer.Close();
+    const std::string label = "empty (" + engine + "): ";
+    RemoveBP(fname);
+    std::string error;
+    try
+    {
+      fides::io::DataSetWriter writer(fname, engine);
+      writer.BeginStep();
+      writer.Write(b);
+      writer.EndStep();
+      writer.Close();
+    }
+    catch (const std::runtime_error& e)
+    {
+      error = e.what();
+    }
+    if (!Check(error.empty(),
+               label + "a partition without points is dropped, not refused: " + error))
+    {
+      ok = false;
+      continue;
+    }
+    auto rb = Read(fname);
+    if (!Check(NumPartitions(*rb.IR) == 2, label + "the two partitions with points read back"))
+    {
+      ok = false;
+      continue;
+    }
+    ok &=
+      SameDoubles(fides::BufferFromNode(*rb.IR, *FindField(Part(*rb.IR, 0, 0), "value"), "values"),
+                  Ramp(3, 0.0, 10.0),
+                  label + "first partition's values");
+    ok &=
+      SameDoubles(fides::BufferFromNode(*rb.IR, *FindField(Part(*rb.IR, 0, 1), "value"), "values"),
+                  Ramp(4, 100.0, 10.0),
+                  label + "the partition after the dropped one keeps its values");
   }
-  catch (const std::runtime_error&)
-  {
-    threw = true;
-  }
-  ok &= Check(threw, "empty: writer rejects a partition without geometry");
   RemoveBP(fname);
   return ok;
 }
@@ -1221,8 +1249,9 @@ bool TestWholeDataSetFieldRules()
 
 // --------------------------------------------------------------------------
 // Every partition is one block of each field variable, matched by position
-// on read: a partition that lacks a field, or has it with another type,
-// must be rejected rather than shift the blocks after it.
+// on read. A partition that lacks a field others have puts an empty block
+// of it (rule 7 of the write rules), which only BP5 and SST read back; a
+// partition that has a field with another type is rejected.
 // --------------------------------------------------------------------------
 bool TestInconsistentFieldsRejected()
 {
@@ -1234,7 +1263,43 @@ bool TestInconsistentFieldsRejected()
     conduit::Node& p0 = AddTriangleBlock(b, item, 2, 0.0, 0.0);
     AddTriangleBlock(b, item, 2, 5.0, 100.0);
     AddField(b, p0, "only_first", fides::FieldAssociation::Points, Ramp(4, 0.0));
-    ok &= Check(WriteThrows(fname, b), "consistency: field missing from a later partition");
+    bool refused = false;
+    try
+    {
+      RemoveBP(fname);
+      fides::io::DataSetWriter writer(fname, "BP4");
+      writer.BeginStep();
+      writer.Write(b);
+      writer.EndStep();
+      writer.Close();
+    }
+    catch (const std::runtime_error&)
+    {
+      refused = true;
+    }
+    RemoveBP(fname);
+    ok &= Check(refused, "consistency: field missing from a later partition (BP4 refused)");
+    WriteOneStep(fname, b);
+    auto rb = Read(fname);
+    if (Check(NumPartitions(*rb.IR) == 2, "consistency: field missing: two partitions"))
+    {
+      const conduit::Node* first = FindField(Part(*rb.IR, 0, 0), "only_first");
+      ok &= Check(first != nullptr, "consistency: field missing: the first partition has it") &&
+        SameDoubles(fides::BufferFromNode(*rb.IR, *first, "values"),
+                    Ramp(4, 0.0),
+                    "consistency: field missing: its values");
+      ok &= Check(FindField(Part(*rb.IR, 0, 1), "only_first") == nullptr,
+                  "consistency: field missing: the second partition reads back without it");
+      ok &= SameDoubles(
+        fides::BufferFromNode(*rb.IR, *FindField(Part(*rb.IR, 0, 1), "value"), "values"),
+        Ramp(4, 100.0, 10.0),
+        "consistency: field missing: the second partition's other fields are its own");
+    }
+    else
+    {
+      ok = false;
+    }
+    RemoveBP(fname);
   }
   {
     fides::OutputBuilder b;
