@@ -727,6 +727,131 @@ bool TestStaticItem(const std::string& engine)
   return ok;
 }
 
+/// The ranks must give the same names to SetStaticCellAttributes when a
+/// collection has a cell-grid item: every rank writes the schema, which
+/// marks the static attributes, and checks rule 8 with its own names. Rank
+/// 2 gives other names: the write is refused on every rank, rank 0 (which
+/// has no data for the cell-grid item) included, with the same message, and
+/// the writer closes. A collection of data-set items only is not concerned
+/// and is written. With the same names on every rank, the collection is
+/// written and reads back.
+bool TestStaticNamesDiffer(const std::string& engine)
+{
+  const int rank = Rank();
+  const std::string filename = "test-cellgrid-write-mpi-static-names-" + engine + ".bp";
+  const std::string where = "static names differ (" + engine + ")";
+  const std::vector<CollectionItemSpec> items{
+    { "x", true, Options(0.0), { { {}, { 10.0 }, { 20.0 } } } },
+    { "img", false, {}, { { { 0.0 }, { 1.0 }, { 2.0 } } } },
+  };
+  auto pdc = [&](bool withGrid) {
+    std::vector<std::pair<std::string, vtkSmartPointer<vtkPartitionedDataSet>>> pdsItems;
+    for (const auto& item : items)
+    {
+      if (item.Grid && !withGrid)
+      {
+        continue;
+      }
+      const auto& mine = item.Offsets[0][static_cast<size_t>(rank)];
+      if (item.Grid)
+      {
+        std::vector<cgtest::CellGridOptions> opts;
+        for (double offset : mine)
+        {
+          opts.push_back(WithOffset(item.Options, offset));
+        }
+        pdsItems.emplace_back(item.Name, GridPDS(opts));
+      }
+      else
+      {
+        pdsItems.emplace_back(item.Name, ImagePDS(mine[0]));
+      }
+    }
+    return MakePDC(pdsItems);
+  };
+  const std::vector<std::string> names{ "scalar0" };
+  const std::vector<std::string> otherNames{ "scalar0", "scalar1" };
+
+  bool ok = true;
+  RemoveOnRankZero(filename);
+  try
+  {
+    fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+    writer.SetStaticCellAttributes(rank == 2 ? otherNames : names);
+    writer.BeginStep();
+    ok = AllRanksThrowSame([&]() { writer.WriteCollection(pdc(true)); },
+                           "FidesWriter: SetStaticCellAttributes() was given different attribute "
+                           "names on MPI rank 0 and rank 2",
+                           where + ": cell-grid item") &&
+      ok;
+    ok = AllRanks(Check(!writer.IsStepOpen(), where + ": the refused step is still open")) && ok;
+    writer.Close();
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false, where + " on rank " + std::to_string(rank) + ": threw " + e.what());
+  }
+  ok = AllRanks(ok);
+
+  // Data-set items only: the static names do not matter.
+  RemoveOnRankZero(filename);
+  try
+  {
+    fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+    writer.SetStaticCellAttributes(rank == 2 ? otherNames : names);
+    writer.BeginStep();
+    writer.WriteCollection(pdc(false));
+    writer.EndStep();
+    writer.Close();
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false,
+               where + ": data sets only, on rank " + std::to_string(rank) + ": threw " + e.what());
+  }
+  ok = AllRanks(ok);
+
+  // The same names on every rank.
+  RemoveOnRankZero(filename);
+  try
+  {
+    fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+    writer.SetStaticCellAttributes(names);
+    writer.BeginStep();
+    writer.WriteCollection(pdc(true));
+    writer.EndStep();
+    writer.Close();
+  }
+  catch (const std::exception& e)
+  {
+    ok =
+      Check(false, where + ": same names, on rank " + std::to_string(rank) + ": threw " + e.what());
+  }
+  ok = AllRanks(ok);
+  MPI_Barrier(MPI_COMM_WORLD);
+  ok = OnRankZero([&]() {
+         try
+         {
+           fides::io::DataSetReader r(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+           auto m = r.ReadMetaData(cgtest::Paths(filename));
+           m.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(0));
+           auto c = r.ReadDataSet(cgtest::Paths(filename), m, fides::DataSetType::VTK);
+           return CheckCollectionStep(*c, items, 0, where + ": same names");
+         }
+         catch (const std::exception& e)
+         {
+           return Check(false, where + ": same names, read threw " + std::string(e.what()));
+         }
+       }) &&
+    ok;
+
+  if (rank == 0 && ok)
+  {
+    std::cout << "TestStaticNamesDiffer (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
 /// One partition made by cgtest::ConvertedGrid: its cubes and x offset.
 struct Converted
 {
@@ -983,6 +1108,7 @@ int main(int argc, char** argv)
     ok = TestLocalErrors(engine) && ok;
     ok = TestCollection(engine) && ok;
     ok = TestStaticItem(engine) && ok;
+    ok = TestStaticNamesDiffer(engine) && ok;
     ok = TestConvertedCollection(engine) && ok;
   }
 

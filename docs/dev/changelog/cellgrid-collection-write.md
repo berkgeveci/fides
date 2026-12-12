@@ -37,7 +37,11 @@ data-set items, item by item:
   nothing and reads back with no partitions, unless it has a static attribute
   (`SetStaticCellAttributes`), in which case every rank must keep the number
   of partitions it had for the item in the first step (a rank without data
-  then included), as for a single cell grid.
+  then included), as for a single cell grid;
+- as for a single cell grid, every rank must give the same names to
+  `SetStaticCellAttributes` when the collection has a cell-grid item on any
+  rank; otherwise the write is refused on every rank (a collection of data-set
+  items only is not concerned).
 
 These checks add a few entries per item to the reduction a collection write
 already makes, and the first step's structure travels in the exchange of

@@ -4924,11 +4924,13 @@ struct FidesWriter::Impl
     }
 
     // (b) Two collective calls. The first agrees on failures, on the time,
-    // on the assembly and on the item names and order: VTK's PDC contract is that they are
-    // the same on all ranks, but VTK does not enforce it, and the per-item
-    // entries of the second call (has data, types) only line up when they
-    // are. Disagreement on names or order would otherwise be silent
-    // corruption: each rank would put under a different variable prefix.
+    // on the assembly, on the static attributes when some rank has a
+    // cell-grid item, and on the item names and order: VTK's PDC contract is
+    // that the names and order are the same on all ranks, but VTK does not
+    // enforce it, and the per-item entries of the second call (has data,
+    // types) only line up when they are. Disagreement on names or order
+    // would otherwise be silent corruption: each rank would put under a
+    // different variable prefix.
     std::string names;
     for (const auto& item : items)
     {
@@ -4949,12 +4951,29 @@ struct FidesWriter::Impl
       AppendAssemblyJSON(*assembly, tree.GetAllocator(), tree);
       assemblyHash = HashValue(ToJSON(tree)) + 1;
     }
+    // The static attributes matter to cell-grid items only (rule 8 above,
+    // and the schema), so the ranks compare them when some rank has a
+    // cell-grid item, which a rank without data for the item may not know:
+    // every rank sends its names, and whether it knows of one.
+    bool hasCellGrids = !this->CellGridTargets.empty();
+    for (const auto& item : items)
+    {
+      hasCellGrids = hasCellGrids || !item.CellGrids.empty();
+    }
     std::vector<long long> header{ this->RankIf(!error.empty()) };
     this->AppendTime(header);
     AppendValue(header, true, static_cast<long long>(items.size()));
     AppendValue(header, true, HashValue(names));
     AppendValue(header, true, assemblyHash);
+    header.push_back(this->RankIf(hasCellGrids));
+    this->AppendStatic(header);
     const auto agreedHeader = this->Agree(header);
+    // Before the failures, since a rank's rule 8 check (above) depends on
+    // the static attributes.
+    if (LowestRank(agreedHeader[9]) >= 0)
+    {
+      this->CheckStaticAgreed(agreedHeader, 10);
+    }
     this->ThrowIfFailed(agreedHeader[0], error);
     CheckTimeAgreed(agreedHeader, 1);
     if (!SameValue(agreedHeader, 3))
