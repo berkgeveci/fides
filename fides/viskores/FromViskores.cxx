@@ -115,23 +115,36 @@ Buffer WrapFlatArray(const viskores::cont::UnknownArrayHandle& handle, int numCo
   return WrapBasicArray<T>(componentsArray, numComponents);
 }
 
+/// The values of a Viskores field as a Buffer. A field without values (the
+/// cell field of a partition without cells) is a typed empty Buffer, which
+/// the IR keeps as a typed zero-length leaf. A field whose component type
+/// is not supported gives an absent Buffer, and a warning on std::cerr.
 Buffer ExtractFieldArray(const viskores::cont::Field& field)
 {
   const auto& handle = field.GetData();
   int numComponents = static_cast<int>(handle.GetNumberOfComponentsFlat());
   if (numComponents <= 0)
   {
+    std::cerr << "FromViskores: skipping field '" << field.GetName() << "': it has no components"
+              << std::endl;
     return Buffer();
   }
 
   Buffer result;
-#define FIDES_TRY_EXTRACT(T)                                \
-  if (!result.IsValid() && handle.IsBaseComponentType<T>()) \
-  {                                                         \
-    result = WrapFlatArray<T>(handle, numComponents);       \
+  bool extracted = false;
+#define FIDES_TRY_EXTRACT(T)                          \
+  if (!extracted && handle.IsBaseComponentType<T>())  \
+  {                                                   \
+    result = WrapFlatArray<T>(handle, numComponents); \
+    extracted = true;                                 \
   }
   FIDES_FOREACH_ATTRIBUTE_PRIMITIVE_STDTYPE_1ARG(FIDES_TRY_EXTRACT)
 #undef FIDES_TRY_EXTRACT
+  if (!extracted)
+  {
+    std::cerr << "FromViskores: skipping field '" << field.GetName()
+              << "': unsupported component type" << std::endl;
+  }
   return result;
 }
 
@@ -324,18 +337,22 @@ void EmitCellSet(const viskores::cont::DataSet& ds,
   else if (cellSet.IsType<SingleType>())
   {
     auto c = cellSet.AsCellSet<SingleType>();
-    viskores::UInt8 shape = c.GetCellShape(0);
-    fides::CellShape fidesShape = internal::ConvertCellShapeFromViskores(shape);
-    int vertsPerCell = c.GetNumberOfPointsInCell(0);
-
     const auto& conn = c.GetConnectivityArray(viskores::TopologyElementTagCell{},
                                               viskores::TopologyElementTagPoint{});
     Buffer connBuf =
       WrapBasicArray<viskores::Id>(viskores::cont::ArrayHandleBasic<viskores::Id>(conn));
 
     cs["type"] = "single_type";
-    cs["shape"] = fides::ConvertCellShapeToString(fidesShape);
-    cs["verts_per_cell"] = vertsPerCell;
+    // A cell set without cells has no cell to ask for its shape: it gets
+    // typed empty connectivity, and no shape or vertex count (the writer
+    // takes them from the partitions with cells).
+    if (c.GetNumberOfCells() > 0)
+    {
+      viskores::UInt8 shape = c.GetCellShape(0);
+      fides::CellShape fidesShape = internal::ConvertCellShapeFromViskores(shape);
+      cs["shape"] = fides::ConvertCellShapeToString(fidesShape);
+      cs["verts_per_cell"] = static_cast<int>(c.GetNumberOfPointsInCell(0));
+    }
     builder.BindBuffer(cs, "connectivity", connBuf);
   }
   else if (cellSet.IsType<Explicit>())
@@ -414,8 +431,10 @@ void EmitFields(const viskores::cont::DataSet& ds,
         continue;
     }
 
+    // A field without values is kept, as a typed empty leaf: it defines
+    // the field (its element type and component count) for the writer.
     Buffer data = ExtractFieldArray(field);
-    if (!data.IsValid())
+    if (!data.HasType())
     {
       continue;
     }

@@ -73,7 +73,13 @@ FIDES_VISKORES_EXPORT std::vector<viskores::cont::PartitionedDataSet> ToViskores
 /// empty set means every field.
 ///
 /// Point, cell and whole-dataset fields are recorded; fields with any
-/// other association are skipped. A structured cell set's global point
+/// other association are skipped, and so, with a warning on std::cerr, are
+/// fields of an unsupported component type. A field without values (the
+/// cell field of a partition without cells) is recorded as a typed
+/// zero-length leaf. Partitions without points are skipped (the writer
+/// would drop them); a partition with points but no cells is recorded, and
+/// a single-type cell set without cells then has typed empty connectivity
+/// and no \c shape or \c verts_per_cell. A structured cell set's global point
 /// index start becomes \c cell_set/start, and a uniform coordinate
 /// system's origin is recorded as the origin of the whole grid (the
 /// block's own origin minus start * spacing), which is what ToViskores
