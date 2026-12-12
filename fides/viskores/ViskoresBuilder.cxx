@@ -48,6 +48,17 @@ template <typename T>
 viskores::cont::UnknownArrayHandle ViskoresBuilder::MakeViskoresArrayHandle(const Buffer& raw)
 {
   size_t totalElements = raw.NumValues * static_cast<size_t>(raw.NumComponents);
+  if (totalElements == 0)
+  {
+    // A typed empty buffer (a typed zero-length leaf of the IR): an empty
+    // array of its type and component count, with no memory to share.
+    viskores::cont::ArrayHandle<T> empty;
+    if (raw.NumComponents > 1)
+    {
+      return viskores::cont::make_ArrayHandleRuntimeVec(raw.NumComponents, empty);
+    }
+    return empty;
+  }
 
   // Viskores requires a mutable T*, const_cast is the only way to achieve it
   T* ptr = const_cast<T*>(raw.GetPointer<T>());
@@ -353,10 +364,15 @@ void MaterializeCoordinateSystem(const OutputBuilder& ir,
   if (type == "array")
   {
     Buffer buf = BufferFromNode(ir, coordNode, "values");
+    if (!buf.HasType())
+    {
+      throw std::runtime_error("ViskoresBuilder: array coordinate_system requires a values buffer");
+    }
     if (!buf.IsValid())
     {
-      throw std::runtime_error(
-        "ViskoresBuilder: array coordinate_system requires a non-empty values buffer");
+      // A partition without points: no Vec3 points.
+      buf.NumValues = 0;
+      buf.NumComponents = 3;
     }
     dataSet.AddCoordinateSystem(
       viskores::cont::CoordinateSystem("coords", ViskoresBuilder::MakeHandle(buf)));
@@ -465,13 +481,29 @@ void MaterializeCellSet(const OutputBuilder& ir,
   if (type == "single_type")
   {
     Buffer connBuf = FlatBufferFromNode(ir, cellNode, "connectivity");
+    viskores::cont::CellSetSingleType<> cellSet;
     if (!connBuf.IsValid())
     {
-      throw std::runtime_error("ViskoresBuilder: single_type cell_set is missing connectivity");
+      // A partition with points but no cells: typed empty (or absent)
+      // connectivity, and a shape and vertex count only when the producer
+      // knew them. CellSetSingleType needs some shape with a non-zero vertex
+      // count to hold no cells.
+      viskores::UInt8 shapeId = viskores::CELL_SHAPE_VERTEX;
+      int vpc = 1;
+      if (cellNode.has_child("shape") && cellNode.has_child("verts_per_cell") &&
+          cellNode["verts_per_cell"].to_int32() > 0)
+      {
+        shapeId = fides::internal::ConvertCellShapeToViskores(
+          ConvertStringToCellShape(cellNode["shape"].as_string()));
+        vpc = cellNode["verts_per_cell"].to_int32();
+      }
+      cellSet.Fill(
+        dataSet.GetNumberOfPoints(), shapeId, vpc, viskores::cont::ArrayHandle<viskores::Id>{});
+      dataSet.SetCellSet(cellSet);
+      return;
     }
     CellShape shape = ConvertStringToCellShape(RequireChild(cellNode, "shape").as_string());
     const int vpc = RequireChild(cellNode, "verts_per_cell").to_int32();
-    viskores::cont::CellSetSingleType<> cellSet;
     cellSet.Fill(dataSet.GetNumberOfPoints(),
                  fides::internal::ConvertCellShapeToViskores(shape),
                  vpc,
@@ -483,6 +515,23 @@ void MaterializeCellSet(const OutputBuilder& ir,
   {
     Buffer nVertsBuf = BufferFromNode(ir, cellNode, "number_of_vertices");
     Buffer connBuf = FlatBufferFromNode(ir, cellNode, "connectivity");
+    const bool constantTypes =
+      cellNode.has_child("cell_types") && cellNode["cell_types"].has_child("constant");
+    if (!nVertsBuf.IsValid() &&
+        (constantTypes || !BufferFromNode(ir, cellNode, "cell_types").IsValid()))
+    {
+      // A partition with points but no cells: no cell types and no vertex
+      // counts (typed empty or absent), and so no connectivity.
+      viskores::cont::CellSetExplicit<> cellSet;
+      viskores::cont::ArrayHandle<viskores::Id> offsets;
+      offsets.AllocateAndFill(1, 0);
+      cellSet.Fill(dataSet.GetNumberOfPoints(),
+                   viskores::cont::ArrayHandle<viskores::UInt8>{},
+                   viskores::cont::ArrayHandle<viskores::Id>{},
+                   offsets);
+      dataSet.SetCellSet(cellSet);
+      return;
+    }
     if (!nVertsBuf.IsValid() || !connBuf.IsValid())
     {
       throw std::runtime_error(
@@ -596,9 +645,21 @@ void MaterializeField(const OutputBuilder& ir,
   }
 
   Buffer buf = BufferFromNode(ir, fieldNode, "values");
-  if (!buf.IsValid())
+  if (!buf.HasType())
   {
     return;
+  }
+  if (!buf.IsValid())
+  {
+    // A typed empty field is the field of a partition with no points (a
+    // point field) or no cells (a cell field), or an empty whole-dataset
+    // field: an empty array of its type. Where the partition has points
+    // (cells), it holds no value for them, which is the same as no field.
+    if ((assoc == FieldAssociation::Points && dataSet.GetNumberOfPoints() != 0) ||
+        (assoc == FieldAssociation::Cells && dataSet.GetNumberOfCells() != 0))
+    {
+      return;
+    }
   }
   if (xgc != nullptr && xgc->Kept != xgc->Owned && assoc == FieldAssociation::Points &&
       static_cast<viskores::Id>(buf.NumValues) == xgc->Owned * xgc->PointsPerPlane)
