@@ -1,13 +1,3 @@
-//============================================================================
-//  Copyright (c) Kitware, Inc.
-//  All rights reserved.
-//  See LICENSE.txt for details.
-//  This software is distributed WITHOUT ANY WARRANTY; without even
-//  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
-//  PURPOSE.  See the above copyright notice for more information.
-//
-//============================================================================
-
 // Fields that differ between the partitions, MPI ranks and steps of a
 // data-set write. The reader pairs the blocks of a field with the
 // partitions by position, so the writer agrees on the fields in the first
@@ -15,44 +5,25 @@
 // block of a field for each partition without it (BP5; other engines refuse
 // such a step). Runs serially
 // and under MPI (partition i of a step goes to rank i % size), for each
-// data-set type, as a partitioned dataset and as a collection item.
+// data-set type, as a partitioned dataset and as a collection item. The
+// partitions are built in the IR (docs/dev/ir.md) and written with
+// fides::io::DataSetWriter; what is read back is compared, partition by
+// partition, with the signature (irtest::Signature) of what was written.
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/FidesDataSetWriter.h>
+#include <fides/DataSetWriter.h>
 #include <fides/FidesTypes.h>
+#include <fides/OutputBuilder.h>
 
-#include <vtkCellArray.h>
-#include <vtkCellData.h>
-#include <vtkCellType.h>
-#include <vtkCompositeDataSet.h>
-#include <vtkDataArray.h>
-#include <vtkDataSet.h>
-#include <vtkDoubleArray.h>
-#include <vtkFloatArray.h>
-#include <vtkImageData.h>
-#include <vtkInformation.h>
-#include <vtkNew.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkPartitionedDataSetCollection.h>
-#include <vtkPointData.h>
-#include <vtkPoints.h>
-#include <vtkPolyData.h>
-#include <vtkSmartPointer.h>
-#include <vtkStructuredGrid.h>
-#include <vtkUnstructuredGrid.h>
+#include "IRTestUtils.h"
 
-#if FIDES_USE_MPI
-#include <mpi.h>
-#endif
+#include <conduit.hpp>
 
 #include <algorithm>
-#include <filesystem>
 #include <functional>
 #include <iostream>
-#include <sstream>
+#include <memory>
 #include <string>
-#include <system_error>
 #include <unordered_map>
 #include <vector>
 
@@ -71,23 +42,8 @@ bool Check(bool condition, const std::string& msg)
   return condition;
 }
 
-/// True only when \c ok holds on every rank.
-bool AllRanks(bool ok)
-{
-  int mine = ok ? 1 : 0;
-  int all = mine;
-#if FIDES_USE_MPI
-  MPI_Allreduce(&mine, &all, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
-#endif
-  return all == 1;
-}
-
-void Barrier()
-{
-#if FIDES_USE_MPI
-  MPI_Barrier(MPI_COMM_WORLD);
-#endif
-}
+using irtest::AllRanks;
+using irtest::Barrier;
 
 /// The fields of one partition. "pf" is a point field and "cf" a cell
 /// field, doubles with one component unless changed.
@@ -122,173 +78,135 @@ PartSpec NoPart()
 /// Per step, the partitions of one item (or of the partitioned dataset).
 using ItemSteps = std::vector<std::vector<PartSpec>>;
 
-vtkSmartPointer<vtkDataSet> BuildGeometry(const std::string& kind,
-                                          double offset,
-                                          bool noCells,
-                                          bool floatPoints)
+template <typename T>
+std::vector<T> Converted(const std::vector<double>& values)
+{
+  return std::vector<T>(values.begin(), values.end());
+}
+
+/// Add the points and cells of a partition of data-set \c kind, as the IR
+/// of the VTK data set it stands for: "image" a uniform grid of 3x3x2
+/// points, "structured" a curvilinear grid of 3x2x2 points, "unstructured"
+/// ten points with three tetrahedra as explicit cells, "polydata" the same
+/// points with three triangles as polydata polys. Returns the number of
+/// points and cells.
+std::pair<size_t, size_t> BuildGeometry(fides::OutputBuilder& b,
+                                        conduit::Node& part,
+                                        const std::string& kind,
+                                        double offset,
+                                        bool noCells,
+                                        bool floatPoints)
 {
   if (kind == "image")
   {
-    auto image = vtkSmartPointer<vtkImageData>::New();
-    image->SetDimensions(3, 3, 2);
-    image->SetOrigin(offset, 0.0, 0.0);
-    return image;
+    irtest::SetUniform(b, part, { 3, 3, 2 }, { offset, 0.0, 0.0 }, { 1.0, 1.0, 1.0 });
+    return { 18, 4 };
   }
-  vtkNew<vtkPoints> points;
-  if (floatPoints)
-  {
-    points->SetDataTypeToFloat();
-  }
-  else
-  {
-    points->SetDataTypeToDouble();
-  }
+  std::vector<double> points;
+  auto setPoints = [&]() {
+    if (floatPoints)
+    {
+      irtest::SetExplicitPoints(b, part, Converted<float>(points));
+    }
+    else
+    {
+      irtest::SetExplicitPoints(b, part, points);
+    }
+  };
   if (kind == "structured")
   {
-    auto grid = vtkSmartPointer<vtkStructuredGrid>::New();
-    grid->SetDimensions(3, 2, 2);
     for (int k = 0; k < 2; ++k)
     {
       for (int j = 0; j < 2; ++j)
       {
         for (int i = 0; i < 3; ++i)
         {
-          points->InsertNextPoint(offset + i, j, k + 0.1 * i);
+          points.insert(points.end(), { offset + i, static_cast<double>(j), k + 0.1 * i });
         }
       }
     }
-    grid->SetPoints(points);
-    return grid;
+    setPoints();
+    part["cell_set/type"] = "structured";
+    const int64_t dims[3] = { 3, 2, 2 };
+    const int64_t start[3] = { 0, 0, 0 };
+    part["cell_set/dims"].set(dims, 3);
+    part["cell_set/start"].set(start, 3);
+    return { 12, 2 };
   }
   for (int i = 0; i < 5; ++i)
   {
-    points->InsertNextPoint(offset + i, 0.5 * i, 0.0);
-    points->InsertNextPoint(offset + i, 0.5 * i + 1.0, 1.0);
+    points.insert(points.end(), { offset + i, 0.5 * i, 0.0 });
+    points.insert(points.end(), { offset + i, 0.5 * i + 1.0, 1.0 });
+  }
+  setPoints();
+  std::vector<irtest::Cell> cells;
+  for (int64_t c = 0; c < (noCells ? 0 : 3); ++c)
+  {
+    if (kind == "unstructured")
+    {
+      cells.push_back(
+        { static_cast<int>(fides::CellShape::Tetra), { 2 * c, 2 * c + 1, 2 * c + 2, 2 * c + 3 } });
+    }
+    else
+    {
+      cells.push_back(
+        { static_cast<int>(fides::CellShape::Triangle), { 2 * c, 2 * c + 1, 2 * c + 2 } });
+    }
   }
   if (kind == "unstructured")
   {
-    auto grid = vtkSmartPointer<vtkUnstructuredGrid>::New();
-    grid->SetPoints(points);
-    grid->AllocateExact(3, 12);
-    for (vtkIdType c = 0; c < (noCells ? 0 : 3); ++c)
-    {
-      vtkIdType ids[4] = { 2 * c, 2 * c + 1, 2 * c + 2, 2 * c + 3 };
-      grid->InsertNextCell(VTK_TETRA, 4, ids);
-    }
-    return grid;
+    irtest::SetExplicitCells(b, part, cells);
   }
-  auto poly = vtkSmartPointer<vtkPolyData>::New();
-  poly->SetPoints(points);
-  vtkNew<vtkCellArray> polys;
-  for (vtkIdType c = 0; c < (noCells ? 0 : 3); ++c)
+  else
   {
-    vtkIdType ids[3] = { 2 * c, 2 * c + 1, 2 * c + 2 };
-    polys->InsertNextCell(3, ids);
+    irtest::SetPolyDataCells(b, part, cells);
   }
-  poly->SetPolys(polys);
-  return poly;
+  return { 10, cells.size() };
 }
 
-vtkSmartPointer<vtkDataSet> Build(const std::string& kind, const PartSpec& spec, double offset)
+void Build(fides::OutputBuilder& b,
+           conduit::Node& item,
+           const std::string& kind,
+           const PartSpec& spec,
+           double offset)
 {
-  auto ds = BuildGeometry(kind, offset, spec.NoCells, spec.FloatPoints);
+  conduit::Node& part = b.AddPartition(item);
+  const auto [numPoints, numCells] =
+    BuildGeometry(b, part, kind, offset, spec.NoCells, spec.FloatPoints);
   if (spec.PointField)
   {
-    const vtkIdType n = spec.PointFieldOnCells ? ds->GetNumberOfCells() : ds->GetNumberOfPoints();
-    vtkSmartPointer<vtkDataArray> a;
-    if (spec.PointFieldAsFloat)
+    const size_t n = spec.PointFieldOnCells ? numCells : numPoints;
+    const int components = spec.PointFieldAsVector ? 3 : 1;
+    std::vector<double> values;
+    for (size_t i = 0; i < n; ++i)
     {
-      a = vtkSmartPointer<vtkFloatArray>::New();
-    }
-    else
-    {
-      a = vtkSmartPointer<vtkDoubleArray>::New();
-    }
-    a->SetName("pf");
-    a->SetNumberOfComponents(spec.PointFieldAsVector ? 3 : 1);
-    a->SetNumberOfTuples(n);
-    for (vtkIdType i = 0; i < n; ++i)
-    {
-      for (int c = 0; c < a->GetNumberOfComponents(); ++c)
+      for (int c = 0; c < components; ++c)
       {
-        a->SetComponent(i, c, 10.0 * offset + i + 0.25 * c);
+        values.push_back(10.0 * offset + static_cast<double>(i) + 0.25 * c);
       }
     }
-    if (spec.PointFieldOnCells)
+    const auto association =
+      spec.PointFieldOnCells ? fides::FieldAssociation::Cells : fides::FieldAssociation::Points;
+    if (spec.PointFieldAsFloat)
     {
-      ds->GetCellData()->AddArray(a);
+      irtest::AddField(b, part, "pf", association, Converted<float>(values), components);
     }
     else
     {
-      ds->GetPointData()->AddArray(a);
+      irtest::AddField(b, part, "pf", association, values, components);
     }
   }
   if (spec.CellField)
   {
-    vtkNew<vtkDoubleArray> a;
-    a->SetName("cf");
-    a->SetNumberOfTuples(ds->GetNumberOfCells());
-    for (vtkIdType i = 0; i < ds->GetNumberOfCells(); ++i)
+    std::vector<double> values;
+    for (size_t i = 0; i < numCells; ++i)
     {
-      a->SetValue(i, 100.0 + 7.0 * offset + i);
+      values.push_back(100.0 + 7.0 * offset + static_cast<double>(i));
     }
-    ds->GetCellData()->AddArray(a);
+    // Without cells, a typed empty array (the cell field of a partition
+    // without cells).
+    irtest::AddField(b, part, "cf", fides::FieldAssociation::Cells, values);
   }
-  return ds;
-}
-
-/// What identifies a partition after a round trip: size, position, and
-/// every field with its values.
-std::string Signature(vtkDataObject* obj)
-{
-  auto* ds = vtkDataSet::SafeDownCast(obj);
-  if (!ds)
-  {
-    return "<not a data set>";
-  }
-  std::ostringstream os;
-  double bounds[6];
-  ds->GetBounds(bounds);
-  os << ds->GetClassName() << " npts=" << ds->GetNumberOfPoints()
-     << " ncells=" << ds->GetNumberOfCells() << " xmin=" << bounds[0];
-  auto fields = [&](vtkFieldData* fd, const char* tag) {
-    // In name order: the order of the arrays is that of the fields in the
-    // schema, which need not be that of a partition.
-    std::vector<std::string> entries;
-    for (int i = 0; i < fd->GetNumberOfArrays(); ++i)
-    {
-      auto* a = fd->GetArray(i);
-      // An empty array is not written: a partition without cells reads
-      // back without its cell fields.
-      if (!a || !a->GetName() || std::string(a->GetName()).rfind("vtk", 0) == 0 ||
-          a->GetNumberOfTuples() == 0)
-      {
-        continue;
-      }
-      double sum = 0.0;
-      for (vtkIdType t = 0; t < a->GetNumberOfTuples(); ++t)
-      {
-        for (int c = 0; c < a->GetNumberOfComponents(); ++c)
-        {
-          sum += a->GetComponent(t, c) * (t + 1) * (c + 1);
-        }
-      }
-      std::ostringstream entry;
-      entry << a->GetName() << ":" << a->GetNumberOfTuples() << "x" << a->GetNumberOfComponents()
-            << ":" << sum << ";";
-      entries.push_back(entry.str());
-    }
-    std::sort(entries.begin(), entries.end());
-    os << " " << tag << "{";
-    for (const auto& entry : entries)
-    {
-      os << entry;
-    }
-    os << "}";
-  };
-  fields(ds->GetPointData(), "pd");
-  fields(ds->GetCellData(), "cd");
-  return os.str();
 }
 
 struct Case
@@ -300,36 +218,41 @@ struct Case
   bool NeedsExplicitPoints = false; // not for vtkImageData
 };
 
-/// This rank's partitions of one step of an item, and the signatures of
-/// all partitions in the order the reader returns them (rank order).
-vtkSmartPointer<vtkPartitionedDataSet> RankPartitions(const std::string& kind,
-                                                      const std::vector<PartSpec>& specs,
-                                                      std::vector<std::string>& expected)
+/// Add this rank's partitions of one step of an item to \c item, and the
+/// signatures of all partitions in the order the reader returns them (rank
+/// order) to \c expected.
+void RankPartitions(fides::OutputBuilder& b,
+                    conduit::Node& item,
+                    const std::string& kind,
+                    const std::vector<PartSpec>& specs,
+                    std::vector<std::string>& expected)
 {
-  auto pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
-  std::vector<vtkSmartPointer<vtkDataSet>> all(specs.size());
+  // Every partition, to take the signatures from.
+  fides::OutputBuilder all;
+  conduit::Node& allItem = all.AddItem();
+  std::vector<conduit::index_t> index(specs.size(), -1);
   for (size_t i = 0; i < specs.size(); ++i)
   {
     if (specs[i].Exists)
     {
-      all[i] = Build(kind, specs[i], 10.0 * static_cast<double>(i));
-    }
-    if (all[i] && static_cast<int>(i % static_cast<size_t>(Size)) == Rank)
-    {
-      pds->SetPartition(pds->GetNumberOfPartitions(), all[i]);
+      index[i] = irtest::Partitions(allItem).number_of_children();
+      Build(all, allItem, kind, specs[i], 10.0 * static_cast<double>(i));
+      if (static_cast<int>(i % static_cast<size_t>(Size)) == Rank)
+      {
+        Build(b, item, kind, specs[i], 10.0 * static_cast<double>(i));
+      }
     }
   }
   for (int r = 0; r < Size; ++r)
   {
-    for (size_t i = 0; i < all.size(); ++i)
+    for (size_t i = 0; i < specs.size(); ++i)
     {
-      if (all[i] && static_cast<int>(i % static_cast<size_t>(Size)) == r)
+      if (index[i] >= 0 && static_cast<int>(i % static_cast<size_t>(Size)) == r)
       {
-        expected.push_back(Signature(all[i]));
+        expected.push_back(irtest::Signature(all, allItem["partitions"][index[i]]));
       }
     }
   }
-  return pds;
 }
 
 std::string ItemName(size_t i)
@@ -345,36 +268,23 @@ void Write(const std::string& filename,
            bool collection,
            std::vector<std::vector<std::vector<std::string>>>& expected)
 {
-#if FIDES_USE_MPI
-  fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, c.Engine);
-#else
-  fides::io::FidesDataSetWriter writer(filename, c.Engine);
-#endif
+  auto writer = irtest::MakeWriter(filename, c.Engine);
   const size_t numItems = collection ? c.Items.size() : 1;
   const size_t numSteps = c.Items[0].size();
   expected.assign(numSteps, std::vector<std::vector<std::string>>(numItems));
   for (size_t s = 0; s < numSteps; ++s)
   {
-    writer.BeginStep();
-    if (collection)
+    writer->BeginStep();
+    fides::OutputBuilder b;
+    for (size_t i = 0; i < numItems; ++i)
     {
-      vtkNew<vtkPartitionedDataSetCollection> pdc;
-      for (size_t i = 0; i < numItems; ++i)
-      {
-        auto pds = RankPartitions(kind, c.Items[i][s], expected[s][i]);
-        pdc->SetPartitionedDataSet(static_cast<unsigned int>(i), pds);
-        pdc->GetMetaData(static_cast<unsigned int>(i))
-          ->Set(vtkCompositeDataSet::NAME(), ItemName(i).c_str());
-      }
-      writer.WriteCollection(pdc);
+      conduit::Node& item = irtest::AddItem(b, collection ? ItemName(i) : "");
+      RankPartitions(b, item, kind, c.Items[i][s], expected[s][i]);
     }
-    else
-    {
-      writer.Write(RankPartitions(kind, c.Items[0][s], expected[s][0]));
-    }
-    writer.EndStep();
+    writer->Write(b);
+    writer->EndStep();
   }
-  writer.Close();
+  writer->Close();
 }
 
 bool ReadBack(const std::string& filename,
@@ -398,25 +308,29 @@ bool ReadBack(const std::string& filename,
     {
       return false;
     }
-    auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+    auto ir = reader.ReadDataSet(paths, selections);
+    const conduit::Node& items = irtest::Items(*ir);
+    if (!Check(static_cast<size_t>(items.number_of_children()) == expected[s].size(),
+               label + ": step " + std::to_string(s) + ": " +
+                 std::to_string(items.number_of_children()) + " items, expected " +
+                 std::to_string(expected[s].size())))
+    {
+      ok = false;
+      continue;
+    }
     for (size_t i = 0; i < expected[s].size(); ++i)
     {
-      vtkPartitionedDataSet* pds = nullptr;
-      vtkSmartPointer<vtkPartitionedDataSet> single;
-      vtkSmartPointer<vtkPartitionedDataSetCollection> pdc;
+      const conduit::Node& item = items[static_cast<conduit::index_t>(i)];
+      const std::string where = label + ": step " + std::to_string(s) + ", item " + ItemName(i);
       if (collection)
       {
-        pdc = fides::GetAsVTKPDC(*container);
-        pds = pdc->GetPartitionedDataSet(static_cast<unsigned int>(i));
+        ok = Check(irtest::ItemName(item) == ItemName(i),
+                   where + ": read back as '" + irtest::ItemName(item) + "'") &&
+          ok;
       }
-      else
-      {
-        single = fides::GetAsVTKPDS(*container);
-        pds = single;
-      }
-      const std::string where = label + ": step " + std::to_string(s) + ", item " + ItemName(i);
       const auto& want = expected[s][i];
-      const size_t n = pds ? pds->GetNumberOfPartitions() : 0;
+      const conduit::Node& parts = irtest::Partitions(item);
+      const auto n = static_cast<size_t>(parts.number_of_children());
       if (!Check(n == want.size(),
                  where + ": " + std::to_string(n) + " partitions, expected " +
                    std::to_string(want.size())))
@@ -426,7 +340,7 @@ bool ReadBack(const std::string& filename,
       }
       for (size_t p = 0; p < n; ++p)
       {
-        const std::string got = Signature(pds->GetPartitionAsDataObject(static_cast<unsigned>(p)));
+        const std::string got = irtest::Signature(*ir, parts[static_cast<conduit::index_t>(p)]);
         ok = Check(got == want[p],
                    where + ", partition " + std::to_string(p) + ":\n  got  " + got + "\n  want " +
                      want[p]) &&
@@ -441,14 +355,9 @@ bool RunCase(const Case& c, const std::string& kind, bool collection)
 {
   const std::string label = c.Name + " (" + kind + (collection ? ", collection" : "") + ", " +
     c.Engine + ", np " + std::to_string(Size) + ")";
-  const std::string filename = "test-vtk-write-fields-" + c.Name + "-" + kind +
+  const std::string filename = "test-write-fields-" + c.Name + "-" + kind +
     (collection ? "-pdc" : "") + "-" + c.Engine + "-np" + std::to_string(Size) + ".bp";
-  if (Rank == 0)
-  {
-    std::error_code ec;
-    std::filesystem::remove_all(filename, ec);
-  }
-  Barrier();
+  irtest::RemoveBPOnRank0(filename);
 
   std::vector<std::vector<std::vector<std::string>>> expected;
   std::string error;
@@ -641,9 +550,9 @@ int main(int argc, char** argv)
 {
 #if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
-  MPI_Comm_rank(MPI_COMM_WORLD, &Rank);
-  MPI_Comm_size(MPI_COMM_WORLD, &Size);
 #endif
+  Rank = irtest::Rank();
+  Size = irtest::Size();
   (void)argc;
   (void)argv;
 

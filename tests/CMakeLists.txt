@@ -107,6 +107,21 @@ if(FIDES_USE_MPI)
   set_tests_properties(test-cellgrid-write-mpi PROPERTIES TIMEOUT 120)
 endif()
 
+# Fields that differ between partitions, ranks and steps (FidesWriter.h,
+# rule 7), serially here and on 2 and 3 ranks.
+fides_add_ir_test(test-write-fields WORKDIR)
+if(FIDES_USE_MPI)
+  foreach(np 2 3)
+    add_test(NAME test-write-fields-mpi-${np}
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+        ${MPIEXEC_NUMPROC_FLAG} ${np} $<TARGET_FILE:test-write-fields>
+    )
+    # A collective mismatch shows up as a hang, not a failure.
+    set_tests_properties(test-write-fields-mpi-${np} PROPERTIES TIMEOUT 300)
+    fides_test_workdir(test-write-fields-mpi-${np})
+  endforeach()
+endif()
+
 add_executable(test-partition-info test-partition-info.cxx)
 target_compile_definitions(test-partition-info PRIVATE ${MPI_DEFS})
 target_link_libraries(test-partition-info PRIVATE fides adios2::adios2 ${MPI_LIBS})
@@ -382,7 +397,6 @@ endif()
 # IR (fides::io::DataSetWriter / ReadDataSet returning an OutputBuilder):
 #   test-cellgrid-missing-types (also -sst)
 #   test-vtk-ugrid-layout (also -sst, -mpi)
-#   test-vtk-write-fields (also -mpi-<np>)
 #   test-write-step-error (also -mpi)
 #   test-write-step-rules (also -mpi)
 
