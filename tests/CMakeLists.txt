@@ -69,6 +69,10 @@ if(FIDES_USE_VISKORES)
   target_link_libraries(test-empty-blocks PRIVATE ${TEST_DEP_LIBS})
 endif()
 
+# Reads of steps in which a data set, a cell grid or a collection item has
+# no data or only some of its variables (written with the raw ADIOS2 API).
+fides_add_ir_test(test-empty-steps WORKDIR)
+
 # Writer engine semantics driven from hand-built IRs.
 fides_add_ir_test(test-ir-write WORKDIR)
 fides_add_ir_test(test-ir-aliasing WORKDIR)
@@ -370,7 +374,6 @@ endif()
 # Their sources stay in the tree, unregistered, until they are ported to the
 # IR (fides::io::DataSetWriter / ReadDataSet returning an OutputBuilder):
 #   test-cellgrid-missing-types (also -sst)
-#   test-empty-steps
 #   test-pdc-item-blocks
 #   test-random-access-steps
 #   test-vtk-ugrid-layout (also -sst, -mpi)
