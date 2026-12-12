@@ -986,13 +986,15 @@ public:
 
   void PostRead(DataContainer& container, const fides::metadata::MetaData& selections) const
   {
-    if (!this->IsMultiDataset())
+    // A single data set. (A single-dataset schema read against the groups
+    // of a file gives a collection, of one item per group: see below.)
+    if (!this->IsMultiDataset() && this->ItemModels.empty())
     {
       this->PrimaryModel().PostRead(container, selections);
       return;
     }
 
-    // Multi-dataset: PostRead is per item, each against its own
+    // A collection: PostRead is per item, each against its own
     // single-dataset container view, dispatched to the item's model.
     // (For VTK the component ProcessVTK hooks are no-ops — the builder
     // fully materializes — but we still route through PostRead for

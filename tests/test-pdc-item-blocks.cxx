@@ -12,7 +12,9 @@
 // 2-partition cell grid and a 3-partition unstructured grid): all blocks,
 // per-item block selections (DATASET_BLOCK_SELECTION) as a reader splitting
 // each item's blocks over 2 and 3 ranks would use them, and the fallback to a
-// shared BLOCK_SELECTION.
+// shared BLOCK_SELECTION. Then the same selections for the groups of a file
+// read with a data model of one data set: all groups, and one group picked
+// with GROUP_SELECTION.
 
 #include "CellGridTestUtils.h"
 
@@ -190,6 +192,191 @@ bool CheckRead(const fides::metadata::MetaData& selections,
   return ok;
 }
 
+const std::string GroupsFileName = "pdc-item-blocks-groups.bp";
+
+/// A data model of one data set of tetrahedra, with the variables FidesWriter
+/// gives them. Read with it, a collection file, whose variables are under
+/// the item names, is a file of one group per item.
+const std::string TetsModel = R"({
+  "tets": {
+    "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+    "step_information": { "data_source": "source" },
+    "coordinate_system": {
+      "array": { "array_type": "basic", "data_source": "source", "variable": "coordinates" }
+    },
+    "cell_set": {
+      "cell_set_type": "single_type",
+      "cell_type": "tetrahedron",
+      "data_source": "source",
+      "variable": "connectivity"
+    }
+  }
+})";
+
+/// Groups "a" and "b", of 2 and 3 blocks of tetrahedra.
+void WriteGroupsFile()
+{
+  auto pdc = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
+  const std::vector<std::pair<std::string, unsigned int>> groups{ { "a", 2 }, { "b", 3 } };
+  for (unsigned int i = 0; i < groups.size(); ++i)
+  {
+    auto tets = vtkSmartPointer<vtkPartitionedDataSet>::New();
+    tets->SetNumberOfPartitions(groups[i].second);
+    for (unsigned int p = 0; p < groups[i].second; ++p)
+    {
+      tets->SetPartition(p, MakeTets(CellsOf(p), 10.0 * p));
+    }
+    pdc->SetPartitionedDataSet(i, tets);
+    pdc->GetMetaData(i)->Set(vtkCompositeDataSet::NAME(), groups[i].first.c_str());
+  }
+  fides::io::FidesDataSetWriter writer(GroupsFileName);
+  writer.BeginStep();
+  writer.WriteCollection(pdc);
+  writer.EndStep();
+  writer.Close();
+}
+
+/// Check that the partitions of \c pds are the blocks \c blocks (by their
+/// cell counts).
+bool CheckBlocks(vtkPartitionedDataSet* pds,
+                 const std::vector<size_t>& blocks,
+                 const std::string& where)
+{
+  const unsigned int nParts = pds ? pds->GetNumberOfPartitions() : 0;
+  if (!Check(nParts == blocks.size(),
+             where + ": expected " + std::to_string(blocks.size()) + " partitions, got " +
+               std::to_string(nParts)))
+  {
+    return false;
+  }
+  bool ok = true;
+  for (unsigned int p = 0; p < nParts; ++p)
+  {
+    const vtkIdType cells = NumberOfCells(pds->GetPartitionAsDataObject(p));
+    ok &= Check(cells == CellsOf(blocks[p]),
+                where + " partition " + std::to_string(p) + ": expected " +
+                  std::to_string(CellsOf(blocks[p])) + " cells (block " +
+                  std::to_string(blocks[p]) + "), got " + std::to_string(cells));
+  }
+  return ok;
+}
+
+/// Read the groups file with \c selections, which do not pick a group: the
+/// reader makes an item of each group. Check that group "a" holds blocks
+/// \c a and group "b" blocks \c b.
+bool CheckGroups(const fides::metadata::MetaData& selections,
+                 const std::vector<size_t>& a,
+                 const std::vector<size_t>& b,
+                 const std::string& label)
+{
+  fides::io::DataSetReader reader(TetsModel, fides::io::DataSetReader::DataModelInput::JSONString);
+  std::unique_ptr<fides::DataContainer> container;
+  try
+  {
+    container =
+      reader.ReadDataSet(cgtest::Paths(GroupsFileName), selections, fides::DataSetType::VTK);
+  }
+  catch (const std::exception& e)
+  {
+    return Check(false, label + ": read threw: " + e.what());
+  }
+  auto pdc = fides::GetAsVTKPDC(*container);
+  if (!Check(pdc != nullptr && pdc->GetNumberOfPartitionedDataSets() == 2,
+             label + ": expected a collection of 2 items"))
+  {
+    return false;
+  }
+  bool ok = true;
+  const std::vector<std::pair<std::string, std::vector<size_t>>> expected{ { "a", a }, { "b", b } };
+  for (unsigned int i = 0; i < 2; ++i)
+  {
+    const std::string where = label + " group '" + expected[i].first + "'";
+    const char* readName =
+      pdc->HasMetaData(i) && pdc->GetMetaData(i)->Has(vtkCompositeDataSet::NAME())
+      ? pdc->GetMetaData(i)->Get(vtkCompositeDataSet::NAME())
+      : "";
+    ok &= Check(expected[i].first == readName, where + ": read back as '" + readName + "'");
+    ok &= CheckBlocks(pdc->GetPartitionedDataSet(i), expected[i].second, where);
+  }
+  return ok;
+}
+
+/// Read group \c group of the groups file, picked with GROUP_SELECTION, with
+/// \c selections, and check that the data set read holds blocks \c blocks.
+bool CheckGroup(fides::metadata::MetaData selections,
+                const std::string& group,
+                const std::vector<size_t>& blocks,
+                const std::string& label)
+{
+  selections.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(group));
+  fides::io::DataSetReader reader(TetsModel, fides::io::DataSetReader::DataModelInput::JSONString);
+  std::unique_ptr<fides::DataContainer> container;
+  try
+  {
+    container =
+      reader.ReadDataSet(cgtest::Paths(GroupsFileName), selections, fides::DataSetType::VTK);
+  }
+  catch (const std::exception& e)
+  {
+    return Check(false, label + ": read threw: " + e.what());
+  }
+  return CheckBlocks(fides::GetAsVTKPDS(*container), blocks, label + " group '" + group + "'");
+}
+
+/// The per-item block selections for the groups of a file read with a data
+/// model of one data set.
+bool TestGroups()
+{
+  cgtest::RemoveBP(GroupsFileName);
+  WriteGroupsFile();
+  const auto shared = fides::metadata::Vector<size_t>({ 1 });
+  const BlockMap onlyB({ { "b", { 0, 2 } } });
+
+  bool ok = true;
+  // Without a group selected, every group is an item.
+  ok &= CheckGroups(fides::metadata::MetaData{}, { 0, 1 }, { 0, 1, 2 }, "groups: all blocks");
+  {
+    fides::metadata::MetaData sel;
+    sel.Set(fides::keys::DATASET_BLOCK_SELECTION(),
+            BlockMap({ { "a", { 1 } }, { "b", { 0, 2 } } }));
+    ok &= CheckGroups(sel, { 1 }, { 0, 2 }, "groups: an entry per group");
+  }
+  {
+    fides::metadata::MetaData sel;
+    sel.Set(fides::keys::BLOCK_SELECTION(), shared);
+    sel.Set(fides::keys::DATASET_BLOCK_SELECTION(), onlyB);
+    ok &= CheckGroups(sel, { 1 }, { 0, 2 }, "groups: fallback to BLOCK_SELECTION");
+  }
+  {
+    fides::metadata::MetaData sel;
+    sel.Set(fides::keys::DATASET_BLOCK_SELECTION(), onlyB);
+    ok &= CheckGroups(sel, { 0, 1 }, { 0, 2 }, "groups: fallback to all blocks");
+  }
+
+  // With a group selected, its entry applies, and not those of other groups.
+  ok &= CheckGroup(fides::metadata::MetaData{}, "b", { 0, 1, 2 }, "selected group: all blocks");
+  {
+    fides::metadata::MetaData sel;
+    sel.Set(fides::keys::BLOCK_SELECTION(), shared);
+    sel.Set(fides::keys::DATASET_BLOCK_SELECTION(), onlyB);
+    ok &= CheckGroup(sel, "b", { 0, 2 }, "selected group: its entry");
+    ok &= CheckGroup(sel, "a", { 1 }, "selected group: fallback to BLOCK_SELECTION");
+  }
+  {
+    fides::metadata::MetaData sel;
+    sel.Set(fides::keys::DATASET_BLOCK_SELECTION(), onlyB);
+    ok &= CheckGroup(sel, "a", { 0, 1 }, "selected group: fallback to all blocks");
+  }
+  {
+    fides::metadata::MetaData sel;
+    sel.Set(fides::keys::DATASET_BLOCK_SELECTION(), BlockMap({ { "b", std::vector<size_t>{} } }));
+    ok &= CheckGroup(sel, "b", {}, "selected group: no blocks");
+  }
+
+  cgtest::RemoveBP(GroupsFileName);
+  return ok;
+}
+
 /// The blocks of an item with \c nBlocks blocks that rank \c rank of
 /// \c nRanks reads: a contiguous share, nothing for ranks beyond the blocks.
 std::vector<size_t> Share(size_t nBlocks, size_t nRanks, size_t rank)
@@ -261,6 +448,7 @@ int main(int argc, char** argv)
   }
 
   cgtest::RemoveBP(FileName);
+  ok &= TestGroups();
 #if FIDES_USE_MPI
   MPI_Finalize();
 #endif
