@@ -482,6 +482,17 @@ void ValidatePartitionInfo(const PartitionInfo& info)
     {
       throw std::runtime_error("Explicit/Structured partition requires non-zero Dims.");
     }
+    // The reader lays the points out by the dims, and the writer puts the
+    // fields by the number of points.
+    const size_t fromDims = info.Dims[0] * info.Dims[1] * info.Dims[2];
+    if (info.ExplicitCoords.NumValues != fromDims)
+    {
+      throw std::runtime_error("Explicit/Structured partition has " +
+                               std::to_string(info.ExplicitCoords.NumValues) +
+                               " points but its Dims (" + std::to_string(info.Dims[0]) + " x " +
+                               std::to_string(info.Dims[1]) + " x " + std::to_string(info.Dims[2]) +
+                               ") call for " + std::to_string(fromDims) + ".");
+    }
   }
   else if (info.Coordinates == PartitionInfo::CoordType::Explicit &&
            info.Cells == PartitionInfo::CellType::SingleType)
@@ -494,6 +505,16 @@ void ValidatePartitionInfo(const PartitionInfo& info)
     if (info.SingleTypeConnectivity.NumValues > 0 && info.VertsPerCell <= 0)
     {
       throw std::runtime_error("Explicit/SingleType partition requires VertsPerCell > 0.");
+    }
+    // The cells are counted from the connectivity: a remainder would be
+    // put, and read back as part of no cell.
+    if (info.VertsPerCell > 0 &&
+        info.SingleTypeConnectivity.NumValues % static_cast<size_t>(info.VertsPerCell) != 0)
+    {
+      throw std::runtime_error("Explicit/SingleType partition has " +
+                               std::to_string(info.SingleTypeConnectivity.NumValues) +
+                               " connectivity entries, which is not a whole number of cells of " +
+                               std::to_string(info.VertsPerCell) + " vertices.");
     }
     // The schema names the cell shape, also when the partition has no cells.
     try

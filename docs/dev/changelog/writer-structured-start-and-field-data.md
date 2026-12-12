@@ -31,3 +31,12 @@ The reader does not take a variable under `field_data/` for the data set of
 a group when the file has the same variable without the prefix, as it
 already did for `points/` and `cells/`, so a whole-dataset field named
 `coordinates` does not make `GetGroupNames` report a group `field_data`.
+
+### More sizes checked before writing
+
+The writer refuses, before it writes anything and on every MPI rank, two
+more partitions whose arrays do not match their mesh: single-type
+connectivity whose length is not a multiple of the vertices per cell, and
+explicit (`array`) points under structured cells whose number is not
+`dims[0] * dims[1] * dims[2]`. Both used to be written, and read back as a
+partition whose cells or points did not match its arrays.

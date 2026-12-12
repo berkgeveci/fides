@@ -201,7 +201,11 @@ namespace fides
 ///     that do not have 3 components, a point or cell field with values
 ///     that does not have one per point (or per cell) of its partition (a
 ///     whole-dataset field may have any number of values), a single-type
-///     cell shape the schema has no name for, and uniform or rectilinear
+///     cell shape the schema has no name for, single-type connectivity that
+///     is not a whole number of cells (a multiple of the vertices per cell),
+///     explicit cells with not as many vertex counts as cell types,
+///     explicit coordinates under structured cells whose number of points
+///     is not Dims[0] * Dims[1] * Dims[2], and uniform or rectilinear
 ///     coordinates with cells that are not structured (give the points of
 ///     such a partition as explicit coordinates; the Viskores extraction
 ///     does).

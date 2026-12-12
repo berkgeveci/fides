@@ -537,6 +537,18 @@ bool TestRanksMustAgree()
     ok &= Check(throwsOnEveryRank("ir-write-mpi-disagree-kinds.bp", b),
                 "agree: different kinds of data rejected on every rank");
   }
+  {
+    // Connectivity that is not a whole number of cells on rank 1 only.
+    fides::OutputBuilder b;
+    conduit::Node& part = AddTriangleBlock(b, b.AddItem(), 0.0);
+    if (Rank() == 1)
+    {
+      b.BindBuffer(
+        part["cell_set"], "connectivity", WrapVec(std::vector<int64_t>{ 0, 1, 2, 0, 2 }));
+    }
+    ok &= Check(throwsOnEveryRank("ir-write-mpi-ragged-connectivity.bp", b),
+                "sizes: ragged connectivity on one rank rejected on every rank");
+  }
   ok = OnEveryRank(ok);
   if (ok && Rank() == 0)
   {

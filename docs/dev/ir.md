@@ -277,7 +277,8 @@ regular data-set and cell-grid shapes, with these limits:
   (cell) of its partition, `array` coordinates under structured cells have
   `dims[0] * dims[1] * dims[2]` points, `single_type` connectivity is a
   whole number of cells, and `cell_types` and `number_of_vertices` have
-  the same length.
+  the same length. With MPI, a partition that fails these checks on one
+  rank makes the write throw on every rank.
 - `uniform` and `rectilinear` coordinates are written only with
   `structured` cells. Unstructured cells need their points as an `array`
   coordinate system (`fides::FromViskores` materializes them).
