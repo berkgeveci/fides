@@ -52,6 +52,16 @@ fides_add_ir_test(test-cellgrid-ghostspec
   ARGS ${CMAKE_CURRENT_SOURCE_DIR}/test-cellgrid-ghostspec.json)
 fides_add_ir_test(test-cellgrid-write WORKDIR)
 fides_add_ir_test(test-cellgrid-pdc-write WORKDIR)
+# Cell grids whose partitions lack cell types that other partitions have,
+# also streamed over SST.
+fides_add_ir_test(test-cellgrid-missing-types WORKDIR)
+if(ADIOS2_HAVE_SST)
+  add_test(NAME test-cellgrid-missing-types-sst
+    COMMAND test-cellgrid-missing-types sst
+  )
+  set_tests_properties(test-cellgrid-missing-types-sst PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-cellgrid-missing-types-sst)
+endif()
 fides_add_ir_test(test-conduit-cellgrid
   ARGS ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid.json)
 fides_add_ir_test(test-conduit-cellgrid-pdc
@@ -439,12 +449,5 @@ if(FIDES_USE_MPI)
   )
   fides_test_workdir(test-mpi-type-validation)
 endif()
-
-# Pending ports: these tests use API that the Conduit IR surface removed
-# (fides::io::FidesDataSetWriter, fides::DataContainer, GetAsVTK* /
-# GetAsViskores*, ReadDataSet with a fides::DataSetType, VTK data types).
-# Their sources stay in the tree, unregistered, until they are ported to the
-# IR (fides::io::DataSetWriter / ReadDataSet returning an OutputBuilder):
-#   test-cellgrid-missing-types (also -sst)
 
 fides_sanitizer_apply_env(ALL_IN_DIRECTORY)
