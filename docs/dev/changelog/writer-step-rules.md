@@ -79,5 +79,23 @@ them all at the top of each write, before anything is defined or put. A
   such a failure, and `FidesWriter::NegotiateWriteKind` takes one too.
 - The same rules apply without MPI; no check depends on an MPI build any
   more.
-- The MPI ranks agree on a write with reductions (`MPI_Allreduce`), so what
-  a rank sends and receives for it does not grow with the number of ranks.
+- The MPI ranks agree on the checks of a write with reductions
+  (`MPI_Allreduce`), so what a rank sends and receives for them does not
+  grow with the number of ranks. This is the planning of a write only:
+  laying out the blocks of a data set still reduces vectors with an entry
+  per rank, as before, and a collection's first step gathers the schema
+  text of its items.
+- The ranks must pass the same assembly to `WriteCollection`, or none, and
+  give the same names to `SetStaticCellAttributes`; both are compared by a
+  hash and refused when they differ. Each rank writes the schema with its
+  own, and which rank's the file kept depended on the engine.
+- Uniform or rectilinear coordinates with cells that are not structured
+  (single-type, explicit or polydata) are refused before anything is
+  written. The file has no variables for such cells: they used to be left
+  out of the file without an error. The Viskores extraction now writes the
+  points of such a data set (image data run through `Tetrahedralize`, say)
+  as explicit coordinates, so it is written with its cells.
+- Steps without data, partitions without cells and the other cases that
+  need empty blocks are written with the BP5 and SST engines only. BP4
+  cannot read them back; the other engines (Inline among them) have not
+  been checked, and are refused like BP4.

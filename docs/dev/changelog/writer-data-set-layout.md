@@ -40,7 +40,11 @@ with the partitions on read.
   partition had cells in the first step) reads back as `vtkPolyData`
   partitions with their points. A partition with cells of a kind that have
   no vertices put no block of that kind's connectivity; it now puts an
-  empty one (BP5 and SST only).
+  empty one (BP5 and SST only), which keeps the blocks of the other
+  partitions in place. Such cells still do not read back: the reader takes
+  a kind whose connectivity is empty in a partition for absent, so the
+  partition reads back without them, and with the values its cell fields
+  have for them.
 - A single-type cell set names its cell shape in the schema. Single-type
   partitions without cells take no part in it, but some partition must
   have cells in the first step written; otherwise the write is refused.

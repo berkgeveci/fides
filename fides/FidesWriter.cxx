@@ -173,8 +173,9 @@ bool PutEmptyTypedBlock(adios2::IO& io,
 /// cells of one polydata kind, or without a field that other partitions
 /// have), so that the variable keeps one block per partition: the reader
 /// pairs blocks with partitions by position. The element type is the one
-/// the variable was defined with, which the partition may not know. Only the BP5 and SST engines read such a block
-/// back (see EngineReadsEmptyBlocks).
+/// the variable was defined with, which the partition may not know. Only
+/// the BP5 and SST engines read such a block back (see
+/// EngineReadsEmptyBlocks).
 void PutEmptyBlock(adios2::IO& io,
                    adios2::Engine& engine,
                    const std::string& name,

@@ -14,8 +14,9 @@
 // paths, refusals in the first step (which must not fix the schema or the
 // variables) and in later steps (which must not leave the blocks of the
 // items checked before the refused one), and refusals that only one MPI
-// rank sees. The step rules themselves are covered by test-write-step-rules. Like vtkFidesWriter, the writes here do not call EndStep after
-// a refused write. Runs serially and on 3 MPI ranks.
+// rank sees. The step rules themselves are covered by
+// test-write-step-rules. Like vtkFidesWriter, the writes here do not call
+// EndStep after a refused write. Runs serially and on 3 MPI ranks.
 
 #include "CellGridTestUtils.h"
 

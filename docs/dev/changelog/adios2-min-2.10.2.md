@@ -9,3 +9,8 @@ rank that wrote blocks of a variable in an earlier step writes none in the
 step being read, while a higher rank does. `FidesWriter` writes such files
 when a rank has data for a data set in some steps only, or has partitions
 without cells. ADIOS2 2.10.2 has the fix.
+
+The minimum protects Fides' own build only. Any reader built on ADIOS2
+2.10.0 or 2.10.1 crashes on such a file in the same way, whatever wrote
+it: an older ParaView binary, for one. Read these files with an
+application built on ADIOS2 2.10.2 or later.

@@ -77,6 +77,13 @@ namespace fides
 ///    strips) that other partitions have: it puts an empty block of that
 ///    kind's variables. Only the BP5 and SST engines read empty blocks
 ///    back, so with other engines such a partition is refused. Use BP5.
+///    (The writer has only been checked with BP4, BP5 and SST, so every
+///    other engine is treated like BP4 here and in rule 1.)
+///    Polydata cells without vertices do not read back: the writer puts
+///    their offsets and an empty block of their connectivity, but the
+///    reader takes a kind whose connectivity is empty in a partition for
+///    absent, so the partition reads back without the cells of that kind,
+///    and with the values its cell fields have for them.
 /// 4. A first step in which no target has data is refused.
 /// 5. The kind of the file (data sets, cell grid, collection) is fixed by
 ///    the first step; a step without data takes the file's write path.
