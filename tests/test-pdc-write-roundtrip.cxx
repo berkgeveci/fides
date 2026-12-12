@@ -12,11 +12,13 @@
 // collection (uniform grids) plus an assembly, write it with
 // fides::io::DataSetWriter, read it back with DataSetReader and check the
 // items, field values and assembly survive. Also checks that two items
-// sharing a name are rejected by the writer.
+// sharing a name are rejected by the writer, and that items of uniform grids
+// with different dimensions each keep their own (BP4 and BP5).
 
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
 #include <fides/FidesTypes.h>
+#include <fides/IRDecode.h>
 #include <fides/OutputBuilder.h>
 
 #include "TestUtilities.h"
@@ -27,6 +29,7 @@
 #include <mpi.h>
 #endif
 
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <string>
@@ -248,6 +251,101 @@ bool TestDuplicateNamesRejected()
   return ok;
 }
 
+/// Items of uniform grids whose dimensions, and whose numbers of
+/// partitions, differ: each item must come back with its own. The writer
+/// puts the dimensions, origins and spacings of every item from one set of
+/// buffers; with an engine that defers the puts to the end of the step
+/// (BP4) the earlier items used to get what the last item left there.
+bool TestItemsWithDifferentDims(const std::string& engine)
+{
+  const std::string fileName = "pdc-write-dims-" + engine + ".bp";
+  RemoveBP(fileName);
+
+  const std::vector<std::vector<std::array<int64_t, 3>>> dims = {
+    { { 3, 2, 2 } },
+    { { 7, 5, 4 }, { 9, 6, 3 } },
+    { { 4, 8, 2 } },
+  };
+  fides::OutputBuilder b;
+  for (size_t i = 0; i < dims.size(); ++i)
+  {
+    conduit::Node& item = b.AddItem();
+    item["name"] = "item" + std::to_string(i);
+    for (const auto& d : dims[i])
+    {
+      conduit::Node& part = b.AddPartition(item);
+      const double origin[3] = { static_cast<double>(d[0]),
+                                 static_cast<double>(d[1]),
+                                 static_cast<double>(d[2]) };
+      const double spacing[3] = { 0.5 * static_cast<double>(d[0]),
+                                  0.5 * static_cast<double>(d[1]),
+                                  0.5 * static_cast<double>(d[2]) };
+      part["coordinate_system/type"] = "uniform";
+      part["coordinate_system/dims"].set(d.data(), 3);
+      part["coordinate_system/origin"].set(origin, 3);
+      part["coordinate_system/spacing"].set(spacing, 3);
+      part["cell_set/type"] = "structured";
+      part["cell_set/dims"].set(d.data(), 3);
+    }
+  }
+  {
+    fides::io::DataSetWriter writer(fileName, engine);
+    writer.BeginStep();
+    writer.Write(b);
+    writer.EndStep();
+    writer.Close();
+  }
+
+  fides::io::DataSetReader reader(fileName, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths{ { "source", fileName } };
+  fides::metadata::MetaData selections;
+  auto back = reader.ReadDataSet(paths, selections);
+  const conduit::Node& root = back->GetOutputNode();
+  const conduit::index_t numItems =
+    root.has_child("items") ? root["items"].number_of_children() : 0;
+  bool ok = Check(numItems == static_cast<conduit::index_t>(dims.size()),
+                  engine + ": expected " + std::to_string(dims.size()) + " datasets");
+  for (size_t i = 0; i < dims.size() && static_cast<conduit::index_t>(i) < numItems; ++i)
+  {
+    const conduit::Node& item = root["items"][static_cast<conduit::index_t>(i)];
+    const conduit::index_t parts =
+      item.has_child("partitions") ? item["partitions"].number_of_children() : 0;
+    const std::string label = engine + ": dataset " + std::to_string(i);
+    ok &= Check(parts == static_cast<conduit::index_t>(dims[i].size()),
+                label + " has the wrong number of partitions");
+    for (size_t p = 0; p < dims[i].size() && static_cast<conduit::index_t>(p) < parts; ++p)
+    {
+      const auto& d = dims[i][p];
+      const conduit::Node& part = item["partitions"][static_cast<conduit::index_t>(p)];
+      const std::string where = label + " partition " + std::to_string(p);
+      if (!Check(part.has_path("coordinate_system/type") &&
+                   part["coordinate_system/type"].as_string() == "uniform",
+                 where + " is no uniform grid"))
+      {
+        ok = false;
+        continue;
+      }
+      int64_t got[3];
+      fides::ReadInt64Triple(part["coordinate_system/dims"], got);
+      ok &= Check(got[0] == d[0] && got[1] == d[1] && got[2] == d[2],
+                  where + " has dimensions " + std::to_string(got[0]) + " " +
+                    std::to_string(got[1]) + " " + std::to_string(got[2]));
+      double origin[3];
+      double spacing[3];
+      fides::ReadFloat64Triple(part["coordinate_system/origin"], origin);
+      fides::ReadFloat64Triple(part["coordinate_system/spacing"], spacing);
+      for (size_t c = 0; c < 3; ++c)
+      {
+        ok &= Check(std::abs(origin[c] - static_cast<double>(d[c])) < 1e-12 &&
+                      std::abs(spacing[c] - 0.5 * static_cast<double>(d[c])) < 1e-12,
+                    where + " has the wrong origin or spacing");
+      }
+    }
+  }
+  RemoveBP(fileName);
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -265,6 +363,8 @@ int main(int argc, char** argv)
     bool ok = true;
     ok &= TestRoundTrip();
     ok &= TestDuplicateNamesRejected();
+    ok &= TestItemsWithDifferentDims("BP4");
+    ok &= TestItemsWithDifferentDims("BP5");
     rc = ok ? 0 : 1;
   }
   catch (const std::exception& e)
