@@ -2968,6 +2968,27 @@ struct FidesWriter::Impl
     return all;
   }
 
+  /// The lowest rank whose \c mine differs from that of rank 0, when the
+  /// ranks found (with AppendValue entries) that they do not all hold the
+  /// same value; \c first gets the value of rank 0 and \c other that of
+  /// the rank returned. One more collective call, which gets a value per
+  /// rank, so this is only for naming the ranks in the message of a write
+  /// that is refused. Identical on every rank.
+  int FirstRankThatDiffers(long long mine, long long& first, long long& other) const
+  {
+    const auto values = this->GatherRows({ mine });
+    first = other = values[0];
+    for (size_t r = 1; r < values.size(); ++r)
+    {
+      if (values[r] != values[0])
+      {
+        other = values[r];
+        return static_cast<int>(r);
+      }
+    }
+    return 0;
+  }
+
   /// Throw on every rank when some rank failed: \c agreed is the agreed
   /// RankIf entry of the ranks' failures. The lowest such rank throws
   /// \c localError, and broadcasts it so that the others throw
@@ -3066,7 +3087,8 @@ struct FidesWriter::Impl
     }
   }
 
-  /// Broadcast \c s from rank \c root to every rank.
+  /// Broadcast \c s from rank \c root to every rank. Two MPI calls: the
+  /// size, then the text.
   void BroadcastString(std::string& s, int root) const
   {
 #if FIDES_USE_MPI
@@ -3087,22 +3109,41 @@ struct FidesWriter::Impl
 #endif
   }
 
-  /// Every rank's \c mine, in rank order. Two collective calls.
+  /// Every rank's \c mine, in rank order. Two collective calls (the
+  /// lengths, then the text), and every rank gets the text of all of them,
+  /// so this is only for what a target's first step shares once per file.
+  /// MPI counts the gathered text with an int: more than that is refused,
+  /// on every rank (all see the same lengths), before the second call.
   std::vector<std::string> GatherStrings(const std::string& mine) const
   {
 #if FIDES_USE_MPI
     if (this->Comm != MPI_COMM_NULL && this->NumRanks > 1)
     {
       const size_t n = static_cast<size_t>(this->NumRanks);
-      int length = static_cast<int>(mine.size());
-      std::vector<int> lengths(n, 0);
-      MPI_Allgather(&length, 1, MPI_INT, lengths.data(), 1, MPI_INT, this->Comm);
+      unsigned long long myLength = mine.size();
+      std::vector<unsigned long long> allLengths(n, 0);
+      MPI_Allgather(&myLength,
+                    1,
+                    MPI_UNSIGNED_LONG_LONG,
+                    allLengths.data(),
+                    1,
+                    MPI_UNSIGNED_LONG_LONG,
+                    this->Comm);
+      const unsigned long long total = std::accumulate(allLengths.begin(), allLengths.end(), 0ULL);
+      if (total > static_cast<unsigned long long>(std::numeric_limits<int>::max()))
+      {
+        throw std::runtime_error("FidesWriter: what the MPI ranks share to write the schema (" +
+                                 std::to_string(total) + " bytes over " + std::to_string(n) +
+                                 " ranks) is more than one MPI call can gather.");
+      }
+      const int length = static_cast<int>(myLength);
+      std::vector<int> lengths(allLengths.begin(), allLengths.end());
       std::vector<int> displacements(n, 0);
       for (size_t r = 1; r < n; ++r)
       {
         displacements[r] = displacements[r - 1] + lengths[r - 1];
       }
-      std::string all(static_cast<size_t>(displacements[n - 1] + lengths[n - 1]), '\0');
+      std::string all(static_cast<size_t>(total), '\0');
       MPI_Allgatherv(mine.data(),
                      length,
                      MPI_CHAR,
@@ -4299,6 +4340,47 @@ struct FidesWriter::Impl
                        });
   }
 
+  /// The row entries by which the ranks agree on the static cell
+  /// attributes (see CheckStaticAgreed).
+  void AppendStatic(std::vector<long long>& row) const
+  {
+    AppendValue(row, true, this->StaticHash());
+  }
+
+  /// A hash of the names given to SetStaticCellAttributes.
+  long long StaticHash() const
+  {
+    std::string names;
+    for (const auto& name : this->StaticCellAttributes)
+    {
+      AppendToken(names, name);
+    }
+    return HashValue(names);
+  }
+
+  /// Every rank writes the schema, which marks the static attributes, and
+  /// which rank's the file keeps depends on the engine; rule 8 is checked
+  /// by each rank with them too. So the ranks must give the same names to
+  /// SetStaticCellAttributes. \c column is where AppendStatic put its
+  /// entries. Identical on every rank; naming the ranks takes one more
+  /// collective call, for a write that is refused.
+  void CheckStaticAgreed(const std::vector<long long>& agreed, size_t column) const
+  {
+    if (SameValue(agreed, column))
+    {
+      return;
+    }
+    long long first = 0;
+    long long other = 0;
+    const int rank = this->FirstRankThatDiffers(this->StaticHash(), first, other);
+    throw std::runtime_error(
+      "FidesWriter: SetStaticCellAttributes() was given different attribute names on MPI rank "
+      "0 and rank " +
+      std::to_string(rank) +
+      ". The schema, which marks the static attributes, is written by every rank, so every "
+      "rank must give the same names.");
+  }
+
   /// Rule 8: static attributes are read once and reused for every later
   /// step, by block index, which only holds while every rank keeps the
   /// partitions it had in the first step: check that this rank has as many
@@ -4364,11 +4446,15 @@ struct FidesWriter::Impl
       error = this->CheckStaticPartitionCount(local.Written.size(), label);
     }
 
-    // (b) One collective call: failures, the time, who has data.
+    // (b) One collective call: failures, the time, the static attributes,
+    // who has data. The static attributes are checked before the failures,
+    // since a rank's rule 8 check (above) depends on them.
     std::vector<long long> row{ this->RankIf(!error.empty()),
                                 this->RankIf(!local.Written.empty()) };
     this->AppendTime(row);
+    this->AppendStatic(row);
     const auto agreedRow = this->Agree(row);
+    this->CheckStaticAgreed(agreedRow, 4);
     this->ThrowIfFailed(agreedRow[0], error);
     CheckTimeAgreed(agreedRow, 2);
     const int root = LowestRank(agreedRow[1]);
@@ -4385,8 +4471,8 @@ struct FidesWriter::Impl
     else if (first)
     {
       // The lowest rank with data gives its structure to the others, which
-      // compare theirs with it: two more collective calls (a broadcast and
-      // the error agreement), in the first step only.
+      // compare theirs with it: a broadcast (two MPI calls: the size, then
+      // the text) and the error agreement, in the first step only.
       std::string message = this->Rank == root ? local.Structure.Serialize() : std::string();
       this->BroadcastString(message, root);
       CellGridStructure agreed = CellGridStructure::Deserialize(message);
@@ -4620,8 +4706,8 @@ struct FidesWriter::Impl
       }
     }
 
-    // (b) Two collective calls. The first agrees on failures, on the time
-    // and on the item names and order: VTK's PDC contract is that they are
+    // (b) Two collective calls. The first agrees on failures, on the time,
+    // on the assembly and on the item names and order: VTK's PDC contract is that they are
     // the same on all ranks, but VTK does not enforce it, and the per-item
     // entries of the second call (has data, types) only line up when they
     // are. Disagreement on names or order would otherwise be silent
@@ -4632,10 +4718,25 @@ struct FidesWriter::Impl
       names += item.Name;
       names += '\0'; // separator makes the hash sensitive to order
     }
+    // The schema, with the assembly, is one attribute that every rank
+    // defines, and which rank's the file keeps depends on the engine, so
+    // the ranks must pass the same assembly (or none) in the first step,
+    // the only one that writes it: they compare a hash of it, 0 for none.
+    // (The items left out of the schema, whose references the assembly
+    // loses below, are the same on every rank.)
+    long long assemblyHash = 0;
+    if (first && assembly)
+    {
+      rapidjson::Document tree;
+      tree.SetObject();
+      AppendAssemblyJSON(*assembly, tree.GetAllocator(), tree);
+      assemblyHash = HashValue(ToJSON(tree)) + 1;
+    }
     std::vector<long long> header{ this->RankIf(!error.empty()) };
     this->AppendTime(header);
     AppendValue(header, true, static_cast<long long>(items.size()));
     AppendValue(header, true, HashValue(names));
+    AppendValue(header, true, assemblyHash);
     const auto agreedHeader = this->Agree(header);
     this->ThrowIfFailed(agreedHeader[0], error);
     CheckTimeAgreed(agreedHeader, 1);
@@ -4653,6 +4754,9 @@ struct FidesWriter::Impl
         "vtkPartitionedDataSetCollection items must be identically named and "
         "ordered on all ranks.");
     }
+    // Thrown below, after the errors of the ranks' own assemblies, which
+    // say more.
+    const bool assemblyDiffers = !SameValue(agreedHeader, 7);
     std::vector<long long> row;
     std::vector<size_t> columns(items.size(), 0);
     for (size_t i = 0; i < items.size(); ++i)
@@ -4815,22 +4919,8 @@ struct FidesWriter::Impl
           bodyError = CheckAssembly(*assembly, declared);
         }
       }
-      // The schema, with the assembly, is one attribute that every rank
-      // defines, and which rank's the file keeps depends on the engine. The
-      // assembly names items, which are the same on every rank, so the
-      // ranks must pass the same one (or none): each sends its own, after
-      // its error.
-      std::string assemblyText;
-      if (assembly)
-      {
-        rapidjson::Document tree;
-        tree.SetObject();
-        AppendAssemblyJSON(*assembly, tree.GetAllocator(), tree);
-        assemblyText = ToJSON(tree);
-      }
       std::string mine;
       AppendToken(mine, bodyError);
-      AppendToken(mine, assemblyText);
       mine += bodies;
       const auto gathered = this->GatherStrings(mine);
       std::vector<size_t> positions(gathered.size(), 0);
@@ -4841,25 +4931,20 @@ struct FidesWriter::Impl
         errors.push_back(NextToken(gathered[r], positions[r]));
       }
       this->ThrowGatheredError(errors);
-      // Every rank compares the same strings, so all throw or none.
-      std::string firstAssembly;
-      for (size_t r = 0; r < gathered.size(); ++r)
+      if (assemblyDiffers)
       {
-        const std::string other = NextToken(gathered[r], positions[r]);
-        if (r == 0)
-        {
-          firstAssembly = other;
-        }
-        else if (other != firstAssembly)
-        {
-          const auto describe = [](const std::string& text) {
-            return text.empty() ? std::string("none") : text;
-          };
-          throw std::runtime_error("WriteCollection: the assembly differs between MPI rank 0 (" +
-                                   describe(firstAssembly) + ") and rank " + std::to_string(r) +
-                                   " (" + describe(other) +
-                                   "). Every rank must pass the same assembly, or none.");
-        }
+        // One more collective call, to name the ranks.
+        long long rank0 = 0;
+        long long other = 0;
+        const int rank = this->FirstRankThatDiffers(assemblyHash, rank0, other);
+        const auto describe = [](long long hash) {
+          return hash == 0 ? std::string("none") : std::string("an assembly");
+        };
+        throw std::runtime_error("WriteCollection: the assembly differs between MPI rank 0 (" +
+                                 describe(rank0) + ") and rank " + std::to_string(rank) + " (" +
+                                 describe(other) +
+                                 (rank0 != 0 && other != 0 ? ", with other nodes or items" : "") +
+                                 "). Every rank must pass the same assembly, or none.");
       }
       // Each rank sent, per item in order, the body when it is the item's
       // root, then the item's fields when it is its root or they differ.

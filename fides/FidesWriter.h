@@ -137,7 +137,8 @@ namespace fides
 ///    reads static attributes once and reuses them by block index, so every
 ///    rank must keep the number of partitions it had in the first step.
 ///    Such a cell grid can therefore not be empty in a later step either,
-///    whether all or only some of its attributes are static.
+///    whether all or only some of its attributes are static. Every rank
+///    gives the same names to SetStaticCellAttributes.
 /// 9. A refused write throws on every MPI rank, with the message of the
 ///    lowest rank that failed (the other ranks prefix it with
 ///    "MPI rank <r> failed: "). It leaves nothing in the file, and the

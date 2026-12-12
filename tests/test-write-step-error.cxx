@@ -49,6 +49,7 @@
 #include <functional>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -1609,6 +1610,55 @@ bool TestTimeOnSomeRanks(const std::string& engine)
   return ok;
 }
 
+/// The ranks must give the same names to SetStaticCellAttributes: every
+/// rank writes the schema, which marks the static attributes, and checks
+/// with its own names that its partitions stay (rule 8). The ranks used to
+/// write different schemas, and which one the file kept depended on the
+/// engine.
+bool TestStaticOnSomeRanks(const std::string& engine)
+{
+  if (Size == 1)
+  {
+    return true;
+  }
+  const std::string label = "static attributes on some ranks (" + engine + ")";
+  const std::string filename = "test-write-step-error-static-some-ranks-" + engine + ".bp";
+  const std::string refused = "SetStaticCellAttributes() was given different attribute names";
+  bool ok = true;
+  // The last rank gives no names, then other names.
+  for (const std::set<std::string>& odd : { std::set<std::string>{}, { "shape", "other" } })
+  {
+    RemoveBP(filename);
+#if FIDES_USE_MPI
+    fides::FidesWriter writer(filename, MPI_COMM_WORLD, engine);
+#else
+    fides::FidesWriter writer(filename, engine);
+#endif
+    writer.SetStaticCellAttributes(OddOneOut() ? odd : std::set<std::string>{ "shape" });
+    writer.BeginStep();
+    ok = cgtest::Throws(
+           [&]() { writer.Write(std::vector<fides::CellGridPartitionInfo>{ OneTet(false) }); },
+           refused + " on MPI rank 0 and rank " + std::to_string(Size - 1),
+           label + ": first step") &&
+      ok;
+    ok = Check(!writer.IsStepOpen(), label + ": the refused step is still open") && ok;
+    try
+    {
+      writer.Close();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": Close threw: " + e.what()) && ok;
+    }
+  }
+  ok = AllRanks(ok);
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestStaticOnSomeRanks (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1636,6 +1686,7 @@ int main(int argc, char** argv)
     ok = TestSchemaBodyFails(engine) && ok;
     ok = TestCellShape(engine) && ok;
     ok = TestTimeOnSomeRanks(engine) && ok;
+    ok = TestStaticOnSomeRanks(engine) && ok;
     ok = TestOneWritePerStep(engine) && ok;
     ok = TestPartitionArrays(engine) && ok;
   }
