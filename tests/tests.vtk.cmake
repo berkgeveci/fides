@@ -134,6 +134,15 @@ add_test(NAME test-vtk-aliasing
 )
 fides_test_workdir(test-vtk-aliasing)
 
+add_executable(test-read-error-recovery test-read-error-recovery.cxx)
+target_compile_definitions(test-read-error-recovery PRIVATE ${MPI_DEFS})
+target_link_libraries(test-read-error-recovery PRIVATE fides adios2::adios2 ${MPI_LIBS}
+  ${TEST_DEP_LIBS})
+add_test(NAME test-read-error-recovery
+  COMMAND test-read-error-recovery
+)
+fides_test_workdir(test-read-error-recovery)
+
 if(FIDES_USE_MPI)
   add_executable(test-vtk-write-mpi test-vtk-write-mpi.cxx)
   target_link_libraries(test-vtk-write-mpi PRIVATE fides VTK::CommonCore VTK::CommonDataModel

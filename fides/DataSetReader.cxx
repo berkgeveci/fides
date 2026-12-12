@@ -1384,6 +1384,9 @@ public:
   std::string StepSource;
   std::string TimeVariable;
   bool StreamingMode = false;
+  // True when a ReadDataSet() that failed in streaming mode left the current
+  // step open; see ReadDataSet() and PrepareNextStep().
+  bool StepLeftOpenByFailedRead = false;
 
   std::shared_ptr<fides::io::ADIOSDataSource> InternalSource = nullptr;
 };
@@ -1470,10 +1473,39 @@ std::unique_ptr<fides::DataContainer> DataSetReader::ReadDataSet(
 {
   std::unique_ptr<OutputBuilder> builder = this->Impl->CreateBuilder(dsType);
 
-  this->Impl->ReadDataSetInternal(paths, selections, *builder);
+  try
+  {
+    this->Impl->ReadDataSetInternal(paths, selections, *builder);
+  }
+  catch (...)
+  {
+    // Variables read before the error may have queued deferred Gets. Flush
+    // them now (their buffers are still held by the data sources) so they
+    // are not served by the next read's flush, leaving the reader usable for
+    // a subsequent read.
+    try
+    {
+      this->Impl->DoAllReads();
+    }
+    // The original error is what the caller needs to see, so a failure while
+    // flushing is deliberately ignored.
+    // NOLINTNEXTLINE(bugprone-empty-catch)
+    catch (...)
+    {
+    }
+    // When streaming, the step is left open so the caller can retry
+    // ReadDataSet() on it (ending it here would lose the step for good with
+    // engines like SST). If the caller moves on instead, PrepareNextStep()
+    // ends it.
+    this->Impl->StepLeftOpenByFailedRead = this->Impl->StreamingMode;
+    throw;
+  }
 
   if (this->Impl->StreamingMode)
   {
+    // Cleared first: if EndStep() throws, PrepareNextStep() must not end
+    // the step a second time.
+    this->Impl->StepLeftOpenByFailedRead = false;
     this->Impl->EndStep();
   }
   else
@@ -1540,11 +1572,20 @@ std::vector<std::string> DataSetReader::GetDataSetNames(
 StepStatus DataSetReader::PrepareNextStep(const std::unordered_map<std::string, std::string>& paths)
 {
   this->Impl->StreamingMode = true;
+  if (this->Impl->StepLeftOpenByFailedRead)
+  {
+    // A failed ReadDataSet() left the current step open and the caller did
+    // not retry it successfully. End it, or the engines would be asked to
+    // begin a step while one is still open.
+    this->Impl->StepLeftOpenByFailedRead = false;
+    this->Impl->EndStep();
+  }
   return this->Impl->BeginStep(paths);
 }
 
 void DataSetReader::Close()
 {
+  this->Impl->StepLeftOpenByFailedRead = false;
   for (const auto& source : this->Impl->DataSources)
   {
     source.second->Close();

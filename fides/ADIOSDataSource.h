@@ -18,6 +18,7 @@
 
 #include <adios2.h>
 #include <map>
+#include <memory>
 #include <set>
 #include <vector>
 
@@ -185,6 +186,17 @@ private:
 #if FIDES_USE_MPI
   MPI_Comm Comm;
 #endif
+
+  /// Destination buffers of deferred Gets that ADIOS2 has not served yet.
+  /// Holding a reference here keeps them alive at least until the next flush
+  /// (PerformGets / EndStep / Close), even if the arrays handed out by
+  /// \c ReadVariable() are dropped first, e.g., when a read throws part way
+  /// through and the stack unwinds. Otherwise ADIOS2 would later write into
+  /// freed memory. ADIOS2 may serve them earlier (a Sync Get in BP5 also
+  /// performs all pending deferred Gets); the references are then simply held
+  /// a little longer than needed. Declared before \c Adios so the engines are
+  /// destroyed before these buffers.
+  std::vector<std::shared_ptr<void>> PendingBuffers;
 
   std::unique_ptr<adios2::ADIOS> Adios = nullptr;
   adios2::IO AdiosIO;
