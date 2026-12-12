@@ -11,3 +11,23 @@ read back with their extents. Every MPI rank defines `start` with the other
 variables of the data set, a rank without data included, as it does for
 `dims`. Readers that predate it ignore `cell_set.start`, and files written
 without it read as before: every block starts at zero.
+
+### Whole-dataset fields
+
+Fields with the association `whole_dataset` were dropped by the writer.
+They are now written as field data: the schema lists them with the
+association `field_data`, and each is written to the variable
+`field_data/<name>` (`<item>/field_data/<name>` in a collection), next to
+`points/<name>` and `cells/<name>`, with one block per partition of any
+length and number of components. They follow the rules of point and cell
+fields: a field has one element type and number of components on every
+partition, MPI rank and step; the field filter (`SetWriteFields`) applies;
+a partition without a whole-dataset field that other partitions have puts
+an empty block of it (BP5 and SST only; with other engines such a write is
+refused) and reads back without it; and a later step cannot add one.
+`cellgrid` fields still have no place in a data set and are not written.
+
+The reader does not take a variable under `field_data/` for the data set of
+a group when the file has the same variable without the prefix, as it
+already did for `points/` and `cells/`, so a whole-dataset field named
+`coordinates` does not make `GetGroupNames` report a group `field_data`.

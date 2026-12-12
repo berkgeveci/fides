@@ -101,16 +101,17 @@ namespace fides
 ///    accepts any non-empty name): an item's variables are named
 ///    "<item>/<variable>", and some variables have a '/' themselves, so with
 ///    a '/' in item names two items could write one variable.
-///    A data-set field is written to the variable "points/<name>" or
-///    "cells/<name>" (under "<item>/" in a collection), so a point field and
-///    a cell field may share a name, and a field may be named like a
-///    variable the writer defines itself ("dims", "coordinates", "time",
-///    ...). Two fields of one association in a partition may not share a
-///    name. The reader finds the groups of a file by variables with a
-///    prefix ("<group>/coordinates"); it does not take a variable under
-///    "points/" or "cells/" for one when the file has the variable without
-///    the prefix too, so such a field ("points/coordinates") does not make
-///    the file one of groups. Cell-grid arrays are written to variables
+///    A data-set field is written to the variable "points/<name>",
+///    "cells/<name>" or, for a whole-dataset field, "field_data/<name>"
+///    (under "<item>/" in a collection), so fields of different associations
+///    may share a name, and a field may be named like a variable the writer
+///    defines itself ("dims", "coordinates", "start", "time", ...). Two
+///    fields of one association in a partition may not share a name. The
+///    reader finds the groups of a file by variables with a prefix
+///    ("<group>/coordinates"); it does not take a variable under "points/",
+///    "cells/" or "field_data/" for one when the file has the variable
+///    without the prefix too, so such a field ("points/coordinates") does
+///    not make the file one of groups. Cell-grid arrays are written to variables
 ///    named after them, so in a step with a time (SetCurrentTime) a cell
 ///    grid may not have an array written to the variable "time" (an array
 ///    "time" without a group), which holds the step's time.
@@ -148,21 +149,25 @@ namespace fides
 ///      a rectilinear grid share one; the cell types and vertex counts of
 ///      explicit cells are always uint8 and int32 (uniform coordinates have
 ///      no arrays);
-///    - the fields: the point and cell fields that the field filter
-///      (SetWriteFields) lets through, of all its partitions on all ranks in
-///      its first step. A field is a name and an association (see rule 6),
-///      and has one element type and number of components on every
+///    - the fields: the point, cell and whole-dataset fields that the field
+///      filter (SetWriteFields) lets through, of all its partitions on all
+///      ranks in its first step. A field is a name and an association (see
+///      rule 6), and has one element type and number of components on every
 ///      partition and rank, in every step. A later step cannot add a field
 ///      or change one. An empty array (the cell field of a partition without
-///      cells) defines its field too.
+///      cells) defines its field too. A whole-dataset field is written as
+///      field data: one block per partition, of any length (a local ADIOS2
+///      variable). Cell-grid attribute fields have no place in a data set
+///      and are not written.
 ///    Every rank defines the variables of a data set in its first step, a
 ///    rank without data for it then included, so such a rank can write data
 ///    for it later. In each step, a field on no partition is not written,
 ///    and reads back as absent; a partition with points (with cells, for a
-///    cell field) without a field that other partitions have puts an empty
-///    block of it, and reads back without it. Only the BP5 and SST engines
-///    read empty blocks back, so with other engines a field must be on every
-///    such partition or on none. Use BP5.
+///    cell field; any partition, for a whole-dataset field) without a field
+///    that other partitions have puts an empty block of it, and reads back
+///    without it. Only the BP5 and SST engines read empty blocks back, so
+///    with other engines a field must be on every such partition or on
+///    none. Use BP5.
 /// 8. The number of partitions may change between steps, except for a cell
 ///    grid (or a cell-grid collection item, each on its own) with any static
 ///    attribute (SetStaticCellAttributes): the reader reads static
@@ -193,8 +198,9 @@ namespace fides
 /// 13. The arrays of a data set partition are put as they are, so the
 ///     writer refuses, as any other write it refuses, an array or a field
 ///     with values (NumValues > 0) but no buffer, explicit coordinates
-///     that do not have 3 components, a field with values that does not
-///     have one per point (or per cell) of its partition, a single-type
+///     that do not have 3 components, a point or cell field with values
+///     that does not have one per point (or per cell) of its partition (a
+///     whole-dataset field may have any number of values), a single-type
 ///     cell shape the schema has no name for, and uniform or rectilinear
 ///     coordinates with cells that are not structured (give the points of
 ///     such a partition as explicit coordinates; the Viskores extraction

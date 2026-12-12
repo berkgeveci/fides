@@ -282,8 +282,13 @@ regular data-set and cell-grid shapes, with these limits:
   `structured` cells. Unstructured cells need their points as an `array`
   coordinate system (`fides::FromViskores` materializes them).
 - `whole_dataset` fields are written as field data (schema association
-  `field_data`): one block per partition, of any length. `cellgrid`
-  fields have no place in a data-set partition and are not written.
+  `field_data`) to the variable `field_data/<name>`: one block per
+  partition, of any length and number of components. They follow the rules
+  of point and cell fields (one element type and component count
+  everywhere, the field filter, no new field after the first step); a
+  partition without one that others have gets an empty block (BP5 and SST
+  only) and reads back without it. `cellgrid` fields have no place in a
+  data-set partition and are not written.
 - Every partition of an item must carry the same written fields, with the
   same type and number of components. Blocks are matched to partitions by
   position on read, so a partition without a field would shift the ones
@@ -294,13 +299,13 @@ regular data-set and cell-grid shapes, with these limits:
   sets, cell grids or a collection). A rank without partitions passes an
   item with no partitions (or no item) and follows the others; for a
   collection every rank lists the same named items.
-- Field names need not be unique across associations: a point field and a
-  cell field may share a name, and a field may be named like a variable of
-  the mesh (`coordinates`, `connectivity`, `dims`, ...) or `time`. Such a
-  field is written to a variable with the association appended
-  (`<name>_points`, `<name>_cells`, `<name>_field_data`); the schema records
-  it, so reading is unaffected. The same (name, association) twice in one
-  partition is rejected.
+- Field names need not be unique across associations: fields of different
+  associations may share a name, and a field may be named like a variable
+  of the mesh (`coordinates`, `connectivity`, `dims`, `start`, ...) or
+  `time`. Every field is written to a variable prefixed by its association
+  (`points/<name>`, `cells/<name>`, `field_data/<name>`, under `<item>/` in
+  a collection); the schema records it, so reading is unaffected. The same
+  (name, association) twice in one partition is rejected.
 - Polydata partitions may have different cell kinds (`verts`, `lines`,
   `polys`, `strips`), across partitions and across MPI ranks. A kind is
   written when any partition has cells of it; partitions without it get an

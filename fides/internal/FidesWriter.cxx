@@ -655,16 +655,34 @@ std::string CheckDataSetPartitions(const std::vector<PartitionInfo>& partitions,
   return {};
 }
 
+/// Whether a data-set partition can hold a field of \c association:
+/// point and cell fields, and whole-dataset fields, which are written as
+/// field data. (Cell-grid attributes have no place in a data set.)
+bool IsDataSetFieldAssociation(FieldAssociation association)
+{
+  return association == FieldAssociation::Points || association == FieldAssociation::Cells ||
+    association == FieldAssociation::WholeDataSet;
+}
+
 /// The ADIOS2 variable of a data-set field (without the collection item
 /// prefix): "points/<name>" for a point field, "cells/<name>" for a cell
-/// field. The prefix keeps the fields out of the names of the variables the
-/// writer defines itself (none of which has a '/') and out of each other's
-/// way, so a field may have any name, and a point field and a cell field
-/// may share one. The schema names this variable in the field's "array";
-/// the field's name stays its own.
+/// field, "field_data/<name>" for a whole-dataset field. The prefix keeps
+/// the fields out of the names of the variables the writer defines itself
+/// (none of which has a '/') and out of each other's way, so a field may
+/// have any name, and fields of different associations may share one. The
+/// schema names this variable in the field's "array"; the field's name
+/// stays its own.
 std::string FieldVariableName(const std::string& name, FieldAssociation association)
 {
-  return (association == FieldAssociation::Points ? "points/" : "cells/") + name;
+  switch (association)
+  {
+    case FieldAssociation::Points:
+      return "points/" + name;
+    case FieldAssociation::WholeDataSet:
+      return "field_data/" + name;
+    default:
+      return "cells/" + name;
+  }
 }
 
 /// A data-set field as its ADIOS2 variable is defined and the schema lists
@@ -695,11 +713,18 @@ struct FieldDefinition
     return this->Type == field.Type && this->NumComponents == field.NumComponents;
   }
   bool OnPoints() const { return this->Association == FieldAssociation::Points; }
+  /// A whole-dataset field: one array of any length per partition, written
+  /// as field data to a local variable (see DefineFieldVariables).
+  bool OnWholeDataSet() const { return this->Association == FieldAssociation::WholeDataSet; }
+  /// "point", "cell" or "whole-dataset"
+  std::string AssociationName() const
+  {
+    return this->OnPoints() ? "point" : (this->OnWholeDataSet() ? "whole-dataset" : "cell");
+  }
   /// "the point field 'name'"
   std::string Label() const
   {
-    return std::string("the ") + (this->OnPoints() ? "point" : "cell") + " field '" + this->Name +
-      "'";
+    return "the " + this->AssociationName() + " field '" + this->Name + "'";
   }
   /// "double with 3 component(s)"
   std::string DefinitionString() const
@@ -715,6 +740,15 @@ size_t NumberOfElements(const PartitionInfo& p, FieldAssociation association)
   return association == FieldAssociation::Points ? p.NumberOfPoints() : p.NumberOfCells();
 }
 
+/// Whether \c p (with data) has room for a field of \c association, that
+/// is, puts a block of it with values or an empty one (see WriteFields):
+/// every partition for a whole-dataset field, which has any length; one
+/// with points (with cells) for a point (cell) field.
+bool HoldsField(const PartitionInfo& p, FieldAssociation association)
+{
+  return association == FieldAssociation::WholeDataSet || NumberOfElements(p, association) > 0;
+}
+
 /// The "fields" member of a schema body: \c fields, agreed among the
 /// partitions and ranks (see FieldDefinition).
 void AddFieldsMember(const std::vector<FieldDefinition>& fields,
@@ -726,7 +760,8 @@ void AddFieldsMember(const std::vector<FieldDefinition>& fields,
   {
     rapidjson::Value fieldObj(rapidjson::kObjectType);
     fieldObj.AddMember("name", fides::predefined::SetString(alloc, field.Name), alloc);
-    std::string assocStr = field.OnPoints() ? "points" : "cell_set";
+    const std::string assocStr =
+      field.OnPoints() ? "points" : (field.OnWholeDataSet() ? "field_data" : "cell_set");
     fieldObj.AddMember("association", fides::predefined::SetString(alloc, assocStr), alloc);
     rapidjson::Value arrObj(rapidjson::kObjectType);
     fides::predefined::CreateArrayBasic(alloc,
@@ -1329,7 +1364,8 @@ std::string CollectFieldsOf(const std::vector<PartitionInfo>& partitions,
       }
       const FieldDefinition def = FieldDefinition::Of(f);
       // A field with values has one per point (or cell) of its partition,
-      // which is how many are put, and the buffer they are put from.
+      // which is how many are put, and the buffer they are put from. A
+      // whole-dataset field may have any number of values.
       if (f.Data.NumValues > 0)
       {
         const size_t elements = NumberOfElements(p, f.Association);
@@ -1338,7 +1374,7 @@ std::string CollectFieldsOf(const std::vector<PartitionInfo>& partitions,
           return label + ": " + def.Label() + " has " + std::to_string(f.Data.NumValues) +
             " values but no data buffer on partition " + std::to_string(i) + ".";
         }
-        if (f.Data.NumValues != elements)
+        if (!def.OnWholeDataSet() && f.Data.NumValues != elements)
         {
           return label + ": " + def.Label() + " has " + std::to_string(f.Data.NumValues) +
             " values on partition " + std::to_string(i) + ", which has " +
@@ -1382,7 +1418,7 @@ std::string CollectFieldsOf(const std::vector<PartitionInfo>& partitions,
     for (size_t k = 0; k < out.Fields.size(); ++k)
     {
       const auto& def = out.Fields[k];
-      if (NumberOfElements(p, def.Association) == 0)
+      if (!HoldsField(p, def.Association))
       {
         continue;
       }
@@ -1450,8 +1486,9 @@ std::string MergeRankFields(const std::vector<std::pair<int, RankFields>>& ranks
                              [&](const FieldDefinition& def) { return def.SameField(fields[k]); });
       bool hasOn = false;
       // A rank without the field has none of it on every partition with
-      // points (with cells, for a cell field).
-      bool hasOff = fields[k].OnPoints() || mine.HasCells;
+      // points (with cells, for a cell field; every partition, for a
+      // whole-dataset field).
+      bool hasOff = fields[k].Association != FieldAssociation::Cells || mine.HasCells;
       if (it != mine.Fields.end())
       {
         const auto j = static_cast<size_t>(it - mine.Fields.begin());
@@ -2588,6 +2625,16 @@ struct FidesWriter::Impl
 
     for (const auto& field : fields)
     {
+      // A whole-dataset field has any number of values in each partition:
+      // a local variable takes one block of its own size per put, and needs
+      // no global layout (nor the collective calls that would agree on it).
+      if (field.OnWholeDataSet())
+      {
+        DefineLocalVariable(this->IO,
+                            this->PrefixedName(FieldVariableName(field.Name, field.Association)),
+                            field.Type);
+        continue;
+      }
       const size_t numComp = static_cast<size_t>(field.NumComponents);
       const bool points = field.OnPoints();
       std::vector<size_t> shape = { points ? this->TotalNumberOfPoints : this->TotalNumberOfCells };
@@ -3005,8 +3052,25 @@ struct FidesWriter::Impl
       {
         continue;
       }
-      const bool points = field.OnPoints();
       const std::string name = this->PrefixedName(FieldVariableName(field.Name, field.Association));
+      if (field.OnWholeDataSet())
+      {
+        // Field data: one block of the partition's own length per partition
+        // (see DefineFieldVariables), an empty one where it is missing.
+        for (const auto& p : partitions)
+        {
+          auto f = std::find_if(p.Fields.begin(), p.Fields.end(), [&](const FieldInfo& candidate) {
+            return field.SameField(candidate) && candidate.Data.IsValid();
+          });
+          PutLocalRawArray(
+            this->IO,
+            this->Engine,
+            name,
+            f != p.Fields.end() ? f->Data : RawArray(nullptr, 0, field.NumComponents, field.Type));
+        }
+        continue;
+      }
+      const bool points = field.OnPoints();
       const size_t total = points ? this->TotalNumberOfPoints : this->TotalNumberOfCells;
       size_t start = points ? this->DataSetPointsOffset : this->DataSetCellsOffset;
       for (const auto& p : partitions)
@@ -4190,12 +4254,11 @@ struct FidesWriter::Impl
     return {};
   }
 
-  /// Whether \c field is written (see DefineFieldVariables).
+  /// Whether \c field is written (see DefineFieldVariables): a point,
+  /// cell or whole-dataset field that the field filter lets through.
   bool IsWrittenField(const FieldInfo& field) const
   {
-    return (field.Association == FieldAssociation::Points ||
-            field.Association == FieldAssociation::Cells) &&
-      this->ShouldWriteField(field.Name);
+    return IsDataSetFieldAssociation(field.Association) && this->ShouldWriteField(field.Name);
   }
 
   /// Two fields of one association with one name in a partition would be
@@ -4212,9 +4275,8 @@ struct FidesWriter::Impl
       {
         if (this->IsWrittenField(field) && !fields.emplace(field.Name, field.Association).second)
         {
-          return label + " has two " +
-            (field.Association == FieldAssociation::Points ? "point" : "cell") + " fields named '" +
-            field.Name +
+          return label + " has two " + FieldDefinition::Of(field).AssociationName() +
+            " fields named '" + field.Name +
             "' in one partition. They would be written to one variable, so the fields of one "
             "association must have unique names.";
         }
@@ -4233,7 +4295,9 @@ struct FidesWriter::Impl
   // written (it reads back as absent), and a field on some partitions gets
   // an empty block on the others, which read back without it. Only BP5 and
   // SST read empty blocks back, so with other engines a field must be on
-  // every partition with points (with cells, for a cell field) or on none.
+  // every partition with points (with cells, for a cell field; every
+  // partition, for a whole-dataset field) or on none. A whole-dataset field
+  // is a local variable instead, with a block of any length per partition.
 
   /// This rank's fields of a data set target (see CollectFieldsOf): in the
   /// target's first step (\c key not yet a target) those of its
@@ -4352,7 +4416,8 @@ struct FidesWriter::Impl
         continue;
       }
       const auto& field = plan.Fields[k];
-      const std::string elements = field.OnPoints() ? "points" : "cells";
+      const std::string elements =
+        field.OnPoints() ? "points" : (field.OnWholeDataSet() ? "data" : "cells");
       const std::string where = this->NumRanks > 1
         ? " (the first on MPI rank " + std::to_string(plan.FieldOn[k]) +
           ") but not on others (the first on MPI rank " + std::to_string(plan.FieldOff[k]) + ")"
@@ -6225,9 +6290,7 @@ std::string FidesWriter::GenerateSchema(const std::vector<PartitionInfo>& partit
     partitions,
     nullptr,
     "FidesWriter::GenerateSchema",
-    [](const FieldInfo& f) {
-      return f.Association == FieldAssociation::Points || f.Association == FieldAssociation::Cells;
-    },
+    [](const FieldInfo& f) { return IsDataSetFieldAssociation(f.Association); },
     fields);
   if (!error.empty())
   {

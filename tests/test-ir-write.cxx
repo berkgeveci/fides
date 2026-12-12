@@ -1001,6 +1001,225 @@ bool TestWholeDataSetFields()
 }
 
 // --------------------------------------------------------------------------
+// Whole-dataset fields follow the field rules of point and cell fields
+// (FidesWriter rule 7): a step may leave one out, on some partitions or all
+// of them, but not add one or change its element type; the field filter
+// applies; each collection item has its own; and they are written to
+// "field_data/<name>", so a whole-dataset field may share its name with a
+// point field or with a variable of the mesh.
+// --------------------------------------------------------------------------
+bool TestWholeDataSetFieldRules()
+{
+  bool ok = true;
+  // Three steps: on both partitions, on the second only, on none; then a
+  // step that adds a whole-dataset field, and one that changes its type,
+  // which are refused.
+  {
+    const std::string fname = "ir-write-whole-dataset-steps.bp";
+    RemoveBP(fname);
+    const std::vector<std::vector<double>> values = { { 1.0, 2.0, 3.0 }, { 4.0 } };
+    // Returns the first partition.
+    auto build = [&](fides::OutputBuilder& b, int step) -> conduit::Node& {
+      conduit::Node& item = b.AddItem();
+      conduit::Node* first = nullptr;
+      for (int blk = 0; blk < 2; ++blk)
+      {
+        conduit::Node& part = AddTriangleBlock(b, item, 2, 5.0 * blk, 10.0 * step);
+        first = first ? first : &part;
+        if ((step == 0) || (step == 1 && blk == 1))
+        {
+          std::vector<double> v = values[static_cast<size_t>(blk)];
+          for (auto& x : v)
+          {
+            x += 100.0 * step;
+          }
+          AddField(b, part, "summary", fides::FieldAssociation::WholeDataSet, v);
+        }
+      }
+      return *first;
+    };
+    std::vector<bool> refused;
+    {
+      fides::io::DataSetWriter writer(fname);
+      for (int step = 0; step < 5; ++step)
+      {
+        fides::OutputBuilder b;
+        conduit::Node& first = build(b, step < 3 ? step : 0);
+        if (step == 3)
+        {
+          AddField(b, first, "extra", fides::FieldAssociation::WholeDataSet, { 1.0 });
+        }
+        if (step == 4)
+        {
+          conduit::Node& f = first["fields"];
+          for (conduit::index_t k = 0; k < f.number_of_children(); ++k)
+          {
+            if (f[k]["name"].as_string() == "summary")
+            {
+              b.BindBuffer(f[k], "values", WrapVec(std::vector<float>{ 1.f }));
+            }
+          }
+        }
+        bool threw = false;
+        try
+        {
+          writer.BeginStep();
+          writer.Write(b);
+          writer.EndStep();
+        }
+        catch (const std::runtime_error&)
+        {
+          threw = true;
+        }
+        refused.push_back(threw);
+      }
+      writer.Close();
+    }
+    ok &= Check(!refused[0] && !refused[1] && !refused[2],
+                "whole-dataset steps: steps with the field on some or no partitions written");
+    ok &= Check(refused[3], "whole-dataset steps: a later step cannot add a whole-dataset field");
+    ok &= Check(refused[4], "whole-dataset steps: a later step cannot change its element type");
+    for (size_t step = 0; ok && step < 3; ++step)
+    {
+      fides::metadata::MetaData selections;
+      selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
+      auto rb = Read(fname, selections);
+      const std::string label = "whole-dataset steps: step " + std::to_string(step);
+      if (!Check(NumPartitions(*rb.IR) == 2, label + ": two partitions"))
+      {
+        ok = false;
+        break;
+      }
+      for (int blk = 0; blk < 2; ++blk)
+      {
+        const conduit::Node* f = FindField(Part(*rb.IR, 0, blk), "summary");
+        const bool expected = step == 0 || (step == 1 && blk == 1);
+        const std::string blockLabel = label + " block " + std::to_string(blk);
+        ok &= Check((f != nullptr) == expected, blockLabel + ": summary where written");
+        ok &= Check(FindField(Part(*rb.IR, 0, blk), "value") != nullptr,
+                    blockLabel + ": point field still there");
+        if (f && expected)
+        {
+          std::vector<double> v = values[static_cast<size_t>(blk)];
+          for (auto& x : v)
+          {
+            x += 100.0 * static_cast<double>(step);
+          }
+          ok &= SameDoubles(fides::BufferFromNode(*rb.IR, *f, "values"), v, blockLabel);
+        }
+      }
+    }
+    RemoveBP(fname);
+  }
+
+  // The field filter applies to whole-dataset fields.
+  for (const std::string kept : { "summary", "value" })
+  {
+    fides::OutputBuilder b;
+    conduit::Node& part = AddTriangleBlock(b, b.AddItem(), 2, 0.0, 0.0);
+    AddField(b, part, "summary", fides::FieldAssociation::WholeDataSet, { 7.0, 8.0 });
+    const std::string fname = "ir-write-whole-dataset-filter.bp";
+    WriteOneStep(fname, b, [&](fides::io::DataSetWriter& w) { w.SetWriteFields({ kept }); });
+    auto rb = Read(fname);
+    const std::string label = "whole-dataset filter keeping " + kept;
+    ok &= Check(MetaDataFieldNames(rb.MetaData) == std::set<std::string>{ kept },
+                label + ": only it is listed");
+    if (NumPartitions(*rb.IR) == 1)
+    {
+      ok &= Check((FindField(Part(*rb.IR, 0, 0), "summary") != nullptr) == (kept == "summary"),
+                  label + ": summary read back only when kept");
+    }
+    RemoveBP(fname);
+  }
+
+  // Collection items have their own whole-dataset fields, under their name.
+  {
+    fides::OutputBuilder b;
+    conduit::Node& alpha = b.AddItem();
+    alpha["name"] = "alpha";
+    conduit::Node& pa = AddTriangleBlock(b, alpha, 2, 0.0, 0.0);
+    AddField(b, pa, "summary", fides::FieldAssociation::WholeDataSet, { 1.0, 2.0 });
+    conduit::Node& zeta = b.AddItem();
+    zeta["name"] = "zeta";
+    AddTriangleBlock(b, zeta, 3, 0.0, 0.0);
+    const std::string fname = "ir-write-whole-dataset-collection.bp";
+    WriteOneStep(fname, b);
+    auto rb = Read(fname);
+    const conduit::Node& items = rb.IR->GetOutputNode()["items"];
+    ok &= Check(items.number_of_children() == 2, "whole-dataset collection: two items");
+    for (conduit::index_t i = 0; ok && i < items.number_of_children(); ++i)
+    {
+      const bool isAlpha = items[i]["name"].as_string() == "alpha";
+      const conduit::Node* f = FindField(Part(*rb.IR, static_cast<int>(i), 0), "summary");
+      ok &= Check((f != nullptr) == isAlpha, "whole-dataset collection: only alpha has summary");
+      if (f)
+      {
+        ok &= SameDoubles(fides::BufferFromNode(*rb.IR, *f, "values"),
+                          { 1.0, 2.0 },
+                          "whole-dataset collection: alpha's summary");
+      }
+    }
+    RemoveBP(fname);
+  }
+
+  // A whole-dataset field named like a point field and like the writer's
+  // own variables. The reader takes "field_data/coordinates" next to
+  // "coordinates" for a field, not for the data set of a group
+  // "field_data".
+  {
+    fides::OutputBuilder b;
+    conduit::Node& part = AddTriangleBlock(b, b.AddItem(), 2, 0.0, 0.0);
+    AddField(b, part, "value", fides::FieldAssociation::WholeDataSet, { 3.0 });
+    AddField(b, part, "coordinates", fides::FieldAssociation::WholeDataSet, { 4.0, 5.0 });
+    AddField(b, part, "connectivity", fides::FieldAssociation::WholeDataSet, { 6.0 });
+    const std::string fname = "ir-write-whole-dataset-names.bp";
+    WriteOneStep(fname, b);
+    {
+      fides::io::DataSetReader reader(fname, fides::io::DataSetReader::DataModelInput::BPFile);
+      std::unordered_map<std::string, std::string> paths{ { "source", fname } };
+      const auto groups = reader.GetGroupNames(paths);
+      ok &= Check(groups.empty(),
+                  "whole-dataset names: a file of one data set has no groups" +
+                    (groups.empty() ? std::string() : ", found '" + *groups.begin() + "'"));
+    }
+    auto rb = Read(fname);
+    if (Check(NumPartitions(*rb.IR) == 1, "whole-dataset names: one partition"))
+    {
+      const conduit::Node& p = Part(*rb.IR, 0, 0);
+      int values = 0;
+      for (conduit::index_t k = 0; k < p["fields"].number_of_children(); ++k)
+      {
+        const conduit::Node& f = p["fields"][k];
+        const std::string name = f["name"].as_string();
+        const bool whole = f["association"].as_string() == "whole_dataset";
+        if (name == "value")
+        {
+          ++values;
+          ok &= SameDoubles(fides::BufferFromNode(*rb.IR, f, "values"),
+                            whole ? std::vector<double>{ 3.0 } : Ramp(4, 0.0, 10.0),
+                            "whole-dataset names: value, whole " + std::to_string(whole));
+        }
+        else if (name == "coordinates" || name == "connectivity")
+        {
+          ok &= Check(whole, "whole-dataset names: " + name + " is whole-dataset");
+          ok &= SameDoubles(fides::BufferFromNode(*rb.IR, f, "values"),
+                            name == "coordinates" ? std::vector<double>{ 4.0, 5.0 }
+                                                  : std::vector<double>{ 6.0 },
+                            "whole-dataset names: " + name);
+        }
+      }
+      ok &= Check(values == 2, "whole-dataset names: a point and a whole-dataset field 'value'");
+    }
+    else
+    {
+      ok = false;
+    }
+    RemoveBP(fname);
+  }
+  return ok;
+}
+
+// --------------------------------------------------------------------------
 // Every partition is one block of each field variable, matched by position
 // on read: a partition that lacks a field, or has it with another type,
 // must be rejected rather than shift the blocks after it.
@@ -1029,13 +1248,38 @@ bool TestInconsistentFieldsRejected()
     b.BindBuffer(f, "values", WrapVec(std::vector<float>(4, 1.f)));
     ok &= Check(WriteThrows(fname, b), "consistency: field type differs between partitions");
   }
+  // A whole-dataset field on one partition only: the other partition puts
+  // an empty block of it (FidesWriter rule 7), which only BP5 and SST read
+  // back, so the write is refused with BP4 and written with BP5, where the
+  // partition without it reads back without it.
   {
     fides::OutputBuilder b;
     conduit::Node& item = b.AddItem();
     conduit::Node& p0 = AddTriangleBlock(b, item, 2, 0.0, 0.0);
     AddTriangleBlock(b, item, 2, 5.0, 100.0);
     AddField(b, p0, "summary", fides::FieldAssociation::WholeDataSet, { 1.0 });
-    ok &= Check(WriteThrows(fname, b), "consistency: whole-dataset field in one partition only");
+    bool refused = false;
+    try
+    {
+      RemoveBP(fname);
+      fides::io::DataSetWriter writer(fname, "BP4");
+      writer.BeginStep();
+      writer.Write(b);
+      writer.EndStep();
+      writer.Close();
+    }
+    catch (const std::runtime_error&)
+    {
+      refused = true;
+    }
+    RemoveBP(fname);
+    ok &= Check(refused, "consistency: whole-dataset field in one partition only (BP4 refused)");
+    WriteOneStep(fname, b);
+    auto rb = Read(fname);
+    ok &= Check(NumPartitions(*rb.IR) == 2 && FindField(Part(*rb.IR, 0, 0), "summary") != nullptr &&
+                  FindField(Part(*rb.IR, 0, 1), "summary") == nullptr,
+                "consistency: whole-dataset field in one partition only");
+    RemoveBP(fname);
   }
   // A field the filter leaves out may be missing: it is not written.
   {
@@ -1626,6 +1870,7 @@ int main(int argc, char** argv)
     ok &= TestForeignLeavesWritten();
     ok &= TestStructuredStart();
     ok &= TestWholeDataSetFields();
+    ok &= TestWholeDataSetFieldRules();
     ok &= TestInconsistentFieldsRejected();
     ok &= TestCollectionFieldsPerItemAcrossSteps();
     ok &= TestFieldNameCollisions();

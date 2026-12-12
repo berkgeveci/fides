@@ -630,6 +630,92 @@ bool TestStructuredStartAcrossRanks()
   return ok;
 }
 
+/// The whole-dataset field "summary" of \c rank in \c step: rank + 1 values.
+std::vector<double> SummaryOf(int rank, int step)
+{
+  return Ramp(static_cast<size_t>(rank + 1), 1000.0 * step + 10.0 * rank, 1.0);
+}
+
+/// Whether \c rank has "summary" in \c step (when it has data): in the
+/// first step every rank but rank 1, later rank 0 and the last rank.
+bool HasSummary(int rank, int step)
+{
+  return step == 0 ? rank != 1 : (rank == 0 || rank == Size() - 1);
+}
+
+// Whole-dataset fields take part in the field agreement like point and
+// cell fields: the last rank has no data in the first step and writes the
+// field later; a rank with data without the field puts an empty block of
+// it, and reads back without it.
+bool TestWholeDataSetFieldAcrossRanks()
+{
+  const std::string fname = "ir-write-mpi-whole-dataset.bp";
+  PrepareFile(fname);
+  const int last = Size() - 1;
+  {
+    fides::io::DataSetWriter writer(fname, MPI_COMM_WORLD);
+    for (int step = 0; step < 2; ++step)
+    {
+      fides::OutputBuilder b;
+      conduit::Node& item = b.AddItem();
+      if (step > 0 || Rank() != last)
+      {
+        conduit::Node& part = AddTriangleBlock(b, item, 100.0 * step + Rank());
+        if (HasSummary(Rank(), step))
+        {
+          AddField(
+            b, part, "summary", fides::FieldAssociation::WholeDataSet, SummaryOf(Rank(), step));
+        }
+      }
+      writer.BeginStep();
+      writer.Write(b);
+      writer.EndStep();
+    }
+    writer.Close();
+  }
+  MPI_Barrier(MPI_COMM_WORLD);
+
+  bool ok = true;
+  if (Rank() == 0)
+  {
+    for (int step = 0; step < 2; ++step)
+    {
+      fides::io::DataSetReader reader(
+        fname, fides::io::DataSetReader::DataModelInput::BPFile, false, MPI_COMM_SELF);
+      std::unordered_map<std::string, std::string> paths{ { "source", fname } };
+      reader.ReadMetaData(paths);
+      fides::metadata::MetaData selections;
+      selections.Set(fides::keys::STEP_SELECTION(),
+                     fides::metadata::Index(static_cast<size_t>(step)));
+      auto ir = reader.ReadDataSet(paths, selections);
+      const int expected = step == 0 ? Size() - 1 : Size();
+      const std::string label = "whole-dataset ranks, step " + std::to_string(step);
+      ok &= Check(NumPartitions(*ir) == expected, label + ": one partition per rank with data");
+      for (int r = 0; ok && r < expected; ++r)
+      {
+        const conduit::Node& p = Part(*ir, r);
+        const std::string blockLabel = label + ", block " + std::to_string(r);
+        ok &= FieldEquals(*ir, p, "velocity", Ramp(4, 100.0 * step + r, 10.0), blockLabel);
+        if (HasSummary(r, step))
+        {
+          ok &= FieldEquals(*ir, p, "summary", SummaryOf(r, step), blockLabel);
+        }
+        else
+        {
+          ok &= Check(FindField(p, "summary") == nullptr, blockLabel + ": no summary");
+        }
+      }
+    }
+    RemoveBP(fname);
+  }
+  ok = Agree(ok);
+  if (ok && Rank() == 0)
+  {
+    std::cout << "TestWholeDataSetFieldAcrossRanks passed" << std::endl;
+  }
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -656,6 +742,7 @@ int main(int argc, char** argv)
       ok &= TestRanksMustAgree();
       ok &= TestPolyDataRolesDifferAcrossRanks();
       ok &= TestStructuredStartAcrossRanks();
+      ok &= TestWholeDataSetFieldAcrossRanks();
     }
     catch (const std::exception& e)
     {
