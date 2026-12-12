@@ -13,10 +13,12 @@
 // ghost-node roles plus offset and blanked, and a discontinuous scalar0
 // attribute), write it with fides::io::DataSetWriter, read it back through
 // DataSetReader and compare the cell_grid IR (docs/dev/ir.md). Also covers
-// several partitions with mixed cell types, empty partitions, several
-// steps (with and without a static shape), field selection, and the
-// structure checks that reject partitions which cannot be written as one
-// block per partition.
+// several partitions with mixed cell types, empty partitions, partitions
+// listing the same content in different orders, several steps (with and
+// without a static shape), field selection, the partitions VTK gives for
+// grids made by vtkUnstructuredGridToCellGrid (whose cell types share their
+// arrays), and the structure checks that reject partitions which cannot be
+// written as one block per partition.
 
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
@@ -455,6 +457,53 @@ bool TestMultiPartition()
   return ok;
 }
 
+/// Partitions with the same content, listed in different orders: the cell
+/// types, the attributes and their per-cell-type entries in the order of
+/// the first partition, reversed, and again in order. A producer may list
+/// them in any order (a copy of a vtkCellGrid, for one, may list its cell
+/// types in another order than the original), so partitions that differ
+/// only by order must not be treated as having different structures.
+bool TestPartitionOrder()
+{
+  const std::string filename = "test-cellgrid-write-order.bp";
+  RemoveBP(filename);
+
+  cgir::CellGridOptions opts;
+  opts.CellTypes = { "vtkDGHex", "vtkDGTet" };
+  opts.Scalars = { "scalar0", "scalar1" };
+  cgir::CellGridOptions reversed = opts;
+  reversed.Reversed = true;
+
+  try
+  {
+    WritePDS(filename, { { opts, reversed, opts } });
+  }
+  catch (const std::exception& e)
+  {
+    return Check(false, std::string("partition order: write failed: ") + e.what());
+  }
+
+  auto ir = cgir::ReadIR(filename);
+  const conduit::Node& items = cgir::Items(*ir);
+  if (!Check(items.number_of_children() == 1 && cgir::NumberOfPartitions(items[0]) == 3,
+             "partition order: expected 1 item of 3 partitions"))
+  {
+    return false;
+  }
+  bool ok = true;
+  for (conduit::index_t i = 0; i < 3; ++i)
+  {
+    ok = cgir::CheckCellGrid(
+           *ir, items[0]["partitions"][i], opts, "partition order " + std::to_string(i)) &&
+      ok;
+  }
+  if (ok)
+  {
+    std::cout << "TestPartitionOrder passed" << std::endl;
+  }
+  return ok;
+}
+
 /// Three steps with time values, read back by streaming. By default every
 /// attribute is dynamic; with the shape marked static the reader keeps the
 /// first step's points while the scalars change every step.
@@ -562,6 +611,58 @@ bool TestFieldSelection()
   return ok;
 }
 
+/// Two partitions as VTK gives them for grids made by
+/// vtkUnstructuredGridToCellGrid (cgir::AddConvertedPartition), each with
+/// hexes and tets, written as one item and read back. Each field is one
+/// array shared by both cell types and named after each of them, so it is
+/// written and read back once per cell type, and every attribute must
+/// still read back with the cell counts and values written.
+bool TestConvertedGrid()
+{
+  const std::string filename = "test-cellgrid-write-converted.bp";
+  RemoveBP(filename);
+
+  fides::OutputBuilder written;
+  conduit::Node& item = cgir::AddItem(written);
+  cgir::AddConvertedPartition(written, item, "hthh", 0.0);
+  cgir::AddConvertedPartition(written, item, "tht", 20.0);
+  try
+  {
+    fides::io::DataSetWriter writer(filename);
+    writer.BeginStep();
+    writer.Write(written);
+    writer.EndStep();
+    writer.Close();
+  }
+  catch (const std::exception& e)
+  {
+    return Check(false, std::string("converted: write failed: ") + e.what());
+  }
+
+  auto ir = cgir::ReadIR(filename);
+  const conduit::Node& items = cgir::Items(*ir);
+  if (!Check(items.number_of_children() == 1 && cgir::NumberOfPartitions(items[0]) == 2,
+             "converted: expected 1 item of 2 partitions"))
+  {
+    return false;
+  }
+  bool ok = true;
+  for (conduit::index_t i = 0; i < 2; ++i)
+  {
+    ok = cgir::SameCellGrid(written,
+                            item["partitions"][i],
+                            *ir,
+                            items[0]["partitions"][i],
+                            "converted " + std::to_string(i)) &&
+      ok;
+  }
+  if (ok)
+  {
+    std::cout << "TestConvertedGrid passed" << std::endl;
+  }
+  return ok;
+}
+
 /// Partitions that cannot be written as one block per partition are
 /// rejected with a message naming the problem.
 bool TestStructureErrors()
@@ -649,9 +750,38 @@ bool TestStructureErrors()
               "errors: structure changed between steps");
 
   expectThrow({ { base }, { base, base } },
-              "has 2 partitions in this step and had 1 in the first",
+              "cannot change or disappear between steps, but this MPI rank has 2 partitions in "
+              "this step and had 1 in the first",
               "errors: partition count changed with a static shape",
               { "shape" });
+
+  // An item holding a cell grid and a data set.
+  {
+    RemoveBP(filename);
+    ok = cgir::Throws(
+           [&]() {
+             fides::OutputBuilder b;
+             conduit::Node& item = cgir::AddItem(b);
+             cgir::AddCellGridPartition(b, item, base);
+             conduit::Node& part = b.AddPartition(item);
+             const int64_t dims[3] = { 2, 2, 2 };
+             const double origin[3] = { 0.0, 0.0, 0.0 };
+             const double spacing[3] = { 1.0, 1.0, 1.0 };
+             part["coordinate_system/type"] = "uniform";
+             part["coordinate_system/dims"].set(dims, 3);
+             part["coordinate_system/origin"].set(origin, 3);
+             part["coordinate_system/spacing"].set(spacing, 3);
+             part["cell_set/type"] = "structured";
+             part["cell_set/dims"].set(dims, 3);
+             fides::io::DataSetWriter writer(filename);
+             writer.BeginStep();
+             writer.Write(b);
+             writer.EndStep();
+           },
+           "DataSetWriter: item '' mixes data set and cell grid partitions",
+           "errors: item mixing cell_grid and data set partitions") &&
+      ok;
+  }
 
   if (ok)
   {
@@ -676,9 +806,11 @@ int main(int /*argc*/, char** /*argv*/)
 
   bool ok = TestCellGridRoundTrip();
   ok = TestMultiPartition() && ok;
+  ok = TestPartitionOrder() && ok;
   ok = TestSteps(/*staticShape=*/false) && ok;
   ok = TestSteps(/*staticShape=*/true) && ok;
   ok = TestFieldSelection() && ok;
+  ok = TestConvertedGrid() && ok;
   ok = TestStructureErrors() && ok;
 
 #if FIDES_USE_MPI
