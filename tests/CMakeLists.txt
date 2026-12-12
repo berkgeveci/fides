@@ -73,6 +73,9 @@ endif()
 # no data or only some of its variables (written with the raw ADIOS2 API).
 fides_add_ir_test(test-empty-steps WORKDIR)
 
+# Random-access reads of variables that are not in every step.
+fides_add_ir_test(test-random-access-steps WORKDIR)
+
 # Writer engine semantics driven from hand-built IRs.
 fides_add_ir_test(test-ir-write WORKDIR)
 fides_add_ir_test(test-ir-aliasing WORKDIR)
@@ -375,7 +378,6 @@ endif()
 # IR (fides::io::DataSetWriter / ReadDataSet returning an OutputBuilder):
 #   test-cellgrid-missing-types (also -sst)
 #   test-pdc-item-blocks
-#   test-random-access-steps
 #   test-vtk-ugrid-layout (also -sst, -mpi)
 #   test-vtk-write-fields (also -mpi-<np>)
 #   test-write-step-error (also -mpi)
