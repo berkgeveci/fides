@@ -44,10 +44,6 @@
   MACRO(float)                                                \
   MACRO(double)
 
-#define FIDES_FOREACH_STDTYPE_1ARG(MACRO) \
-  MACRO(std::string)                      \
-  FIDES_FOREACH_PRIMITIVE_STDTYPE_1ARG(MACRO)
-
 // Forward declarations for aliases
 #if FIDES_USE_VISKORES
 namespace viskores
