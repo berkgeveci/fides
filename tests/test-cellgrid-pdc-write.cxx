@@ -84,6 +84,7 @@ vtkSmartPointer<vtkPartitionedDataSetCollection> MakePDC(const std::vector<Item>
 vtkSmartPointer<vtkPartitionedDataSet> GridPDS(const std::vector<cgtest::CellGridOptions>& opts)
 {
   std::vector<vtkSmartPointer<vtkCellGrid>> grids;
+  grids.reserve(opts.size());
   for (const auto& o : opts)
   {
     grids.push_back(cgtest::BuildCellGrid(o));
@@ -970,6 +971,7 @@ bool TestConvertedGrids()
   };
   auto run = [&](const std::string& label, const std::vector<Named>& items) {
     std::vector<Item> pdcItems;
+    pdcItems.reserve(items.size());
     for (const auto& item : items)
     {
       pdcItems.push_back({ item.Name, cgtest::MakePDS(item.Grids) });
@@ -1100,6 +1102,7 @@ bool TestBlockSelection()
   auto pick = [](const std::vector<cgtest::CellGridOptions>& all,
                  const std::vector<size_t>& blocks) {
     std::vector<cgtest::CellGridOptions> out;
+    out.reserve(blocks.size());
     for (const size_t b : blocks)
     {
       out.push_back(all[b]);

@@ -86,6 +86,7 @@ Options ZeroTets(double offset)
 vtkSmartPointer<vtkPartitionedDataSet> GridPDS(const std::vector<Options>& opts)
 {
   std::vector<vtkSmartPointer<vtkCellGrid>> grids;
+  grids.reserve(opts.size());
   for (const auto& o : opts)
   {
     grids.push_back(cgtest::BuildCellGrid(o));

@@ -567,71 +567,68 @@ bool TestCollection(const std::string& engine)
       break;
     }
 
-    ok =
-      OnRankZero([&]() {
-        bool result = true;
-        try
+    auto readBack = [&]() {
+      bool result = true;
+      try
+      {
+        fides::io::DataSetReader reader(
+          filename, fides::io::DataSetReader::DataModelInput::BPFile, /*streamSteps=*/true);
+        fides::metadata::MetaData selections;
+        // Streaming a BP4 cell grid whose partition count goes down
+        // from one step to the next aborts the reader (an ADIOS2
+        // exception escapes it), with a single cell grid too: only
+        // random access is checked for BP4.
+        for (size_t step = 0; engine != "BP4" && step <= steps; ++step)
         {
-          fides::io::DataSetReader reader(
-            filename, fides::io::DataSetReader::DataModelInput::BPFile, /*streamSteps=*/true);
-          fides::metadata::MetaData selections;
-          // Streaming a BP4 cell grid whose partition count goes down
-          // from one step to the next aborts the reader (an ADIOS2
-          // exception escapes it), with a single cell grid too: only
-          // random access is checked for BP4.
-          for (size_t step = 0; engine != "BP4" && step <= steps; ++step)
+          const auto status = reader.PrepareNextStep(cgtest::Paths(filename));
+          if (step == steps)
           {
-            const auto status = reader.PrepareNextStep(cgtest::Paths(filename));
-            if (step == steps)
-            {
-              result = Check(status == fides::StepStatus::EndOfStream,
-                             where + ": stream: more steps than written") &&
-                result;
-              break;
-            }
-            const std::string at = where + ": stream step " + std::to_string(step);
-            if (!Check(status == fides::StepStatus::OK, at + ": missing"))
-            {
-              return false;
-            }
-            auto md = reader.ReadMetaData(cgtest::Paths(filename));
-            result = Check(md.Has(fides::keys::TIME_VALUE()) &&
-                             md.Get<fides::metadata::Time>(fides::keys::TIME_VALUE()).Data ==
-                               static_cast<double>(step),
-                           at + ": wrong or no time") &&
+            result = Check(status == fides::StepStatus::EndOfStream,
+                           where + ": stream: more steps than written") &&
               result;
-            auto c =
-              reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
-            result = CheckCollectionStep(*c, layout.Items, step, at) && result;
+            break;
           }
-          for (size_t step = 0; step < steps; ++step)
+          const std::string at = where + ": stream step " + std::to_string(step);
+          if (!Check(status == fides::StepStatus::OK, at + ": missing"))
           {
-            fides::io::DataSetReader r(filename, fides::io::DataSetReader::DataModelInput::BPFile);
-            auto m = r.ReadMetaData(cgtest::Paths(filename));
-            if (step == 0)
-            {
-              result =
-                Check(
-                  m.Has(fides::keys::NUMBER_OF_STEPS()) &&
-                    m.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS()).NumberOfItems ==
-                      steps,
-                  where + ": random: wrong number of steps") &&
-                result;
-            }
-            m.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
-            auto c = r.ReadDataSet(cgtest::Paths(filename), m, fides::DataSetType::VTK);
-            result = CheckCollectionStep(
-                       *c, layout.Items, step, where + ": random step " + std::to_string(step)) &&
+            return false;
+          }
+          auto md = reader.ReadMetaData(cgtest::Paths(filename));
+          result = Check(md.Has(fides::keys::TIME_VALUE()) &&
+                           md.Get<fides::metadata::Time>(fides::keys::TIME_VALUE()).Data ==
+                             static_cast<double>(step),
+                         at + ": wrong or no time") &&
+            result;
+          auto c = reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
+          result = CheckCollectionStep(*c, layout.Items, step, at) && result;
+        }
+        for (size_t step = 0; step < steps; ++step)
+        {
+          fides::io::DataSetReader r(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+          auto m = r.ReadMetaData(cgtest::Paths(filename));
+          if (step == 0)
+          {
+            result =
+              Check(m.Has(fides::keys::NUMBER_OF_STEPS()) &&
+                      m.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS()).NumberOfItems ==
+                        steps,
+                    where + ": random: wrong number of steps") &&
               result;
           }
+          m.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
+          auto c = r.ReadDataSet(cgtest::Paths(filename), m, fides::DataSetType::VTK);
+          result = CheckCollectionStep(
+                     *c, layout.Items, step, where + ": random step " + std::to_string(step)) &&
+            result;
         }
-        catch (const std::exception& e)
-        {
-          result = Check(false, where + ": read threw " + e.what());
-        }
-        return result;
-      }) &&
-      ok;
+      }
+      catch (const std::exception& e)
+      {
+        result = Check(false, where + ": read threw " + e.what());
+      }
+      return result;
+    };
+    ok = OnRankZero(readBack) && ok;
   }
 
   if (rank == 0 && ok)
@@ -658,6 +655,7 @@ bool TestStaticItem(const std::string& engine)
   const std::vector<std::vector<double>> moved{ { 0.0, 10.0 }, {}, {} };
   auto write = [&](fides::io::FidesDataSetWriter& writer, const std::vector<double>& mine) {
     std::vector<cgtest::CellGridOptions> opts;
+    opts.reserve(mine.size());
     for (double offset : mine)
     {
       opts.push_back(WithOffset(item.Options, offset));
@@ -691,38 +689,36 @@ bool TestStaticItem(const std::string& engine)
   ok = AllRanks(ok);
   MPI_Barrier(MPI_COMM_WORLD);
 
-  ok =
-    OnRankZero([&]() {
-      bool result = true;
-      try
+  auto readBack = [&]() {
+    bool result = true;
+    try
+    {
+      for (size_t step = 0; step < 2; ++step)
       {
-        for (size_t step = 0; step < 2; ++step)
+        fides::io::DataSetReader r(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+        auto m = r.ReadMetaData(cgtest::Paths(filename));
+        if (step == 0)
         {
-          fides::io::DataSetReader r(filename, fides::io::DataSetReader::DataModelInput::BPFile);
-          auto m = r.ReadMetaData(cgtest::Paths(filename));
-          if (step == 0)
-          {
-            result =
-              Check(m.Has(fides::keys::NUMBER_OF_STEPS()) &&
-                      m.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS()).NumberOfItems ==
-                        2,
-                    where + ": random: wrong number of steps") &&
-              result;
-          }
-          m.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
-          auto c = r.ReadDataSet(cgtest::Paths(filename), m, fides::DataSetType::VTK);
           result =
-            CheckCollectionStep(*c, { item }, 0, where + ": random step " + std::to_string(step)) &&
+            Check(m.Has(fides::keys::NUMBER_OF_STEPS()) &&
+                    m.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS()).NumberOfItems == 2,
+                  where + ": random: wrong number of steps") &&
             result;
         }
+        m.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
+        auto c = r.ReadDataSet(cgtest::Paths(filename), m, fides::DataSetType::VTK);
+        result =
+          CheckCollectionStep(*c, { item }, 0, where + ": random step " + std::to_string(step)) &&
+          result;
       }
-      catch (const std::exception& e)
-      {
-        result = Check(false, where + ": read threw " + e.what());
-      }
-      return result;
-    }) &&
-    ok;
+    }
+    catch (const std::exception& e)
+    {
+      result = Check(false, where + ": read threw " + e.what());
+    }
+    return result;
+  };
+  ok = OnRankZero(readBack) && ok;
 
   if (rank == 0 && ok)
   {
@@ -892,6 +888,7 @@ bool TestConvertedCollection(const std::string& engine)
   };
   auto build = [](const std::vector<Converted>& parts) {
     std::vector<vtkSmartPointer<vtkCellGrid>> grids;
+    grids.reserve(parts.size());
     for (const auto& c : parts)
     {
       grids.push_back(cgtest::ConvertedGrid(c.Kinds, c.X0));
@@ -907,6 +904,7 @@ bool TestConvertedCollection(const std::string& engine)
     for (size_t step = 0; step < steps; ++step)
     {
       std::vector<std::pair<std::string, vtkSmartPointer<vtkPartitionedDataSet>>> pdcItems;
+      pdcItems.reserve(items.size());
       for (const auto& item : items)
       {
         pdcItems.emplace_back(item.Name,
@@ -1081,56 +1079,55 @@ bool TestMissingCellTypes(const std::string& engine)
       writer.Close();
     }
     MPI_Barrier(MPI_COMM_WORLD);
-    ok = OnRankZero([&]() {
-           fides::io::DataSetReader reader(
-             filename, fides::io::DataSetReader::DataModelInput::BPFile, /*streamSteps=*/true);
-           fides::metadata::MetaData selections;
-           bool result = true;
-           for (size_t step = 0; step < mixed.size(); ++step)
-           {
-             const std::string where = "missing types collection step " + std::to_string(step);
-             if (!Check(reader.PrepareNextStep(cgtest::Paths(filename)) == fides::StepStatus::OK,
-                        where + ": PrepareNextStep failed"))
-             {
-               return false;
-             }
-             auto container =
-               reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
-             auto pdc = fides::GetAsVTKPDC(*container);
-             if (!Check(pdc && pdc->GetNumberOfPartitionedDataSets() == 2,
-                        where + ": expected 2 items"))
-             {
-               result = false;
-               continue;
-             }
-             std::vector<cgtest::CellGridOptions> expected;
-             for (const auto& perRank : mixed[step])
-             {
-               expected.insert(expected.end(), perRank.begin(), perRank.end());
-             }
-             const std::vector<std::vector<cgtest::CellGridOptions>> items{ expected, full };
-             for (unsigned int i = 0; i < items.size(); ++i)
-             {
-               auto* pds = pdc->GetPartitionedDataSet(i);
-               const std::string item = where + " item " + std::to_string(i);
-               if (!Check(pds->GetNumberOfPartitions() == items[i].size(),
-                          item + ": wrong partition count"))
-               {
-                 result = false;
-                 continue;
-               }
-               for (unsigned int p = 0; p < items[i].size(); ++p)
-               {
-                 result = cgtest::CheckCellGrid(pds->GetPartitionAsDataObject(p),
-                                                items[i][p],
-                                                item + " partition " + std::to_string(p)) &&
-                   result;
-               }
-             }
-           }
-           return result;
-         }) &&
-      ok;
+    auto readBack = [&]() {
+      fides::io::DataSetReader reader(
+        filename, fides::io::DataSetReader::DataModelInput::BPFile, /*streamSteps=*/true);
+      fides::metadata::MetaData selections;
+      bool result = true;
+      for (size_t step = 0; step < mixed.size(); ++step)
+      {
+        const std::string where = "missing types collection step " + std::to_string(step);
+        if (!Check(reader.PrepareNextStep(cgtest::Paths(filename)) == fides::StepStatus::OK,
+                   where + ": PrepareNextStep failed"))
+        {
+          return false;
+        }
+        auto container =
+          reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
+        auto pdc = fides::GetAsVTKPDC(*container);
+        if (!Check(pdc && pdc->GetNumberOfPartitionedDataSets() == 2, where + ": expected 2 items"))
+        {
+          result = false;
+          continue;
+        }
+        std::vector<cgtest::CellGridOptions> expected;
+        for (const auto& perRank : mixed[step])
+        {
+          expected.insert(expected.end(), perRank.begin(), perRank.end());
+        }
+        const std::vector<std::vector<cgtest::CellGridOptions>> items{ expected, full };
+        for (unsigned int i = 0; i < items.size(); ++i)
+        {
+          auto* pds = pdc->GetPartitionedDataSet(i);
+          const std::string item = where + " item " + std::to_string(i);
+          if (!Check(pds->GetNumberOfPartitions() == items[i].size(),
+                     item + ": wrong partition count"))
+          {
+            result = false;
+            continue;
+          }
+          for (unsigned int p = 0; p < items[i].size(); ++p)
+          {
+            result = cgtest::CheckCellGrid(pds->GetPartitionAsDataObject(p),
+                                           items[i][p],
+                                           item + " partition " + std::to_string(p)) &&
+              result;
+          }
+        }
+      }
+      return result;
+    };
+    ok = OnRankZero(readBack) && ok;
   }
 
   // Ranks that both have a cell type must agree on it, also when neither is
@@ -1139,11 +1136,11 @@ bool TestMissingCellTypes(const std::string& engine)
     const std::string filename = "test-cellgrid-write-mpi-missing-errors-" + engine + ".bp";
     cgtest::CellGridOptions tetOrder2 = tet(0.0);
     tetOrder2.ShapeOrder = 2;
+    const cgtest::CellGridOptions notRankZero = rank == 1 ? tet(0.0) : tetOrder2;
     ok = AllRanksThrowSame(
            [&]() {
              RemoveOnRankZero(filename);
-             WritePDS(
-               filename, engine, { { rank == 0 ? hex(0.0) : rank == 1 ? tet(0.0) : tetOrder2 } });
+             WritePDS(filename, engine, { { rank == 0 ? hex(0.0) : notRankZero } });
            },
            "Cell grid differs between MPI rank 1 and rank 2: 'shape/vtkDGTet/order' is 1 vs 2",
            "missing types: ranks disagree on a cell type") &&
