@@ -271,7 +271,8 @@ inline vtkSmartPointer<vtkPartitionedDataSet> MakePDS(
 /// Check one vtkCellGrid partition read back against \c o. The points
 /// are checked against \c pointOffset when given (a static shape read
 /// in a later step keeps the points of the first), against o.Offset
-/// otherwise.
+/// otherwise. A cell type with no cells in \c o must be missing: the
+/// reader leaves out cell types a partition has no cells of.
 inline bool CheckCellGrid(vtkDataObject* obj,
                           const CellGridOptions& o,
                           const std::string& label,
@@ -283,8 +284,13 @@ inline bool CheckCellGrid(vtkDataObject* obj,
   {
     return false;
   }
-  bool ok = Check(cg->GetCellTypes().size() == o.CellTypes.size(),
-                  label + ": expected " + std::to_string(o.CellTypes.size()) + " cell types, got " +
+  size_t typesWithCells = 0;
+  for (size_t t = 0; t < o.CellTypes.size(); ++t)
+  {
+    typesWithCells += CellsOf(o, t) > 0 ? 1 : 0;
+  }
+  bool ok = Check(cg->GetCellTypes().size() == typesWithCells,
+                  label + ": expected " + std::to_string(typesWithCells) + " cell types, got " +
                     std::to_string(cg->GetCellTypes().size()));
   ok = Check(cg->GetCellAttributeIds().size() == o.Scalars.size() + 1,
              label + ": expected " + std::to_string(o.Scalars.size() + 1) +
@@ -300,7 +306,24 @@ inline bool CheckCellGrid(vtkDataObject* obj,
   {
     const std::string& ct = o.CellTypes[t];
     const int npc = NodesPerCell(ct);
+    const int cells = CellsOf(o, t);
     const std::string where = label + " " + ct;
+    if (cells == 0)
+    {
+      ok = Check(cg->GetCellType(vtkStringToken(ct)) == nullptr,
+                 where + ": cell type without cells was read back") &&
+        ok;
+      for (const auto& name : o.Scalars)
+      {
+        auto* attr = cg->GetCellAttributeByName(name);
+        const auto space =
+          attr ? attr->GetCellTypeInfo(vtkStringToken(ct)).FunctionSpace : vtkStringToken();
+        ok = Check(!space.IsValid() || space.Data().empty(),
+                   where + ": " + name + " defined on a cell type without cells") &&
+          ok;
+      }
+      continue;
+    }
     auto info = shape->GetCellTypeInfo(vtkStringToken(ct));
     ok = Check(info.Order == o.ShapeOrder, where + ": shape order mismatch") && ok;
     auto* conn = info.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("connectivity"));
@@ -310,12 +333,12 @@ inline bool CheckCellGrid(vtkDataObject* obj,
       ok = false;
       continue;
     }
-    ok = Check(conn->GetNumberOfTuples() == o.CellsPerType && conn->GetNumberOfComponents() == npc,
+    ok = Check(conn->GetNumberOfTuples() == cells && conn->GetNumberOfComponents() == npc,
                where + ": connectivity has " + std::to_string(conn->GetNumberOfTuples()) + "x" +
                  std::to_string(conn->GetNumberOfComponents()) + " entries") &&
       ok;
     // The first corner of the last cell sits at x = 2 * (cells - 1) + offset.
-    const int c = o.CellsPerType - 1;
+    const int c = cells - 1;
     const auto p = static_cast<vtkIdType>(conn->GetComponent(c, 0));
     if (Check(p >= 0 && p < points->GetNumberOfTuples(), where + ": connectivity out of range"))
     {
@@ -339,7 +362,7 @@ inline bool CheckCellGrid(vtkDataObject* obj,
       }
       auto* values = attr->GetCellTypeInfo(vtkStringToken(ct))
                        .GetArrayForRoleAs<vtkDataArray>(vtkStringToken("values"));
-      if (!Check(values && values->GetNumberOfTuples() == o.CellsPerType &&
+      if (!Check(values && values->GetNumberOfTuples() == cells &&
                    values->GetNumberOfComponents() == npc,
                  where + ": " + o.Scalars[s] + " values have the wrong shape"))
       {
@@ -347,7 +370,7 @@ inline bool CheckCellGrid(vtkDataObject* obj,
         continue;
       }
       bool match = true;
-      for (int cell = 0; cell < o.CellsPerType && match; ++cell)
+      for (int cell = 0; cell < cells && match; ++cell)
       {
         for (int k = 0; k < npc && match; ++k)
         {

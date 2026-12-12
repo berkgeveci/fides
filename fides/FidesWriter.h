@@ -84,6 +84,12 @@ namespace fides
 ///    reader takes a kind whose connectivity is empty in a partition for
 ///    absent, so the partition reads back without the cells of that kind,
 ///    and with the values its cell fields have for them.
+///    A cell grid partition may lack cell types that other partitions have
+///    (not register them, or register them without cells): it puts an empty
+///    block of each variable of such a cell type, and reads back without
+///    the cell type either way. With engines other than BP5 and SST, every
+///    partition must therefore have cells of every cell type. A cell type
+///    with cells must have data in every role.
 /// 4. A first step in which no target has data is refused.
 /// 5. The kind of the file (data sets, cell grid, collection) is fixed by
 ///    the first step; a step without data takes the file's write path. So
@@ -112,7 +118,13 @@ namespace fides
 ///    on every rank and in every partition; the writer checks all of it, and
 ///    refuses a step that differs. For a cell grid (each cell-grid
 ///    collection item has its own), it is the cell types, attributes,
-///    function spaces, array names and element types. In a collection, the
+///    function spaces, array names and element types: the union of those of
+///    all its partitions on all ranks in its first step. Partitions may have
+///    different cell types (rule 3), but where two have the same cell type
+///    or cell attribute they must define it the same way, and all must use
+///    the same shape attribute. A later step may leave out cell types, but
+///    cannot add a cell type, attribute or variable, or change one. In a
+///    collection, the
 ///    ADIOS2 attributes that describe a cell grid's structure are written
 ///    once for the file and are not prefixed by the item name (only its
 ///    variables are), so cell-grid items that have the same cell attribute
@@ -267,14 +279,17 @@ public:
   /// steps. WriteCollection (below) further extends this to a third
   /// "collection" mode that cannot be mixed with either Write overload.
   ///
-  /// Each partition with data becomes one block of every cell-grid
-  /// variable, so all partitions, on all MPI ranks and in all steps, must
-  /// share one structure: cell types, cell attributes, function spaces,
-  /// array names and element types. Partitions without cells are skipped;
-  /// a partition with data in some roles but not others (e.g. no cells of
-  /// one of its cell types) is rejected, since empty blocks cannot be read
-  /// back. Under MPI this call is collective, and a rank without partitions
-  /// must still call it. See "Write rules" above.
+  /// The file describes the union of the structures (cell types, cell
+  /// attributes, function spaces, array names and element types) of all
+  /// partitions, on all MPI ranks, of the first step written. Partitions
+  /// may differ in the cell types they have cells of, but where two have
+  /// the same cell type or cell attribute they must define it the same way
+  /// (rule 7). Each partition with cells becomes one block of every
+  /// cell-grid variable, an empty one for the variables of a cell type it
+  /// has no cells of, which only the BP5 and SST engines read back (rule
+  /// 3). Partitions without cells are skipped. Under MPI this call is
+  /// collective, and a rank without partitions must still call it. See
+  /// "Write rules" above.
   void Write(const std::vector<CellGridPartitionInfo>& partitions);
 
   /// Write a multi-dataset (PDC) collection for the current step. Each

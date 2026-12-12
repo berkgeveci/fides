@@ -11,6 +11,7 @@
 // MPI tests (3 ranks) for vtkCellGrid writes, for the BP4 and BP5 engines:
 // partitioned datasets with empty ranks (including rank 0), several
 // partitions per rank and ranks that only get data in a later step;
+// partitions and ranks without cells of some cell type (BP5 only);
 // collections of cell-grid and data-set items spread over the ranks, also of
 // grids made by vtkUnstructuredGridToCellGrid; and
 // mismatches that must fail on every rank rather than leave some waiting.
@@ -257,31 +258,34 @@ bool TestErrors(const std::string& engine)
 
   cgtest::CellGridOptions order2 = Options(0.0);
   order2.ShapeOrder = 2;
-  ok = AllRanksThrow(writeWith(Rank() == 1 ? order2 : Options(0.0)),
-                     1,
-                     "differs between MPI rank 0 and rank 1",
-                     "MPI rank 1 failed: Cell grid differs between MPI rank 0 and rank 1",
-                     "errors: structure differs on rank 1") &&
+  // The ranks find a structure that differs together, and name the ranks.
+  ok = AllRanksThrowSame(writeWith(Rank() == 1 ? order2 : Options(0.0)),
+                         "Cell grid differs between MPI rank 0 and rank 1: "
+                         "'shape/vtkDGHex/order' is 1 vs 2",
+                         "errors: structure differs on rank 1") &&
     ok;
 
   cgtest::CellGridOptions floats = Options(0.0);
   floats.FloatScalars = true;
-  ok = AllRanksThrow(writeWith(Rank() == 2 ? floats : Options(0.0)),
-                     2,
-                     "variable 'scalar0/vtkDGHex'",
-                     "MPI rank 2 failed: Cell grid differs between MPI rank 0 and rank 2",
-                     "errors: element type differs on rank 2") &&
+  ok = AllRanksThrowSame(writeWith(Rank() == 2 ? floats : Options(0.0)),
+                         "Cell grid differs between MPI rank 0 and rank 2: variable "
+                         "'scalar0/vtkDGHex'",
+                         "errors: element type differs on rank 2") &&
     ok;
 
-  // A partition only rank 1 can see is invalid.
-  cgtest::CellGridOptions noTets = Options(0.0);
-  noTets.CellCounts = { 2, 0 };
-  ok = AllRanksThrow(writeWith(Rank() == 1 ? noTets : Options(0.0)),
-                     1,
-                     "must have cells of every cell type",
-                     "MPI rank 1 failed: Cell grid, partition 0",
-                     "errors: invalid partition on rank 1") &&
-    ok;
+  // Only BP5 reads back the empty blocks of a cell type without cells, and
+  // only rank 1 sees that it needs them.
+  if (engine == "BP4")
+  {
+    cgtest::CellGridOptions noTets = Options(0.0);
+    noTets.CellCounts = { 2, 0 };
+    ok = AllRanksThrow(writeWith(Rank() == 1 ? noTets : Options(0.0)),
+                       1,
+                       "Cell grid, partition 0: has no cells of cell type 'vtkDGTet'",
+                       "MPI rank 1 failed: Cell grid, partition 0: has no cells",
+                       "errors: BP4, cell type without cells on rank 1") &&
+      ok;
+  }
 
   // A static shape cannot be combined with ranks that only get data later.
   ok = AllRanksThrow(
@@ -982,6 +986,177 @@ bool TestConvertedCollection(const std::string& engine)
   return ok;
 }
 
+cgtest::CellGridOptions Only(const std::string& cellType, double offset)
+{
+  cgtest::CellGridOptions o = Options(offset);
+  o.CellTypes = { cellType };
+  return o;
+}
+
+/// vtkDGTet registered, with its attributes, but without cells.
+cgtest::CellGridOptions ZeroTets(double offset)
+{
+  cgtest::CellGridOptions o = Options(offset);
+  o.CellCounts = { 2, 0 };
+  return o;
+}
+
+/// Partitions without cells of some cell type, on ranks that each see only
+/// part of the cell types: every rank must still put a block of every
+/// variable, and the structure is the union over all ranks. BP5 only;
+/// other engines refuse.
+bool TestMissingCellTypes(const std::string& engine)
+{
+  const int rank = Rank();
+  const auto hex = [](double offset) { return Only("vtkDGHex", offset); };
+  const auto tet = [](double offset) { return Only("vtkDGTet", offset); };
+  const std::vector<cgtest::CellGridOptions> empty;
+  bool ok = true;
+
+  if (engine != "BP5")
+  {
+    // Only rank 2 lacks a cell type, and only once it knows what the other
+    // ranks have: it tells them, in a single cell grid and in an item.
+    const std::string filename = "test-cellgrid-write-mpi-missing-" + engine + ".bp";
+    ok = AllRanksThrow(
+           [&]() {
+             RemoveOnRankZero(filename);
+             WritePDS(filename, engine, { { rank == 2 ? hex(0.0) : Options(0.0) } });
+           },
+           2,
+           "Cell grid, partition 0: has no cells of cell type 'vtkDGTet'",
+           "MPI rank 2 failed: Cell grid, partition 0: has no cells of cell type 'vtkDGTet'",
+           "missing types: refused on " + engine) &&
+      ok;
+    ok = AllRanksThrow(
+           [&]() {
+             RemoveOnRankZero(filename);
+             fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+             writer.BeginStep();
+             writer.WriteCollection(
+               MakePDC({ { "x", GridPDS({ rank == 2 ? hex(0.0) : Options(0.0) }) } }));
+             writer.EndStep();
+             writer.Close();
+           },
+           2,
+           "Collection item 'x', partition 0: has no cells of cell type 'vtkDGTet'",
+           "MPI rank 2 failed: Collection item 'x', partition 0: has no cells of cell type",
+           "missing types: item refused on " + engine) &&
+      ok;
+  }
+  else
+  {
+    // In the first step, rank 0 has only hexes, rank 1 nothing and rank 2
+    // only tets: the ranks with data share no cell type.
+    ok = RoundTripPDS("missing",
+                      engine,
+                      { { { hex(0.0) }, { Options(10.0) } },
+                        { {}, { tet(110.0), ZeroTets(120.0) } },
+                        { { tet(200.0) }, { hex(210.0) } } }) &&
+      ok;
+    ok =
+      RoundTripPDS(
+        "zero",
+        engine,
+        { { { ZeroTets(0.0) } }, { { Options(100.0) } }, { { ZeroTets(200.0), hex(210.0) } } }) &&
+      ok;
+
+    // An item whose partitions lack cell types, next to one whose do not.
+    const std::string filename = "test-cellgrid-write-mpi-missing-pdc.bp";
+    RemoveOnRankZero(filename);
+    const std::vector<std::vector<std::vector<cgtest::CellGridOptions>>> mixed{
+      { { hex(0.0) }, empty, { tet(200.0) } },
+      { { tet(10.0) }, { ZeroTets(110.0) }, empty },
+    };
+    const std::vector<cgtest::CellGridOptions> full{ Options(300.0) };
+    {
+      fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+      for (const auto& step : mixed)
+      {
+        writer.BeginStep();
+        writer.WriteCollection(MakePDC({ { "mixed", GridPDS(step[static_cast<size_t>(rank)]) },
+                                         { "full", GridPDS(rank == 1 ? full : empty) } }));
+        writer.EndStep();
+      }
+      writer.Close();
+    }
+    MPI_Barrier(MPI_COMM_WORLD);
+    ok = OnRankZero([&]() {
+           fides::io::DataSetReader reader(
+             filename, fides::io::DataSetReader::DataModelInput::BPFile, /*streamSteps=*/true);
+           fides::metadata::MetaData selections;
+           bool result = true;
+           for (size_t step = 0; step < mixed.size(); ++step)
+           {
+             const std::string where = "missing types collection step " + std::to_string(step);
+             if (!Check(reader.PrepareNextStep(cgtest::Paths(filename)) == fides::StepStatus::OK,
+                        where + ": PrepareNextStep failed"))
+             {
+               return false;
+             }
+             auto container =
+               reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
+             auto pdc = fides::GetAsVTKPDC(*container);
+             if (!Check(pdc && pdc->GetNumberOfPartitionedDataSets() == 2,
+                        where + ": expected 2 items"))
+             {
+               result = false;
+               continue;
+             }
+             std::vector<cgtest::CellGridOptions> expected;
+             for (const auto& perRank : mixed[step])
+             {
+               expected.insert(expected.end(), perRank.begin(), perRank.end());
+             }
+             const std::vector<std::vector<cgtest::CellGridOptions>> items{ expected, full };
+             for (unsigned int i = 0; i < items.size(); ++i)
+             {
+               auto* pds = pdc->GetPartitionedDataSet(i);
+               const std::string item = where + " item " + std::to_string(i);
+               if (!Check(pds->GetNumberOfPartitions() == items[i].size(),
+                          item + ": wrong partition count"))
+               {
+                 result = false;
+                 continue;
+               }
+               for (unsigned int p = 0; p < items[i].size(); ++p)
+               {
+                 result = cgtest::CheckCellGrid(pds->GetPartitionAsDataObject(p),
+                                                items[i][p],
+                                                item + " partition " + std::to_string(p)) &&
+                   result;
+               }
+             }
+           }
+           return result;
+         }) &&
+      ok;
+  }
+
+  // Ranks that both have a cell type must agree on it, also when neither is
+  // rank 0: rank 1's tets differ from rank 2's.
+  {
+    const std::string filename = "test-cellgrid-write-mpi-missing-errors-" + engine + ".bp";
+    cgtest::CellGridOptions tetOrder2 = tet(0.0);
+    tetOrder2.ShapeOrder = 2;
+    ok = AllRanksThrowSame(
+           [&]() {
+             RemoveOnRankZero(filename);
+             WritePDS(
+               filename, engine, { { rank == 0 ? hex(0.0) : rank == 1 ? tet(0.0) : tetOrder2 } });
+           },
+           "Cell grid differs between MPI rank 1 and rank 2: 'shape/vtkDGTet/order' is 1 vs 2",
+           "missing types: ranks disagree on a cell type") &&
+      ok;
+  }
+
+  if (rank == 0 && ok)
+  {
+    std::cout << "TestMissingCellTypes (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
 /// Failures that only one rank can see, found before the writer's first
 /// collective call, must still reach every rank. Rank 1 mixes a data set
 /// and a cell grid, which the VTK extraction rejects; rank 2 mixes two
@@ -1110,6 +1285,7 @@ int main(int argc, char** argv)
     ok = TestStaticItem(engine) && ok;
     ok = TestStaticNamesDiffer(engine) && ok;
     ok = TestConvertedCollection(engine) && ok;
+    ok = TestMissingCellTypes(engine) && ok;
   }
 
   ok = AllRanks(ok);

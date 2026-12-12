@@ -165,6 +165,23 @@ add_test(NAME test-cellgrid-pdc-write
 )
 fides_test_workdir(test-cellgrid-pdc-write)
 
+# Cell grids whose partitions lack cell types that other partitions have.
+add_executable(test-cellgrid-missing-types test-cellgrid-missing-types.cxx)
+target_compile_definitions(test-cellgrid-missing-types PRIVATE ${MPI_DEFS})
+target_link_libraries(test-cellgrid-missing-types PRIVATE fides VTK::CommonCore
+  VTK::CommonDataModel VTK::FiltersCellGrid VTK::IOCellGrid ${MPI_LIBS})
+add_test(NAME test-cellgrid-missing-types
+  COMMAND test-cellgrid-missing-types
+)
+fides_test_workdir(test-cellgrid-missing-types)
+if(ADIOS2_HAVE_SST)
+  add_test(NAME test-cellgrid-missing-types-sst
+    COMMAND test-cellgrid-missing-types sst
+  )
+  set_tests_properties(test-cellgrid-missing-types-sst PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-cellgrid-missing-types-sst)
+endif()
+
 add_executable(test-pdc-item-blocks test-pdc-item-blocks.cxx)
 target_compile_definitions(test-pdc-item-blocks PRIVATE ${MPI_DEFS})
 target_link_libraries(test-pdc-item-blocks PRIVATE fides VTK::CommonCore

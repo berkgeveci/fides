@@ -9,8 +9,9 @@ items.
 
 A cell-grid item is written as a single cell grid is (see
 `cellgrid-write-mpi.md`): its partitions, on all MPI ranks, share one
-structure, and every rank defines its variables, so a rank without data for it
-in the first step can write it later. Its variables are written under the item
+structure (the union of theirs, see `cellgrid-missing-cell-types.md`), and
+every rank defines its variables, so a rank without data for it in the first
+step can write it later. Its variables are written under the item
 name (`<item>/<group>/<array>`). The ADIOS2 attributes that describe a cell
 grid's structure (`cell_types`, `<cell type>/shape`, `<attribute>/...` and
 `<attribute>/<cell type>/...`) stay file-scope and unprefixed, as the reader
@@ -31,7 +32,7 @@ data-set items, item by item:
   that passes both data-set and cell-grid partitions for one item is refused;
 - a cell-grid item keeps the structure of its first step; ranks that disagree
   on it in the first step are refused on every rank with the same message,
-  which names the lowest rank with data and the lowest rank that differs;
+  which names the two ranks that differ;
 - a cell-grid item without data on any rank in the first step is left out of
   the schema (and of the assembly), and one without data in a later step puts
   nothing and reads back with no partitions, unless it has a static attribute
@@ -73,4 +74,5 @@ read back holds a copy of it in each of those cell types' groups instead of
 one shared array. Arrays outside the cell-type groups, such as the points, are
 still written once. An array keeps its group when another array already has
 its name in the cell type's group. The partitions of one cell grid, or of one
-cell-grid item, must still all have the same cell types.
+cell-grid item, need not have the same cell types (see
+`cellgrid-missing-cell-types.md`).

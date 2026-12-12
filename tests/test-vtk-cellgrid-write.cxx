@@ -649,14 +649,6 @@ bool TestStructureErrors()
               "variable 'scalar0/vtkDGHex'",
               "errors: partitions with different element types");
 
-  cgtest::CellGridOptions twoTypes;
-  twoTypes.CellTypes = { "vtkDGHex", "vtkDGTet" };
-  cgtest::CellGridOptions noTets = twoTypes;
-  noTets.CellCounts = { 2, 0 };
-  expectThrow({ { cgtest::BuildCellGrid(twoTypes), cgtest::BuildCellGrid(noTets) } },
-              "must have cells of every cell type",
-              "errors: partition without cells of a registered cell type");
-
   cgtest::CellGridOptions more = base;
   more.Scalars = { "scalar0", "scalar1" };
   expectThrow({ { cgtest::BuildCellGrid(base) }, { cgtest::BuildCellGrid(more) } },
