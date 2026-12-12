@@ -149,6 +149,18 @@ void DataSetWriter::Write(const OutputBuilder& builder)
   this->Writer->WriteCollection(collectionItems, hasAssembly ? &assembly : nullptr);
 }
 
+void DataSetWriter::FailWrite(const std::string& localError)
+{
+  // The first collective call of Write, with this rank's error: it throws
+  // on every rank, those in Write included.
+  const std::string error = localError.empty()
+    ? std::string("DataSetWriter::FailWrite: the IR could not be prepared.")
+    : localError;
+  this->Writer->NegotiateWriteKind(FidesWriter::WriteKind::None, error);
+  // NegotiateWriteKind throws a non-empty error; this is not reached.
+  throw std::runtime_error(error);
+}
+
 void DataSetWriter::EndStep()
 {
   this->Writer->EndStep();

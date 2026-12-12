@@ -99,7 +99,42 @@ public:
 
   void SetCurrentTime(double t);
 
+  /// Write \c builder as the current step. Collective with MPI: every rank
+  /// calls it (or FailWrite, below), a rank without partitions with an IR
+  /// that has none. The IR must follow the write rules (see "Write rules" in
+  /// fides/internal/FidesWriter.h and "Writer constraints" in
+  /// docs/dev/ir.md); a write that breaks them throws on every rank and
+  /// leaves nothing in the file.
   void Write(const OutputBuilder& builder);
+
+  /// Take part in the current step's write from a rank that could not
+  /// prepare its IR, and throw: call it instead of Write with the reason.
+  /// Producing an IR (from Viskores, VTK, or anything else) can fail on one
+  /// MPI rank only, and the other ranks would then wait forever in the
+  /// collective calls of Write. FailWrite makes the same first collective
+  /// call as Write, so every rank throws instead: this rank with
+  /// \c localError, the others with "MPI rank <r> failed: " followed by the
+  /// message of the lowest rank that failed. A rank that calls Write and a
+  /// rank that calls FailWrite make one and the same sequence of collective
+  /// calls; a successful write makes no extra one. The step is ended, as by
+  /// any refused write (see FidesWriter's write rules, rule 9), and the
+  /// writer stays usable. Without MPI it throws \c localError.
+  ///
+  /// Every IR producer that writes through DataSetWriter under MPI must
+  /// catch its own failures and report them here (the Viskores writer,
+  /// fides::io::ViskoresDataSetWriter, and VTK's IO/Fides writer do):
+  /// \code
+  ///   fides::OutputBuilder builder;
+  ///   std::string error;
+  ///   try { /* fill builder */ }
+  ///   catch (const std::exception& e) { error = e.what(); }
+  ///   if (!error.empty())
+  ///   {
+  ///     writer.FailWrite(error); // throws on every rank
+  ///   }
+  ///   writer.Write(builder);
+  /// \endcode
+  [[noreturn]] void FailWrite(const std::string& localError);
 
   void EndStep();
 

@@ -100,10 +100,24 @@ void ViskoresDataSetWriter::SetCurrentTime(double t)
 void ViskoresDataSetWriter::Write(const viskores::cont::PartitionedDataSet& dataSets)
 {
   // With WriteAll off the set is the whole selection: empty means geometry
-  // only, so nothing but the named fields is extracted.
+  // only, so nothing but the named fields is extracted. The extraction can
+  // fail on one MPI rank only: report it through FailWrite, so that every
+  // rank throws instead of waiting in the write's collective calls.
   fides::OutputBuilder builder;
-  fides::internal::ExtractViskores(
-    dataSets, builder, this->WriteAll ? nullptr : &this->FieldsToWrite, std::string());
+  std::string error;
+  try
+  {
+    fides::internal::ExtractViskores(
+      dataSets, builder, this->WriteAll ? nullptr : &this->FieldsToWrite, std::string());
+  }
+  catch (const std::exception& e)
+  {
+    error = e.what();
+  }
+  if (!error.empty())
+  {
+    this->Writer->FailWrite(error);
+  }
   this->Writer->Write(builder);
 }
 
@@ -111,22 +125,35 @@ void ViskoresDataSetWriter::Write(const std::vector<std::string>& names,
                                   const std::vector<viskores::cont::PartitionedDataSet>& datasets,
                                   const conduit::Node* assembly)
 {
-  if (names.size() != datasets.size())
-  {
-    throw std::runtime_error("ViskoresDataSetWriter::Write: names.size() (" +
-                             std::to_string(names.size()) + ") and datasets.size() (" +
-                             std::to_string(datasets.size()) +
-                             ") must match: one name per partitioned dataset.");
-  }
+  // As above: a failure on one rank is reported to all of them.
   fides::OutputBuilder builder;
-  for (size_t i = 0; i < datasets.size(); ++i)
+  std::string error;
+  try
   {
-    fides::internal::ExtractViskores(
-      datasets[i], builder, this->WriteAll ? nullptr : &this->FieldsToWrite, names[i]);
+    if (names.size() != datasets.size())
+    {
+      throw std::runtime_error("ViskoresDataSetWriter::Write: names.size() (" +
+                               std::to_string(names.size()) + ") and datasets.size() (" +
+                               std::to_string(datasets.size()) +
+                               ") must match: one name per partitioned dataset.");
+    }
+    for (size_t i = 0; i < datasets.size(); ++i)
+    {
+      fides::internal::ExtractViskores(
+        datasets[i], builder, this->WriteAll ? nullptr : &this->FieldsToWrite, names[i]);
+    }
+    if (assembly != nullptr)
+    {
+      builder.SetAssembly(*assembly);
+    }
   }
-  if (assembly != nullptr)
+  catch (const std::exception& e)
   {
-    builder.SetAssembly(*assembly);
+    error = e.what();
+  }
+  if (!error.empty())
+  {
+    this->Writer->FailWrite(error);
   }
   this->Writer->Write(builder);
 }

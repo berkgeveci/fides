@@ -142,13 +142,16 @@ public:
   /// Set the current time value for this step.
   void SetCurrentTime(double t);
 
-  /// Write one partitioned dataset for the current step.
+  /// Write one partitioned dataset for the current step. Collective with
+  /// MPI, like DataSetWriter::Write: a failure to extract the data on one
+  /// rank throws on every rank (DataSetWriter::FailWrite).
   void Write(const viskores::cont::PartitionedDataSet& dataSets);
 
   /// Write a named collection for the current step (one `datasets[]`
   /// entry per input). Viskores has no assembly concept; an optional
   /// \c assembly tree in the IR's /assembly/ layout ({name, children[],
   /// datasets[]}, see docs/dev/ir.md) is attached verbatim when given.
+  /// Collective with MPI; a failure on one rank throws on every rank.
   void Write(const std::vector<std::string>& names,
              const std::vector<viskores::cont::PartitionedDataSet>& datasets,
              const conduit::Node* assembly = nullptr);

@@ -28,13 +28,18 @@ namespace
 /// \c in as a buffer of \c T. The file stores explicit cell types as uint8
 /// and vertex counts as int32, whatever integer type the producer used
 /// (int64 comes naturally out of numpy); the same buffer when it already
-/// has that type, an owned converted copy otherwise.
+/// has that type, an owned converted copy otherwise. An absent buffer stays
+/// absent, and a typed empty one (no cells) becomes a typed empty \c T.
 template <typename T>
 Buffer AsIntegersOf(const Buffer& in, const std::string& what)
 {
-  if (!in.IsValid() || in.Type == GetDataType<T>())
+  if (!in.HasType() || in.Type == GetDataType<T>())
   {
     return in;
+  }
+  if (!in.IsValid())
+  {
+    return Buffer(nullptr, 0, in.NumComponents, GetDataType<T>());
   }
   const size_t count = in.NumValues * static_cast<size_t>(in.NumComponents);
   Buffer out = AllocateBuffer<T>(in.NumValues, in.NumComponents);
@@ -119,6 +124,11 @@ void TranslateCoordinates(const OutputBuilder& ir,
   {
     pi.Coordinates = PartitionInfo::CoordType::Explicit;
     Buffer values = BufferFromNode(ir, cs, "values");
+    if (values.IsTypedEmpty())
+    {
+      // No points: the writer drops the partition (rule 3).
+      values.NumComponents = 3;
+    }
     if (values.IsValid() && values.NumComponents == 1)
     {
       // A flat xyz stream is still Vec3 points.
@@ -184,9 +194,19 @@ void TranslateCells(const OutputBuilder& ir, const conduit::Node& partition, Par
   if (type == "single_type")
   {
     pi.Cells = PartitionInfo::CellType::SingleType;
-    pi.SingleCellShape = ConvertStringToCellShape(RequireChild(cells, "shape").as_string());
-    pi.VertsPerCell = RequireChild(cells, "verts_per_cell").to_int64();
     pi.SingleTypeConnectivity = FlatBufferFromNode(ir, cells, "connectivity");
+    // A cell set without cells (typed empty or absent connectivity) may
+    // leave out its shape and vertex count: the schema takes them from the
+    // partitions with cells (rule 7 of the write rules).
+    const bool hasCells = pi.SingleTypeConnectivity.IsValid();
+    if (hasCells || cells.has_child("shape"))
+    {
+      pi.SingleCellShape = ConvertStringToCellShape(RequireChild(cells, "shape").as_string());
+    }
+    if (hasCells || cells.has_child("verts_per_cell"))
+    {
+      pi.VertsPerCell = RequireChild(cells, "verts_per_cell").to_int64();
+    }
     return;
   }
   if (type == "explicit")
@@ -216,8 +236,9 @@ void TranslateCells(const OutputBuilder& ir, const conduit::Node& partition, Par
       conn = FlatBufferFromNode(ir, cells[name], "connectivity");
       if (offsets.NumValues < 2)
       {
-        // No cells of this kind (offsets [0], or nothing): the same as an
-        // absent role.
+        // No cells of this kind (offsets [0], typed empty, or nothing): the
+        // same as an absent role, which is what the writer takes for a
+        // partition without cells of a kind (an invalid buffer).
         offsets = Buffer{};
         conn = Buffer{};
       }
@@ -337,13 +358,25 @@ std::vector<IRItem> ItemsFromIR(const OutputBuilder& ir)
           out.CellGrids.push_back(TranslateCellGrid(ir, partition["cell_grid"]));
           continue;
         }
-        if (!partition.has_child("coordinate_system") || !partition.has_child("cell_set"))
-        {
-          throw std::runtime_error(
-            "DataSetWriter: partition is missing coordinate_system or cell_set.");
-        }
         PartitionInfo pi;
+        if (!partition.has_child("coordinate_system"))
+        {
+          // A partition without points has no data, and the writer drops it
+          // (rule 3 of the write rules): pass it on as one without points.
+          pi.Coordinates = PartitionInfo::CoordType::Explicit;
+          out.DataSets.push_back(std::move(pi));
+          continue;
+        }
         TranslateCoordinates(ir, partition, pi);
+        if (pi.NumberOfPoints() == 0)
+        {
+          out.DataSets.push_back(std::move(pi));
+          continue;
+        }
+        if (!partition.has_child("cell_set"))
+        {
+          throw std::runtime_error("DataSetWriter: partition with points is missing cell_set.");
+        }
         TranslateCells(ir, partition, pi);
         TranslateFields(ir, partition, pi);
         out.DataSets.push_back(std::move(pi));
