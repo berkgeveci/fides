@@ -438,6 +438,21 @@ void ValidatePartitionInfo(const PartitionInfo& info)
     requireBuffer(info.PolyDataStripsConnectivity, "PolyDataStripsConnectivity");
   }
 
+  // Uniform and rectilinear coordinates are written as the grid they
+  // describe, whose cells are implied: the file has no variables for other
+  // cells with them, and the reader no data model.
+  if (info.Coordinates != PartitionInfo::CoordType::Explicit &&
+      info.Cells != PartitionInfo::CellType::Structured)
+  {
+    const bool uniform = info.Coordinates == PartitionInfo::CoordType::Uniform;
+    throw std::runtime_error(
+      std::string("A partition has ") + (uniform ? "uniform" : "rectilinear") +
+      " coordinates but cells that are not structured (single-type, explicit or polydata). " +
+      (uniform ? "Uniform" : "Rectilinear") +
+      " coordinates can only be written with structured cells; give the points of such a "
+      "partition as explicit coordinates.");
+  }
+
   if (info.Coordinates == PartitionInfo::CoordType::Uniform &&
       info.Cells == PartitionInfo::CellType::Structured)
   {

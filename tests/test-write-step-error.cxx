@@ -1225,8 +1225,11 @@ fides::FieldInfo PointField(size_t values, int components = 1, bool noBuffer = f
 /// array or a field with values but no buffer (they used to be left out
 /// without a word, or to fail in ADIOS2 after the step had started),
 /// explicit coordinates that do not have 3 components (they are put as 3
-/// per point), and a field that does not have one value per point or cell
-/// (as many are put as the partition has points or cells).
+/// per point), a field that does not have one value per point or cell
+/// (as many are put as the partition has points or cells), and uniform or
+/// rectilinear coordinates with cells that are not structured (only the
+/// coordinate variables were defined, so the put of the cells threw after
+/// the step had started, and a first step left the file unusable).
 bool TestPartitionArrays(const std::string& engine)
 {
   const std::string label = "partition arrays (" + engine + ")";
@@ -1251,6 +1254,20 @@ bool TestPartitionArrays(const std::string& engine)
       "the point field 'density' has 2 values on partition 0, which has 3 points" },
     { [](fides::PartitionInfo& p) { p.Fields = { PointField(4) }; },
       "the point field 'density' has 4 values on partition 0, which has 3 points" },
+    { [](fides::PartitionInfo& p) {
+       p.Coordinates = fides::PartitionInfo::CoordType::Uniform;
+       p.Dims[0] = 3;
+       p.Dims[1] = 1;
+       p.Dims[2] = 1;
+     },
+      "uniform coordinates but cells that are not structured" },
+    { [](fides::PartitionInfo& p) {
+       p.Coordinates = fides::PartitionInfo::CoordType::Rectilinear;
+       p.XCoords = fides::AllocateRawArray<double>(3);
+       p.YCoords = fides::AllocateRawArray<double>(1);
+       p.ZCoords = fides::AllocateRawArray<double>(1);
+     },
+      "rectilinear coordinates but cells that are not structured" },
   };
   bool ok = true;
   {

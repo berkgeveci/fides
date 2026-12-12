@@ -20,6 +20,8 @@
 
 #include <viskores/CellShape.h>
 #include <viskores/cont/ArrayHandle.h>
+#include <viskores/cont/ArrayHandleCartesianProduct.h>
+#include <viskores/cont/ArrayHandleUniformPointCoordinates.h>
 #include <viskores/cont/CellSetExplicit.h>
 #include <viskores/cont/CellSetSingleType.h>
 #include <viskores/cont/CoordinateSystem.h>
@@ -84,14 +86,24 @@ void RemoveBP(const std::string& filename)
   Barrier();
 }
 
+/// How a partition holds its points.
+enum class Coords
+{
+  Explicit,
+  Uniform,
+  Rectilinear
+};
+
 /// A partition: NumPoints points (i, Offset, 0), and cells of the given
-/// shapes, each on the first points; single-type or explicit.
+/// shapes, each on the first points; single-type or explicit. The points
+/// are the same however the partition holds them.
 struct Spec
 {
   bool SingleType;
   std::vector<viskores::UInt8> Shapes;
   viskores::Id NumPoints;
   double Offset;
+  Coords Points = Coords::Explicit;
 };
 
 viskores::IdComponent PointsOf(viskores::UInt8 shape)
@@ -117,6 +129,14 @@ Spec SingleTets(double offset)
 Spec SingleHexes(double offset)
 {
   return { true, { viskores::CELL_SHAPE_HEXAHEDRON }, 8, offset };
+}
+
+/// Image data or a rectilinear grid whose cells were made unstructured
+/// (as Tetrahedralize does) keeps its coordinates.
+Spec With(Spec spec, Coords points)
+{
+  spec.Points = points;
+  return spec;
 }
 
 Spec SingleNoCells(double offset)
@@ -170,8 +190,35 @@ viskores::cont::DataSet Build(const Spec& spec)
                         0.0f);
     pointField.push_back(spec.Offset + static_cast<double>(i));
   }
-  ds.AddCoordinateSystem(viskores::cont::CoordinateSystem(
-    "coords", viskores::cont::make_ArrayHandle(points, viskores::CopyFlag::On)));
+  const auto y = static_cast<viskores::FloatDefault>(spec.Offset);
+  if (spec.Points == Coords::Uniform)
+  {
+    ds.AddCoordinateSystem(viskores::cont::CoordinateSystem(
+      "coords",
+      viskores::cont::ArrayHandleUniformPointCoordinates(
+        viskores::Id3(spec.NumPoints, 1, 1), viskores::Vec3f(0, y, 0), viskores::Vec3f(1, 1, 1))));
+  }
+  else if (spec.Points == Coords::Rectilinear)
+  {
+    std::vector<viskores::FloatDefault> xs;
+    for (viskores::Id i = 0; i < spec.NumPoints; ++i)
+    {
+      xs.push_back(static_cast<viskores::FloatDefault>(i));
+    }
+    const std::vector<viskores::FloatDefault> ys{ y };
+    const std::vector<viskores::FloatDefault> zs{ 0 };
+    ds.AddCoordinateSystem(viskores::cont::CoordinateSystem(
+      "coords",
+      viskores::cont::make_ArrayHandleCartesianProduct(
+        viskores::cont::make_ArrayHandle(xs, viskores::CopyFlag::On),
+        viskores::cont::make_ArrayHandle(ys, viskores::CopyFlag::On),
+        viskores::cont::make_ArrayHandle(zs, viskores::CopyFlag::On))));
+  }
+  else
+  {
+    ds.AddCoordinateSystem(viskores::cont::CoordinateSystem(
+      "coords", viskores::cont::make_ArrayHandle(points, viskores::CopyFlag::On)));
+  }
 
   const std::vector<viskores::Id> connVec = Connectivity(spec);
   auto conn = viskores::cont::make_ArrayHandle(connVec, viskores::CopyFlag::On);
@@ -292,6 +339,15 @@ bool CheckPartition(const viskores::cont::DataSet& ds, const Spec& spec, const s
   {
     return false;
   }
+  const auto coords = ds.GetCoordinateSystem().GetDataAsMultiplexer().ReadPortal();
+  bool samePoints = true;
+  for (viskores::Id i = 0; i < spec.NumPoints; ++i)
+  {
+    const auto point = coords.Get(i);
+    samePoints = samePoints && point[0] == static_cast<viskores::FloatDefault>(i) &&
+      point[1] == static_cast<viskores::FloatDefault>(spec.Offset) && point[2] == 0;
+  }
+  ok = Check(samePoints, label + ": wrong points") && ok;
   const auto expectedConn = Connectivity(spec);
   size_t at = 0;
   for (size_t c = 0; c < spec.Shapes.size(); ++c)
@@ -458,6 +514,39 @@ bool TestRoundTrip()
            return CheckPartitions(fides::GetAsViskoresPDS(c), mixed[step], where);
          },
          "explicit") &&
+    ok;
+
+  // Uniform and rectilinear coordinates with unstructured cells are written
+  // as explicit coordinates. (The writer took them for a uniform or
+  // rectilinear grid, and left the cells out of the file.)
+  const std::vector<std::vector<Spec>> grids{
+    { With(SingleTets(0), Coords::Uniform),
+      With(SingleTets(10), Coords::Rectilinear),
+      With(SingleNoCells(20), Coords::Uniform) },
+    { With(SingleTets(30), Coords::Rectilinear), SingleTets(40) },
+  };
+  WritePDS("test-viskores-ugrid-layout-grids.bp", "BP5", grids);
+  ok = CheckSteps(
+         "test-viskores-ugrid-layout-grids.bp",
+         grids.size(),
+         [&](fides::DataContainer& c, size_t step, const std::string& where) {
+           return CheckPartitions(fides::GetAsViskoresPDS(c), grids[step], where);
+         },
+         "grids") &&
+    ok;
+  const std::vector<std::vector<Spec>> explicitGrids{
+    { With(ExplicitMixed(0), Coords::Uniform),
+      With(ExplicitTets(10), Coords::Rectilinear),
+      ExplicitMixed(20) },
+  };
+  WritePDS("test-viskores-ugrid-layout-explicit-grids.bp", "BP5", explicitGrids);
+  ok = CheckSteps(
+         "test-viskores-ugrid-layout-explicit-grids.bp",
+         explicitGrids.size(),
+         [&](fides::DataContainer& c, size_t step, const std::string& where) {
+           return CheckPartitions(fides::GetAsViskoresPDS(c), explicitGrids[step], where);
+         },
+         "explicit grids") &&
     ok;
 
   const std::vector<Items> items{

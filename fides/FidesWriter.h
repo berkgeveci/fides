@@ -157,8 +157,11 @@ namespace fides
 ///     writer refuses, as any other write it refuses, an array or a field
 ///     with values (NumValues > 0) but no buffer, explicit coordinates
 ///     that do not have 3 components, a field with values that does not
-///     have one per point (or per cell) of its partition, and a single-type
-///     cell shape the schema has no name for.
+///     have one per point (or per cell) of its partition, a single-type
+///     cell shape the schema has no name for, and uniform or rectilinear
+///     coordinates with cells that are not structured (give the points of
+///     such a partition as explicit coordinates; the Viskores extraction
+///     does).
 ///
 /// Every write checks these rules before it defines or puts anything, and
 /// agrees on them among the MPI ranks. Every write therefore makes

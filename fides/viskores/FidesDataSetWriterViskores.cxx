@@ -207,6 +207,19 @@ RawArray ExtractExplicitCoords(const viskores::cont::CoordinateSystem& coordSys)
       handle.AsArrayHandle<viskores::cont::ArrayHandle<viskores::Vec<double, 3>>>());
   }
 
+  // Uniform and rectilinear coordinates (of a data set whose cells are not
+  // structured, see ExtractPartition) have no array of points: make one.
+  if (handle.IsType<viskores::cont::ArrayHandleUniformPointCoordinates>() ||
+      handle.IsType<viskores::cont::ArrayHandleCartesianProduct<
+        viskores::cont::ArrayHandle<viskores::FloatDefault>,
+        viskores::cont::ArrayHandle<viskores::FloatDefault>,
+        viskores::cont::ArrayHandle<viskores::FloatDefault>>>())
+  {
+    viskores::cont::ArrayHandle<Vec3Default> points;
+    viskores::cont::ArrayCopy(handle, points);
+    return WrapVecArray<viskores::FloatDefault, 3>(points);
+  }
+
   // Fallback: try to extract through the flat-component path as 3-component
   // float / double.
   if (handle.IsBaseComponentType<viskores::FloatDefault>())
@@ -242,8 +255,17 @@ PartitionInfo ExtractPartition(const viskores::cont::DataSet& ds,
     viskores::cont::ArrayHandle<viskores::FloatDefault>,
     viskores::cont::ArrayHandle<viskores::FloatDefault>>;
 
-  bool isUniform = coordsHandle.IsType<UniformCoordType>();
-  bool isRect = coordsHandle.IsType<RectCoordType>();
+  // Uniform and rectilinear coordinates are written as such only with the
+  // structured cells they imply. With other cells (image data run through
+  // Tetrahedralize or Triangulate keeps its uniform coordinates), the file
+  // has no data model for them, so the points are written out as explicit
+  // coordinates.
+  const auto& cells = ds.GetCellSet();
+  const bool structured = cells.IsType<viskores::cont::CellSetStructured<3>>() ||
+    cells.IsType<viskores::cont::CellSetStructured<2>>() ||
+    cells.IsType<viskores::cont::CellSetStructured<1>>();
+  bool isUniform = structured && coordsHandle.IsType<UniformCoordType>();
+  bool isRect = structured && coordsHandle.IsType<RectCoordType>();
 
   if (isUniform)
   {
