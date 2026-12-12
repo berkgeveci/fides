@@ -76,6 +76,10 @@ fides_add_ir_test(test-empty-steps WORKDIR)
 # Random-access reads of variables that are not in every step.
 fides_add_ir_test(test-random-access-steps WORKDIR)
 
+# Per-item block selections (DATASET_BLOCK_SELECTION) of a collection, and
+# of the groups of a file read with a data model of one data set.
+fides_add_ir_test(test-pdc-item-blocks WORKDIR)
+
 # Writer engine semantics driven from hand-built IRs.
 fides_add_ir_test(test-ir-write WORKDIR)
 fides_add_ir_test(test-ir-aliasing WORKDIR)
@@ -377,7 +381,6 @@ endif()
 # Their sources stay in the tree, unregistered, until they are ported to the
 # IR (fides::io::DataSetWriter / ReadDataSet returning an OutputBuilder):
 #   test-cellgrid-missing-types (also -sst)
-#   test-pdc-item-blocks
 #   test-vtk-ugrid-layout (also -sst, -mpi)
 #   test-vtk-write-fields (also -mpi-<np>)
 #   test-write-step-error (also -mpi)
