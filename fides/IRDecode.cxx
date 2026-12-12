@@ -106,9 +106,9 @@ Buffer RequireBuffer(const OutputBuilder& builder,
 {
   RequireChild(parent, key);
   Buffer buffer = BufferFromNode(builder, parent, key);
-  if (!buffer.IsValid())
+  if (!buffer.HasType())
   {
-    throw std::runtime_error("Fides IR: " + Where(parent[key]) + " must not be empty.");
+    throw std::runtime_error("Fides IR: " + Where(parent[key]) + " must be a numeric array.");
   }
   return buffer;
 }

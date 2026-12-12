@@ -200,6 +200,18 @@ enum class MemorySpace
 /// (ADIOS inline engine, Conduit nodes) the deleter is a no-op that pins
 /// the producer's handle; for synchronous reads it is the default
 /// delete[].
+///
+/// A Buffer is in one of three states:
+/// - \e absent: default-constructed, no element type (HasType() is false).
+///   It stands for an array that is not there.
+/// - \e typed \e empty: no values (NumValues == 0), but an element type and
+///   a component count, for example \c Buffer(nullptr, 0, 3,
+///   DataType::Float64). It stands for an array of zero tuples: the
+///   connectivity of a cell set without cells, an empty block read from a
+///   file. HasType() is true and IsValid() is false.
+/// - \e valid: data and at least one value (IsValid()).
+/// Every Buffer built with the full constructor has a type, so is typed
+/// empty when it has no values.
 struct FIDES_EXPORT Buffer
 {
   /// Refcounted buffer holding the array data.
@@ -217,6 +229,10 @@ struct FIDES_EXPORT Buffer
   /// Memory address space the \c Data pointer is valid in.
   MemorySpace Space = MemorySpace::Host;
 
+  /// Whether \c Type was given (see HasType). Set by the full constructor;
+  /// false for a default-constructed (absent) Buffer.
+  bool TypeKnown = false;
+
   Buffer() = default;
 
   Buffer(std::shared_ptr<void> data,
@@ -229,6 +245,7 @@ struct FIDES_EXPORT Buffer
     , NumComponents(numComponents)
     , Type(type)
     , Space(space)
+    , TypeKnown(true)
   {
   }
 
@@ -259,8 +276,18 @@ struct FIDES_EXPORT Buffer
     return NumValues * static_cast<size_t>(NumComponents) * SizeOfDataType(Type);
   }
 
-  /// Whether this Buffer has data.
+  /// Whether this Buffer has data: a data pointer and at least one value.
   bool IsValid() const { return Data != nullptr && NumValues > 0; }
+
+  /// Whether this Buffer has an element type and a component count: true
+  /// for a valid Buffer and for a typed empty one, false for an absent one.
+  /// A Buffer with data is typed even when its members were assigned one
+  /// by one.
+  bool HasType() const { return TypeKnown || Data != nullptr; }
+
+  /// Whether this Buffer is an array of zero tuples with a known element
+  /// type (HasType() and NumValues == 0).
+  bool IsTypedEmpty() const { return NumValues == 0 && HasType(); }
 };
 
 /// Previous name of Buffer. Kept as an alias while the internal data

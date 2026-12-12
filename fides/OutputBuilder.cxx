@@ -112,6 +112,12 @@ Buffer BufferFromNode(const OutputBuilder& builder,
   }
   const conduit::Node& node = parent[key];
   const auto& dt = node.dtype();
+  if (dt.is_empty())
+  {
+    // A node without a value (Conduit's "empty" dtype) has no element type:
+    // the same as an absent leaf.
+    return Buffer{};
+  }
   const DataType type = ConduitDtypeToFidesDataType(dt);
   const size_t total = static_cast<size_t>(dt.number_of_elements());
   int numComponents = 1;
@@ -134,6 +140,8 @@ Buffer BufferFromNode(const OutputBuilder& builder,
   const size_t numValues = total / static_cast<size_t>(numComponents);
   if (total == 0)
   {
+    // A typed zero-length leaf: a typed empty Buffer, without a data
+    // pointer or an owner.
     return Buffer(nullptr, 0, numComponents, type, MemorySpace::Host);
   }
 
@@ -178,10 +186,78 @@ conduit::Node& OutputBuilder::AddPartition(conduit::Node& item)
   return item["partitions"].append();
 }
 
+namespace
+{
+/// The Conduit dtype of \c count elements of \c type.
+conduit::DataType ConduitDtype(DataType type, conduit::index_t count)
+{
+  switch (type)
+  {
+    case DataType::Float32:
+      return conduit::DataType::float32(count);
+    case DataType::Float64:
+      return conduit::DataType::float64(count);
+    case DataType::Int8:
+      return conduit::DataType::int8(count);
+    case DataType::Int16:
+      return conduit::DataType::int16(count);
+    case DataType::Int32:
+      return conduit::DataType::int32(count);
+    case DataType::Int64:
+      return conduit::DataType::int64(count);
+    case DataType::UInt8:
+      return conduit::DataType::uint8(count);
+    case DataType::UInt16:
+      return conduit::DataType::uint16(count);
+    case DataType::UInt32:
+      return conduit::DataType::uint32(count);
+    case DataType::UInt64:
+      return conduit::DataType::uint64(count);
+  }
+  throw std::runtime_error("BindBuffer: unknown element type.");
+}
+
+/// Write (or remove) the "<key>_num_components" sibling of a leaf just
+/// bound. The component count of a previous binding of the leaf must not
+/// survive it: a scalar rebinding would otherwise be read back with the
+/// old tuple shape.
+void SetNumComponents(conduit::Node& parent, const std::string& key, int numComponents)
+{
+  const std::string componentsKey = key + "_num_components";
+  if (numComponents != 1)
+  {
+    parent[componentsKey] = numComponents;
+  }
+  else if (parent.has_child(componentsKey))
+  {
+    parent.remove(componentsKey);
+  }
+}
+} // anonymous namespace
+
 void OutputBuilder::BindBuffer(conduit::Node& parent, const std::string& key, const Buffer& buffer)
 {
   if (!buffer.IsValid())
   {
+    if (!buffer.IsTypedEmpty())
+    {
+      // No element type (an absent buffer), or values without data: there
+      // is nothing to record.
+      return;
+    }
+    if (buffer.NumComponents < 1)
+    {
+      throw std::runtime_error("BindBuffer: '" + key + "' must have at least 1 component, got " +
+                               std::to_string(buffer.NumComponents) + ".");
+    }
+    // A typed zero-length leaf: an array of no elements of the buffer's
+    // dtype, owned by the node. It has no address to key an owner by, so it
+    // takes no entry in the lifetime table (two empty leaves cannot collide
+    // there), and BufferFromNode hands it back without a data pointer.
+    conduit::Node& dst = parent[key];
+    dst.reset();
+    dst.set(ConduitDtype(buffer.Type, 0));
+    SetNumComponents(parent, key, buffer.NumComponents);
     return;
   }
   // Keep the buffer alive for the lifetime of the IR. Binding the same
@@ -232,18 +308,7 @@ void OutputBuilder::BindBuffer(conduit::Node& parent, const std::string& key, co
       dst.set_external(const_cast<uint64_t*>(buffer.GetPointer<uint64_t>()), total);
       break;
   }
-  // The component count of a previous binding of this leaf must not
-  // survive it: a scalar rebinding would otherwise be read back with the
-  // old tuple shape.
-  const std::string componentsKey = key + "_num_components";
-  if (buffer.NumComponents != 1)
-  {
-    parent[componentsKey] = buffer.NumComponents;
-  }
-  else if (parent.has_child(componentsKey))
-  {
-    parent.remove(componentsKey);
-  }
+  SetNumComponents(parent, key, buffer.NumComponents);
 }
 
 void OutputBuilder::SetAssembly(const conduit::Node& tree)

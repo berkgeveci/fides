@@ -138,10 +138,30 @@ bool TestChildrenAndBuffers()
   const std::string absent = ErrorOf([&] { fides::RequireBuffer(builder, cells, "offsets"); });
   ok &= Check(Contains(absent, "cell_set") && Contains(absent, "'offsets'"),
               "RequireBuffer of an absent leaf: " + absent);
+  // A typed zero-length leaf is present: RequireBuffer returns it as a
+  // typed empty Buffer, whether the node owns it or BindBuffer made it.
   cells["empty"].set(std::vector<double>{});
-  const std::string empty = ErrorOf([&] { fides::RequireBuffer(builder, cells, "empty"); });
-  ok &= Check(Contains(empty, "cell_set/empty") && Contains(empty, "empty"),
-              "RequireBuffer of an empty leaf: " + empty);
+  fides::Buffer empty;
+  const std::string emptyError =
+    ErrorOf([&] { empty = fides::RequireBuffer(builder, cells, "empty"); });
+  ok &= Check(emptyError.empty() && empty.IsTypedEmpty() && !empty.IsValid() &&
+                empty.Type == fides::DataType::Float64 && empty.NumComponents == 1,
+              "RequireBuffer of a node-owned empty leaf is typed empty: " + emptyError);
+  builder.BindBuffer(cells, "empty_tuples", fides::Buffer(nullptr, 0, 4, fides::DataType::Int32));
+  fides::Buffer emptyTuples = fides::RequireBuffer(builder, cells, "empty_tuples");
+  ok &= Check(emptyTuples.IsTypedEmpty() && emptyTuples.Type == fides::DataType::Int32 &&
+                emptyTuples.NumComponents == 4 && emptyTuples.Data == nullptr,
+              "RequireBuffer of a bound empty leaf keeps its type and components");
+  fides::Buffer flatEmpty = fides::FlatBufferFromNode(builder, cells, "empty_tuples");
+  ok &= Check(flatEmpty.IsTypedEmpty() && flatEmpty.Type == fides::DataType::Int32 &&
+                flatEmpty.NumComponents == 1 && flatEmpty.NumValues == 0,
+              "FlatBufferFromNode of an empty leaf is a typed empty stream");
+  ok &= Check(!fides::FlatBufferFromNode(builder, cells, "absent").HasType(),
+              "FlatBufferFromNode of an absent leaf has no type");
+  cells["novalue"];
+  const std::string noValue = ErrorOf([&] { fides::RequireBuffer(builder, cells, "novalue"); });
+  ok &= Check(Contains(noValue, "cell_set/novalue") && Contains(noValue, "numeric array"),
+              "RequireBuffer of a node without a value: " + noValue);
 
   ok &= Check(fides::IsFusionType("fides/xgc") && fides::IsFusionType("fides/gx") &&
                 !fides::IsFusionType("uniform") && !fides::IsFusionType("explicit"),

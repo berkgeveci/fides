@@ -55,8 +55,10 @@ FIDES_EXPORT void ReadFloat64Triple(const conduit::Node& node, double out[3]);
 /// \c cell_set/start of a cell set node, or 0 0 0 when it has none.
 FIDES_EXPORT void ReadCellSetStart(const conduit::Node& cellSet, int64_t out[3]);
 
-/// fides::BufferFromNode for a bulk leaf that must be present and
-/// non-empty: errors otherwise.
+/// fides::BufferFromNode for a bulk leaf that must be present: errors when
+/// the leaf is absent (or holds no value). A typed zero-length leaf is
+/// present: it is returned as a typed empty Buffer (Buffer::IsTypedEmpty),
+/// so callers that need values check \c IsValid() themselves.
 FIDES_EXPORT Buffer RequireBuffer(const OutputBuilder& builder,
                                   const conduit::Node& parent,
                                   const std::string& key);
@@ -64,7 +66,8 @@ FIDES_EXPORT Buffer RequireBuffer(const OutputBuilder& builder,
 /// fides::BufferFromNode with the tuples flattened into one stream of
 /// values: for connectivity and offsets, which a reader may hand back as
 /// [cells, vertices per cell] tuples (a 2-D variable read as a vector).
-/// Returns an invalid Buffer when the leaf is absent.
+/// Returns an absent Buffer when the leaf is absent, and a typed empty one
+/// (with one component) for a typed zero-length leaf.
 FIDES_EXPORT Buffer FlatBufferFromNode(const OutputBuilder& builder,
                                        const conduit::Node& parent,
                                        const std::string& key);

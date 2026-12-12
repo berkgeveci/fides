@@ -338,6 +338,135 @@ bool TestRebindComponents()
   return ok;
 }
 
+// Typed zero-length leaves: a Buffer with an element type and no values is
+// bound as an empty array of that dtype (with its component count), and
+// reads back as a typed empty Buffer, told apart from an absent leaf.
+bool TestTypedEmptyLeaves()
+{
+  bool ok = true;
+  fides::OutputBuilder builder;
+  conduit::Node& part = builder.AddPartition(builder.AddItem());
+
+  ok &= Check(!fides::Buffer{}.HasType() && !fides::Buffer{}.IsTypedEmpty(),
+              "a default Buffer has no type");
+  const fides::Buffer typedEmpty(nullptr, 0, 3, fides::DataType::Float64);
+  ok &= Check(typedEmpty.HasType() && typedEmpty.IsTypedEmpty() && !typedEmpty.IsValid(),
+              "a Buffer built with a type and no values is typed empty, not valid");
+
+  struct Case
+  {
+    const char* Key;
+    fides::DataType Type;
+    conduit::index_t DtypeId;
+    int Components;
+  };
+  const Case cases[] = {
+    { "f32", fides::DataType::Float32, conduit::DataType::FLOAT32_ID, 1 },
+    { "f64", fides::DataType::Float64, conduit::DataType::FLOAT64_ID, 3 },
+    { "i8", fides::DataType::Int8, conduit::DataType::INT8_ID, 1 },
+    { "i32", fides::DataType::Int32, conduit::DataType::INT32_ID, 2 },
+    { "i64", fides::DataType::Int64, conduit::DataType::INT64_ID, 1 },
+    { "u8", fides::DataType::UInt8, conduit::DataType::UINT8_ID, 1 },
+    { "u16", fides::DataType::UInt16, conduit::DataType::UINT16_ID, 4 },
+    { "u64", fides::DataType::UInt64, conduit::DataType::UINT64_ID, 9 },
+  };
+  for (const auto& c : cases)
+  {
+    const std::string label = std::string("empty ") + c.Key + ": ";
+    builder.BindBuffer(part, c.Key, fides::Buffer(nullptr, 0, c.Components, c.Type));
+    ok &= Check(part.has_child(c.Key), label + "the leaf exists");
+    ok &=
+      Check(part[c.Key].dtype().id() == c.DtypeId && part[c.Key].dtype().number_of_elements() == 0,
+            label + "zero elements of the buffer's dtype");
+    const std::string compsKey = std::string(c.Key) + "_num_components";
+    ok &= Check(c.Components == 1
+                  ? !part.has_child(compsKey)
+                  : part.has_child(compsKey) && part[compsKey].to_int32() == c.Components,
+                label + "_num_components only when != 1");
+    const fides::Buffer back = fides::BufferFromNode(builder, part, c.Key);
+    ok &= Check(back.IsTypedEmpty() && !back.IsValid() && back.Data == nullptr &&
+                  back.NumValues == 0 && back.Type == c.Type && back.NumComponents == c.Components,
+                label + "reads back typed empty, with its type and components");
+  }
+
+  // An allocation of zero elements has a pointer; it is not kept.
+  {
+    fides::Buffer zero = fides::AllocateBuffer<int16_t>(0, 2);
+    std::weak_ptr<void> watcher = zero.Data;
+    builder.BindBuffer(part, "alloc", zero);
+    zero = fides::Buffer{};
+    ok &= Check(watcher.expired(), "an empty buffer's allocation is not kept by the builder");
+    const fides::Buffer back = fides::BufferFromNode(builder, part, "alloc");
+    ok &= Check(back.IsTypedEmpty() && back.Data == nullptr &&
+                  back.Type == fides::DataType::Int16 && back.NumComponents == 2,
+                "an empty allocation reads back typed empty");
+  }
+
+  // Absent stays absent: no type, no leaf; a node without a value too.
+  builder.BindBuffer(part, "absent", fides::Buffer{});
+  ok &= Check(!part.has_child("absent"), "an absent buffer is not bound");
+  const fides::Buffer absent = fides::BufferFromNode(builder, part, "absent");
+  ok &= Check(!absent.HasType() && !absent.IsTypedEmpty(), "an absent leaf reads back absent");
+  part["novalue"];
+  ok &= Check(!fides::BufferFromNode(builder, part, "novalue").HasType(),
+              "a node without a value reads back absent");
+  // Values without data are not an array either.
+  builder.BindBuffer(part, "nodata", fides::Buffer(nullptr, 4, 1, fides::DataType::Float32));
+  ok &= Check(!part.has_child("nodata"), "a buffer with values but no data is not bound");
+
+  // Rebinding a key from values to empty and back.
+  builder.BindBuffer(part, "rebind", WrapVec(std::vector<double>(6, 1.0), 3));
+  builder.BindBuffer(part, "rebind", fides::Buffer(nullptr, 0, 1, fides::DataType::Int32));
+  {
+    const fides::Buffer b = fides::BufferFromNode(builder, part, "rebind");
+    ok &= Check(b.IsTypedEmpty() && b.Type == fides::DataType::Int32 && b.NumComponents == 1 &&
+                  !part.has_child("rebind_num_components"),
+                "values rebound as empty: empty int32 scalars, no stale component count");
+  }
+  builder.BindBuffer(part, "rebind", fides::Buffer(nullptr, 0, 2, fides::DataType::Float32));
+  {
+    const fides::Buffer b = fides::BufferFromNode(builder, part, "rebind");
+    ok &= Check(b.IsTypedEmpty() && b.Type == fides::DataType::Float32 && b.NumComponents == 2,
+                "empty rebound as empty of another type and component count");
+  }
+  builder.BindBuffer(part, "rebind", WrapVec(std::vector<int64_t>{ 7, 8, 9 }));
+  {
+    const fides::Buffer b = fides::BufferFromNode(builder, part, "rebind");
+    ok &= Check(b.IsValid() && b.Type == fides::DataType::Int64 && b.NumValues == 3 &&
+                  b.NumComponents == 1 && b.GetValue<int64_t>(2) == 9 &&
+                  !part.has_child("rebind_num_components"),
+                "empty rebound as values: the values, no stale component count");
+  }
+
+  // The lifetime table: empty leaves take no entry, so two of them cannot
+  // collide on a null (or any) address, and they do not disturb the owners
+  // of the leaves with values.
+  {
+    fides::OutputBuilder b2;
+    conduit::Node& p = b2.AddPartition(b2.AddItem());
+    std::weak_ptr<void> watcher;
+    {
+      fides::Buffer values = WrapVec(std::vector<float>{ 1.f, 2.f });
+      watcher = values.Data;
+      b2.BindBuffer(p, "values", values);
+    }
+    b2.BindBuffer(p, "e1", fides::Buffer(nullptr, 0, 1, fides::DataType::Float64));
+    b2.BindBuffer(p, "e2", fides::Buffer(nullptr, 0, 3, fides::DataType::Int32));
+    ok &= Check(b2.LookupBufferLifetime(nullptr) == nullptr, "no owner is parked at null");
+    const fides::Buffer e1 = fides::BufferFromNode(b2, p, "e1");
+    const fides::Buffer e2 = fides::BufferFromNode(b2, p, "e2");
+    ok &= Check(e1.IsTypedEmpty() && e1.Type == fides::DataType::Float64 && e1.NumComponents == 1 &&
+                  e2.IsTypedEmpty() && e2.Type == fides::DataType::Int32 && e2.NumComponents == 3,
+                "two empty leaves keep their own types");
+    ok &= Check(!watcher.expired(), "the leaf with values keeps its owner");
+    const fides::Buffer v = fides::BufferFromNode(b2, p, "values");
+    ok &= Check(v.IsValid() && b2.LookupBufferLifetime(v.Data.get()) == v.Data &&
+                  v.GetValue<float>(1) == 2.f,
+                "the leaf with values is still recovered with its owner");
+  }
+  return ok;
+}
+
 int main(int, char**)
 {
   bool ok = true;
@@ -346,6 +475,7 @@ int main(int, char**)
   ok &= TestForeignLeaves();
   ok &= TestAssembly();
   ok &= TestRebindComponents();
+  ok &= TestTypedEmptyLeaves();
   if (!ok)
   {
     std::cerr << "test-ir-builder FAILED" << std::endl;

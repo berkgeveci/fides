@@ -46,6 +46,8 @@ namespace fides
 /// Buffers are bound zero-copy under named keys (e.g. "values",
 /// "x_values", "connectivity") via BindBuffer, which also writes a
 /// sibling "<key>_num_components" when the buffer is multi-component.
+/// An array of zero tuples is a typed zero-length leaf, which keeps its
+/// element type and component count; an absent array has no leaf.
 class FIDES_EXPORT OutputBuilder
 {
 public:
@@ -82,8 +84,17 @@ public:
   /// \c buffer.NumComponents != 1, writes a sibling node
   /// \c parent[key+"_num_components"] so consumers can recover the
   /// tuple count, and removes a sibling left by an earlier binding of
-  /// \c key otherwise. Invalid buffers are ignored (no node is created,
-  /// an existing one is left as it is).
+  /// \c key otherwise.
+  ///
+  /// A typed empty buffer (Buffer::IsTypedEmpty: no values, but an element
+  /// type) is bound as a typed zero-length leaf: \c parent[key] becomes an
+  /// array of zero elements of the buffer's dtype, with the
+  /// \c _num_components sibling when NumComponents != 1. It replaces
+  /// whatever \c key held. The leaf owns its (empty) storage and takes no
+  /// entry in the lifetime table, so its data pointer, if any, is dropped.
+  /// A buffer without an element type (a default-constructed Buffer), or
+  /// one with values but no data, is ignored: no node is created, an
+  /// existing one is left as it is.
   ///
   /// IR buffers are logically read-only views into the backing memory.
   /// Conduit's \c set_external API takes non-const pointers; the
@@ -162,8 +173,14 @@ FIDES_EXPORT FieldAssociation FieldAssociationFromString(const std::string& s);
 /// \c parent[key+"_num_components"] for multi-component buffers, and
 /// recovers the shared lifetime handle via
 /// \c builder.LookupBufferLifetime so the resulting Buffer keeps its
-/// backing storage alive zero-copy. Returns an invalid Buffer if
-/// \c key isn't present under \c parent or holds no elements.
+/// backing storage alive zero-copy.
+///
+/// Absent and empty leaves are told apart: when \c key isn't present under
+/// \c parent (or holds no value at all), the result is an absent Buffer
+/// (\c HasType() false). When the leaf is a typed zero-length array (see
+/// OutputBuilder::BindBuffer), the result is a typed empty Buffer: no data
+/// pointer, \c NumValues == 0, and the leaf's element type and component
+/// count (\c IsTypedEmpty() true). Neither is \c IsValid().
 ///
 /// A leaf that was not bound through BindBuffer (data the
 /// node owns after \c node.set(...), or a bare \c set_external) yields
