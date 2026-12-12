@@ -310,6 +310,13 @@ regular data-set and cell-grid shapes, with these limits:
   in some partition at the first step: variables are defined then.
 - The `dims` / `origin` / `spacing` / `start` triples, like buffers, may be
   strided, offset or in the other byte order.
+- `structured` cells keep each block's `cell_set/start` (the global index
+  of its first point; zeros when absent) over every coordinate type.
+  `uniform` coordinates write it with the coordinate system, as before;
+  over `rectilinear` and `array` coordinates it is written to the variable
+  `start` (`<item>/start` in a collection), which the schema names as
+  `cell_set.start`. Readers that predate it ignore it, and files written
+  without it read as before (every block starts at zero).
 - Explicit `cell_types` and `number_of_vertices` may be any integer type.
   The file stores them as uint8 and int32, so other types are converted
   (copied), and values that do not fit are rejected.

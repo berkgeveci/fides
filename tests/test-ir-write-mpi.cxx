@@ -9,8 +9,9 @@
 //============================================================================
 
 // Parallel writer-engine tests driven from hand-built IRs. Run under
-// mpiexec with 2 ranks. A rank that has no partition must still take part
-// in the collective write without corrupting the block layout: rank 0 alone
+// mpiexec with 3 ranks (any number from 2 works). A rank that has no
+// partition must still take part in the collective write without
+// corrupting the block layout: rank 0 alone
 // writes a uniform block (TestEmptyRankUniform) and a triangle block
 // (TestEmptyRankUnstructured); then every rank writes its own block
 // (TestAllRanksWithData). Rank 0 reads everything back on MPI_COMM_SELF.
@@ -544,6 +545,91 @@ bool TestRanksMustAgree()
   return ok;
 }
 
+/// A rectilinear block of 3x2x2 points starting at x = 2 * rank, with
+/// cell_set/start { 2 * rank, step, -1 } and a point field "temperature".
+void AddRectilinearBlock(fides::OutputBuilder& b, conduit::Node& item, int step)
+{
+  conduit::Node& part = b.AddPartition(item);
+  const double x0 = 2.0 * Rank();
+  part["coordinate_system/type"] = "rectilinear";
+  b.BindBuffer(
+    part["coordinate_system"], "x_values", WrapVec(std::vector<double>{ x0, x0 + 1, x0 + 2 }));
+  b.BindBuffer(part["coordinate_system"], "y_values", WrapVec(std::vector<double>{ 0, 1 }));
+  b.BindBuffer(part["coordinate_system"], "z_values", WrapVec(std::vector<double>{ 0, 1 }));
+  part["cell_set/type"] = "structured";
+  const int64_t dims[3] = { 3, 2, 2 };
+  part["cell_set/dims"].set(dims, 3);
+  const int64_t start[3] = { 2 * Rank(), step, -1 };
+  part["cell_set/start"].set(start, 3);
+  AddField(
+    b, part, "temperature", fides::FieldAssociation::Points, Ramp(12, 100.0 * step + Rank(), 1.0));
+}
+
+// The block start of structured cells over rectilinear points is written
+// by every rank. The last rank has no data in the first step: it defines
+// "start" with the others then, and writes its block in the second step.
+bool TestStructuredStartAcrossRanks()
+{
+  const std::string fname = "ir-write-mpi-structured-start.bp";
+  PrepareFile(fname);
+  const int last = Size() - 1;
+  {
+    fides::io::DataSetWriter writer(fname, MPI_COMM_WORLD);
+    for (int step = 0; step < 2; ++step)
+    {
+      fides::OutputBuilder b;
+      conduit::Node& item = b.AddItem();
+      if (step > 0 || Rank() != last)
+      {
+        AddRectilinearBlock(b, item, step);
+      }
+      writer.BeginStep();
+      writer.Write(b);
+      writer.EndStep();
+    }
+    writer.Close();
+  }
+  MPI_Barrier(MPI_COMM_WORLD);
+
+  bool ok = true;
+  if (Rank() == 0)
+  {
+    for (int step = 0; step < 2; ++step)
+    {
+      fides::io::DataSetReader reader(
+        fname, fides::io::DataSetReader::DataModelInput::BPFile, false, MPI_COMM_SELF);
+      std::unordered_map<std::string, std::string> paths{ { "source", fname } };
+      reader.ReadMetaData(paths);
+      fides::metadata::MetaData selections;
+      selections.Set(fides::keys::STEP_SELECTION(),
+                     fides::metadata::Index(static_cast<size_t>(step)));
+      auto ir = reader.ReadDataSet(paths, selections);
+      const int expected = step == 0 ? Size() - 1 : Size();
+      const std::string label = "structured start, step " + std::to_string(step);
+      ok &= Check(NumPartitions(*ir) == expected, label + ": one partition per rank with data");
+      for (int r = 0; ok && r < expected; ++r)
+      {
+        const conduit::Node& p = Part(*ir, r);
+        const std::string blockLabel = label + ", block " + std::to_string(r);
+        ok &= Check(p.has_path("cell_set/start"), blockLabel + ": start present");
+        if (p.has_path("cell_set/start"))
+        {
+          const conduit::int64* s = p["cell_set/start"].as_int64_ptr();
+          ok &= Check(s[0] == 2 * r && s[1] == step && s[2] == -1, blockLabel + ": start values");
+        }
+        ok &= FieldEquals(*ir, p, "temperature", Ramp(12, 100.0 * step + r, 1.0), blockLabel);
+      }
+    }
+    RemoveBP(fname);
+  }
+  ok = Agree(ok);
+  if (ok && Rank() == 0)
+  {
+    std::cout << "TestStructuredStartAcrossRanks passed" << std::endl;
+  }
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -569,6 +655,7 @@ int main(int argc, char** argv)
       ok &= TestEmptyRankCellGrid(1);
       ok &= TestRanksMustAgree();
       ok &= TestPolyDataRolesDifferAcrossRanks();
+      ok &= TestStructuredStartAcrossRanks();
     }
     catch (const std::exception& e)
     {

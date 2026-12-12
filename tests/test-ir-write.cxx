@@ -758,6 +758,194 @@ bool TestForeignLeavesWritten()
 }
 
 // --------------------------------------------------------------------------
+// Structured cells over rectilinear or array ("curvilinear") points keep
+// the global index of each block's first point (cell_set/start), which the
+// writer puts in the variable "start", as it does for uniform points.
+// --------------------------------------------------------------------------
+
+/// A structured block over rectilinear (3x2x2 points, x from x0) or array
+/// (2x2x2 points) coordinates, with cell_set/start and a point field
+/// "temperature" (base + i).
+conduit::Node& AddStructuredBlock(fides::OutputBuilder& b,
+                                  conduit::Node& item,
+                                  bool rectilinear,
+                                  const int64_t start[3],
+                                  double base)
+{
+  conduit::Node& part = b.AddPartition(item);
+  const double x0 = static_cast<double>(start[0]);
+  size_t nPts = 0;
+  if (rectilinear)
+  {
+    part["coordinate_system/type"] = "rectilinear";
+    b.BindBuffer(
+      part["coordinate_system"], "x_values", WrapVec(std::vector<double>{ x0, x0 + 1, x0 + 2 }));
+    b.BindBuffer(part["coordinate_system"], "y_values", WrapVec(std::vector<double>{ 0, 1 }));
+    b.BindBuffer(part["coordinate_system"], "z_values", WrapVec(std::vector<double>{ 0, 1 }));
+    const int64_t dims[3] = { 3, 2, 2 };
+    part["cell_set/dims"].set(dims, 3);
+    nPts = 12;
+  }
+  else
+  {
+    std::vector<double> pts;
+    for (int k = 0; k < 2; ++k)
+    {
+      for (int j = 0; j < 2; ++j)
+      {
+        for (int i = 0; i < 2; ++i)
+        {
+          pts.push_back(x0 + i);
+          pts.push_back(j);
+          pts.push_back(k);
+        }
+      }
+    }
+    part["coordinate_system/type"] = "array";
+    b.BindBuffer(part["coordinate_system"], "values", WrapVec(std::move(pts), 3));
+    const int64_t dims[3] = { 2, 2, 2 };
+    part["cell_set/dims"].set(dims, 3);
+    nPts = 8;
+  }
+  part["cell_set/type"] = "structured";
+  part["cell_set/start"].set(start, 3);
+  AddField(b, part, "temperature", fides::FieldAssociation::Points, Ramp(nPts, base));
+  return part;
+}
+
+/// Whether \c part has cell_set/start \c start and its "temperature".
+bool CheckStructuredBlock(const fides::OutputBuilder& ir,
+                          const conduit::Node& part,
+                          bool rectilinear,
+                          const int64_t start[3],
+                          double base,
+                          const std::string& label)
+{
+  bool ok =
+    Check(part["coordinate_system/type"].as_string() == (rectilinear ? "rectilinear" : "array"),
+          label + ": coordinate system");
+  ok &= Check(part.has_path("cell_set/start"), label + ": cell_set/start present");
+  if (part.has_path("cell_set/start"))
+  {
+    const conduit::int64* s = part["cell_set/start"].as_int64_ptr();
+    ok &= Check(s[0] == start[0] && s[1] == start[1] && s[2] == start[2],
+                label + ": cell_set/start values");
+  }
+  const conduit::Node* t = FindField(part, "temperature");
+  ok &= Check(t != nullptr, label + ": temperature present");
+  if (t)
+  {
+    ok &= SameDoubles(fides::BufferFromNode(ir, *t, "values"),
+                      Ramp(rectilinear ? 12 : 8, base),
+                      label + ": temperature");
+  }
+  return ok;
+}
+
+bool TestStructuredStart()
+{
+  bool ok = true;
+  // A data set of two blocks, in two steps whose starts differ.
+  for (bool rectilinear : { true, false })
+  {
+    const std::string kind = rectilinear ? "rectilinear" : "curvilinear";
+    const std::string fname = "ir-write-start-" + kind + ".bp";
+    auto startOf = [](int step, int blk, int64_t out[3]) {
+      out[0] = 2 * blk + 10 * step;
+      out[1] = step;
+      out[2] = -1;
+    };
+    RemoveBP(fname);
+    {
+      fides::io::DataSetWriter writer(fname);
+      for (int step = 0; step < 2; ++step)
+      {
+        fides::OutputBuilder b;
+        conduit::Node& item = b.AddItem();
+        for (int blk = 0; blk < 2; ++blk)
+        {
+          int64_t start[3];
+          startOf(step, blk, start);
+          AddStructuredBlock(b, item, rectilinear, start, 100.0 * step + blk);
+        }
+        writer.BeginStep();
+        writer.Write(b);
+        writer.EndStep();
+      }
+      writer.Close();
+    }
+    for (int step = 0; step < 2; ++step)
+    {
+      fides::metadata::MetaData selections;
+      selections.Set(fides::keys::STEP_SELECTION(),
+                     fides::metadata::Index(static_cast<size_t>(step)));
+      auto rb = Read(fname, selections);
+      const std::string label = "start: " + kind + " step " + std::to_string(step);
+      if (!Check(NumPartitions(*rb.IR) == 2, label + ": two partitions"))
+      {
+        ok = false;
+        continue;
+      }
+      for (int blk = 0; blk < 2; ++blk)
+      {
+        int64_t start[3];
+        startOf(step, blk, start);
+        ok &= CheckStructuredBlock(*rb.IR,
+                                   Part(*rb.IR, 0, blk),
+                                   rectilinear,
+                                   start,
+                                   100.0 * step + blk,
+                                   label + " block " + std::to_string(blk));
+      }
+    }
+    RemoveBP(fname);
+  }
+
+  // A collection with an item of each kind: each item has its own "start"
+  // ("<item>/start").
+  {
+    const std::string fname = "ir-write-start-collection.bp";
+    fides::OutputBuilder b;
+    for (bool rectilinear : { true, false })
+    {
+      conduit::Node& item = b.AddItem();
+      item["name"] = rectilinear ? "rect" : "curv";
+      for (int blk = 0; blk < 2; ++blk)
+      {
+        const int64_t start[3] = { 2 * blk, rectilinear ? 7 : 3, 0 };
+        AddStructuredBlock(b, item, rectilinear, start, blk);
+      }
+    }
+    WriteOneStep(fname, b);
+    auto rb = Read(fname);
+    const conduit::Node& items = rb.IR->GetOutputNode()["items"];
+    ok &= Check(items.number_of_children() == 2, "start: collection has two items");
+    for (conduit::index_t i = 0; ok && i < items.number_of_children(); ++i)
+    {
+      const bool rectilinear = items[i]["name"].as_string() == "rect";
+      const std::string label = "start: collection item " + items[i]["name"].as_string();
+      if (!Check(NumPartitions(*rb.IR, static_cast<int>(i)) == 2, label + ": two partitions"))
+      {
+        ok = false;
+        break;
+      }
+      for (int blk = 0; blk < 2; ++blk)
+      {
+        const int64_t start[3] = { 2 * blk, rectilinear ? 7 : 3, 0 };
+        ok &= CheckStructuredBlock(*rb.IR,
+                                   Part(*rb.IR, static_cast<int>(i), blk),
+                                   rectilinear,
+                                   start,
+                                   blk,
+                                   label + " block " + std::to_string(blk));
+      }
+    }
+    RemoveBP(fname);
+  }
+  return ok;
+}
+
+// --------------------------------------------------------------------------
 // Whole-dataset fields are written as field data: one block per partition,
 // any length, any number of components.
 // --------------------------------------------------------------------------
@@ -1436,6 +1624,7 @@ int main(int argc, char** argv)
     ok &= TestMismatchedSizesRejected();
     ok &= TestImplicitCoordsWithUnstructuredCellsRejected();
     ok &= TestForeignLeavesWritten();
+    ok &= TestStructuredStart();
     ok &= TestWholeDataSetFields();
     ok &= TestInconsistentFieldsRejected();
     ok &= TestCollectionFieldsPerItemAcrossSteps();

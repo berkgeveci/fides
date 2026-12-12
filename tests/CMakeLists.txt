@@ -70,7 +70,7 @@ if(FIDES_USE_MPI)
   target_link_libraries(test-ir-write-mpi PRIVATE fides adios2::adios2 conduit::conduit ${MPI_LIBS})
   add_test(NAME test-ir-write-mpi
     COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
-      ${MPIEXEC_NUMPROC_FLAG} 2 $<TARGET_FILE:test-ir-write-mpi>
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-ir-write-mpi>
   )
   fides_test_workdir(test-ir-write-mpi)
   # A rank that takes the wrong collective path makes this test hang

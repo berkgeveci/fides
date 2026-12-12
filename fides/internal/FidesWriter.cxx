@@ -795,7 +795,12 @@ void FillDataSetBody(const PartitionInfo& info,
   // cell_set
   if (info.Cells == PartitionInfo::CellType::Structured)
   {
-    fides::predefined::CreateStructuredCellset(alloc, body, "dims");
+    // The global point index of each block's first point: uniform
+    // coordinates carry it themselves, rectilinear and explicit ones do not,
+    // so the cell set names the variable "start" (readers that predate it
+    // ignore it).
+    fides::predefined::CreateStructuredCellset(
+      alloc, body, "dims", info.Coordinates == PartitionInfo::CoordType::Uniform ? "" : "start");
   }
   else if (info.Cells == PartitionInfo::CellType::SingleType)
   {
@@ -2456,11 +2461,12 @@ struct FidesWriter::Impl
     std::vector<size_t> count = { this->LocalPoints, 3 };
     DefineVariable(this->IO, this->PrefixedName("coordinates"), coordType, shape, offset, count);
 
-    // Dims: 3 values per block
+    // Dims and start: 3 values per block
     shape = { 3 * this->TotalNumberOfDataSets };
     offset = { 3 * this->DataSetOffset };
     count = { 3 * this->NumberOfDataSets };
     this->IO.DefineVariable<size_t>(this->PrefixedName("dims"), shape, offset, count);
+    this->IO.DefineVariable<int64_t>(this->PrefixedName("start"), shape, offset, count);
   }
 
   void DefineRectilinearVariables(DataType coordType)
@@ -2471,6 +2477,7 @@ struct FidesWriter::Impl
     offset = { 3 * this->DataSetOffset };
     size = { 3 * this->NumberOfDataSets };
     this->IO.DefineVariable<size_t>(this->PrefixedName("dims"), shape, offset, size);
+    this->IO.DefineVariable<int64_t>(this->PrefixedName("start"), shape, offset, size);
 
     shape = { this->TotalXCoords };
     offset = { this->XCoordsOffset };
@@ -2698,9 +2705,12 @@ struct FidesWriter::Impl
 
     size_t n = partitions.size();
     this->DimsBuffer.resize(n * 3);
+    this->StartBuffer.resize(n * 3);
 
     auto dimsVar = this->IO.InquireVariable<size_t>(this->PrefixedName("dims"));
     dimsVar.SetShape({ 3 * this->TotalNumberOfDataSets });
+    auto startVar = this->IO.InquireVariable<int64_t>(this->PrefixedName("start"));
+    startVar.SetShape({ 3 * this->TotalNumberOfDataSets });
 
     for (size_t i = 0; i < n; i++)
     {
@@ -2737,6 +2747,12 @@ struct FidesWriter::Impl
       this->DimsBuffer[i * 3 + 1] = ny;
       this->DimsBuffer[i * 3 + 2] = nz;
       this->Engine.Put<size_t>(dimsVar, &this->DimsBuffer[i * 3], adios2::Mode::Sync);
+      startVar.SetSelection(sel);
+      for (size_t j = 0; j < 3; j++)
+      {
+        this->StartBuffer[i * 3 + j] = p.Start[j];
+      }
+      this->Engine.Put<int64_t>(startVar, &this->StartBuffer[i * 3], adios2::Mode::Sync);
 
       xcOff += nx;
       ycOff += ny;
@@ -2769,20 +2785,27 @@ struct FidesWriter::Impl
   {
     size_t n = partitions.size();
     this->DimsBuffer.resize(n * 3);
+    this->StartBuffer.resize(n * 3);
 
     auto dimsVar = this->IO.InquireVariable<size_t>(this->PrefixedName("dims"));
     dimsVar.SetShape({ 3 * this->TotalNumberOfDataSets });
+    auto startVar = this->IO.InquireVariable<int64_t>(this->PrefixedName("start"));
+    startVar.SetShape({ 3 * this->TotalNumberOfDataSets });
 
     for (size_t i = 0; i < n; i++)
     {
       const auto& p = partitions[i];
-      this->DimsBuffer[i * 3 + 0] = p.Dims[0];
-      this->DimsBuffer[i * 3 + 1] = p.Dims[1];
-      this->DimsBuffer[i * 3 + 2] = p.Dims[2];
+      for (size_t j = 0; j < 3; j++)
+      {
+        this->DimsBuffer[i * 3 + j] = p.Dims[j];
+        this->StartBuffer[i * 3 + j] = p.Start[j];
+      }
 
       adios2::Box<adios2::Dims> sel({ i * 3 + (3 * this->DataSetOffset) }, { 3 });
       dimsVar.SetSelection(sel);
+      startVar.SetSelection(sel);
       this->Engine.Put<size_t>(dimsVar, &this->DimsBuffer[i * 3], adios2::Mode::Sync);
+      this->Engine.Put<int64_t>(startVar, &this->StartBuffer[i * 3], adios2::Mode::Sync);
     }
   }
 
