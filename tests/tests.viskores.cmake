@@ -16,6 +16,20 @@ add_test(NAME test-legacy-bp4
     ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
 )
 
+add_executable(test-block-selection-cache test-block-selection-cache.cxx)
+viskores_add_target_information(test-block-selection-cache
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-block-selection-cache.cxx)
+target_compile_definitions(test-block-selection-cache PRIVATE ${MPI_DEFS})
+target_link_libraries(test-block-selection-cache
+  PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
+add_test(NAME test-block-selection-cache
+  COMMAND test-block-selection-cache
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+
 add_executable(test-unstructured-grids test-unstructured-grids.cxx)
 viskores_add_target_information(test-unstructured-grids
                             DROP_UNUSED_SYMBOLS
@@ -54,6 +68,18 @@ add_test(NAME test-viskores-write
 )
 fides_test_workdir(test-viskores-write)
 
+add_executable(test-viskores-ugrid-layout test-viskores-ugrid-layout.cxx)
+viskores_add_target_information(test-viskores-ugrid-layout
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-viskores-ugrid-layout.cxx)
+target_compile_definitions(test-viskores-ugrid-layout PRIVATE ${MPI_DEFS})
+target_link_libraries(test-viskores-ugrid-layout PRIVATE fides ${MPI_LIBS} ${TEST_DEP_LIBS})
+add_test(NAME test-viskores-ugrid-layout
+  COMMAND test-viskores-ugrid-layout
+)
+fides_test_workdir(test-viskores-ugrid-layout)
+
 if(FIDES_USE_MPI)
   add_executable(test-viskores-write-mpi test-viskores-write-mpi.cxx)
   viskores_add_target_information(test-viskores-write-mpi
@@ -66,6 +92,14 @@ if(FIDES_USE_MPI)
       ${MPIEXEC_NUMPROC_FLAG} 2 $<TARGET_FILE:test-viskores-write-mpi>
   )
   fides_test_workdir(test-viskores-write-mpi)
+
+  add_test(NAME test-viskores-ugrid-layout-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-viskores-ugrid-layout>
+  )
+  # A collective mismatch shows up as a hang, not a failure.
+  set_tests_properties(test-viskores-ugrid-layout-mpi PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-viskores-ugrid-layout-mpi)
 endif()
 
 add_executable(test-write test-write.cxx)

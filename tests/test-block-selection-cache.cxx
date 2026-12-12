@@ -7,10 +7,11 @@
 //  PURPOSE.  See the above copyright notice for more information.
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/FidesTypes.h>
 #include <fides/Keys.h>
+#include <fides/OutputBuilder.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/Bounds.h>
 #include <viskores/cont/PartitionedDataSet.h>
@@ -57,8 +58,8 @@ viskores::cont::PartitionedDataSet Read(fides::io::DataSetReader& reader,
                                         const Paths& paths,
                                         const std::vector<size_t>& blocks)
 {
-  auto container = reader.ReadDataSet(paths, SelectBlocks(blocks), fides::DataSetType::Viskores);
-  return fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, SelectBlocks(blocks));
+  return fides::ToViskores(*ir);
 }
 
 /// Compares a read from \c reader against a read of the same blocks from a

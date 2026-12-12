@@ -16,7 +16,8 @@
 // with the partitions of each step split across the ranks.
 
 #include <fides/DataSetReader.h>
-#include <fides/FidesDataSetWriter.h>
+#include <fides/OutputBuilder.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/CellShape.h>
 #include <viskores/cont/ArrayHandle.h>
@@ -275,12 +276,12 @@ viskores::cont::PartitionedDataSet MyPDS(const std::vector<Spec>& specs)
   return pds;
 }
 
-fides::io::FidesDataSetWriter MakeWriter(const std::string& filename, const std::string& engine)
+fides::io::ViskoresDataSetWriter MakeWriter(const std::string& filename, const std::string& engine)
 {
 #if FIDES_USE_MPI
-  return fides::io::FidesDataSetWriter(filename, MPI_COMM_WORLD, engine);
+  return fides::io::ViskoresDataSetWriter(filename, MPI_COMM_WORLD, engine);
 #else
-  return fides::io::FidesDataSetWriter(filename, engine);
+  return fides::io::ViskoresDataSetWriter(filename, engine);
 #endif
 }
 
@@ -317,7 +318,7 @@ void WritePDC(const std::string& filename,
       datasets.push_back(MyPDS(item.second));
     }
     writer.BeginStep();
-    writer.WriteCollection(names, datasets);
+    writer.Write(names, datasets);
     writer.EndStep();
   }
   writer.Close();
@@ -419,7 +420,7 @@ std::unordered_map<std::string, std::string> Paths(const std::string& filename)
 /// Read \c filename on rank 0 step by step and check every step.
 bool CheckSteps(const std::string& filename,
                 size_t numSteps,
-                const std::function<bool(fides::DataContainer&, size_t, const std::string&)>& check,
+                const std::function<bool(fides::OutputBuilder&, size_t, const std::string&)>& check,
                 const std::string& label)
 {
   bool ok = true;
@@ -497,8 +498,8 @@ bool TestRoundTrip()
   bool ok = CheckSteps(
     "test-viskores-ugrid-layout-single.bp",
     single.size(),
-    [&](fides::DataContainer& c, size_t step, const std::string& where) {
-      return CheckPartitions(fides::GetAsViskoresPDS(c), single[step], where);
+    [&](fides::OutputBuilder& c, size_t step, const std::string& where) {
+      return CheckPartitions(fides::ToViskores(c), single[step], where);
     },
     "single");
 
@@ -510,8 +511,8 @@ bool TestRoundTrip()
   ok = CheckSteps(
          "test-viskores-ugrid-layout-explicit.bp",
          mixed.size(),
-         [&](fides::DataContainer& c, size_t step, const std::string& where) {
-           return CheckPartitions(fides::GetAsViskoresPDS(c), mixed[step], where);
+         [&](fides::OutputBuilder& c, size_t step, const std::string& where) {
+           return CheckPartitions(fides::ToViskores(c), mixed[step], where);
          },
          "explicit") &&
     ok;
@@ -529,8 +530,8 @@ bool TestRoundTrip()
   ok = CheckSteps(
          "test-viskores-ugrid-layout-grids.bp",
          grids.size(),
-         [&](fides::DataContainer& c, size_t step, const std::string& where) {
-           return CheckPartitions(fides::GetAsViskoresPDS(c), grids[step], where);
+         [&](fides::OutputBuilder& c, size_t step, const std::string& where) {
+           return CheckPartitions(fides::ToViskores(c), grids[step], where);
          },
          "grids") &&
     ok;
@@ -543,8 +544,8 @@ bool TestRoundTrip()
   ok = CheckSteps(
          "test-viskores-ugrid-layout-explicit-grids.bp",
          explicitGrids.size(),
-         [&](fides::DataContainer& c, size_t step, const std::string& where) {
-           return CheckPartitions(fides::GetAsViskoresPDS(c), explicitGrids[step], where);
+         [&](fides::OutputBuilder& c, size_t step, const std::string& where) {
+           return CheckPartitions(fides::ToViskores(c), explicitGrids[step], where);
          },
          "explicit grids") &&
     ok;
@@ -554,8 +555,8 @@ bool TestRoundTrip()
       { "e", { ExplicitNoCells(30), ExplicitMixed(40), ExplicitTets(50) } } },
   };
   WritePDC("test-viskores-ugrid-layout-pdc.bp", "BP5", items);
-  auto checkItems = [&](fides::DataContainer& c, size_t step, const std::string& where) {
-    auto pdc = fides::GetAsViskoresCollection(c);
+  auto checkItems = [&](fides::OutputBuilder& c, size_t step, const std::string& where) {
+    auto pdc = fides::ToViskoresCollection(c);
     bool good = Check(pdc.size() == 2, where + ": wrong items");
     for (size_t i = 0; good && i < 2; ++i)
     {

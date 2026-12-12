@@ -62,6 +62,13 @@ fides_add_ir_test(test-conduit-multiblock
   ARGS ${CMAKE_CURRENT_SOURCE_DIR}/test-conduit-cellgrid.json)
 target_link_libraries(test-conduit-multiblock PRIVATE fides_rapidjson)
 
+# Reads of partitions with empty blocks (written with the raw ADIOS2 API),
+# in the IR and, with Viskores, through fides::ToViskores.
+fides_add_ir_test(test-empty-blocks WORKDIR)
+if(FIDES_USE_VISKORES)
+  target_link_libraries(test-empty-blocks PRIVATE ${TEST_DEP_LIBS})
+endif()
+
 # Writer engine semantics driven from hand-built IRs.
 fides_add_ir_test(test-ir-write WORKDIR)
 fides_add_ir_test(test-ir-aliasing WORKDIR)
@@ -362,13 +369,10 @@ endif()
 # GetAsViskores*, ReadDataSet with a fides::DataSetType, VTK data types).
 # Their sources stay in the tree, unregistered, until they are ported to the
 # IR (fides::io::DataSetWriter / ReadDataSet returning an OutputBuilder):
-#   test-block-selection-cache (Viskores)
 #   test-cellgrid-missing-types (also -sst)
-#   test-empty-blocks
 #   test-empty-steps
 #   test-pdc-item-blocks
 #   test-random-access-steps
-#   test-viskores-ugrid-layout (Viskores; also -mpi)
 #   test-vtk-ugrid-layout (also -sst, -mpi)
 #   test-vtk-write-fields (also -mpi-<np>)
 #   test-write-step-error (also -mpi)
