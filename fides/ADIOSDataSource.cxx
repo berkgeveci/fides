@@ -636,9 +636,12 @@ fides::RawArray ReadMultiBlockVariableInternal(std::shared_ptr<adios2::Engine> r
 {
   auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
   size_t bufSize = 0;
+  std::vector<size_t> blockSizes;
+  blockSizes.reserve(blocks.size());
   for (const auto& blockId : blocks)
   {
     const auto memoryRequirements = GetVariableMemoryRequirements(blocksInfo, varADIOS2, blockId);
+    blockSizes.push_back(memoryRequirements.Size);
     bufSize += memoryRequirements.Size;
   }
 
@@ -653,18 +656,11 @@ fides::RawArray ReadMultiBlockVariableInternal(std::shared_ptr<adios2::Engine> r
   for (size_t i = 0; i < blocks.size(); ++i)
   {
     auto blockId = blocks[i];
-    if (i > 0)
-    {
-      const auto& blockShape = blocksInfo[blockId].Count;
-      size_t size = 1;
-      for (auto n : blockShape)
-      {
-        size *= n;
-      }
-      buffer += size;
-    }
     varADIOS2.SetBlockSelection(blockId);
     reader->Get(varADIOS2, buffer, mode);
+    // The next block goes right after this one, so advance by this block's
+    // size.
+    buffer += blockSizes[i];
   }
 
   return raw;
