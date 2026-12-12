@@ -52,6 +52,43 @@ holds `NumValues * NumComponents` elements.
 `fides::BufferFromNode(builder, parent, key)` is the inverse: it reads a
 leaf with the layout it declares and recovers its owner.
 
+#### Typed zero-length leaves
+
+An array of zero tuples is not the same as no array: the connectivity of a
+single-type cell set without cells, the cell field of a partition without
+cells, an empty block of a file. Its element type and component count still
+matter (the writer defines a variable and a field from them, and the MPI
+ranks agree on them), so the IR keeps it as a **typed zero-length leaf**: a
+Conduit array of zero elements of the leaf's dtype, with the
+`<key>_num_components` sibling when the component count is not 1.
+
+A `Buffer` is in one of three states:
+
+| state | how it is made | `HasType()` | `IsValid()` | in the IR |
+|---|---|---|---|---|
+| absent | `Buffer{}` | false | false | no leaf |
+| typed empty | `Buffer(nullptr, 0, components, type)` (any Buffer built with a type and no values) | true | false | typed zero-length leaf |
+| valid | data and `NumValues > 0` | true | true | external leaf |
+
+`IsTypedEmpty()` is `HasType() && NumValues == 0`.
+
+- `BindBuffer` of a typed empty buffer replaces whatever the key held with
+  a typed zero-length leaf. The leaf owns its (empty) storage and takes no
+  entry in the lifetime table, so empty leaves never collide on an address
+  (null or otherwise); a data pointer the buffer had is dropped.
+  `BindBuffer` of an absent buffer, or of one with values but no data, does
+  nothing.
+- `BufferFromNode` (and `RequireBuffer`, `FlatBufferFromNode`) of a typed
+  zero-length leaf returns a typed empty `Buffer`: no data pointer,
+  `NumValues == 0`, and the leaf's type and component count. An absent key,
+  or a node with no value (Conduit's empty dtype), returns an absent
+  `Buffer`. Leaves the node owns (`node.set(std::vector<double>{})`) are
+  typed zero-length leaves too.
+
+Consumers decide per leaf what an empty one means; `IsValid()` still means
+"has values", so code that needs values keeps checking it, and code that
+needs to tell "empty" from "absent" checks `HasType()`.
+
 ### Ownership
 
 These rules are the data-management contract. They hold for every
@@ -96,8 +133,11 @@ Consumers read leaves through `fides/IRDecode.h` and `BufferFromNode`, not
 through `conduit::Node::data_ptr()` or the `as_*_ptr()` accessors:
 
 - `BufferFromNode` for bulk leaves, `RequireBuffer` when the leaf is
-  mandatory, `FlatBufferFromNode` for connectivity and offsets (which a
-  reader may return as `[cells, vertices per cell]` tuples).
+  mandatory (it errors when the leaf is absent, and returns a typed empty
+  `Buffer` for a typed zero-length leaf), `FlatBufferFromNode` for
+  connectivity and offsets (which a reader may return as `[cells, vertices
+  per cell]` tuples). All three tell absent and typed empty leaves apart
+  (see "Typed zero-length leaves").
 - `ReadInt64Triple` / `ReadFloat64Triple` for `dims`, `start`, `origin`
   and `spacing`; `ReadCellSetStart` for `cell_set/start`.
 - `RequireChild` for mandatory children; `IsFusionType` for the
@@ -140,6 +180,37 @@ kinds inside one item is rejected by consumers.
 
 The reader emits one item per entry of a `datasets[]` schema (named), one
 item per selected group, or a single unnamed item for a plain schema.
+
+### Empty blocks
+
+A file may hold blocks without elements (BP5 and SST store them; the
+writer puts them for partitions without cells, without a field, or without
+cells of a cell type, see "Writer constraints"). The reader reads an empty
+block as a typed zero-length leaf, so a partition keeps the children of its
+siblings. What each one means:
+
+- **Points without cells**: a `single_type` cell set keeps `shape` and
+  `verts_per_cell` (from the schema) and has a typed empty `connectivity`;
+  an `explicit` one has typed empty `cell_types`, `number_of_vertices` and
+  `connectivity`. Consumers build a cell set with no cells.
+- **No points**: the coordinate system has typed empty values (a partition
+  of the Fides writer always has points; other files may not).
+- **Fields**: an empty block of a field reads back as **absent**: the
+  writer puts one for a partition without a field that other partitions
+  have, so the partition has no such field. The one exception is a cell
+  field on a partition without cells, which is kept as a typed empty field
+  (its one value per cell), so the partition reads back with the fields it
+  was written with, and writing that IR again gives the same blocks. A
+  field that no partition of a step has values of (for instance a cell
+  field when no partition has cells) has no variable in that step and
+  reads back as absent on every partition.
+- **Polydata**: a kind whose connectivity block is empty is absent from the
+  partition (the writer puts offsets `[0]` and empty connectivity for a
+  partition without cells of a kind), so polydata cells without vertices do
+  not read back.
+- **Cell grids**: a cell type with an empty block in any role is left out
+  of the partition with its attribute entries (a cell type registered
+  without cells is written the same way).
 
 ## Coordinate systems (`coordinate_system/type`)
 
@@ -266,54 +337,104 @@ as a user node name and is skipped by the writer).
 ## Writer constraints
 
 `fides::io::DataSetWriter` accepts any IR a reader can produce for the
-regular data-set and cell-grid shapes, with these limits:
+regular data-set and cell-grid shapes. It hands the partitions to the
+writer engine, whose "Write rules" (rules 1 to 13 of the comment on
+`fides::FidesWriter` in `fides/internal/FidesWriter.h`) are the
+authoritative statement of what can be written; this section summarizes
+them and adds what is specific to the IR.
 
-- Every partition of one item must share the same coordinate-system type
-  and cell-set type (one ADIOS variable set per item).
-- Partitions must be non-empty. Producers skip empty partitions
-  (`fides::FromViskores` and VTK's `vtkFidesWriter` do).
-- Array sizes must agree with the mesh, and the writer checks them before
-  touching ADIOS: a point (cell) field has exactly one tuple per point
-  (cell) of its partition, `array` coordinates under structured cells have
-  `dims[0] * dims[1] * dims[2]` points, `single_type` connectivity is a
-  whole number of cells, and `cell_types` and `number_of_vertices` have
-  the same length. With MPI, a partition that fails these checks on one
-  rank makes the write throw on every rank.
-- `uniform` and `rectilinear` coordinates are written only with
-  `structured` cells. Unstructured cells need their points as an `array`
-  coordinate system (`fides::FromViskores` materializes them).
+The first step fixes the file:
+
+- The schema is written with the first step, so the first step fixes the
+  kind of the file (data sets, cell grids or a collection), the names and
+  order of collection items, and the structure of each data set or cell
+  grid: coordinate and cell types, the single-type cell shape (taken from
+  the partitions with cells; some partition must have cells in the first
+  step), the polydata kinds, the element types of the coordinate and cell
+  arrays, and the fields. A later step cannot add or change any of it, and
+  a step that differs is refused. A first step in which nothing has data is
+  refused; later steps, and single ranks, may be empty (rules 1, 2, 4, 5,
+  7).
+- The structure is the same on every partition and every MPI rank: every
+  partition of an item has the same coordinate-system and cell-set type,
+  and a field has one element type and component count everywhere.
+- The fields of a data set are the point, cell and whole-dataset fields
+  that the field filter (`SetWriteFields`) lets through, of all its
+  partitions on all ranks in the first step. An empty array (a typed
+  zero-length leaf, such as the cell field of a partition without cells)
+  defines its field too.
+
+Partitions without data, fields or cells (rule 3, rule 7):
+
+- A data-set partition has data when it has at least one point; one
+  without points is dropped (a partition with no `coordinate_system`, or
+  one whose coordinates hold no points, is passed through as such and
+  dropped). A cell-grid partition has data when it has cells.
+- A `single_type`, `explicit` or `polydata` partition with points but no
+  cells is written with an empty block of each of its cell variables and
+  cell fields, and reads back with its points and no cells. In the IR its
+  connectivity (and cell types and vertex counts) are typed zero-length
+  leaves or absent; a `single_type` cell set without cells may leave out
+  `shape` and `verts_per_cell`.
+- A polydata partition without cells of a kind that other partitions have
+  puts an empty block of that kind's variables; a kind child with fewer
+  than two offsets is taken for an absent kind. Polydata cells without
+  vertices do not read back (see "Empty blocks").
+- A partition with points (with cells, for a cell field; any partition,
+  for a whole-dataset field) without a field that other partitions have
+  puts an empty block of it, and reads back without it. A field on no
+  partition of a step is not written in that step and reads back as
+  absent.
+- A cell-grid partition may lack cell types that other partitions have, or
+  register them without cells: it puts an empty block of each variable of
+  such a cell type, and reads back without the cell type. A cell type with
+  cells must have data in every role.
+- Only the BP5 and SST engines read empty blocks back. With other engines
+  (BP4) a write that needs one is refused: every partition must then have
+  cells, every field and every cell type, or the field must be on none.
+
+Variables and names (rule 6):
+
+- A data-set field is written to the variable `points/<name>`,
+  `cells/<name>` or `field_data/<name>` (under `<item>/` in a collection),
+  so fields of different associations may share a name, and a field may be
+  named like a variable of the mesh (`coordinates`, `connectivity`, `dims`,
+  `start`, ...) or `time`. The schema records the variable, so reading is
+  unaffected. The same (name, association) twice in one partition is
+  rejected. Cell-grid arrays are written to variables named after them, so
+  in a step with a time a cell-grid array may not be written to the
+  variable `time`.
 - `whole_dataset` fields are written as field data (schema association
-  `field_data`) to the variable `field_data/<name>`: one block per
-  partition, of any length and number of components. They follow the rules
-  of point and cell fields (one element type and component count
-  everywhere, the field filter, no new field after the first step); a
-  partition without one that others have gets an empty block (BP5 and SST
-  only) and reads back without it. `cellgrid` fields have no place in a
-  data-set partition and are not written.
-- Every partition of an item must carry the same written fields, with the
-  same type and number of components. Blocks are matched to partitions by
-  position on read, so a partition without a field would shift the ones
-  after it; the writer rejects that. With MPI the same holds across ranks
-  (fields, and the element types of the coordinate and connectivity
-  arrays): ranks that disagree get an exception on every rank.
-- With MPI every rank must write the same kind of data in a step (data
-  sets, cell grids or a collection). A rank without partitions passes an
-  item with no partitions (or no item) and follows the others; for a
-  collection every rank lists the same named items.
-- Field names need not be unique across associations: fields of different
-  associations may share a name, and a field may be named like a variable
-  of the mesh (`coordinates`, `connectivity`, `dims`, `start`, ...) or
-  `time`. Every field is written to a variable prefixed by its association
-  (`points/<name>`, `cells/<name>`, `field_data/<name>`, under `<item>/` in
-  a collection); the schema records it, so reading is unaffected. The same
-  (name, association) twice in one partition is rejected.
-- Polydata partitions may have different cell kinds (`verts`, `lines`,
-  `polys`, `strips`), across partitions and across MPI ranks. A kind is
-  written when any partition has cells of it; partitions without it get an
-  empty role in the file (offsets `[0]`, no connectivity) so that blocks
-  stay aligned, and read back without it. Within a kind the offsets, and
-  the connectivity, must have one element type. Every kind must be present
-  in some partition at the first step: variables are defined then.
+  `field_data`): one block per partition, of any length and number of
+  components. `cellgrid` fields have no place in a data-set partition and
+  are not written.
+- Item names are unique within a collection, non-empty, and contain no
+  `/`.
+
+Arrays (rule 13): the arrays of a partition are put as they are, so the
+writer refuses an array with values but no data, explicit coordinates
+without 3 components, a point (cell) field with values that does not have
+one tuple per point (cell), a single-type cell shape the schema has no
+name for, single-type connectivity that is not a whole number of cells,
+explicit cells with not as many vertex counts as cell types, `array`
+coordinates under `structured` cells with other than `dims[0] * dims[1] *
+dims[2]` points, and `uniform` or `rectilinear` coordinates with cells that
+are not `structured` (`fides::FromViskores` materializes such points as an
+`array` coordinate system).
+
+MPI (rules 9 to 12): every write is collective. Every rank calls
+`DataSetWriter::Write` in a step, a rank without partitions with an item
+that has none (for a collection every rank lists the same named items), or
+`DataSetWriter::FailWrite` when it could not prepare its IR. A refused
+write throws on every rank, with the message of the lowest rank that
+failed, leaves nothing in the file, and ends the step; the writer stays
+usable. Every IR producer that writes under MPI must report its own
+failures through `FailWrite` (see `fides/DataSetWriter.h`), so that no rank
+waits forever in a collective call. The time of a step is set on every
+rank or on none, and a step takes one write.
+
+Also:
+
 - The `dims` / `origin` / `spacing` / `start` triples, like buffers, may be
   strided, offset or in the other byte order.
 - `structured` cells keep each block's `cell_set/start` (the global index
@@ -326,22 +447,17 @@ regular data-set and cell-grid shapes, with these limits:
 - Explicit `cell_types` and `number_of_vertices` may be any integer type.
   The file stores them as uint8 and int32, so other types are converted
   (copied), and values that do not fit are rejected.
-- Item names must be unique within a collection.
-- An item holds data set or cell-grid partitions, not both. All cell-grid
-  partitions of an item, on every MPI rank and in every step, share one
-  structure (cell types, attributes, function spaces, array names, element
-  types). A partition without data in any role is skipped; one with data in
-  some roles but not others (no cells of one of its cell types) is
-  rejected, since ADIOS2 cannot read empty blocks back.
+- An item holds data set or cell-grid partitions, not both.
 - Cell-grid items of a collection share the file-scope (unprefixed) ADIOS2
   attributes that describe their structure; only their variables carry the
   item name, and each item's schema entry lists its cell types. Items with
   the same attribute on the same cell type must define it identically.
 - Cell attributes are dynamic unless the writer is told otherwise
-  (`DataSetWriter::SetStaticCellAttributes`); static attributes require the
-  partition count to stay the same between steps.
-- `composite` coordinates, the `cell_types/{constant, value}` form and
-  the fusion types are not written today and throw.
+  (`DataSetWriter::SetStaticCellAttributes`); static attributes require
+  every rank to keep its partition count between steps (rule 8).
+- `composite` coordinates, the `cell_types/{constant, value}` form, SOA
+  fields and the fusion types are not written today and throw. A partition
+  with points but no `cell_set` is refused.
 
 ## Reserved for later additive work
 

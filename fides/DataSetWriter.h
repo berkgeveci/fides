@@ -39,8 +39,10 @@ namespace io
 /// fides/OutputBuilder.h and docs/dev/ir.md) and produces a BP file (or an
 /// SST stream) with an embedded schema, so that any backend able to
 /// express its data as the IR can write Fides files without Fides
-/// depending on that backend. The on-disk layout is identical to the one
-/// produced by earlier Fides releases.
+/// depending on that backend. The on-disk layout is that of earlier Fides
+/// releases, with field variables named after their association
+/// ("points/<name>", "cells/<name>", "field_data/<name>"), which the
+/// schema records.
 ///
 /// Usage follows an explicit step lifecycle:
 /// \code
@@ -60,8 +62,23 @@ namespace io
 /// /assembly/ tree. An item holds data set or cell_grid partitions, not
 /// both; cell-grid items of one collection share the (unprefixed) ADIOS2
 /// attributes describing their structure, so items with the same cell
-/// attribute on the same cell type must define it identically. Fusion partitions, composite coordinates, SOA fields
-/// and constant cell types are not supported by the writer yet and throw.
+/// attribute on the same cell type must define it identically. Fusion
+/// partitions, composite coordinates, SOA fields and constant cell types
+/// are not supported by the writer yet and throw.
+///
+/// What can be written is stated by the write rules of the writer engine
+/// ("Write rules" in fides/internal/FidesWriter.h), summarized in the
+/// "Writer constraints" section of docs/dev/ir.md. In short: the first step
+/// fixes the structure of every data set (types, fields, element types),
+/// which is the same on every partition and MPI rank; partitions without
+/// points are dropped; partitions with points but no cells, without a field
+/// that others have, or without cells of a polydata kind or a cell-grid
+/// cell type are written with empty blocks (BP5 and SST only; other engines
+/// refuse them) and read back without what they lacked. An array of zero
+/// tuples is a typed zero-length leaf of the IR (see fides::Buffer): it
+/// keeps its element type, and an empty field defines its field. A write
+/// that breaks the rules throws on every MPI rank and leaves nothing in the
+/// file.
 class FIDES_EXPORT DataSetWriter
 {
 public:

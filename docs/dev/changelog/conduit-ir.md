@@ -32,9 +32,15 @@ writer.EndStep();
 writer.Close();
 ```
 
-The wire format and the embedded schema are unchanged, so files written by
-earlier Fides versions read back identically and files written now are
-read by earlier versions.
+The wire format and the embedded schema are those of earlier versions, so
+files written by earlier Fides versions read back identically. Files
+written now name their field variables after the field's association
+(`points/<name>`, `cells/<name>`, `field_data/<name>`, see below); the
+schema records those names, and earlier readers follow it. One exception:
+an earlier reader finds the groups of a file by the prefixes of its
+coordinates variable, so it takes a file with a field named like that
+variable (`points/coordinates`) for a file of groups. Files with empty
+blocks (see below) are written with BP5 or SST only.
 
 Backends consume the IR outside the core:
 
@@ -90,10 +96,28 @@ fides::fides)` lines keep working; backend-agnostic consumers link
 from `fides/fides_viskores_export.h`; the core keeps `FIDES_EXPORT` from
 `fides/fides_export.h`.
 
-The writer validates the IR before writing: array lengths must match the
-partition's points and cells, uniform / rectilinear coordinates must come
-with structured cells, and every partition of an item must carry the same
-fields. A malformed IR is an exception, not a corrupt file.
+The writer checks the IR against its write rules before it writes anything
+(`docs/dev/ir.md`, "Writer constraints"; the rules themselves are in
+`fides/internal/FidesWriter.h`): array lengths must match the partition's
+points and cells, uniform / rectilinear coordinates must come with
+structured cells, and the structure of a data set (types, fields, element
+types) is the same on every partition and rank and fixed by the first
+step. A malformed IR is an exception on every MPI rank, not a corrupt file.
+What the rules allow is written: partitions without points are dropped,
+partitions with points but no cells, without some field, without cells of
+some polydata kind or of some cell-grid cell type are written with empty
+blocks (BP5 and SST; other engines refuse them) and read back without what
+they lacked.
+
+The IR carries arrays of zero tuples as typed zero-length leaves
+(`Buffer::HasType()`, `Buffer::IsTypedEmpty()`), told apart from absent
+arrays, so the element type and component count of an empty array (the
+connectivity of a cell set without cells, the cell field of a partition
+without cells, an empty block of a file) survive the reader, the adapters
+and the writer. `fides::io::DataSetWriter::FailWrite` lets an IR producer
+report a failure on one MPI rank so that every rank throws instead of
+waiting in the write's collective calls; `fides::io::ViskoresDataSetWriter`
+uses it, and other producers (VTK's IO/Fides) must.
 
 Two additions to what is written, both ignored by earlier readers:
 
@@ -110,8 +134,10 @@ distinct variables, explicit `cell_types` / `number_of_vertices` of any
 integer type are converted, and collections are written correctly with
 engines that defer their puts (BP4). With MPI, ranks agree on the kind of
 data a step writes, so a rank without partitions works for cell grids as
-well, and ranks that disagree on fields or element types get an exception
-instead of an unreadable file. Polydata partitions may carry different cell
+well; the fields of a step are those of all ranks (a rank without a field
+puts an empty block of it), and ranks that disagree on the element type or
+component count of a field or an array get an exception instead of an
+unreadable file. Polydata partitions may carry different cell
 kinds (across partitions and ranks): a kind that the first partition lacked
 used to be left out of the schema and lost.
 
