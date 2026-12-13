@@ -86,6 +86,17 @@ Removed, with their replacement:
 - `fides::io::ExternalDataRegistry::Register` takes a `conduit::Node*` or a
   `std::shared_ptr<conduit::Node>` instead of a `DataContainer`.
 
+Public headers that Fides 1.3.0 installed and that are gone are still
+installed at their old paths as stubs holding a single `#error` that names
+the replacement, so that including one fails with that message instead of
+"file not found" or a stale copy left in the prefix by an older install.
+`fides/xgc/XGCCommon.h` is such a stub (the XGC plane bookkeeping is internal
+now; read XGC data with `DataSetReader` and build its geometry with
+`fides::ToViskores`), next to the stubs installed for the data model headers
+that moved to `fides/internal/` (`fides/Array.h`, `fides/CellSet.h`,
+`fides/CoordinateSystem.h`, `fides/DataModel.h`, `fides/Field.h`,
+`fides/Value.h`, `fides/predefined/*.h`).
+
 The library is split in two CMake targets. `fides::fides_core` holds the
 reader, the writer and the IR and depends on ADIOS2, Conduit and RapidJSON
 only; `fides::fides_viskores` (built with `FIDES_USE_VISKORES`, on by

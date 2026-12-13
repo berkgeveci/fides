@@ -273,3 +273,13 @@ endforeach()
 install(DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/deprecated_api/"
   DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}
 )
+
+# Headers that Fides 1.3.0 installed and that are gone without a public
+# successor. fides/removed/ mirrors their install-relative paths; each file
+# holds only an #error naming the replacement, so that a consumer gets that
+# message instead of "file not found" or a stale header from an older install
+# in the same prefix. They are installed only: nothing in Fides includes them
+# and they are not part of any target.
+install(FILES removed/xgc/XGCCommon.h
+  DESTINATION ${FIDES_INSTALL_INCLUDE_DIR}/xgc
+)
