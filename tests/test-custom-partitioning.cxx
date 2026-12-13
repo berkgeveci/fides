@@ -63,7 +63,8 @@ double GeomValue(size_t unit, size_t i)
 
 /// Writes \c NumSteps steps under \c prefix: the unit count "nunits" in
 /// every step; "rz", "conn" and "geom" (one block per unit) in the first
-/// step only; "f" (one block per unit) in every step.
+/// step only; "f" (one block per unit) in every step; "sparse", whose odd
+/// units are empty blocks, and "empty", whose units all are, in every step.
 void PutUnits(adios2::IO& io, adios2::Engine& engine, const std::string& prefix, size_t step)
 {
   const std::int32_t nunits = static_cast<std::int32_t>(NumUnits);
@@ -92,6 +93,13 @@ void PutUnits(adios2::IO& io, adios2::Engine& engine, const std::string& prefix,
       f[i] = FValue(step, unit, i);
     }
     engine.Put(io.InquireVariable<double>(prefix + "f"), f.data(), adios2::Mode::Sync);
+
+    auto sparse = io.InquireVariable<double>(prefix + "sparse");
+    sparse.SetSelection({ {}, { unit % 2 == 0 ? NumPoints : 0 } });
+    engine.Put(sparse, f.data(), adios2::Mode::Sync);
+    auto empty = io.InquireVariable<double>(prefix + "empty");
+    empty.SetSelection({ {}, { 0 } });
+    engine.Put(empty, f.data(), adios2::Mode::Sync);
   }
 }
 
@@ -102,6 +110,8 @@ void DefineUnits(adios2::IO& io, const std::string& prefix)
   io.DefineVariable<std::int64_t>(prefix + "conn", {}, {}, { 3 });
   io.DefineVariable<double>(prefix + "geom", {}, {}, { NumPoints });
   io.DefineVariable<double>(prefix + "f", {}, {}, { NumPoints });
+  io.DefineVariable<double>(prefix + "sparse", {}, {}, { NumPoints });
+  io.DefineVariable<double>(prefix + "empty", {}, {}, { NumPoints });
 }
 
 /// Writes \c filename with the variables of every prefix in \c prefixes.
@@ -423,6 +433,40 @@ bool TestBlockSelection()
   return ok;
 }
 
+/// Empty unit blocks (BP5 stores them) read as nothing for their units: a
+/// partition whose units are all empty has a typed empty array (docs/dev/
+/// ir.md, "Empty blocks").
+bool TestEmptyUnits()
+{
+  bool ok = true;
+  auto ir = ReadModel(Model("",
+                            R"(,
+        "sparse_values": {"array_type": "basic", "data_source": "source", "variable": "sparse",
+                          "distribution": "partitioned"},
+        "empty_values": {"array_type": "basic", "data_source": "source", "variable": "empty",
+                         "distribution": "partitioned"})"),
+                      UnitsPaths(),
+                      1);
+  const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
+  if (!Check(parts.number_of_children() == 2, "empty units: two partitions"))
+  {
+    return false;
+  }
+  const auto fOfStep1 = [](size_t unit, size_t i) { return FValue(1, unit, i); };
+  const std::vector<std::vector<size_t>> nonEmpty{ { 0, 2 }, { 2, 0 } };
+  for (conduit::index_t p = 0; p < 2; ++p)
+  {
+    const conduit::Node& cs = parts[p]["coordinate_system"];
+    ok &= Check(ValuesOf(*ir, cs, "sparse_values") ==
+                  Expected(nonEmpty[static_cast<size_t>(p)], fOfStep1),
+                "empty units: the values of the non-empty units, partition " + std::to_string(p));
+    const fides::Buffer empty = fides::BufferFromNode(*ir, cs, "empty_values");
+    ok &= Check(empty.IsTypedEmpty() && empty.Type == fides::DataType::Float64,
+                "empty units: a typed empty array, partition " + std::to_string(p));
+  }
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -440,6 +484,7 @@ int main(int argc, char** argv)
     ok &= TestStaticPartitionedSteps();
     ok &= TestOptionalAndMissing();
     ok &= TestBlockSelection();
+    ok &= TestEmptyUnits();
   }
   catch (const std::exception& e)
   {
