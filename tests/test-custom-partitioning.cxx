@@ -528,6 +528,76 @@ bool TestConduitSource()
   return ok;
 }
 
+/// A unit count that changes between steps: within a read the count is
+/// read once, and every read reads it again.
+bool TestCountPerStep()
+{
+  bool ok = true;
+  const std::string filename = "custom-units-count.bp";
+  const std::vector<size_t> counts{ 4, 2, 3 };
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(filename, ec);
+    adios2::ADIOS adios;
+    auto io = adios.DeclareIO("write-count");
+    io.SetEngine("BP5");
+    auto nunits = io.DefineVariable<std::int32_t>("nunits");
+    auto f = io.DefineVariable<double>("f", {}, {}, { NumPoints });
+    auto writer = io.Open(filename, adios2::Mode::Write);
+    for (size_t step = 0; step < counts.size(); ++step)
+    {
+      writer.BeginStep();
+      writer.Put(nunits, static_cast<std::int32_t>(counts[step]), adios2::Mode::Sync);
+      for (size_t unit = 0; unit < counts[step]; ++unit)
+      {
+        std::vector<double> values(NumPoints);
+        for (size_t i = 0; i < NumPoints; ++i)
+        {
+          values[i] = FValue(step, unit, i);
+        }
+        writer.Put(f, values.data(), adios2::Mode::Sync);
+      }
+      writer.EndStep();
+    }
+    writer.Close();
+  }
+  const std::string model = R"({"count": {
+    "data_sources": [{"name": "source", "filename_mode": "input"}],
+    "partitioning": {"type": "unit_groups",
+                     "count": {"source": "scalar", "data_source": "source", "variable": "nunits"}},
+    "coordinate_system": {"array": {"array_type": "custom", "name": "test/units",
+      "arrays": {"f_values": {"array_type": "basic", "data_source": "source", "variable": "f",
+                              "distribution": "partitioned"}}}},
+    "cell_set": {"cell_set_type": "custom", "name": "test/units"},
+    "fields": [{"name": "f", "association": "points",
+                "array": {"array_type": "basic", "data_source": "source", "variable": "f"}}]}})";
+  const Paths paths = { { "source", filename } };
+  fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+  for (size_t step = 0; step < counts.size(); ++step)
+  {
+    const std::string label = "count per step, step " + std::to_string(step);
+    if (!Check(reader.PrepareNextStep(paths) == fides::StepStatus::OK, label))
+    {
+      return false;
+    }
+    auto ir = reader.ReadDataSet(paths, fides::metadata::MetaData());
+    const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
+    bool stepOk = parts.number_of_children() == static_cast<conduit::index_t>(counts[step]);
+    for (conduit::index_t p = 0; stepOk && p < parts.number_of_children(); ++p)
+    {
+      const auto unit = static_cast<size_t>(p);
+      const auto expected =
+        Expected({ unit }, [step](size_t u, size_t i) { return FValue(step, u, i); });
+      const conduit::Node* field = irtest::FindField(parts[p], "f");
+      stepOk = parts[p]["units/total"].to_int64() == static_cast<conduit::int64>(counts[step]) &&
+        ValuesOf(*ir, parts[p]["coordinate_system"], "f_values") == expected && field &&
+        ValuesOf(*ir, *field, "values") == expected;
+    }
+    ok &= Check(stepOk, label + ": one partition per unit of the step");
+  }
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -547,6 +617,7 @@ int main(int argc, char** argv)
     ok &= TestBlockSelection();
     ok &= TestEmptyUnits();
     ok &= TestConduitSource();
+    ok &= TestCountPerStep();
   }
   catch (const std::exception& e)
   {

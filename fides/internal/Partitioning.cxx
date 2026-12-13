@@ -93,6 +93,10 @@ int64_t UnitPartitioning::NumberOfUnits(const std::unordered_map<std::string, st
   {
     return this->ConstantCount;
   }
+  if (this->Reading && this->CountOfRead)
+  {
+    return *this->CountOfRead;
+  }
   // The count is needed right away (it decides what is read), so it is read
   // synchronously, with no selection: it is one value for the whole step.
   auto raw =
@@ -107,7 +111,23 @@ int64_t UnitPartitioning::NumberOfUnits(const std::unordered_map<std::string, st
     throw std::runtime_error("partitioning: the count read from the data is " +
                              std::to_string(count) + "; it must be positive.");
   }
+  if (this->Reading)
+  {
+    this->CountOfRead = count;
+  }
   return count;
+}
+
+void UnitPartitioning::BeginRead()
+{
+  this->Reading = true;
+  this->CountOfRead.reset();
+}
+
+void UnitPartitioning::EndRead()
+{
+  this->Reading = false;
+  this->CountOfRead.reset();
 }
 
 std::vector<UnitRange> UnitPartitioning::Groups(int64_t numberOfUnits) const

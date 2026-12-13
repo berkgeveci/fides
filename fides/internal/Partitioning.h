@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -64,9 +65,16 @@ public:
 
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources);
 
-  /// The number of units (reads \c count when it is a Value).
+  /// The number of units (reads \c count when it is a Value; within a
+  /// read, see \c BeginRead, only the first time).
   int64_t NumberOfUnits(const std::unordered_map<std::string, std::string>& paths,
                         DataSourcesType& sources);
+
+  /// Between \c BeginRead and \c EndRead (one read of the data model, in
+  /// which every component asks for the number of units), the count read
+  /// from the data is read once and kept. Outside, it is read every time.
+  void BeginRead();
+  void EndRead();
 
   /// Every group, for \c numberOfUnits units.
   std::vector<UnitRange> Groups(int64_t numberOfUnits) const;
@@ -100,6 +108,8 @@ private:
   int64_t GroupSize = 1;
   int64_t Overlap = 0;
   bool Wrap = false;
+  bool Reading = false;
+  std::optional<int64_t> CountOfRead;
 };
 
 }

@@ -312,6 +312,30 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
     throw std::runtime_error("Cannot read missing cell set.");
   }
 
+  // Every component asks the partitioning for the number of units: read
+  // the count once for this read.
+  struct PartitioningReadScope
+  {
+    UnitPartitioning* Partitioning;
+    explicit PartitioningReadScope(UnitPartitioning* partitioning)
+      : Partitioning(partitioning)
+    {
+      if (this->Partitioning)
+      {
+        this->Partitioning->BeginRead();
+      }
+    }
+    ~PartitioningReadScope()
+    {
+      if (this->Partitioning)
+      {
+        this->Partitioning->EndRead();
+      }
+    }
+    PartitioningReadScope(const PartitioningReadScope&) = delete;
+    PartitioningReadScope& operator=(const PartitioningReadScope&) = delete;
+  } partitioningScope(this->Partitioning.get());
+
   fides::metadata::MetaData readSelections =
     this->ApplySpatialSelection(paths, sources, selections);
 
