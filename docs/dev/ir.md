@@ -328,6 +328,9 @@ A consumer that does not know a custom type must refuse it with an error
 naming the type, never ignore it. `DataSetReader::GetCustomTypes()` lists
 the custom types of a schema before anything is read, so a consumer can
 refuse the data model up front: VTK's IO/Fides refuses every custom type.
+The one exception is the predefined XGC model: the field-following type of
+its `dpot` comes from the file's field attributes, and is listed once
+`ReadMetaData` has read them (its `fides/xgc` is listed from the start).
 The writer does not write custom types.
 
 **Partitioning.** By default a partition is an ADIOS block. A data model
@@ -340,8 +343,8 @@ per plane for XGC), into partitions:
                   "group_size": 2, "overlap": 1, "wrap": true }
 ```
 
-With `count` units (an integer or a value object) there are `count /
-group_size` groups, at least one; the first `count % groups` hold one more
+With `count` units (an integer or a value object, read once per
+`ReadDataSet`) there are `count / group_size` groups, at least one; the first `count % groups` hold one more
 unit. With more than one group, each also holds the first `overlap` units
 of the next, and with `wrap` the last group's overlap continues at unit 0
 (without it, the overlap is cut at the end). A single group holds every
@@ -362,8 +365,11 @@ ADIOS block per unit; a partition reads the blocks of its units, plus
 count}`), `shared` (read whole once and bound in every partition) or `auto`
 (the default: partitioned when the array has as many blocks as there are
 units). Partitioned arrays need block selection, which the ADIOS2 inline
-engine does not offer. A partitioned or shared array whose variable is not
-in the selected step is absent from every partition, as an array of a data
+engine does not offer. A `"static": true` array, partitioned or shared, is
+read from the first step that holds it, whatever step is selected, as
+without a partitioning (with `auto`, whether it is partitioned is decided
+at its first read). A partitioned or shared array whose variable is not in
+the selected step is absent from every partition, as an array of a data
 model without a partitioning is.
 
 ### The fusion types

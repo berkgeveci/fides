@@ -183,9 +183,12 @@ public:
 
   /// The custom types the data model uses ("fides/xgc", ...; see
   /// docs/dev/ir.md, "Custom types"), from every dataset of the schema.
-  /// Available right after construction. A consumer that does not handle
-  /// these types should refuse the data model up front; VTK does, since
-  /// the fusion types are read only by the Viskores importer.
+  /// Available right after construction, except for the field-following
+  /// type of the predefined XGC model, which comes from the file's field
+  /// attributes and is listed once ReadMetaData has read them. A consumer
+  /// that does not handle these types should refuse the data model up
+  /// front; VTK does, since the fusion types are read only by the Viskores
+  /// importer.
   std::set<std::string> GetCustomTypes() const;
 
   /// When reading in streaming mode, this method has to be called before

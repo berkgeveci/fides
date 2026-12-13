@@ -15,13 +15,36 @@ generic features (`docs/dev/ir.md`, "Custom types and partitioning"):
   The IR records each partition's `units` and each partitioned array's
   `values_units`.
 
-The array types `xgc_coordinates`, `xgc_field`, `gtc_coordinates`,
-`gtc_field` and `gx_coordinates`, the cell set types `xgc`, `gtc` and `gx` and
-the top-level `number_of_planes` were removed; data models that use them fail
-with a message that points to the replacement. `tests/test-xgc.json`,
-`tests/test-gtc.json`, `tests/test-gx.json` and `examples/xgc/xgc-reader.json`
-show the new form. The predefined XGC model generates it, and the
-`Fides_Variable_Array_Types` attribute value `xgc_field` is still accepted.
+**Existing XGC, GTC and GX JSON data models stop loading.** The array types
+`xgc_coordinates`, `xgc_field`, `gtc_coordinates`, `gtc_field` and
+`gx_coordinates`, the cell set types `xgc`, `gtc` and `gx` and the top-level
+`number_of_planes` were removed; a data model that uses them fails when the
+reader is built, with a message that points to the replacement. To convert
+one:
+
+- `number_of_planes` becomes a top-level `"partitioning"`: `{"type":
+  "unit_groups", "count": <the old number_of_planes value object>,
+  "group_size": <planes per partition>, "overlap": 1, "wrap": true}` for XGC.
+- An `xgc_coordinates` array becomes `{"array_type": "custom", "name":
+  "fides/xgc", "arrays": {"rz_values": <the old array as a basic array,
+  "distribution": "shared">}, "values": {"is_cylindrical": ...}}`; the
+  `xgc` cell set becomes `{"cell_set_type": "custom", "name": "fides/xgc",
+  "arrays": {"connectivity": <the old cells array>}}`.
+- `xgc_field` and `gtc_field` arrays become `basic` arrays; a partitioned
+  data model splits those with a block per plane among the partitions.
+  XGC's field-following `dpot` gets `"extra_units": 1` and a
+  `fides/xgc_field_following` custom block with the mapping tables.
+- GTC's `gtc_coordinates` and `gtc` cell set become `fides/gtc` custom types
+  (arrays `x_values`, `y_values`, `z_values`; `igrid`, `index_shift`, and
+  the values `num_planes`, `num_pts_per_plane`, which were fields); GX's
+  `gx_coordinates` and `gx` cell set become `fides/gx` custom types.
+
+`tests/test-xgc.json`, `tests/test-gtc.json`, `tests/test-gx.json` and
+`examples/xgc/xgc-reader.json` are complete examples of the new form, and
+`docs/dev/ir.md` lists the arrays and values of each fusion type. Data
+models made from file attributes need no change: the predefined XGC model
+generates the new form, and the `Fides_Variable_Array_Types` attribute value
+`xgc_field` is still accepted.
 
 The fusion types (`fides/xgc`, `fides/xgc_field_following`, `fides/gtc`,
 `fides/gx`) are read only by the Viskores importer, `fides::ToViskores`.
@@ -35,3 +58,15 @@ partition has a field-following field.
 `/`), and `DataSetReader::GetCustomTypes()` lists the custom types of a data
 model before anything is read, so that consumers which do not handle them can
 refuse the data model. VTK does.
+
+Rules of the new features (`docs/dev/ir.md`):
+
+- `"optional": true` covers only an array or value whose variable is not in
+  the source (or not in the selected step); any other failure to read it is
+  an error, and a non-optional entry that cannot be read is always one.
+- A `"static": true` array of a partitioned data model is read from the
+  first step that holds it, whatever step is selected.
+- A `BLOCK_SELECTION` id that is not a unit group is refused.
+- The Viskores importer refuses custom types it does not know, naming them.
+- A partitioning or custom type inside a `datasets[]` item, and a custom
+  block on a wildcard field, are refused when the reader is built.

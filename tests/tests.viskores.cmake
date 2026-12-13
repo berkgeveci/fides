@@ -196,8 +196,8 @@ add_test(NAME test-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json
     ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc-multiblock.json
 )
-# Same checks with PSI declared as a per-plane point field ("xgc_field")
-# instead of field data: the derived Psi field must still be computed.
+# Same checks with PSI declared as a point field (one plane) instead of
+# field data: the derived Psi field must still be computed.
 add_test(NAME test-xgc-psi-point-field
   COMMAND test-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc-psi-points.json
