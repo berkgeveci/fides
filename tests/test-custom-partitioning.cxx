@@ -339,10 +339,14 @@ bool TestOptionalAndMissing()
                  "distribution": "partitioned"}})",
                             R"(,
         "absent": {"array_type": "basic", "data_source": "source",
-                   "variable": "no_such_variable", "optional": true})",
+                   "variable": "no_such_variable", "optional": true},
+        "present": {"array_type": "basic", "data_source": "source", "variable": "geom",
+                    "static": true, "optional": true})",
                             R"(,
         "absent_value": {"source": "scalar", "data_source": "source",
-                         "variable": "no_such_variable", "optional": true})"),
+                         "variable": "no_such_variable", "optional": true},
+        "present_value": {"source": "scalar", "data_source": "source", "variable": "nunits",
+                          "optional": true})"),
                       paths,
                       1);
   const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
@@ -351,12 +355,14 @@ bool TestOptionalAndMissing()
   {
     const conduit::Node& cs = parts[p]["coordinate_system"];
     leftOut = !cs.has_child("absent") && !cs.has_child("absent_value") &&
+      ValuesOf(*ir, cs, "present") == ValuesOf(*ir, cs, "geom_values") &&
+      cs["present_value"].to_int64() == static_cast<conduit::int64>(NumUnits) &&
       cs["count"].to_int64() == static_cast<conduit::int64>(NumUnits) &&
       irtest::FindField(parts[p], "missing") == nullptr && irtest::FindField(parts[p], "f");
   }
   ok &= Check(leftOut,
-              "optional entries not in the file are left out, and so is a partitioned field "
-              "whose variable is not in the file");
+              "optional entries not in the file are left out and those in it read, and a "
+              "partitioned field whose variable is not in the file is absent");
 
   // The same missing field without a partitioning: absent too.
   auto plain = ReadModel(R"({"plain": {
