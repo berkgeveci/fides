@@ -297,6 +297,18 @@ inline const conduit::Node* FindNamed(const conduit::Node& list,
   return nullptr;
 }
 
+/// Whether the buffer bound at \c parent[key] holds \c tuples tuples of
+/// \c components components each.
+inline bool HasShape(const fides::OutputBuilder& ir,
+                     const conduit::Node& parent,
+                     const std::string& key,
+                     int tuples,
+                     int components)
+{
+  const fides::Buffer b = fides::BufferFromNode(ir, parent, key);
+  return b.HasType() && b.NumValues == static_cast<size_t>(tuples) && b.NumComponents == components;
+}
+
 /// The values of the buffer bound at \c parent[key] as doubles.
 inline std::vector<double> Values(const fides::OutputBuilder& ir,
                                   const conduit::Node& parent,
@@ -405,8 +417,9 @@ inline bool CheckCellGrid(const fides::OutputBuilder& ir,
       ok;
     const auto conn = Values(ir, (*shapeType)["roles/connectivity"], "data");
     const auto points = Values(ir, (*shapeType)["roles/values"], "data");
-    ok = Check(conn.size() == static_cast<size_t>(cells * npc),
-               where + ": connectivity has " + std::to_string(conn.size()) + " entries") &&
+    ok = Check(HasShape(ir, (*shapeType)["roles/connectivity"], "data", cells, npc),
+               where + ": connectivity has " + std::to_string(conn.size()) + " entries, or not " +
+                 std::to_string(npc) + " components") &&
       ok;
     // The first corner of the last cell sits at x = 2 * (cells - 1) + offset.
     const int c = cells - 1;
@@ -437,7 +450,13 @@ inline bool CheckCellGrid(const fides::OutputBuilder& ir,
         continue;
       }
       const auto values = Values(ir, (*perType)["roles/values"], "data");
-      bool match = values.size() == static_cast<size_t>(cells * npc);
+      if (!Check(HasShape(ir, (*perType)["roles/values"], "data", cells, npc),
+                 where + ": " + o.Scalars[s] + " values have the wrong shape"))
+      {
+        ok = false;
+        continue;
+      }
+      bool match = true;
       for (int cell = 0; cell < cells && match; ++cell)
       {
         for (int k = 0; k < npc && match; ++k)
