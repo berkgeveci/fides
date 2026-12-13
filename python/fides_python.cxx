@@ -1212,8 +1212,9 @@ PYBIND11_MODULE(_fides, m)
          "Attach `values` as parent[key] without copying, and keep it alive as long as the "
          "IR or any array read from it. An (n, components) array also writes "
          "parent[key + '_num_components']. An array that is not contiguous or not in the "
-         "machine's byte order is bound as a contiguous copy. An empty array is ignored, as "
-         "by OutputBuilder::BindBuffer. `parent` must be a node of this IR.")
+         "machine's byte order is bound as a contiguous copy. An empty array is bound as a "
+         "typed zero-length leaf, as by OutputBuilder::BindBuffer. `parent` must be a node "
+         "of this IR.")
     .def("set_assembly",
          &IR::SetAssembly,
          py::arg("tree"),

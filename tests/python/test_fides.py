@@ -780,7 +780,8 @@ def test_ir_rejects():
             continue
         raise AssertionError(f"bind of {values.dtype} {values.shape} should raise {error.__name__}")
     ir.bind(p, "empty", np.zeros(0))
-    check(not p.has_child("empty"), "an empty array is ignored, as by BindBuffer")
+    check(p.has_child("empty") and p["empty"].size == 0 and p["empty"].dtype == np.float64,
+          "an empty array is bound as a typed zero-length leaf, as by BindBuffer")
 
     tree = conduit.Node()
     tree["name"] = "root"
