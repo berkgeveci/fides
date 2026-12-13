@@ -181,6 +181,23 @@ kinds inside one item is rejected by consumers.
 The reader emits one item per entry of a `datasets[]` schema (named), one
 item per selected group, or a single unnamed item for a plain schema.
 
+The partitions of an item are the blocks read for it, in the order of the
+block selection: all blocks, those of `BLOCK_SELECTION`, or those of the
+item's entry in `DATASET_BLOCK_SELECTION`. An empty selection reads no
+blocks and leaves the item without partitions. A `DATASET_BLOCK_SELECTION`
+entry whose name is not that of an item (or group) read from is refused.
+`SPATIAL_SELECTION` (`fides::metadata::SpatialBounds`) keeps, of those
+blocks, the ones whose coordinates intersect an axis-aligned box. It applies
+to `uniform`, `rectilinear` and `array` coordinates, whose per-block bounds
+the reader takes from metadata or from the coordinate arrays (never from
+fields); for other coordinate systems and for cell grids it is ignored. It
+only chooses blocks: the partitions read are whole, not clipped.
+
+A `ReadDataSet` that throws returns no IR. The reader still completes the
+deferred reads queued before the error, into buffers it keeps alive until
+then, and stays usable. In streaming mode the step stays open, so the read
+can be retried on it, or `PrepareNextStep` called to move on.
+
 ### Empty blocks
 
 A file may hold blocks without elements (BP5 and SST store them; the
@@ -456,7 +473,8 @@ Also:
   the same attribute on the same cell type must define it identically.
 - Cell attributes are dynamic unless the writer is told otherwise
   (`DataSetWriter::SetStaticCellAttributes`); static attributes require
-  every rank to keep its partition count between steps (rule 8).
+  every rank to keep its partition count between steps, and every partition
+  the cell types it had cells of in the first step (rule 8).
 - `composite` coordinates, the `cell_types/{constant, value}` form, SOA
   fields and the fusion types are not written today and throw. A partition
   with points but no `cell_set` is refused.

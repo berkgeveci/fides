@@ -105,8 +105,9 @@ public:
   /// Mark cell-grid attributes (e.g. "shape") as static: the reader reads
   /// them once and reuses them for every later step. Only use this when
   /// the attributes and the partitions do not change between steps; the
-  /// writer checks that the number of partitions stays the same. By
-  /// default no attribute is static.
+  /// writer checks that the number of partitions stays the same, and that
+  /// each partition keeps the cell types it had cells of in the first
+  /// step. By default no attribute is static.
   /// Must be called before the first BeginStep().
   void SetStaticCellAttributes(const std::set<std::string>& attributeNames);
 

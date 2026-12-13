@@ -276,7 +276,7 @@ The bounds are inclusive.
 
     selections.Set(fides::keys::SPATIAL_SELECTION(),
       fides::metadata::SpatialBounds(xmin, xmax, ymin, ymax, zmin, zmax));
-    auto output = reader.ReadDataSet(paths, selections);
+    auto ir = reader.ReadDataSet(paths, selections);
 
     // Later, disable the spatial selection.
     selections.Remove(fides::keys::SPATIAL_SELECTION());
