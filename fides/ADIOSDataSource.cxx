@@ -291,6 +291,14 @@ void ADIOSDataSource::OpenSource(const std::string& fname, bool useMPI /* = true
   {
     mode = adios2::Mode::ReadRandomAccess;
   }
+  else if (this->AdiosEngineType == EngineType::BPFile)
+  {
+    // Streaming a file follows its writer: wait in BeginStep while the writer
+    // still has the file open. ADIOS2 2.13 ignores the writer's active flag
+    // by default, and reports the end of the stream at the last step written
+    // so far instead.
+    this->AdiosIO.SetParameter("IgnoreActiveFlag", "false");
+  }
 
   auto engineValue = this->AdiosIO.Open(fname, mode);
   this->Reader = std::make_shared<adios2::Engine>(std::move(engineValue));
