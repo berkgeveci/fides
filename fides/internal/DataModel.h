@@ -104,6 +104,15 @@ struct DataModelBase
   // Is the variable time dependent or static.
   bool IsStatic = false;
 
+  /// Whether the data source holds the variable this object reads (in any
+  /// step, or in the current one when reading step by step). An object
+  /// that reads no variable of its own, or whose source cannot tell, says
+  /// true, and its read decides. Used for \c "optional": true entries,
+  /// which may only be absent, never fail.
+  virtual bool HasVariable(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const std::string& groupName);
+
   /// The data model's \c partitioning (Partitioning.h), when it declares
   /// one: the data model sets it on every component after parsing them.
   /// Components that hold others pass it on.

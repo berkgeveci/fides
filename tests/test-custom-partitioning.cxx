@@ -133,7 +133,9 @@ void WriteUnits(const std::string& filename, const std::vector<std::string>& pre
 /// with the static "rz" (shared) and "geom" (partitioned, auto) arrays, a
 /// custom cell set, the static "geom" as a field partitioned explicitly,
 /// and "f". Two groups of two units, each with the first unit of the next.
-std::string Body(const std::string& fields = "")
+std::string Body(const std::string& fields = "",
+                 const std::string& extraArrays = "",
+                 const std::string& extraValues = "")
 {
   return R"(
     "partitioning": {"type": "unit_groups",
@@ -144,7 +146,10 @@ std::string Body(const std::string& fields = "")
         "rz_values": {"array_type": "basic", "data_source": "source", "variable": "rz",
                       "static": true},
         "geom_values": {"array_type": "basic", "data_source": "source", "variable": "geom",
-                        "static": true}}}},
+                        "static": true})" +
+    extraArrays + R"(},
+      "values": {"count": {"source": "scalar", "data_source": "source", "variable": "nunits"})" +
+    extraValues + R"(}}},
     "cell_set": {"cell_set_type": "custom", "name": "test/units",
       "arrays": {"connectivity": {"array_type": "basic", "data_source": "source",
                                   "variable": "conn", "static": true}}},
@@ -158,11 +163,45 @@ std::string Body(const std::string& fields = "")
     ])";
 }
 
-std::string Model(const std::string& fields = "")
+std::string Model(const std::string& fields = "",
+                  const std::string& extraArrays = "",
+                  const std::string& extraValues = "")
 {
   return R"({"units": {
     "data_sources": [{"name": "source", "filename_mode": "input"}],)" +
-    Body(fields) + "}}";
+    Body(fields, extraArrays, extraValues) + "}}";
+}
+
+/// Reads step \c step of \c model from \c paths.
+std::shared_ptr<fides::OutputBuilder> ReadModel(const std::string& model,
+                                                const Paths& paths,
+                                                size_t step = 0,
+                                                fides::metadata::MetaData selections = {})
+{
+  fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+  reader.ReadMetaData(paths);
+  return irtest::ReadStep(reader, paths, step, selections);
+}
+
+/// The message of the std::exception \c f throws, or "" when it throws
+/// nothing.
+template <typename F>
+std::string ErrorOf(F&& f)
+{
+  try
+  {
+    f();
+  }
+  catch (const std::exception& e)
+  {
+    return e.what();
+  }
+  return std::string();
+}
+
+bool Contains(const std::string& s, const std::string& part)
+{
+  return s.find(part) != std::string::npos;
 }
 
 Paths UnitsPaths()
@@ -268,6 +307,80 @@ bool TestStaticPartitionedSteps()
   return ok;
 }
 
+/// "optional": true covers a variable that is not in the source only: any
+/// other failure to read an optional entry is an error. A partitioned field
+/// whose variable is not in the file is absent, as without a partitioning.
+bool TestOptionalAndMissing()
+{
+  bool ok = true;
+  const Paths paths = UnitsPaths();
+
+  auto ir = ReadModel(Model(R"(,
+      {"name": "missing", "association": "points",
+       "array": {"array_type": "basic", "data_source": "source", "variable": "no_such_variable",
+                 "distribution": "partitioned"}})",
+                            R"(,
+        "absent": {"array_type": "basic", "data_source": "source",
+                   "variable": "no_such_variable", "optional": true})",
+                            R"(,
+        "absent_value": {"source": "scalar", "data_source": "source",
+                         "variable": "no_such_variable", "optional": true})"),
+                      paths,
+                      1);
+  const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
+  bool leftOut = parts.number_of_children() == 2;
+  for (conduit::index_t p = 0; leftOut && p < 2; ++p)
+  {
+    const conduit::Node& cs = parts[p]["coordinate_system"];
+    leftOut = !cs.has_child("absent") && !cs.has_child("absent_value") &&
+      cs["count"].to_int64() == static_cast<conduit::int64>(NumUnits) &&
+      irtest::FindField(parts[p], "missing") == nullptr && irtest::FindField(parts[p], "f");
+  }
+  ok &= Check(leftOut,
+              "optional entries not in the file are left out, and so is a partitioned field "
+              "whose variable is not in the file");
+
+  // The same missing field without a partitioning: absent too.
+  auto plain = ReadModel(R"({"plain": {
+    "data_sources": [{"name": "source", "filename_mode": "input"}],
+    "coordinate_system": {"array": {"array_type": "basic", "data_source": "source",
+                                    "variable": "f"}},
+    "cell_set": {"cell_set_type": "single_type", "cell_type": "triangle",
+                 "data_source": "source", "variable": "conn", "static": true},
+    "fields": [{"name": "missing", "association": "points",
+                "array": {"array_type": "basic", "data_source": "source",
+                          "variable": "no_such_variable"}}]}})",
+                         paths,
+                         1);
+  const conduit::Node& plainParts = irtest::Partitions(FirstItem(*plain));
+  ok &= Check(plainParts.number_of_children() > 0 &&
+                irtest::FindField(plainParts[0], "missing") == nullptr,
+              "without a partitioning, a field whose variable is not in the file is absent");
+
+  const std::string notOptional = ErrorOf([&] {
+    ReadModel(Model("",
+                    R"(,
+        "absent": {"array_type": "basic", "data_source": "source",
+                   "variable": "no_such_variable"})"),
+              paths);
+  });
+  ok &= Check(Contains(notOptional, "could not be read"),
+              "an array that is not optional and not in the file is an error: " + notOptional);
+
+  // "f" has a block per unit: it cannot be shared by every partition. That
+  // is an error even for an optional array, which may only be absent.
+  const std::string optionalError = ErrorOf([&] {
+    ReadModel(Model("",
+                    R"(,
+        "bad": {"array_type": "basic", "data_source": "source", "variable": "f",
+                "distribution": "shared", "optional": true})"),
+              paths);
+  });
+  ok &= Check(Contains(optionalError, "must read as one array"),
+              "a failed read of an optional array is not swallowed: " + optionalError);
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -283,6 +396,7 @@ int main(int argc, char** argv)
   {
     WriteUnits(UnitsFile, { "" });
     ok &= TestStaticPartitionedSteps();
+    ok &= TestOptionalAndMissing();
   }
   catch (const std::exception& e)
   {

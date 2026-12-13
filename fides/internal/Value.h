@@ -79,6 +79,11 @@ struct Value : public DataModelBase
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
                                       DataSourcesType&);
 
+  /// Forwards to the underlying ValueBase implementation.
+  bool HasVariable(const std::unordered_map<std::string, std::string>& paths,
+                   DataSourcesType& sources,
+                   const std::string& groupName) override;
+
 private:
   std::unique_ptr<ValueBase> ValueImpl = nullptr;
 };

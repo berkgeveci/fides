@@ -10,6 +10,7 @@
 
 #include <fides/internal/Custom.h>
 
+#include <fides/Keys.h>
 #include <fides/internal/Partitioning.h>
 #include <fides/internal/Value.h>
 
@@ -50,6 +51,15 @@ bool IsOptional(const rapidjson::Value& json, const std::string& what)
     throw std::runtime_error(what + ": optional must be a boolean.");
   }
   return json["optional"].GetBool();
+}
+
+std::string GroupOf(const fides::metadata::MetaData& selections)
+{
+  if (selections.Has(fides::keys::GROUP_SELECTION()))
+  {
+    return selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
+  }
+  return std::string();
 }
 
 /// The IR name of a child of an array's block node, for an array bound
@@ -221,20 +231,15 @@ void CustomObject::ReadValues(const std::unordered_map<std::string, std::string>
       values[entry->Key].set(entry->Constant);
       continue;
     }
-    std::vector<fides::RawArray> raw;
-    try
+    // An optional value may be absent from the source; any other failure
+    // to read it is an error.
+    if (entry->Optional && !entry->FromData->HasVariable(paths, sources, GroupOf(selections)))
     {
-      // Values are small and used right away: read them synchronously.
-      raw = entry->FromData->Read(paths, sources, selections, fides::io::ReadMode::Sync);
+      continue;
     }
-    catch (const std::exception&)
-    {
-      if (entry->Optional)
-      {
-        continue;
-      }
-      throw;
-    }
+    // Values are small and used right away: read them synchronously.
+    std::vector<fides::RawArray> raw =
+      entry->FromData->Read(paths, sources, selections, fides::io::ReadMode::Sync);
     if (raw.empty() || !raw[0].IsValid())
     {
       if (entry->Optional)
@@ -258,19 +263,16 @@ void CustomObject::Read(const std::unordered_map<std::string, std::string>& path
   std::vector<conduit::Node> arrayBlocks(this->Arrays.size());
   for (size_t a = 0; a < this->Arrays.size(); ++a)
   {
-    try
+    // An optional array may be absent from the source; any other failure
+    // to read it is an error.
+    if (this->Arrays[a]->Optional &&
+        !this->Arrays[a]->Array->HasVariable(paths, sources, GroupOf(selections)))
     {
-      this->Arrays[a]->Array->Read(paths, sources, selections, builder, arrayBlocks[a]);
+      continue;
     }
-    catch (const std::exception&)
-    {
-      if (!this->Arrays[a]->Optional)
-      {
-        throw;
-      }
-      arrayBlocks[a].reset();
-    }
-    // A data source returns nothing for a variable it does not have.
+    this->Arrays[a]->Array->Read(paths, sources, selections, builder, arrayBlocks[a]);
+    // A data source returns nothing for a variable it does not have in the
+    // selected step.
     if (arrayBlocks[a].number_of_children() == 0 && !this->Arrays[a]->Optional)
     {
       throw std::runtime_error(this->ObjectName + " array '" + this->Arrays[a]->Key +

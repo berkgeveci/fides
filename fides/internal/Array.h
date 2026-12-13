@@ -187,6 +187,11 @@ struct Array : public DataModelBase
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
                                       DataSourcesType&);
 
+  /// Forwards to the internal ArrayBase subclass.
+  bool HasVariable(const std::unordered_map<std::string, std::string>& paths,
+                   DataSourcesType& sources,
+                   const std::string& groupName) override;
+
   bool GetBlockSelectionForSpatialBounds(const std::unordered_map<std::string, std::string>& paths,
                                          DataSourcesType& sources,
                                          const fides::metadata::MetaData& selections,

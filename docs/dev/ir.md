@@ -316,9 +316,12 @@ array with one block is bound in every partition. Values are JSON
 constants (a boolean becomes uint8, an integer int64, a number float64, a
 string a string) or value objects read from the data (int64 or float64; an
 array when there are several). Arrays and values marked `"optional": true`
-are left out when they cannot be read; an array that cannot be read
-otherwise is an error. Names are namespaced (`fides/xgc`); built-in types
-never contain a `/`, which is what `fides::IsCustomType` tests.
+are left out when their variable is not in the source (or not in the
+selected step); any other failure to read them is an error, as it is for
+the other entries. An array or value that is not optional and cannot be
+read is an error, never left out. Names are namespaced (`fides/xgc`);
+built-in types never contain a `/`, which is what `fides::IsCustomType`
+tests.
 
 A consumer that does not know a custom type must refuse it with an error
 naming the type, never ignore it. `DataSetReader::GetCustomTypes()` lists
@@ -356,7 +359,9 @@ ADIOS block per unit; a partition reads the blocks of its units, plus
 count}`), `shared` (read whole once and bound in every partition) or `auto`
 (the default: partitioned when the array has as many blocks as there are
 units). Partitioned arrays need block selection, which the ADIOS2 inline
-engine does not offer.
+engine does not offer. A partitioned or shared array whose variable is not
+in the selected step is absent from every partition, as an array of a data
+model without a partitioning is.
 
 ### The fusion types
 

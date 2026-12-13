@@ -95,6 +95,28 @@ bool DataModelBase::ReadCacheKey::operator==(const ReadCacheKey& other) const
     (this->ReadAsMultiBlock == other.ReadAsMultiBlock) && (this->IsVector == other.IsVector);
 }
 
+bool DataModelBase::HasVariable(const std::unordered_map<std::string, std::string>& paths,
+                                DataSourcesType& sources,
+                                const std::string& groupName)
+{
+  if (this->DataSourceName.empty() || this->VariableName.empty())
+  {
+    return true;
+  }
+  const auto& ds = sources[this->DataSourceName];
+  ds->OpenSource(paths, this->DataSourceName);
+  try
+  {
+    return ds->GetNumberOfBlocks(this->VariableName, groupName) > 0;
+  }
+  catch (const std::exception&)
+  {
+    // The source has something under that name it cannot count blocks of
+    // (a Conduit scalar has data but no shape): the read decides.
+    return true;
+  }
+}
+
 std::vector<fides::RawArray> DataModelBase::ReadSelf(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,

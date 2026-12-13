@@ -301,6 +301,13 @@ std::set<std::string> Array::GetGroupNames(
   return this->Impl().GetGroupNames(paths, sources);
 }
 
+bool Array::HasVariable(const std::unordered_map<std::string, std::string>& paths,
+                        DataSourcesType& sources,
+                        const std::string& groupName)
+{
+  return this->Impl().HasVariable(paths, sources, groupName);
+}
+
 bool Array::GetBlockSelectionForSpatialBounds(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
@@ -558,6 +565,7 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
                                "support: use BP files or SST.");
     }
   }
+  size_t numberRead = 0;
   for (const auto& entry : selected)
   {
     const auto units =
@@ -568,10 +576,20 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
     auto raw = this->ReadUnits(paths, sources, unitSelections);
     if (raw.empty())
     {
-      // No partition gets the array when one cannot.
+      // The variable is not in the selected step: no partition gets the
+      // array, as for an array without a partitioning. It cannot be in the
+      // step for some partitions only.
+      if (numberRead > 0)
+      {
+        throw std::runtime_error(this->ObjectName + " ('" + this->VariableName +
+                                 "') could be read for " + std::to_string(numberRead) +
+                                 " partitions but not for unit group " +
+                                 std::to_string(entry.first) + ".");
+      }
       blocks.reset();
       return;
     }
+    ++numberRead;
     conduit::Node& block = blocks.append();
     builder.BindBuffer(block, "values", raw[0]);
     block["values_units/start"] = static_cast<conduit::int64>(entry.second.Start);

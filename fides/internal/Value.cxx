@@ -88,6 +88,13 @@ std::set<std::string> Value::GetGroupNames(
   return this->ValueImpl->GetGroupNames(paths, sources);
 }
 
+bool Value::HasVariable(const std::unordered_map<std::string, std::string>& paths,
+                        DataSourcesType& sources,
+                        const std::string& groupName)
+{
+  return this->ValueImpl->HasVariable(paths, sources, groupName);
+}
+
 void ValueVariableDimensions::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
   this->DataModelBase::ProcessJSON(json, sources);
