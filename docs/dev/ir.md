@@ -371,8 +371,11 @@ These are read only by the Viskores importer (`fides::ToViskores`), which
 does every transformation (extrusion, plane insertion, periodicity, Fourier
 synthesis, field-following interpolation, the `R` / `Phi` / `Psi` fields),
 driven by its `fides::keys::fusion` options. The reader ignores those
-options, and the IR does not depend on them. `tests/test-xgc*.json`,
-`tests/test-gtc.json` and `tests/test-gx.json` are complete data models.
+options, and the IR does not depend on them. The importer refuses every
+other custom type, of a coordinate system, a cell set or a field's custom
+block, and a `fides/xgc_field_following` field outside a `fides/xgc`
+partition. `tests/test-xgc*.json`, `tests/test-gtc.json` and
+`tests/test-gx.json` are complete data models.
 
 | type | where | arrays | values |
 |---|---|---|---|

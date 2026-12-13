@@ -220,6 +220,68 @@ bool TestCollectionFromViskores()
   return ok;
 }
 
+// A custom type the importer does not know is refused with an error naming
+// it, whether it is that of the coordinate system, of the cell set or of a
+// field's custom block (docs/dev/ir.md, "Custom types and partitioning").
+bool TestUnknownCustomTypes()
+{
+  bool ok = true;
+  const std::vector<double> xyz = { 0, 0, 0, 1, 0, 0, 0, 1, 0 };
+  const std::vector<int64_t> conn = { 0, 1, 2 };
+  const std::vector<double> values = { 1, 2, 3 };
+  auto build =
+    [&](const std::string& coordType, const std::string& cellType, const std::string& fieldType) {
+      auto ir = std::make_shared<fides::OutputBuilder>();
+      conduit::Node& part = ir->AddPartition(ir->AddItem());
+      part["coordinate_system/type"] = coordType;
+      ir->BindBuffer(part["coordinate_system"], "values", fides_test::WrapVec<double>(xyz, 3));
+      part["cell_set/type"] = cellType;
+      part["cell_set/shape"] = "triangle";
+      part["cell_set/verts_per_cell"] = static_cast<conduit::int32>(3);
+      ir->BindBuffer(part["cell_set"], "connectivity", fides_test::WrapVec<int64_t>(conn));
+      conduit::Node& field = part["fields"].append();
+      field["name"] = "f";
+      field["association"] = "points";
+      ir->BindBuffer(field, "values", fides_test::WrapVec<double>(values));
+      if (!fieldType.empty())
+      {
+        field["custom/type"] = fieldType;
+      }
+      return ir;
+    };
+  auto errorOf = [](const fides::OutputBuilder& ir) {
+    try
+    {
+      fides::ToViskores(ir);
+    }
+    catch (const std::exception& e)
+    {
+      return std::string(e.what());
+    }
+    return std::string();
+  };
+
+  auto known = build("array", "single_type", "");
+  ok &= Check(errorOf(*known).empty(), "custom types: the plain partition materializes");
+  const std::string coords = errorOf(*build("acme/thing", "single_type", ""));
+  ok &= Check(coords.find("acme/thing") != std::string::npos &&
+                coords.find("coordinate_system") != std::string::npos,
+              "custom types: an unknown coordinate system type is refused: " + coords);
+  const std::string cells = errorOf(*build("array", "acme/cells", ""));
+  ok &= Check(cells.find("acme/cells") != std::string::npos &&
+                cells.find("cell_set") != std::string::npos,
+              "custom types: an unknown cell set type is refused: " + cells);
+  const std::string field = errorOf(*build("array", "single_type", "acme/field"));
+  ok &=
+    Check(field.find("acme/field") != std::string::npos && field.find("'f'") != std::string::npos,
+          "custom types: an unknown field custom type is refused: " + field);
+  const std::string following =
+    errorOf(*build("array", "single_type", "fides/xgc_field_following"));
+  ok &= Check(following.find("fides/xgc") != std::string::npos,
+              "custom types: a field-following field needs XGC coordinates: " + following);
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -244,6 +306,7 @@ int main(int argc, char** argv)
       ok &= TestSingleType(src);
       ok &= TestCollection(src);
       ok &= TestCollectionFromViskores();
+      ok &= TestUnknownCustomTypes();
     }
     catch (const std::exception& e)
     {

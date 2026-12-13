@@ -1323,6 +1323,57 @@ void BuildXGC(const OutputBuilder& ir,
   }
 }
 
+/// Refuses the custom types the importer does not know: a consumer must not
+/// ignore them (docs/dev/ir.md, "Custom types and partitioning").
+void CheckCustomTypes(const conduit::Node& partition)
+{
+  const std::string coordType = partition.has_path("coordinate_system/type")
+    ? partition["coordinate_system/type"].as_string()
+    : std::string();
+  for (const char* key : { "coordinate_system", "cell_set" })
+  {
+    if (!partition.has_path(std::string(key) + "/type"))
+    {
+      continue;
+    }
+    const std::string type = partition[key]["type"].as_string();
+    if (IsCustomType(type) && type != "fides/xgc" && type != "fides/gtc" && type != "fides/gx")
+    {
+      throw std::runtime_error("ViskoresBuilder: the " + std::string(key) + " of " +
+                               partition.path() + " has the custom type '" + type +
+                               "', which the Viskores importer does not know.");
+    }
+  }
+  if (!partition.has_child("fields"))
+  {
+    return;
+  }
+  const conduit::Node& fields = partition["fields"];
+  for (conduit::index_t k = 0; k < fields.number_of_children(); ++k)
+  {
+    const conduit::Node& field = fields[k];
+    if (!field.has_child("custom"))
+    {
+      continue;
+    }
+    const std::string name = field.has_child("name") ? field["name"].as_string() : std::string();
+    const std::string type =
+      field.has_path("custom/type") ? field["custom/type"].as_string() : std::string();
+    if (type != "fides/xgc_field_following")
+    {
+      throw std::runtime_error("ViskoresBuilder: field '" + name + "' of " + partition.path() +
+                               " has a custom block of the type '" + type +
+                               "', which the Viskores importer does not know.");
+    }
+    if (coordType != "fides/xgc")
+    {
+      throw std::runtime_error("ViskoresBuilder: field '" + name + "' of " + partition.path() +
+                               " is of the custom type fides/xgc_field_following, which needs "
+                               "a fides/xgc coordinate system.");
+    }
+  }
+}
+
 viskores::cont::DataSet MaterializePartition(const OutputBuilder& ir,
                                              const conduit::Node& partition,
                                              const metadata::MetaData& selections)
@@ -1332,6 +1383,7 @@ viskores::cont::DataSet MaterializePartition(const OutputBuilder& ir,
     throw std::runtime_error("ViskoresBuilder: cell_grid partitions are not representable in "
                              "Viskores. Materialize this dataset on the VTK side (vtkCellGrid).");
   }
+  CheckCustomTypes(partition);
   viskores::cont::DataSet ds;
   const std::string coordType = partition.has_path("coordinate_system/type")
     ? partition["coordinate_system/type"].as_string()
