@@ -18,6 +18,7 @@
 // (run in a scratch directory; it writes its BP files there)
 
 #include <fides/DataSetReader.h>
+#include <fides/ExternalDataRegistry.h>
 #include <fides/Keys.h>
 #include <fides/OutputBuilder.h>
 
@@ -175,11 +176,12 @@ std::string Body(const std::string& fields = "",
 
 std::string Model(const std::string& fields = "",
                   const std::string& extraArrays = "",
-                  const std::string& extraValues = "")
+                  const std::string& extraValues = "",
+                  const std::string& source = R"("filename_mode": "input")")
 {
   return R"({"units": {
-    "data_sources": [{"name": "source", "filename_mode": "input"}],)" +
-    Body(fields, extraArrays, extraValues) + "}}";
+    "data_sources": [{"name": "source", )" +
+    source + R"(}],)" + Body(fields, extraArrays, extraValues) + "}}";
 }
 
 /// Reads step \c step of \c model from \c paths.
@@ -467,6 +469,65 @@ bool TestEmptyUnits()
   return ok;
 }
 
+/// The same data model on an in-memory Conduit node: the Conduit source
+/// counts a variable's blocks and reads a selection of them as one array,
+/// which is all a partitioning needs. Its variables have no steps; step 1
+/// is selected to check that the static ones read regardless.
+bool TestConduitSource()
+{
+  bool ok = true;
+  conduit::Node node;
+  node["variables/nunits/data"].set(static_cast<conduit::int32>(NumUnits));
+  node["variables/rz/data"].set(std::vector<double>(2 * NumPoints, 0.5));
+  node["variables/rz/shape"].set(std::vector<conduit::int64>{ 2 * NumPoints });
+  node["variables/conn/data"].set(std::vector<conduit::int64>{ 0, 1, 2 });
+  node["variables/conn/shape"].set(std::vector<conduit::int64>{ 3 });
+  for (size_t unit = 0; unit < NumUnits; ++unit)
+  {
+    std::vector<double> geom(NumPoints);
+    std::vector<double> f(NumPoints);
+    for (size_t i = 0; i < NumPoints; ++i)
+    {
+      geom[i] = GeomValue(unit, i);
+      f[i] = FValue(1, unit, i);
+    }
+    for (const auto& var : { std::make_pair("geom", geom), std::make_pair("f", f) })
+    {
+      conduit::Node& block = node["variables/" + std::string(var.first) + "/blocks"].append();
+      block["data"].set(var.second);
+      block["shape"].set(std::vector<conduit::int64>{ static_cast<conduit::int64>(NumPoints) });
+    }
+  }
+  const std::string token = fides::io::ExternalDataRegistry::Instance().Register(&node);
+  const Paths paths = { { "source", token } };
+  try
+  {
+    auto ir = ReadModel(Model("",
+                              R"(,
+        "absent": {"array_type": "basic", "data_source": "source",
+                   "variable": "no_such_variable", "optional": true})",
+                              R"(,
+        "absent_value": {"source": "scalar", "data_source": "source",
+                         "variable": "no_such_variable", "optional": true})",
+                              R"("type": "conduit")"),
+                        paths,
+                        1);
+    ok &= CheckStep(*ir, FirstItem(*ir), 1, "Conduit source");
+    const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
+    ok &=
+      Check(parts.number_of_children() == 2 && !parts[0]["coordinate_system"].has_child("absent") &&
+              !parts[0]["coordinate_system"].has_child("absent_value"),
+            "Conduit source: optional entries not in the node are left out");
+  }
+  catch (const std::exception& e)
+  {
+    std::cerr << "Conduit source: " << e.what() << std::endl;
+    ok = false;
+  }
+  fides::io::ExternalDataRegistry::Instance().Unregister(token);
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -485,6 +546,7 @@ int main(int argc, char** argv)
     ok &= TestOptionalAndMissing();
     ok &= TestBlockSelection();
     ok &= TestEmptyUnits();
+    ok &= TestConduitSource();
   }
   catch (const std::exception& e)
   {
