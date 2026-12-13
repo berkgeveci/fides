@@ -38,14 +38,8 @@ Reader and writer edge cases:
 - An out-of-range `STEP_SELECTION` is accepted silently.
 - `BeginStep()` after `Close()` succeeds; `EndStep()` without `BeginStep()`
   surfaces a raw ADIOS error.
-- A partition without data in one block yields an IR partition without a
-  coordinate system or cell set (`BindBuffer` drops zero-length buffers), and
-  such an IR cannot be written back.
 - `composite` coordinates, SOA fields and the constant `cell_types` form
   are readable but not writable.
-- In the writer a local validation error on one rank leaves the other ranks
-  waiting in the next collective call; only the cross-rank checks fail on
-  every rank.
 
 Build and packaging:
 
