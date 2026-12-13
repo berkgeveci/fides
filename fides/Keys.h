@@ -65,7 +65,9 @@ FIDES_EXPORT KeyType DATASET_SELECTION();
 /// An item with an entry reads those blocks instead of \c BLOCK_SELECTION
 /// (an empty entry reads no blocks, leaving the item with no partitions).
 /// An item without an entry uses \c BLOCK_SELECTION, or all of its blocks
-/// when that is absent.
+/// when that is absent. An entry whose name is not that of an item of the
+/// collection is refused (one for an item that \c DATASET_SELECTION leaves
+/// out is ignored).
 /// Uses fides::metadata::Map<std::string, std::vector<size_t>>
 FIDES_EXPORT KeyType DATASET_BLOCK_SELECTION();
 

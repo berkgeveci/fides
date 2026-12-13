@@ -372,6 +372,27 @@ bool TestGroups()
     sel.Set(fides::keys::DATASET_BLOCK_SELECTION(), BlockMap({ { "b", std::vector<size_t>{} } }));
     ok &= CheckGroup(sel, "b", {}, "selected group: no blocks");
   }
+  // An entry that names no group is refused: the group it was meant for
+  // would read all of its blocks.
+  {
+    fides::metadata::MetaData sel;
+    sel.Set(fides::keys::DATASET_BLOCK_SELECTION(), BlockMap({ { "a", { 1 } }, { "B", { 0 } } }));
+    const std::string expected = "DATASET_BLOCK_SELECTION has an entry for 'B', which is not the "
+                                 "name of an item to read from (the items are 'a', 'b')";
+    auto read = [&](bool selectGroup) {
+      fides::metadata::MetaData selections = sel;
+      if (selectGroup)
+      {
+        selections.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String("a"));
+      }
+      fides::io::DataSetReader reader(TetsModel,
+                                      fides::io::DataSetReader::DataModelInput::JSONString);
+      reader.ReadDataSet(cgtest::Paths(GroupsFileName), selections, fides::DataSetType::VTK);
+    };
+    ok &= cgtest::Throws([&]() { read(false); }, expected, "groups: entry for an unknown group");
+    ok &=
+      cgtest::Throws([&]() { read(true); }, expected, "selected group: entry for an unknown group");
+  }
 
   cgtest::RemoveBP(GroupsFileName);
   return ok;
@@ -446,6 +467,20 @@ int main(int argc, char** argv)
     sel.Set(fides::keys::DATASET_BLOCK_SELECTION(), BlockMap({ { "grid", {} }, { "tets", {} } }));
     ok &= CheckRead(sel, {}, {}, "no blocks");
   }
+
+  // An entry that names no item is refused, since the item it was meant for
+  // would silently read all of its blocks.
+  ok &= cgtest::Throws(
+    [&]() {
+      fides::metadata::MetaData sel;
+      sel.Set(fides::keys::DATASET_BLOCK_SELECTION(),
+              BlockMap({ { "grid", { 1 } }, { "Tets", { 0, 2 } } }));
+      fides::io::DataSetReader reader(FileName, fides::io::DataSetReader::DataModelInput::BPFile);
+      reader.ReadDataSet(cgtest::Paths(FileName), sel, fides::DataSetType::VTK);
+    },
+    "DATASET_BLOCK_SELECTION has an entry for 'Tets', which is not the name of an item to read "
+    "from (the items are 'grid', 'tets')",
+    "entry for an unknown item");
 
   cgtest::RemoveBP(FileName);
   ok &= TestGroups();

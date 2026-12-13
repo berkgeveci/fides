@@ -18,4 +18,8 @@ grid). An item without an entry uses `BLOCK_SELECTION`, or all of its blocks
 when that is not set, so existing selections read as before. A block an item
 does not have is refused in an entry as in `BLOCK_SELECTION`. The key also
 applies to a single group selected with `GROUP_SELECTION`, and combines with
-`DATASET_SELECTION`: entries for items not selected are ignored.
+`DATASET_SELECTION`: entries for items not selected are ignored. An entry
+whose name is not that of any item (or group) read from is refused, naming the
+items: the item it was meant for would otherwise read all of its blocks, on
+every rank of a reader that splits blocks among ranks. For a source with a
+single group read without `GROUP_SELECTION`, the entry of that group applies.

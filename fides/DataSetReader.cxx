@@ -15,6 +15,7 @@
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
 
+#include <algorithm>
 #include <ios>
 #include <stdexcept>
 #include <unordered_map>
@@ -1267,6 +1268,39 @@ public:
     sel.Remove(fides::keys::DATASET_BLOCK_SELECTION());
   }
 
+  /// Refuse a DATASET_BLOCK_SELECTION entry whose name is none of \c names
+  /// (the items, or groups, of what is read). No item would use it, and the
+  /// item it was meant for would silently read BLOCK_SELECTION or all of its
+  /// blocks instead: on every rank, for a reader that splits blocks among
+  /// ranks. An entry for an item that DATASET_SELECTION leaves out is fine.
+  template <typename Names>
+  static void CheckItemBlockNames(const fides::metadata::MetaData& selections, const Names& names)
+  {
+    if (!selections.Has(fides::keys::DATASET_BLOCK_SELECTION()))
+    {
+      return;
+    }
+    using BlockMap = fides::metadata::Map<std::string, std::vector<size_t>>;
+    for (const auto& entry : selections.Get<BlockMap>(fides::keys::DATASET_BLOCK_SELECTION()).Data)
+    {
+      if (std::find(names.begin(), names.end(), entry.first) != names.end())
+      {
+        continue;
+      }
+      std::string known;
+      for (const auto& name : names)
+      {
+        known += (known.empty() ? "'" : ", '") + name + "'";
+      }
+      throw std::runtime_error(
+        "DATASET_BLOCK_SELECTION has an entry for '" + entry.first +
+        "', which is not the name of an item to read from (" +
+        (known.empty() ? "there are no named items" : "the items are " + known) +
+        "). An item without an entry reads BLOCK_SELECTION, or all of its "
+        "blocks.");
+    }
+  }
+
   void ReadDataSetInternal(const std::unordered_map<std::string, std::string>& paths,
                            const fides::metadata::MetaData& selections,
                            fides::OutputBuilder& builder)
@@ -1292,6 +1326,13 @@ public:
     {
       // One collection item per selected datasets[] entry; the entry name
       // is the ADIOS group prefix.
+      std::vector<std::string> itemNames;
+      itemNames.reserve(this->Datasets.size());
+      for (const auto& ds : this->Datasets)
+      {
+        itemNames.push_back(ds.Name);
+      }
+      CheckItemBlockNames(selections, itemNames);
       for (const auto& ds : this->Datasets)
       {
         if (!isWanted(ds.Name))
@@ -1323,6 +1364,7 @@ public:
       auto groups = model.GetGroupNames(paths, this->DataSources);
       if (groups.size() > 1)
       {
+        CheckItemBlockNames(selections, groups);
         for (const auto& g : groups)
         {
           if (!isWanted(g))
@@ -1343,15 +1385,23 @@ public:
 
     // Legacy single read (one group or fewer, or an explicit
     // GROUP_SELECTION). Byte-identical to the pre-PDC path, except that a
-    // DATASET_BLOCK_SELECTION entry for the selected group applies.
+    // DATASET_BLOCK_SELECTION entry for the group read applies: the
+    // selected group, or the only group of the source.
     if (selections.Has(fides::keys::DATASET_BLOCK_SELECTION()))
     {
+      const auto groups = model.GetGroupNames(paths, this->DataSources);
+      CheckItemBlockNames(selections, groups);
+      std::string group;
+      if (selections.Has(fides::keys::GROUP_SELECTION()))
+      {
+        group = selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
+      }
+      else if (groups.size() == 1)
+      {
+        group = *groups.begin();
+      }
       fides::metadata::MetaData single = selections;
-      SelectItemBlocks(
-        single,
-        selections.Has(fides::keys::GROUP_SELECTION())
-          ? selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data
-          : std::string{});
+      SelectItemBlocks(single, group);
       model.Read(paths, this->DataSources, single, builder);
       return;
     }
