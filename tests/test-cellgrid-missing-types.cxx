@@ -33,6 +33,7 @@
 #include <mpi.h>
 #endif
 
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
@@ -609,6 +610,9 @@ bool TestSST(const std::string& marshal)
     { HexOnly(40.0), TetOnly(50.0) },
     { HexOnly(60.0), ZeroTets(70.0) },
   };
+  // A contact file left by a killed run would make the reader wait for a dead writer.
+  std::error_code ec;
+  std::filesystem::remove(filename + ".sst", ec);
   // The writer's Open waits for the reader to connect, so it runs on its
   // own thread.
   std::string writeError;

@@ -19,6 +19,7 @@
 
 #include <conduit.hpp>
 
+#include <filesystem>
 #include <functional>
 #include <iostream>
 #include <string>
@@ -648,6 +649,9 @@ bool TestSST(const std::string& marshal)
     { PointsOnly(30) },
     { Mixed(40), PointsOnly(50) },
   };
+  // A contact file left by a killed run would make the reader wait for a dead writer.
+  std::error_code ec;
+  std::filesystem::remove(filename + ".sst", ec);
   std::string writeError;
   std::thread writer([&]() {
     try
