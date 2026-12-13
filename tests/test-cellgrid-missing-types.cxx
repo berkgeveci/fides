@@ -113,10 +113,12 @@ vtkSmartPointer<vtkPartitionedDataSetCollection> MakePDC(const Items& items)
 void WritePDS(const std::string& filename,
               const std::string& engine,
               const std::vector<std::vector<Options>>& steps,
-              const std::string& config = "")
+              const std::string& config = "",
+              const std::vector<std::string>& staticAttributes = {})
 {
   cgtest::RemoveBP(filename);
   fides::io::FidesDataSetWriter writer(filename, engine);
+  writer.SetStaticCellAttributes(staticAttributes);
   if (!config.empty())
   {
     writer.SetAdiosConfigFile(config);
@@ -132,10 +134,12 @@ void WritePDS(const std::string& filename,
 
 void WritePDC(const std::string& filename,
               const std::string& engine,
-              const std::vector<Items>& steps)
+              const std::vector<Items>& steps,
+              const std::vector<std::string>& staticAttributes = {})
 {
   cgtest::RemoveBP(filename);
   fides::io::FidesDataSetWriter writer(filename, engine);
+  writer.SetStaticCellAttributes(staticAttributes);
   for (const auto& step : steps)
   {
     writer.BeginStep();
@@ -403,6 +407,24 @@ bool TestErrors()
                 "errors: empty role on a cell type with cells");
   }
 
+  // A cell type registered without cells must still be defined as in the
+  // partitions with cells of it; the message says which partition has none.
+  {
+    auto write = [&]() {
+      auto grid = cgtest::BuildCellGrid(ZeroTets(0.0));
+      grid->GetCellAttributeByName("scalar0")->SetCellTypeInfo(vtkStringToken("vtkDGTet"),
+                                                               vtkCellAttribute::CellTypeInfo{});
+      cgtest::RemoveBP(filename);
+      fides::io::FidesDataSetWriter writer(filename, "BP5");
+      writer.BeginStep();
+      writer.Write(cgtest::MakePDS({ cgtest::BuildCellGrid(Both(0.0)), grid }));
+      writer.EndStep();
+    };
+    expectThrow(write,
+                "vs not set. Partition 1 registers cell type 'vtkDGTet' without cells.",
+                "errors: cell type without cells that lacks an attribute");
+  }
+
   // A later step may leave out cell types of the first, but not add any.
   expectThrow(
     [&]() {
@@ -465,6 +487,102 @@ bool TestErrors()
   if (ok)
   {
     std::cout << "TestErrors passed" << std::endl;
+  }
+  return ok;
+}
+
+/// Rule 8 with partitions that lack cell types: the reader reuses the static
+/// arrays of the first step for each partition and cell type, so with a
+/// static attribute a partition keeps the cell types it had cells of then.
+bool TestStatic()
+{
+  const std::string filename = "test-cellgrid-missing-types-static.bp";
+  bool ok = true;
+  auto expectThrow =
+    [&](const std::function<void()>& write, const std::string& expected, const std::string& label) {
+      ok = cgtest::Throws(write, expected, label) && ok;
+    };
+  const std::string keep = "has static cell attributes, so each of its partitions must keep the "
+                           "cell types it had cells of in the first step, but partition ";
+
+  // A partition that gains a cell type would read back without its cells.
+  expectThrow(
+    [&]() {
+      WritePDS(filename,
+               "BP5",
+               { { HexOnly(0.0), Both(10.0) }, { Both(0.0), Both(10.0) } },
+               "",
+               { "shape" });
+    },
+    "Cell grid " + keep +
+      "0 has cells of [vtkDGHex, vtkDGTet] in this step and had cells of [vtkDGHex] in the first",
+    "static: partition gains a cell type");
+  // One that loses a cell type, by not registering it or by registering it
+  // without cells, would keep static arrays for cells it no longer has.
+  expectThrow(
+    [&]() {
+      WritePDS(filename,
+               "BP5",
+               { { Both(0.0), Both(10.0) }, { Both(0.0), HexOnly(10.0) } },
+               "",
+               { "shape" });
+    },
+    "Cell grid " + keep +
+      "1 has cells of [vtkDGHex] in this step and had cells of [vtkDGHex, vtkDGTet] in the first",
+    "static: partition loses a cell type");
+  expectThrow(
+    [&]() {
+      WritePDS(filename,
+               "BP5",
+               { { Both(0.0), Both(10.0) }, { ZeroTets(0.0), Both(10.0) } },
+               "",
+               { "scalar0" });
+    },
+    "Cell grid " + keep + "0 has cells of [vtkDGHex] in this step",
+    "static: partition loses the cells of a cell type, non-shape attribute static");
+  // The cell types moving between partitions is a change too.
+  expectThrow(
+    [&]() {
+      WritePDS(filename,
+               "BP5",
+               { { HexOnly(0.0), TetOnly(10.0) }, { TetOnly(0.0), HexOnly(10.0) } },
+               "",
+               { "shape" });
+    },
+    "Cell grid " + keep + "0 has cells of [vtkDGTet] in this step",
+    "static: cell types swap partitions");
+  expectThrow(
+    [&]() {
+      WritePDC(filename,
+               "BP5",
+               { { { "a", { HexOnly(0.0), Both(10.0) } }, { "b", { Both(20.0) } } },
+                 { { "a", { Both(0.0), Both(10.0) } }, { "b", { Both(20.0) } } } },
+               { "shape" });
+    },
+    "Collection item 'a' " + keep + "0 has cells of [vtkDGHex, vtkDGTet] in this step",
+    "static: collection item partition gains a cell type");
+
+  // Partitions that keep their cell types are written and read back, a cell
+  // type left out in one step and registered without cells in another
+  // included.
+  try
+  {
+    const std::vector<std::vector<Options>> steps{
+      { HexOnly(0.0), Both(10.0), TetOnly(20.0) },
+      { ZeroTets(0.0), Both(10.0), TetOnly(20.0) },
+      { HexOnly(0.0), Both(10.0), TetOnly(20.0) },
+    };
+    WritePDS(filename, "BP5", steps, "", { "shape" });
+    ok = CheckPDSSteps(filename, steps, "static: cell types kept") && ok;
+  }
+  catch (const std::exception& e)
+  {
+    ok = Check(false, std::string("static: cell types kept: ") + e.what());
+  }
+
+  if (ok)
+  {
+    std::cout << "TestStatic passed" << std::endl;
   }
   return ok;
 }
@@ -577,6 +695,7 @@ int main(int argc, char** argv)
     ok = TestCollection() && ok;
     ok = TestConverted() && ok;
     ok = TestErrors() && ok;
+    ok = TestStatic() && ok;
   }
 
 #if FIDES_USE_MPI

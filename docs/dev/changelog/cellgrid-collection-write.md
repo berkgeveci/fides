@@ -68,10 +68,16 @@ type's group. The variable names, which the shared attributes
 and a collection with a hexahedra-only item next to an item with hexahedra and
 tetrahedra (or a tetrahedra-only one, depending on hash order) was refused
 because the items defined `<attribute>/<cell type>/values` differently. Now
-they agree, and the names no longer depend on hash order. The cost: a shared
-array is written, and read back, once per cell type that uses it, and the grid
-read back holds a copy of it in each of those cell types' groups instead of
-one shared array. Arrays outside the cell-type groups, such as the points, are
+they agree, and the names no longer depend on hash order.
+
+This is a trade-off: a shared array is written, and read back, once per cell
+type that uses it, and the grid read back holds a copy of it in each of those
+cell types' groups instead of one shared array. For a converted grid, every
+cell- and point-data field therefore takes as many times its size, in the file
+and in memory after reading, as the grid has cell types: twice for a mesh of
+hexahedra and tetrahedra, four times with wedges and pyramids too. This also
+holds for a cell grid written outside a collection, whose partitions may now
+lack cell types and must then name their arrays alike. Arrays outside the cell-type groups, such as the points, are
 still written once. An array keeps its group when another array already has
 its name in the cell type's group. The partitions of one cell grid, or of one
 cell-grid item, need not have the same cell types (see

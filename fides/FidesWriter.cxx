@@ -1711,7 +1711,9 @@ void AddCellGridStructure(CellGridStructure& a,
 const char* const kCellGridPartitionsRule =
   "Partitions may have different cell types, but where they have the same cell type or cell "
   "attribute they must define it the same way (function space, basis, order, array names, "
-  "element types), and all must use the same shape attribute.";
+  "element types), and all must use the same shape attribute. This includes a cell type "
+  "registered without cells: define it as the partitions with cells of it do, or do not "
+  "register it.";
 
 /// The cell types of \c part that have cells: as in HasData, those for
 /// which the connectivity of the shape attribute is not empty (any of its
@@ -4460,12 +4462,12 @@ struct FidesWriter::Impl
   // --- Cell grids ---
 
   /// What the first step fixed for a cell-grid target: the structure the
-  /// ranks agreed on (rule 7), and this rank's number of partitions with
-  /// data then (rule 8).
+  /// ranks agreed on (rule 7), and the cell types that each of this rank's
+  /// partitions with data had cells of then, in order (rule 8).
   struct CellGridTarget
   {
     CellGridStructure Structure;
-    size_t PartitionCount = 0;
+    std::vector<std::set<std::string>> PartitionCellTypes;
   };
 
   /// The partitions of one cell-grid write that have data, the union of
@@ -4506,8 +4508,29 @@ struct FidesWriter::Impl
       const auto diff = DescribeCellGridDifference(out.Structure, structure, false);
       if (!diff.What.empty())
       {
-        return label + ": partitions " + std::to_string(out.Origins.at(diff.Key)) + " and " +
-          std::to_string(i) + " differ: " + diff.What + ". " + kCellGridPartitionsRule;
+        const size_t origin = out.Origins.at(diff.Key);
+        // Say so when the cell type that differs has no cells in one of the
+        // two partitions: it is then usually registered half-defined.
+        std::string hint;
+        if (diff.Key.compare(0, 5, "type:") == 0)
+        {
+          const std::string cellType = diff.Key.substr(5);
+          auto first =
+            std::find_if(out.Written.begin(),
+                         out.Written.end(),
+                         [origin](const CellGridPartitionArrays& w) { return w.Index == origin; });
+          for (const auto* part : { first != out.Written.end() ? &*first : nullptr, &arrays })
+          {
+            if (part && part->CellTypesWithCells.count(cellType) == 0)
+            {
+              hint = " Partition " + std::to_string(part->Index) + " registers cell type '" +
+                cellType + "' without cells.";
+              break;
+            }
+          }
+        }
+        return label + ": partitions " + std::to_string(origin) + " and " + std::to_string(i) +
+          " differ: " + diff.What + "." + hint + " " + kCellGridPartitionsRule;
       }
       AddCellGridStructure(out.Structure, out.Origins, structure, i);
       out.Written.push_back(std::move(arrays));
@@ -4670,28 +4693,72 @@ struct FidesWriter::Impl
       "rank must give the same names.");
   }
 
-  /// Rule 8: static attributes are read once and reused for every later
-  /// step, by block index, which only holds while every rank keeps the
-  /// partitions it had in the first step: check that this rank has as many
-  /// (\c count) as then in \c target. A total over the ranks would miss
-  /// partitions that move from one rank to another. This covers a step
-  /// without data on any rank: a cell grid with a static attribute cannot be
-  /// empty in a later step, since the reader would read the static arrays
-  /// anyway. Local to the rank; returns the error.
-  std::string CheckStaticPartitionCount(const CellGridTarget& target,
-                                        size_t count,
-                                        const std::string& label) const
+  /// The cell types that each partition written has cells of, in order.
+  static std::vector<std::set<std::string>> PartitionCellTypesOf(const CellGridPartitions& local)
   {
-    if (!this->AnyStatic(target.Structure) || count == target.PartitionCount)
+    std::vector<std::set<std::string>> cellTypes;
+    cellTypes.reserve(local.Written.size());
+    for (const auto& part : local.Written)
+    {
+      cellTypes.push_back(part.CellTypesWithCells);
+    }
+    return cellTypes;
+  }
+
+  /// Rule 8: static attributes are read once and reused for every later
+  /// step, by block index and cell type, which only holds while every rank
+  /// keeps the partitions it had in the first step, each with cells of the
+  /// cell types it had cells of then: check that this rank has as many
+  /// partitions (\c local) as then in \c target, with the same cell types.
+  /// A total over the ranks would miss partitions that move from one rank to
+  /// another. A partition that gained a cell type would read back without
+  /// its cells (the static blocks of that cell type are empty), and one that
+  /// lost a cell type with static arrays for cells it no longer has. This
+  /// covers a step without data on any rank: a cell grid with a static
+  /// attribute cannot be empty in a later step, since the reader would read
+  /// the static arrays anyway. Local to the rank; returns the error.
+  std::string CheckStaticPartitions(const CellGridTarget& target,
+                                    const CellGridPartitions& local,
+                                    const std::string& label) const
+  {
+    if (!this->AnyStatic(target.Structure))
     {
       return {};
     }
-    return label +
-      " has static cell attributes, so its partitions cannot change or disappear between "
-      "steps, but this MPI rank has " +
-      std::to_string(count) + " partitions in this step and had " +
-      std::to_string(target.PartitionCount) +
-      " in the first. The reader reuses static attributes from the first step.";
+    const size_t count = local.Written.size();
+    if (count != target.PartitionCellTypes.size())
+    {
+      return label +
+        " has static cell attributes, so its partitions cannot change or disappear between "
+        "steps, but this MPI rank has " +
+        std::to_string(count) + " partitions in this step and had " +
+        std::to_string(target.PartitionCellTypes.size()) +
+        " in the first. The reader reuses static attributes from the first step.";
+    }
+    auto list = [](const std::set<std::string>& names) {
+      std::string out;
+      for (const auto& name : names)
+      {
+        out += (out.empty() ? "" : ", ") + name;
+      }
+      return "[" + out + "]";
+    };
+    for (size_t i = 0; i < count; ++i)
+    {
+      const auto& now = local.Written[i].CellTypesWithCells;
+      const auto& then = target.PartitionCellTypes[i];
+      if (now != then)
+      {
+        return label +
+          " has static cell attributes, so each of its partitions must keep the cell types it "
+          "had cells of in the first step, but partition " +
+          std::to_string(local.Written[i].Index) + " has cells of " + list(now) +
+          " in this step and had cells of " + list(then) +
+          " in the first. The reader reuses static attributes from the first step, for each "
+          "partition and cell type.";
+      }
+    }
+    return {};
   }
 
   /// The variable "time" holds the step's time (SetCurrentTime), so no
@@ -4737,7 +4804,7 @@ struct FidesWriter::Impl
     if (error.empty() && fixed)
     {
       // Also on a step without data on this rank (a count of 0).
-      error = this->CheckStaticPartitionCount(*fixed, local.Written.size(), label);
+      error = this->CheckStaticPartitions(*fixed, local, label);
     }
 
     // (b) One collective call: failures, the time, the static attributes,
@@ -4803,7 +4870,7 @@ struct FidesWriter::Impl
     if (first)
     {
       this->CellGridTargets[""] =
-        CellGridTarget{ std::move(local.Structure), local.Written.size() };
+        CellGridTarget{ std::move(local.Structure), PartitionCellTypesOf(local) };
     }
     const CellGridStructure& agreed = this->CellGridTargets.at("").Structure;
     this->RunPutPhase([&](std::string& putError) {
@@ -5146,7 +5213,7 @@ struct FidesWriter::Impl
       // kind (rule 5), which says more.
       if (error.empty() && fixed != this->CellGridTargets.end() && partitions[i].empty())
       {
-        error = this->CheckStaticPartitionCount(fixed->second, cellGrids[i].Written.size(), label);
+        error = this->CheckStaticPartitions(fixed->second, cellGrids[i], label);
       }
     }
 
@@ -5573,7 +5640,7 @@ struct FidesWriter::Impl
         else if (kinds[i] == Kind::CellGrid)
         {
           this->CellGridTargets[items[i].Name] =
-            CellGridTarget{ std::move(cellGridStructures[i]), cellGrids[i].Written.size() };
+            CellGridTarget{ std::move(cellGridStructures[i]), PartitionCellTypesOf(cellGrids[i]) };
         }
       }
     }

@@ -25,6 +25,15 @@ register it without cells.
   type. A partition without cells of any cell type is skipped, as before.
 - A later step may leave out cell types of the first step written, but cannot
   add cell types, cell attributes or variables.
+- With a static attribute (`SetStaticCellAttributes`), each partition must
+  keep the cell types it had cells of in the first step written, neither
+  gaining nor losing one: the reader reuses the static arrays of the first
+  step for each partition and cell type, so a partition that gained a cell
+  type would read back without its cells. Such a step is refused, naming the
+  partition and its cell types in both steps.
+- A cell type registered without cells must be defined as the partitions with
+  cells of it define it (every cell attribute and array name); the error for
+  partitions that differ says when one of them has no cells of the cell type.
 - In the first step, the MPI ranks compare a hash of their structures in the
   reduction a write already made. When all ranks with data have the same
   structure, a write makes no collective call more than before; when they
