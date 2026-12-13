@@ -14,7 +14,11 @@
 // be checked: a static partitioned array written only in the first step is
 // read in every step, by random access and step by step.
 //
-// usage: test-custom-partitioning
+// It also checks, on the test data, GetCustomTypes() for the predefined XGC
+// model and the GX data model read on the IR alone, and that the writer
+// refuses a field with a custom block.
+//
+// usage: test-custom-partitioning <tests/data directory>
 // (run in a scratch directory; it writes its BP files there)
 
 #include <fides/DataSetReader.h>
@@ -48,6 +52,8 @@ constexpr size_t NumSteps = 3;
 constexpr size_t NumPoints = 3;
 
 const std::string UnitsFile = "custom-units.bp";
+
+std::string DataDir;
 
 /// The values of unit \c unit of the per-step array "f" in step \c step.
 double FValue(size_t step, size_t unit, size_t i)
@@ -598,6 +604,28 @@ bool TestCountPerStep()
   return ok;
 }
 
+/// GetCustomTypes() for the predefined XGC model, made from the attributes
+/// of a BP file. The field-following type of dpot comes from the wildcard
+/// field's expansion, which ReadMetaData does: before it, only the
+/// coordinate system and cell set types are listed.
+bool TestPredefinedXGCCustomTypes()
+{
+  bool ok = true;
+  fides::io::DataSetReader reader(DataDir + "/xgc-attr.bp",
+                                  fides::io::DataSetReader::DataModelInput::BPFile);
+  const auto before = reader.GetCustomTypes();
+  ok &= Check(before == std::set<std::string>{ "fides/xgc" },
+              "predefined XGC: the coordinate system and cell set type before ReadMetaData");
+  const Paths paths = { { "3d", DataDir + "/" },
+                        { "mesh", DataDir + "/" },
+                        { "diag", DataDir + "/" } };
+  reader.ReadMetaData(paths);
+  const auto after = reader.GetCustomTypes();
+  ok &= Check(after == std::set<std::string>{ "fides/xgc", "fides/xgc_field_following" },
+              "predefined XGC: and the field-following type once the fields are expanded");
+  return ok;
+}
+
 /// A wildcard field cannot have a custom block: the fields it expands to
 /// are made from the file's attributes, which do not carry it.
 bool TestWildcardCustomRefused()
@@ -620,16 +648,87 @@ bool TestWildcardCustomRefused()
                "a wildcard field with a custom block is refused: " + error);
 }
 
+/// The writer refuses a field with a custom block.
+bool TestWriterRefusesCustomField()
+{
+  fides::OutputBuilder ir;
+  conduit::Node& part = ir.AddPartition(ir.AddItem());
+  irtest::SetExplicitPoints<double>(ir, part, { 0, 0, 0, 1, 0, 0, 0, 1, 0 });
+  irtest::SetSingleTypeCells(ir, part, "triangle", { 0, 1, 2 });
+  conduit::Node& field = irtest::AddField<double>(
+    ir, part, "f", fides::FieldAssociation::Points, std::vector<double>{ 1, 2, 3 });
+  field["custom/type"] = "test/field";
+  const std::string error = ErrorOf([&] {
+    auto writer = irtest::MakeWriter("custom-field.bp");
+    writer->BeginStep();
+    writer->Write(ir);
+    writer->EndStep();
+  });
+  return Check(Contains(error, "custom block") && Contains(error, "'f'"),
+               "the writer refuses a field with a custom block: " + error);
+}
+
+/// GX on the IR alone: the fides/gx coordinate system carries the Fourier
+/// arrays and the values of tests/test-gx.json, the cell set only its type.
+bool TestGXOnIR()
+{
+  bool ok = true;
+  fides::io::DataSetReader reader(DataDir + "/../test-gx.json");
+  ok &= Check(reader.GetCustomTypes() == std::set<std::string>{ "fides/gx" }, "GX: GetCustomTypes");
+  const Paths paths = { { "source", DataDir + "/test-gx.bp" } };
+  reader.ReadMetaData(paths);
+  auto ir = reader.ReadDataSet(paths, fides::metadata::MetaData());
+  const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
+  if (!Check(parts.number_of_children() == 1, "GX: one partition"))
+  {
+    return false;
+  }
+  const conduit::Node& cs = parts[0]["coordinate_system"];
+  ok &= Check(cs["type"].as_string() == "fides/gx" && !parts[0].has_child("units"),
+              "GX: a fides/gx coordinate system, without units");
+  bool arrays = true;
+  for (const char* key : { "xm_values",
+                           "xn_values",
+                           "rmnc_values",
+                           "zmns_values",
+                           "lmns_values",
+                           "nfp_values",
+                           "phi_values" })
+  {
+    arrays = arrays && fides::BufferFromNode(*ir, cs, key).IsValid();
+  }
+  ok &= Check(arrays, "GX: every Fourier array is bound");
+  const fides::Buffer xm = fides::BufferFromNode(*ir, cs, "xm_values");
+  const fides::Buffer rmnc = fides::BufferFromNode(*ir, cs, "rmnc_values");
+  const size_t amplitudes = rmnc.NumValues * static_cast<size_t>(rmnc.NumComponents);
+  ok &= Check(xm.NumValues > 0 && amplitudes % xm.NumValues == 0,
+              "GX: rmnc holds one amplitude per mode and surface");
+  ok &= Check(cs["num_theta"].dtype().is_int64() && cs["num_theta"].to_int64() == 50 &&
+                cs["num_zeta"].to_int64() == 20 && cs["surface_min_index"].to_int64() == 190 &&
+                cs["surface_max_index"].to_int64() == 200,
+              "GX: the values of the data model");
+  ok &= Check(parts[0]["cell_set/type"].as_string() == "fides/gx" &&
+                parts[0]["cell_set"].number_of_children() == 1,
+              "GX: the cell set has only its type");
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
 {
 #if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
-#else
-  (void)argc;
-  (void)argv;
 #endif
+  if (argc < 2)
+  {
+    std::cerr << "usage: " << argv[0] << " <tests/data directory>" << std::endl;
+#if FIDES_USE_MPI
+    MPI_Finalize();
+#endif
+    return 1;
+  }
+  DataDir = argv[1];
   bool ok = true;
   try
   {
@@ -640,7 +739,10 @@ int main(int argc, char** argv)
     ok &= TestEmptyUnits();
     ok &= TestConduitSource();
     ok &= TestCountPerStep();
+    ok &= TestPredefinedXGCCustomTypes();
     ok &= TestWildcardCustomRefused();
+    ok &= TestWriterRefusesCustomField();
+    ok &= TestGXOnIR();
   }
   catch (const std::exception& e)
   {
