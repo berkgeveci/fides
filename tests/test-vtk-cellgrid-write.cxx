@@ -11,7 +11,8 @@
 // Round-trip tests for the vtkCellGrid write path (partitioned datasets of
 // cell grids): a minimal one-cell vtkDGHex grid with source-spec extras,
 // several partitions with mixed cell types, empty partitions, several steps,
-// field selection, and the structure checks that reject partitions which
+// field selection, grids made by vtkUnstructuredGridToCellGrid (whose cell
+// types share their arrays), and the structure checks that reject partitions which
 // cannot be written as one block per partition.
 
 #include "CellGridTestUtils.h"
@@ -575,6 +576,52 @@ bool TestFieldSelection()
   return ok;
 }
 
+/// Two partitions made by vtkUnstructuredGridToCellGrid, each with hexes
+/// and tets, written with Write and read back. Each field is one array
+/// shared by both cell types; the writer names it after each cell type, so
+/// it is written and read back once per cell type, and every attribute must
+/// still read back with the cell counts, ranges and values written.
+bool TestConvertedGrid()
+{
+  const std::string filename = "test-vtk-cellgrid-write-converted.bp";
+  cgtest::RemoveBP(filename);
+
+  const std::vector<vtkSmartPointer<vtkCellGrid>> grids{ cgtest::ConvertedGrid("hthh", 0.0),
+                                                         cgtest::ConvertedGrid("tht", 20.0) };
+  if (!cgtest::Check(grids[0] && grids[1], "converted: the conversion gave no cell grid"))
+  {
+    return false;
+  }
+  try
+  {
+    WritePDS(filename, { grids });
+  }
+  catch (const std::exception& e)
+  {
+    return cgtest::Check(false, std::string("converted: write failed: ") + e.what());
+  }
+
+  auto container = cgtest::ReadVTK(filename);
+  auto output = fides::GetAsVTKPDS(*container);
+  if (!cgtest::Check(output && output->GetNumberOfPartitions() == grids.size(),
+                     "converted: expected " + std::to_string(grids.size()) + " partitions"))
+  {
+    return false;
+  }
+  bool ok = true;
+  for (unsigned int i = 0; i < grids.size(); ++i)
+  {
+    ok = cgtest::SameCellGrid(
+           grids[i], output->GetPartitionAsDataObject(i), "converted " + std::to_string(i)) &&
+      ok;
+  }
+  if (ok)
+  {
+    std::cout << "TestConvertedGrid passed" << std::endl;
+  }
+  return ok;
+}
+
 /// Partitions that cannot be written as one block per partition are
 /// rejected with a message naming the problem.
 bool TestStructureErrors()
@@ -601,14 +648,6 @@ bool TestStructureErrors()
   expectThrow({ { cgtest::BuildCellGrid(base), cgtest::BuildCellGrid(floats) } },
               "variable 'scalar0/vtkDGHex'",
               "errors: partitions with different element types");
-
-  cgtest::CellGridOptions twoTypes;
-  twoTypes.CellTypes = { "vtkDGHex", "vtkDGTet" };
-  cgtest::CellGridOptions noTets = twoTypes;
-  noTets.CellCounts = { 2, 0 };
-  expectThrow({ { cgtest::BuildCellGrid(twoTypes), cgtest::BuildCellGrid(noTets) } },
-              "must have cells of every cell type",
-              "errors: partition without cells of a registered cell type");
 
   cgtest::CellGridOptions more = base;
   more.Scalars = { "scalar0", "scalar1" };
@@ -678,6 +717,7 @@ int main(int /*argc*/, char** /*argv*/)
   ok = TestSteps(/*staticShape=*/false) && ok;
   ok = TestSteps(/*staticShape=*/true) && ok;
   ok = TestFieldSelection() && ok;
+  ok = TestConvertedGrid() && ok;
   ok = TestStructureErrors() && ok;
 
 #if FIDES_USE_MPI

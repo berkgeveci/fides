@@ -15,6 +15,7 @@
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
 
+#include <algorithm>
 #include <ios>
 #include <stdexcept>
 #include <unordered_map>
@@ -986,13 +987,15 @@ public:
 
   void PostRead(DataContainer& container, const fides::metadata::MetaData& selections) const
   {
-    if (!this->IsMultiDataset())
+    // A single data set. (A single-dataset schema read against the groups
+    // of a file gives a collection, of one item per group: see below.)
+    if (!this->IsMultiDataset() && this->ItemModels.empty())
     {
       this->PrimaryModel().PostRead(container, selections);
       return;
     }
 
-    // Multi-dataset: PostRead is per item, each against its own
+    // A collection: PostRead is per item, each against its own
     // single-dataset container view, dispatched to the item's model.
     // (For VTK the component ProcessVTK hooks are no-ops — the builder
     // fully materializes — but we still route through PostRead for
@@ -1247,6 +1250,57 @@ public:
     sel.Set(fides::keys::FIELDS(), filtered);
   }
 
+  /// Resolve the block selection of item \c name: its DATASET_BLOCK_SELECTION
+  /// entry if there is one, the shared BLOCK_SELECTION (if any) otherwise.
+  static void SelectItemBlocks(fides::metadata::MetaData& sel, const std::string& name)
+  {
+    if (!sel.Has(fides::keys::DATASET_BLOCK_SELECTION()))
+    {
+      return;
+    }
+    using BlockMap = fides::metadata::Map<std::string, std::vector<size_t>>;
+    const auto& perItem = sel.Get<BlockMap>(fides::keys::DATASET_BLOCK_SELECTION()).Data;
+    auto it = perItem.find(name);
+    if (it != perItem.end())
+    {
+      sel.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>(it->second));
+    }
+    sel.Remove(fides::keys::DATASET_BLOCK_SELECTION());
+  }
+
+  /// Refuse a DATASET_BLOCK_SELECTION entry whose name is none of \c names
+  /// (the items, or groups, of what is read). No item would use it, and the
+  /// item it was meant for would silently read BLOCK_SELECTION or all of its
+  /// blocks instead: on every rank, for a reader that splits blocks among
+  /// ranks. An entry for an item that DATASET_SELECTION leaves out is fine.
+  template <typename Names>
+  static void CheckItemBlockNames(const fides::metadata::MetaData& selections, const Names& names)
+  {
+    if (!selections.Has(fides::keys::DATASET_BLOCK_SELECTION()))
+    {
+      return;
+    }
+    using BlockMap = fides::metadata::Map<std::string, std::vector<size_t>>;
+    for (const auto& entry : selections.Get<BlockMap>(fides::keys::DATASET_BLOCK_SELECTION()).Data)
+    {
+      if (std::find(names.begin(), names.end(), entry.first) != names.end())
+      {
+        continue;
+      }
+      std::string known;
+      for (const auto& name : names)
+      {
+        known += (known.empty() ? "'" : ", '") + name + "'";
+      }
+      throw std::runtime_error(
+        "DATASET_BLOCK_SELECTION has an entry for '" + entry.first +
+        "', which is not the name of an item to read from (" +
+        (known.empty() ? "there are no named items" : "the items are " + known) +
+        "). An item without an entry reads BLOCK_SELECTION, or all of its "
+        "blocks.");
+    }
+  }
+
   void ReadDataSetInternal(const std::unordered_map<std::string, std::string>& paths,
                            const fides::metadata::MetaData& selections,
                            fides::OutputBuilder& builder)
@@ -1272,6 +1326,13 @@ public:
     {
       // One collection item per selected datasets[] entry; the entry name
       // is the ADIOS group prefix.
+      std::vector<std::string> itemNames;
+      itemNames.reserve(this->Datasets.size());
+      for (const auto& ds : this->Datasets)
+      {
+        itemNames.push_back(ds.Name);
+      }
+      CheckItemBlockNames(selections, itemNames);
       for (const auto& ds : this->Datasets)
       {
         if (!isWanted(ds.Name))
@@ -1283,6 +1344,7 @@ public:
         fides::metadata::MetaData perDataset = selections;
         perDataset.Remove(fides::keys::DATASET_SELECTION());
         perDataset.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(ds.Name));
+        SelectItemBlocks(perDataset, ds.Name);
         this->FilterFieldsForModel(perDataset, *ds.Model);
         ds.Model->Read(paths, this->DataSources, perDataset, builder);
       }
@@ -1302,6 +1364,7 @@ public:
       auto groups = model.GetGroupNames(paths, this->DataSources);
       if (groups.size() > 1)
       {
+        CheckItemBlockNames(selections, groups);
         for (const auto& g : groups)
         {
           if (!isWanted(g))
@@ -1313,6 +1376,7 @@ public:
           fides::metadata::MetaData perGroup = selections;
           perGroup.Remove(fides::keys::DATASET_SELECTION());
           perGroup.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(g));
+          SelectItemBlocks(perGroup, g);
           model.Read(paths, this->DataSources, perGroup, builder);
         }
         return;
@@ -1320,7 +1384,27 @@ public:
     }
 
     // Legacy single read (one group or fewer, or an explicit
-    // GROUP_SELECTION). Byte-identical to the pre-PDC path.
+    // GROUP_SELECTION). Byte-identical to the pre-PDC path, except that a
+    // DATASET_BLOCK_SELECTION entry for the group read applies: the
+    // selected group, or the only group of the source.
+    if (selections.Has(fides::keys::DATASET_BLOCK_SELECTION()))
+    {
+      const auto groups = model.GetGroupNames(paths, this->DataSources);
+      CheckItemBlockNames(selections, groups);
+      std::string group;
+      if (selections.Has(fides::keys::GROUP_SELECTION()))
+      {
+        group = selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
+      }
+      else if (groups.size() == 1)
+      {
+        group = *groups.begin();
+      }
+      fides::metadata::MetaData single = selections;
+      SelectItemBlocks(single, group);
+      model.Read(paths, this->DataSources, single, builder);
+      return;
+    }
     model.Read(paths, this->DataSources, selections, builder);
   }
 

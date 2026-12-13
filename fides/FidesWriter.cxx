@@ -1183,12 +1183,15 @@ struct CellGridVariableType
   }
 };
 
-/// What a cell-grid write defines once for the whole file, read off one
-/// partition: the cell types, the attributes the schema lists, the
-/// file-scope ADIOS2 attributes, and the type of every variable. The
-/// partitions of a write and the MPI ranks must all agree on it, since
-/// the attributes are written once and the reader pairs the blocks of
-/// every variable with partitions by position.
+/// What a cell-grid write defines once for the whole file: the cell types,
+/// the attributes the schema lists, the file-scope ADIOS2 attributes, and
+/// the type of every variable. It is the union over the partitions of a
+/// write and the MPI ranks: a partition may lack cell types (and the
+/// attributes and variables only they use), but where two partitions
+/// describe the same thing they must agree, since the attributes are
+/// written once. Every partition puts a block of every variable, an empty
+/// one where it has no data, since the reader pairs the blocks of every
+/// variable with partitions by position.
 struct CellGridStructure
 {
   std::vector<std::pair<std::string, std::string>> CellTypes; // name, shape
@@ -1536,87 +1539,252 @@ CellGridStructure CellGridStructure::Deserialize(const std::string& in)
   return s;
 }
 
-/// Describe the first difference between two structures, or return an
-/// empty string when they match.
-std::string DescribeCellGridDifference(const CellGridStructure& a, const CellGridStructure& b)
+/// The first difference found between two cell-grid structures: \c What
+/// describes it (empty when there is none), and \c Key names the cell type,
+/// cell attribute or variable that differs, as CellGridOrigins does.
+struct CellGridDifference
 {
-  auto cellTypes = [](const CellGridStructure& s) {
-    std::string out;
-    for (const auto& ct : s.CellTypes)
-    {
-      out += (out.empty() ? "" : ", ") + ct.first + " (" + ct.second + ")";
-    }
-    return "[" + out + "]";
-  };
-  auto attributes = [](const CellGridStructure& s) {
-    std::string out;
-    for (const auto& attr : s.Attributes)
-    {
-      out += (out.empty() ? "" : ", ") + attr.first;
-    }
-    return "[" + out + "]";
-  };
-  if (a.CellTypes != b.CellTypes)
+  std::string What;
+  std::string Key;
+};
+
+/// Who each cell type ("type:<name>"), cell attribute ("attr:<name>") and
+/// variable ("var:<name>") of a merged structure came from first: the index
+/// of a partition, or an MPI rank. For messages only.
+using CellGridOrigins = std::map<std::string, size_t>;
+
+std::string ShapeAttributeOf(const CellGridStructure& s)
+{
+  for (const auto& attr : s.Attributes)
   {
-    return "cell types " + cellTypes(a) + " vs " + cellTypes(b);
-  }
-  if (a.Attributes != b.Attributes)
-  {
-    return "cell attributes " + attributes(a) + " vs " + attributes(b);
-  }
-  for (const auto& [key, value] : a.AdiosAttributes)
-  {
-    auto it = b.AdiosAttributes.find(key);
-    if (it == b.AdiosAttributes.end())
+    if (attr.second)
     {
-      return "'" + key.AdiosName() + "' is " + value.ToString() + " vs not set";
-    }
-    if (!(it->second == value))
-    {
-      return "'" + key.AdiosName() + "' is " + value.ToString() + " vs " + it->second.ToString();
-    }
-  }
-  for (const auto& [key, value] : b.AdiosAttributes)
-  {
-    if (a.AdiosAttributes.find(key) == a.AdiosAttributes.end())
-    {
-      return "'" + key.AdiosName() + "' is not set vs " + value.ToString();
-    }
-  }
-  for (const auto& [name, type] : a.Variables)
-  {
-    auto it = b.Variables.find(name);
-    if (it == b.Variables.end())
-    {
-      return "variable '" + name + "' is " + type.ToString() + " vs not written";
-    }
-    if (!(it->second == type))
-    {
-      return "variable '" + name + "' is " + type.ToString() + " vs " + it->second.ToString();
-    }
-  }
-  for (const auto& [name, type] : b.Variables)
-  {
-    if (a.Variables.find(name) == a.Variables.end())
-    {
-      return "variable '" + name + "' is not written vs " + type.ToString();
+      return attr.first;
     }
   }
   return {};
 }
 
+/// Compare \c b with \c a where both describe the same thing: the shape
+/// attribute, each cell type both have (its shape, and everything every
+/// cell attribute defines on it, the variables of its roles included), the
+/// settings of each cell attribute both have, and the element type of each
+/// variable both write. A cell type, cell attribute or variable that only
+/// one of them has is not a difference, since partitions may lack cell
+/// types. With \c bMustBeInA it is one when \c b has it and \c a does not:
+/// a later step cannot add to what the first step defined.
+CellGridDifference DescribeCellGridDifference(const CellGridStructure& a,
+                                              const CellGridStructure& b,
+                                              bool bMustBeInA)
+{
+  const std::string shapeA = ShapeAttributeOf(a);
+  const std::string shapeB = ShapeAttributeOf(b);
+  if (!shapeA.empty() && !shapeB.empty() && shapeA != shapeB)
+  {
+    return { "the shape attribute is '" + shapeA + "' vs '" + shapeB + "'", "attr:" + shapeA };
+  }
+
+  // The first ADIOS2 attribute that \c select picks and that is set
+  // differently, or on one side only.
+  auto keyDifference = [&a, &b](const auto& select) -> std::string {
+    for (const auto& [key, value] : a.AdiosAttributes)
+    {
+      if (!select(key))
+      {
+        continue;
+      }
+      auto it = b.AdiosAttributes.find(key);
+      if (it == b.AdiosAttributes.end())
+      {
+        return "'" + key.AdiosName() + "' is " + value.ToString() + " vs not set";
+      }
+      if (!(it->second == value))
+      {
+        return "'" + key.AdiosName() + "' is " + value.ToString() + " vs " + it->second.ToString();
+      }
+    }
+    for (const auto& [key, value] : b.AdiosAttributes)
+    {
+      if (select(key) && a.AdiosAttributes.find(key) == a.AdiosAttributes.end())
+      {
+        return "'" + key.AdiosName() + "' is not set vs " + value.ToString();
+      }
+    }
+    return {};
+  };
+
+  for (const auto& ct : b.CellTypes)
+  {
+    const std::string key = "type:" + ct.first;
+    auto same = [&ct](const std::pair<std::string, std::string>& c) { return c.first == ct.first; };
+    if (std::none_of(a.CellTypes.begin(), a.CellTypes.end(), same))
+    {
+      if (bMustBeInA)
+      {
+        return { "cell type '" + ct.first + "' is new", key };
+      }
+      continue;
+    }
+    const std::string diff =
+      keyDifference([&ct](const CellGridAttributeKey& k) { return k.CellType == ct.first; });
+    if (!diff.empty())
+    {
+      return { diff, key };
+    }
+  }
+
+  for (const auto& attr : b.Attributes)
+  {
+    const std::string key = "attr:" + attr.first;
+    auto same = [&attr](const std::pair<std::string, bool>& x) { return x.first == attr.first; };
+    if (std::none_of(a.Attributes.begin(), a.Attributes.end(), same))
+    {
+      if (bMustBeInA)
+      {
+        return { "cell attribute '" + attr.first + "' is new", key };
+      }
+      continue;
+    }
+    const std::string diff = keyDifference([&attr](const CellGridAttributeKey& k) {
+      return k.CellType.empty() && k.Attribute == attr.first;
+    });
+    if (!diff.empty())
+    {
+      return { diff, key };
+    }
+  }
+
+  for (const auto& [name, type] : b.Variables)
+  {
+    const std::string key = "var:" + name;
+    auto it = a.Variables.find(name);
+    if (it == a.Variables.end())
+    {
+      if (bMustBeInA)
+      {
+        return { "variable '" + name + "' is new", key };
+      }
+      continue;
+    }
+    if (!(it->second == type))
+    {
+      return { "variable '" + name + "' is " + it->second.ToString() + " vs " + type.ToString(),
+               key };
+    }
+  }
+  return {};
+}
+
+/// Add to \c a what \c b has and \c a lacks, noting in \c origins that it
+/// came from \c origin. Call it once DescribeCellGridDifference found no
+/// difference: what both have is then the same.
+void AddCellGridStructure(CellGridStructure& a,
+                          CellGridOrigins& origins,
+                          const CellGridStructure& b,
+                          size_t origin)
+{
+  for (const auto& ct : b.CellTypes)
+  {
+    if (origins.emplace("type:" + ct.first, origin).second)
+    {
+      a.CellTypes.push_back(ct);
+    }
+  }
+  for (const auto& attr : b.Attributes)
+  {
+    if (origins.emplace("attr:" + attr.first, origin).second)
+    {
+      a.Attributes.push_back(attr);
+    }
+  }
+  for (const auto& variable : b.Variables)
+  {
+    origins.emplace("var:" + variable.first, origin);
+  }
+  std::sort(a.CellTypes.begin(), a.CellTypes.end());
+  std::sort(a.Attributes.begin(), a.Attributes.end());
+  a.AdiosAttributes.insert(b.AdiosAttributes.begin(), b.AdiosAttributes.end());
+  a.Variables.insert(b.Variables.begin(), b.Variables.end());
+}
+
+/// What the partitions of a cell grid must have in common, for messages.
+const char* const kCellGridPartitionsRule =
+  "Partitions may have different cell types, but where they have the same cell type or cell "
+  "attribute they must define it the same way (function space, basis, order, array names, "
+  "element types), and all must use the same shape attribute. This includes a cell type "
+  "registered without cells: define it as the partitions with cells of it do, or do not "
+  "register it.";
+
+/// The cell types of \c part that have cells: as in HasData, those for
+/// which the connectivity of the shape attribute is not empty (any of its
+/// shape roles, without a connectivity role). A cell type on which the
+/// shape attribute is not defined has cells when any of its roles has data.
+std::set<std::string> CellTypesWithCells(const CellGridPartitionInfo& part)
+{
+  std::set<std::string> withCells;
+  std::set<std::string> inShape;
+  auto anyData = [](const CellGridPartitionInfo::AttributePerType& perType) {
+    return std::any_of(perType.Roles.begin(), perType.Roles.end(), [](const auto& role) {
+      return role.second.Data.NumValues > 0;
+    });
+  };
+  for (const auto& attr : part.Attributes)
+  {
+    if (!attr.IsShape)
+    {
+      continue;
+    }
+    for (const auto& perType : attr.PerCellType)
+    {
+      inShape.insert(perType.CellTypeName);
+      auto conn = perType.Roles.find("connectivity");
+      if (conn != perType.Roles.end() ? conn->second.Data.NumValues > 0 : anyData(perType))
+      {
+        withCells.insert(perType.CellTypeName);
+      }
+    }
+  }
+  for (const auto& attr : part.Attributes)
+  {
+    for (const auto& perType : attr.PerCellType)
+    {
+      if (inShape.count(perType.CellTypeName) == 0 && anyData(perType))
+      {
+        withCells.insert(perType.CellTypeName);
+      }
+    }
+  }
+  return withCells;
+}
+
+/// What one partition puts: the array of each variable it has data for
+/// (from the first role naming the variable), and the cell types it has
+/// cells of. It puts an empty block of every other variable of the agreed
+/// structure. \c Index is its place among the partitions given to the write.
+struct CellGridPartitionArrays
+{
+  size_t Index = 0;
+  std::map<std::string, const RawArray*> Arrays;
+  std::set<std::string> CellTypesWithCells;
+};
+
 /// Read the structure of \c part, a partition with data (see HasData),
-/// into \c out, leaving out the attributes \c keep rejects (the shape
-/// attribute is always kept). Throws when the partition cannot be written:
-/// a role with data but no array name, or data in some roles but not
-/// others. Every variable needs a block from every partition written, and
-/// ADIOS2 cannot read an empty block back.
+/// into \c out and its arrays into \c arrays, leaving out the attributes
+/// \c keep rejects (the shape attribute is always kept). Throws when the
+/// partition cannot be written: a role with data but no array name, or a
+/// cell type with cells but a role without data. A cell type without cells
+/// may have roles without data: its variables get empty blocks, and it
+/// reads back as not registered in this partition, as a cell type the
+/// partition does not register at all does.
 template <typename KeepAttribute>
 void BuildCellGridStructure(const CellGridPartitionInfo& part,
                             const KeepAttribute& keep,
-                            CellGridStructure& out)
+                            CellGridStructure& out,
+                            CellGridPartitionArrays& arrays)
 {
   out = CellGridStructure{};
+  arrays.Arrays.clear();
+  arrays.CellTypesWithCells = CellTypesWithCells(part);
   for (const auto& ct : part.CellTypes)
   {
     out.CellTypes.emplace_back(ct.CellTypeName, ct.ShapeName);
@@ -1674,12 +1842,13 @@ void BuildCellGridStructure(const CellGridPartitionInfo& part,
           }
           throw std::runtime_error("The " + where + " has data but no array name.");
         }
-        if (array.Data.NumValues == 0)
+        if (array.Data.NumValues > 0)
         {
-          if (emptyRole.empty())
-          {
-            emptyRole = where + " (variable '" + varName + "')";
-          }
+          arrays.Arrays.emplace(varName, &array.Data);
+        }
+        else if (emptyRole.empty() && arrays.CellTypesWithCells.count(perType.CellTypeName) > 0)
+        {
+          emptyRole = where + " (variable '" + varName + "')";
         }
         set(role, CellGridAttributeValue::FromString(varName));
 
@@ -1707,22 +1876,36 @@ void BuildCellGridStructure(const CellGridPartitionInfo& part,
   {
     throw std::runtime_error(
       "The " + emptyRole +
-      " has no data while other roles of the same partition do. Each variable is written as one "
-      "block per partition and empty blocks cannot be read back, so a partition must have "
-      "cells of every cell type it registers.");
+      " has no data, but the partition has cells of that cell type. A cell type with cells "
+      "needs data in every role; only a cell type without cells may have roles without data.");
   }
 }
 
-/// Fill a cell_grid schema body with its cell_attributes. Attributes are
-/// marked static only when the caller asked for it (\c staticAttributes):
-/// the reader then reuses the first step's arrays, which is wrong for a
-/// deforming mesh. Structural metadata (cell types, function spaces,
-/// array names) is recovered by the reader from the ADIOS2 attributes.
+/// Fill a cell_grid schema body with its cell_attributes. Inside a
+/// collection the cell-grid items share the file-scope ADIOS2 attributes,
+/// whose "cell_types" lists the cell types of all items, so each item also
+/// lists its own cell types (\c cellTypeFilter), which the reader uses as a
+/// filter. Attributes are marked static only when the caller asked for it
+/// (\c staticAttributes): the reader then reuses the first step's arrays,
+/// which is wrong for a deforming mesh. Structural metadata (cell types,
+/// function spaces, array names) is recovered by the reader from the
+/// ADIOS2 attributes.
 void FillCellGridBody(const CellGridStructure& structure,
+                      bool cellTypeFilter,
                       const std::set<std::string>& staticAttributes,
                       rapidjson::Document::AllocatorType& alloc,
                       rapidjson::Value& body)
 {
+  if (cellTypeFilter)
+  {
+    rapidjson::Value typesArr(rapidjson::kArrayType);
+    for (const auto& ct : structure.CellTypes)
+    {
+      typesArr.PushBack(fides::predefined::SetString(alloc, ct.first), alloc);
+    }
+    body.AddMember("cell_types", typesArr, alloc);
+  }
+
   rapidjson::Value attrsArr(rapidjson::kArrayType);
   for (const auto& attr : structure.Attributes)
   {
@@ -1771,7 +1954,7 @@ std::string GenerateCellGridSchemaJSON(const CellGridStructure& structure,
     inner.AddMember("step_information", stepInfo, alloc);
   }
 
-  FillCellGridBody(structure, staticAttributes, alloc, inner);
+  FillCellGridBody(structure, /*cellTypeFilter=*/false, staticAttributes, alloc, inner);
 
   if (hasTime)
   {
@@ -4278,23 +4461,33 @@ struct FidesWriter::Impl
 
   // --- Cell grids ---
 
-  /// The partitions of one cell-grid write that have data, and the
-  /// structure they share.
-  struct CellGridPartitions
+  /// What the first step fixed for a cell-grid target: the structure the
+  /// ranks agreed on (rule 7), and the cell types that each of this rank's
+  /// partitions with data had cells of then, in order (rule 8).
+  struct CellGridTarget
   {
-    std::vector<const CellGridPartitionInfo*> Written;
     CellGridStructure Structure;
+    std::vector<std::set<std::string>> PartitionCellTypes;
   };
 
-  /// Collect the partitions that have data and check that they share one
-  /// structure. This is local to the rank, so it returns the error
-  /// message instead of throwing; the caller fails on every rank together.
+  /// The partitions of one cell-grid write that have data, the union of
+  /// their structures, and the partition each part of it came from first.
+  struct CellGridPartitions
+  {
+    std::vector<CellGridPartitionArrays> Written;
+    CellGridStructure Structure;
+    CellGridOrigins Origins;
+  };
+
+  /// Collect the partitions that have data and merge their structures,
+  /// which must agree where they overlap. This is local to the rank, so it
+  /// returns the error message instead of throwing; the caller fails on
+  /// every rank together.
   std::string PrepareCellGridPartitions(const std::vector<CellGridPartitionInfo>& partitions,
                                         const std::string& label,
                                         CellGridPartitions& out) const
   {
     auto keep = [this](const std::string& name) { return this->ShouldWriteField(name); };
-    size_t first = 0;
     for (size_t i = 0; i < partitions.size(); ++i)
     {
       if (!HasData(partitions[i]))
@@ -4302,33 +4495,151 @@ struct FidesWriter::Impl
         continue;
       }
       CellGridStructure structure;
+      CellGridPartitionArrays arrays;
+      arrays.Index = i;
       try
       {
-        BuildCellGridStructure(partitions[i], keep, structure);
+        BuildCellGridStructure(partitions[i], keep, structure, arrays);
       }
       catch (const std::exception& e)
       {
         return label + ", partition " + std::to_string(i) + ": " + e.what();
       }
-      if (out.Written.empty())
+      const auto diff = DescribeCellGridDifference(out.Structure, structure, false);
+      if (!diff.What.empty())
       {
-        out.Structure = std::move(structure);
-        first = i;
-      }
-      else
-      {
-        const std::string diff = DescribeCellGridDifference(out.Structure, structure);
-        if (!diff.empty())
+        const size_t origin = out.Origins.at(diff.Key);
+        // Say so when the cell type that differs has no cells in one of the
+        // two partitions: it is then usually registered half-defined.
+        std::string hint;
+        if (diff.Key.compare(0, 5, "type:") == 0)
         {
-          return label + ": partitions " + std::to_string(first) + " and " + std::to_string(i) +
-            " differ: " + diff +
-            ". All partitions must share cell types, cell attributes, function spaces, array "
-            "names and element types.";
+          const std::string cellType = diff.Key.substr(5);
+          auto first =
+            std::find_if(out.Written.begin(),
+                         out.Written.end(),
+                         [origin](const CellGridPartitionArrays& w) { return w.Index == origin; });
+          for (const auto* part : { first != out.Written.end() ? &*first : nullptr, &arrays })
+          {
+            if (part && part->CellTypesWithCells.count(cellType) == 0)
+            {
+              hint = " Partition " + std::to_string(part->Index) + " registers cell type '" +
+                cellType + "' without cells.";
+              break;
+            }
+          }
         }
+        return label + ": partitions " + std::to_string(origin) + " and " + std::to_string(i) +
+          " differ: " + diff.What + "." + hint + " " + kCellGridPartitionsRule;
       }
-      out.Written.push_back(&partitions[i]);
+      AddCellGridStructure(out.Structure, out.Origins, structure, i);
+      out.Written.push_back(std::move(arrays));
     }
     return {};
+  }
+
+  /// Rule 7 for a cell grid after its first step: the partitions of this
+  /// rank may lack cell types of the structure \c fixed then, but not add
+  /// to it or change it, since the attributes and variables are defined
+  /// once. Local to the rank; returns the error.
+  static std::string CheckCellGridAgainstFirstStep(const CellGridStructure& fixed,
+                                                   const CellGridPartitions& local,
+                                                   const std::string& label)
+  {
+    if (local.Written.empty())
+    {
+      return {};
+    }
+    const auto diff = DescribeCellGridDifference(fixed, local.Structure, true);
+    if (diff.What.empty())
+    {
+      return {};
+    }
+    auto origin = local.Origins.find(diff.Key);
+    return label + " differs from the first step written: " + diff.What +
+      (origin != local.Origins.end() ? " (partition " + std::to_string(origin->second) + ")"
+                                     : std::string()) +
+      ". The structure cannot change between steps; a later step may leave out cell types, but "
+      "not add or change anything.";
+  }
+
+  /// Every partition written puts a block of every variable of
+  /// \c structure, an empty one of each variable it has no data for (those
+  /// of a cell type it has no cells of), which only some engines read back
+  /// (see EngineReadsEmptyBlocks). Local to the rank; returns the error.
+  std::string CheckCellGridEmptyBlocks(const CellGridPartitions& local,
+                                       const CellGridStructure& structure,
+                                       const std::string& label) const
+  {
+    if (this->EngineReadsEmptyBlocks())
+    {
+      return {};
+    }
+    auto isRole = [](const std::string& field) {
+      return field != "function_space" && field != "basis" && field != "dof_sharing";
+    };
+    for (const auto& part : local.Written)
+    {
+      for (const auto& variable : structure.Variables)
+      {
+        const std::string& name = variable.first;
+        if (part.Arrays.count(name) > 0)
+        {
+          continue;
+        }
+        // Name the cell type the variable belongs to, when the partition
+        // has no cells of it.
+        std::string missing = "no data for variable '" + name + "'";
+        for (const auto& [key, value] : structure.AdiosAttributes)
+        {
+          if (!key.Attribute.empty() && !key.CellType.empty() && isRole(key.Field) &&
+              !value.IsInt && value.String == name &&
+              part.CellTypesWithCells.count(key.CellType) == 0)
+          {
+            missing = "no cells of cell type '" + key.CellType + "'";
+            break;
+          }
+        }
+        return label + ", partition " + std::to_string(part.Index) + ": has " + missing +
+          ", so it needs an empty block of variable '" + name +
+          "'. Only the BP5 and SST engines read empty blocks back, and this file is written "
+          "with the " +
+          this->Engine.Type() +
+          " engine. Use BP5, or give every partition cells of every cell type that any "
+          "partition has.";
+      }
+    }
+    return {};
+  }
+
+  /// Rule 7 among the ranks, in a cell grid's first step, when the ranks
+  /// with data do not all have the same structure: merge those they sent
+  /// (\c structures, per rank, serialized; empty for a rank without data)
+  /// in rank order into their union, and throw when two ranks differ in
+  /// what both have, naming them. Every rank has the same \c structures,
+  /// so every rank gets the same union, or throws the same message.
+  static CellGridStructure MergeRankStructures(const std::vector<std::string>& structures,
+                                               const std::string& label)
+  {
+    CellGridStructure merged;
+    CellGridOrigins origins;
+    for (size_t r = 0; r < structures.size(); ++r)
+    {
+      if (structures[r].empty())
+      {
+        continue;
+      }
+      const CellGridStructure structure = CellGridStructure::Deserialize(structures[r]);
+      const auto diff = DescribeCellGridDifference(merged, structure, false);
+      if (!diff.What.empty())
+      {
+        throw std::runtime_error(
+          label + " differs between MPI rank " + std::to_string(origins.at(diff.Key)) +
+          " and rank " + std::to_string(r) + ": " + diff.What + ". " + kCellGridPartitionsRule);
+      }
+      AddCellGridStructure(merged, origins, structure, r);
+    }
+    return merged;
   }
 
   /// Whether the schema marks some attribute of \c structure static.
@@ -4382,26 +4693,72 @@ struct FidesWriter::Impl
       "rank must give the same names.");
   }
 
-  /// Rule 8: static attributes are read once and reused for every later
-  /// step, by block index, which only holds while every rank keeps the
-  /// partitions it had in the first step: check that this rank has as many
-  /// (\c count) as then. A total over the ranks would miss partitions that
-  /// move from one rank to another. This covers a step without data on any
-  /// rank: a cell grid with a static attribute cannot be empty in a later
-  /// step, since the reader would read the static arrays anyway. Local to
-  /// the rank; returns the error.
-  std::string CheckStaticPartitionCount(size_t count, const std::string& label) const
+  /// The cell types that each partition written has cells of, in order.
+  static std::vector<std::set<std::string>> PartitionCellTypesOf(const CellGridPartitions& local)
   {
-    if (!this->AnyStatic(this->CellGridAgreed) || count == this->CellGridPartitionCount)
+    std::vector<std::set<std::string>> cellTypes;
+    cellTypes.reserve(local.Written.size());
+    for (const auto& part : local.Written)
+    {
+      cellTypes.push_back(part.CellTypesWithCells);
+    }
+    return cellTypes;
+  }
+
+  /// Rule 8: static attributes are read once and reused for every later
+  /// step, by block index and cell type, which only holds while every rank
+  /// keeps the partitions it had in the first step, each with cells of the
+  /// cell types it had cells of then: check that this rank has as many
+  /// partitions (\c local) as then in \c target, with the same cell types.
+  /// A total over the ranks would miss partitions that move from one rank to
+  /// another. A partition that gained a cell type would read back without
+  /// its cells (the static blocks of that cell type are empty), and one that
+  /// lost a cell type with static arrays for cells it no longer has. This
+  /// covers a step without data on any rank: a cell grid with a static
+  /// attribute cannot be empty in a later step, since the reader would read
+  /// the static arrays anyway. Local to the rank; returns the error.
+  std::string CheckStaticPartitions(const CellGridTarget& target,
+                                    const CellGridPartitions& local,
+                                    const std::string& label) const
+  {
+    if (!this->AnyStatic(target.Structure))
     {
       return {};
     }
-    return label +
-      " has static cell attributes, so its partitions cannot change or disappear between "
-      "steps, but this MPI rank has " +
-      std::to_string(count) + " partitions in this step and had " +
-      std::to_string(this->CellGridPartitionCount) +
-      " in the first. The reader reuses static attributes from the first step.";
+    const size_t count = local.Written.size();
+    if (count != target.PartitionCellTypes.size())
+    {
+      return label +
+        " has static cell attributes, so its partitions cannot change or disappear between "
+        "steps, but this MPI rank has " +
+        std::to_string(count) + " partitions in this step and had " +
+        std::to_string(target.PartitionCellTypes.size()) +
+        " in the first. The reader reuses static attributes from the first step.";
+    }
+    auto list = [](const std::set<std::string>& names) {
+      std::string out;
+      for (const auto& name : names)
+      {
+        out += (out.empty() ? "" : ", ") + name;
+      }
+      return "[" + out + "]";
+    };
+    for (size_t i = 0; i < count; ++i)
+    {
+      const auto& now = local.Written[i].CellTypesWithCells;
+      const auto& then = target.PartitionCellTypes[i];
+      if (now != then)
+      {
+        return label +
+          " has static cell attributes, so each of its partitions must keep the cell types it "
+          "had cells of in the first step, but partition " +
+          std::to_string(local.Written[i].Index) + " has cells of " + list(now) +
+          " in this step and had cells of " + list(then) +
+          " in the first. The reader reuses static attributes from the first step, for each "
+          "partition and cell type.";
+      }
+    }
+    return {};
   }
 
   /// The variable "time" holds the step's time (SetCurrentTime), so no
@@ -4426,34 +4783,40 @@ struct FidesWriter::Impl
     this->CheckWriteKind(Kind::CellGrid);
     const bool first = this->FileKind == Kind::None;
 
-    // (a) Local: drop partitions without data, build and compare the
-    // structure of the rest, and after the first step compare it with the
-    // structure the first step fixed (rule 7).
+    // (a) Local: drop partitions without data, build and merge the
+    // structures of the rest, after the first step compare the result with
+    // the structure the first step fixed (rule 7), and check that the
+    // engine reads back the empty blocks the partitions need (those other
+    // ranks make them need in the first step are checked below).
     CellGridPartitions local;
     std::string error = this->PrepareCellGridPartitions(partitions, label, local);
-    if (error.empty() && !first && !local.Written.empty())
+    const CellGridTarget* fixed = first ? nullptr : &this->CellGridTargets.at("");
+    if (error.empty() && fixed)
     {
-      const std::string diff = DescribeCellGridDifference(this->CellGridAgreed, local.Structure);
-      if (!diff.empty())
-      {
-        error = label + " differs from the first step written: " + diff +
-          ". The structure cannot change between steps.";
-      }
+      error = CheckCellGridAgainstFirstStep(fixed->Structure, local, label);
+    }
+    if (error.empty())
+    {
+      error =
+        this->CheckCellGridEmptyBlocks(local, fixed ? fixed->Structure : local.Structure, label);
     }
 
-    if (error.empty() && !first)
+    if (error.empty() && fixed)
     {
       // Also on a step without data on this rank (a count of 0).
-      error = this->CheckStaticPartitionCount(local.Written.size(), label);
+      error = this->CheckStaticPartitions(*fixed, local, label);
     }
 
     // (b) One collective call: failures, the time, the static attributes,
-    // who has data. The static attributes are checked before the failures,
-    // since a rank's rule 8 check (above) depends on them.
+    // who has data, and in the first step whether the ranks with data have
+    // the same structure. The static attributes are checked before the
+    // failures, since a rank's rule 8 check (above) depends on them.
     std::vector<long long> row{ this->RankIf(!error.empty()),
                                 this->RankIf(!local.Written.empty()) };
     this->AppendTime(row);
     this->AppendStatic(row);
+    const bool sendsHash = first && !local.Written.empty();
+    AppendValue(row, sendsHash, sendsHash ? HashValue(local.Structure.Serialize()) : 0);
     const auto agreedRow = this->Agree(row);
     this->CheckStaticAgreed(agreedRow, 4);
     this->ThrowIfFailed(agreedRow[0], error);
@@ -4471,27 +4834,34 @@ struct FidesWriter::Impl
     }
     else if (first)
     {
-      // The lowest rank with data gives its structure to the others, which
-      // compare theirs with it: a broadcast (two MPI calls: the size, then
-      // the text) and the error agreement, in the first step only.
-      std::string message = this->Rank == root ? local.Structure.Serialize() : std::string();
-      this->BroadcastString(message, root);
-      CellGridStructure agreed = CellGridStructure::Deserialize(message);
-      std::string differs;
-      if (!local.Written.empty() && this->Rank != root)
+      CellGridStructure agreed;
+      if (SameValue(agreedRow, 6))
       {
-        const std::string diff = DescribeCellGridDifference(agreed, local.Structure);
-        if (!diff.empty())
+        // The ranks with data have one structure, which the lowest of them
+        // gives to those without: a broadcast (two MPI calls: the size,
+        // then the text), in the first step only.
+        std::string message = this->Rank == root ? local.Structure.Serialize() : std::string();
+        this->BroadcastString(message, root);
+        agreed = CellGridStructure::Deserialize(message);
+      }
+      else
+      {
+        // The structures differ (ranks lack cell types that others have,
+        // or disagree): every rank sends its own, and all merge them into
+        // the same union, or throw the same message. Only a rank itself
+        // sees whether its partitions then need empty blocks that the
+        // engine cannot read back, so the ranks agree on that too.
+        const auto structures =
+          this->GatherStrings(local.Written.empty() ? std::string() : local.Structure.Serialize());
+        agreed = MergeRankStructures(structures, label);
+        if (!this->EngineReadsEmptyBlocks())
         {
-          differs = label + " differs between MPI rank " + std::to_string(root) + " and rank " +
-            std::to_string(this->Rank) + ": " + diff + ".";
+          this->ThrowIfAnyRankFailed(this->CheckCellGridEmptyBlocks(local, agreed, label));
         }
       }
-      this->ThrowIfAnyRankFailed(differs);
       local.Structure = std::move(agreed);
     }
-    this->CheckTimeName((first ? local.Structure : this->CellGridAgreed).Variables.count("time") >
-                          0,
+    this->CheckTimeName((fixed ? fixed->Structure : local.Structure).Variables.count("time") > 0,
                         label + " has an array");
 
     // (d) Define and put.
@@ -4499,23 +4869,22 @@ struct FidesWriter::Impl
     this->FileKind = Kind::CellGrid;
     if (first)
     {
-      this->CellGridAgreed = std::move(local.Structure);
-      this->CellGridPartitionCount = local.Written.size();
+      this->CellGridTargets[""] =
+        CellGridTarget{ std::move(local.Structure), PartitionCellTypesOf(local) };
     }
+    const CellGridStructure& agreed = this->CellGridTargets.at("").Structure;
     this->RunPutPhase([&](std::string& putError) {
       Attempt(putError, [&]() {
         if (first)
         {
           this->IO.DefineAttribute<std::string>(
             "fides/schema",
-            GenerateCellGridSchemaJSON(
-              this->CellGridAgreed, this->StaticCellAttributes, this->SchemaHasTime()));
+            GenerateCellGridSchemaJSON(agreed, this->StaticCellAttributes, this->SchemaHasTime()));
           this->IO.DefineAttribute<std::string>("Fides_Data_Model", "cell_grid");
-          this->DefineCellGridAttributes(this->CellGridAgreed.CellTypes,
-                                         this->CellGridAgreed.AdiosAttributes);
-          this->DefineCellGridVariables(this->CellGridAgreed);
+          this->DefineCellGridAttributes(agreed.CellTypes, agreed.AdiosAttributes);
+          this->DefineCellGridVariables(agreed);
         }
-        this->PutCellGridVariables(local);
+        this->PutCellGridVariables(local, agreed);
         this->PutTime();
         this->Engine.PerformPuts();
       });
@@ -4567,46 +4936,25 @@ struct FidesWriter::Impl
     }
   }
 
-  /// Put one ADIOS2 block per partition for each unique variable name
-  /// referenced by any (attr, ct, role) tuple in that partition, under the
-  /// current item prefix. Variable count is set per-Put via SetSelection so
-  /// partitions with different per-block sizes still produce one block
-  /// each.
-  ///
-  /// Within a single partition the same connectivity variable is
-  /// frequently referenced by many attributes (e.g. shape and every
-  /// scalar/vector field share "vtkDGHex/conn"). Without per-partition
-  /// dedup each shared variable would get N Puts, producing N stacked
-  /// blocks of identical data; the reader's "one block per partition"
-  /// assumption (anchored on the values variable) then disagrees with
-  /// the connectivity block count.
-  void PutCellGridVariables(const CellGridPartitions& partitions)
+  /// Put one ADIOS2 block of every variable of \c structure per partition,
+  /// under the current item prefix. Variable count is set per-Put via
+  /// SetSelection so partitions with different per-block sizes still
+  /// produce one block each, and a variable the partition has no data for
+  /// (one of a cell type it has no cells of) gets an empty block, so that
+  /// the reader can pair the blocks of every variable with partitions by
+  /// position. A variable shared by several roles (e.g. the shape and
+  /// every scalar sharing "vtkDGHex/conn") is put once per partition.
+  void PutCellGridVariables(const CellGridPartitions& partitions,
+                            const CellGridStructure& structure)
   {
-    for (const auto* part : partitions.Written)
+    for (const auto& part : partitions.Written)
     {
-      std::set<std::string> putThisPartition;
-      for (const auto& attr : part->Attributes)
+      for (const auto& [name, type] : structure.Variables)
       {
-        if (!attr.IsShape && !this->ShouldWriteField(attr.Name))
-        {
-          continue;
-        }
-        for (const auto& perType : attr.PerCellType)
-        {
-          for (const auto& rolePair : perType.Roles)
-          {
-            const auto& role = rolePair.second;
-            // Only unnamed roles without data are empty here; the
-            // structure check rejected the rest.
-            const std::string varName = CellGridVariableName(role.Group, role.ArrayName);
-            if (role.Data.NumValues == 0 || varName.empty() ||
-                !putThisPartition.insert(varName).second)
-            {
-              continue;
-            }
-            PutLocalRawArray(this->IO, this->Engine, this->PrefixedName(varName), role.Data);
-          }
-        }
+        auto it = part.Arrays.find(name);
+        const RawArray data =
+          it != part.Arrays.end() ? *it->second : RawArray(nullptr, 0, type.Components, type.Type);
+        PutLocalRawArray(this->IO, this->Engine, this->PrefixedName(name), data);
       }
     }
   }
@@ -4634,6 +4982,135 @@ struct FidesWriter::Impl
 
 
   // --- Collections ---
+
+  /// The entries of a collection item's cell grids in the row of Agree,
+  /// after those of its data sets (see DataSetColumn), whose RankIf entry
+  /// kHasData gives the lowest rank with data-set partitions for the item.
+  enum CellGridItemColumn : size_t
+  {
+    kHasCellGrids = 0,     // RankIf: has cell-grid partitions with data
+    kStructureHash = 1,    // AppendValue: hash of their structure
+    kCellGridItemWidth = 3 // the number of entries
+  };
+
+  /// This rank's row entries for the cell grids of a collection item (see
+  /// CellGridItemColumn).
+  void AppendCellGridItemRow(const CellGridPartitions& cellGrids, std::vector<long long>& row) const
+  {
+    const bool has = !cellGrids.Written.empty();
+    row.push_back(this->RankIf(has));
+    AppendValue(row, has, has ? HashValue(cellGrids.Structure.Serialize()) : 0);
+  }
+
+  /// The file-scope ADIOS2 attributes of the cell-grid items of a
+  /// collection: the union of their cell types, in item order, and their
+  /// attributes.
+  struct MergedCellGridAttributes
+  {
+    std::vector<std::pair<std::string, std::string>> CellTypes;
+    std::map<CellGridAttributeKey, CellGridAttributeValue> Attributes;
+  };
+
+  /// Merge the agreed structures of the cell-grid items of a collection
+  /// (\c names and \c structures, in item order) into the attributes the
+  /// file defines once. The attributes are not prefixed by the item name
+  /// (only the variables are), and the reader reads them as they are, for
+  /// every item that has the cell attribute and cell type they name. So a
+  /// key must have one value across items, and no item may see a key that
+  /// another item defines for a cell attribute and cell type the first item
+  /// also has: the reader would take it for its own. Deterministic, from
+  /// what every rank has, so every rank throws or none does.
+  static MergedCellGridAttributes MergeCellGridItems(
+    const std::vector<std::string>& names,
+    const std::vector<const CellGridStructure*>& structures)
+  {
+    MergedCellGridAttributes merged;
+    std::map<CellGridAttributeKey, std::string> owner;
+    for (size_t i = 0; i < names.size(); ++i)
+    {
+      const std::string& name = names[i];
+      for (const auto& ct : structures[i]->CellTypes)
+      {
+        auto same = [&](const std::pair<std::string, std::string>& c) {
+          return c.first == ct.first;
+        };
+        if (std::find_if(merged.CellTypes.begin(), merged.CellTypes.end(), same) ==
+            merged.CellTypes.end())
+        {
+          merged.CellTypes.push_back(ct);
+        }
+      }
+      for (const auto& [key, value] : structures[i]->AdiosAttributes)
+      {
+        auto it = merged.Attributes.find(key);
+        if (it == merged.Attributes.end())
+        {
+          merged.Attributes[key] = value;
+          owner[key] = name;
+        }
+        else if (!(it->second == value))
+        {
+          throw std::runtime_error(
+            "WriteCollection: cell-grid items '" + owner[key] + "' and '" + name +
+            "' cannot share a file: '" + key.AdiosName() + "' is " + it->second.ToString() +
+            " in '" + owner[key] + "' but " + value.ToString() + " in '" + name +
+            "'. Cell-grid items share their (unprefixed) ADIOS2 attributes, so items with the "
+            "same cell attribute on the same cell type must define it identically; rename the "
+            "cell attribute in one of them, or make the definitions match.");
+        }
+      }
+    }
+
+    for (size_t i = 0; i < names.size(); ++i)
+    {
+      const std::string& name = names[i];
+      const CellGridStructure& structure = *structures[i];
+      std::set<std::string> itemCellTypes;
+      std::set<std::string> itemAttributes;
+      for (const auto& ct : structure.CellTypes)
+      {
+        itemCellTypes.insert(ct.first);
+      }
+      for (const auto& attr : structure.Attributes)
+      {
+        itemAttributes.insert(attr.first);
+      }
+      for (const auto& entry : merged.Attributes)
+      {
+        const CellGridAttributeKey& key = entry.first;
+        const bool readByItem = key.Attribute.empty() ? itemCellTypes.count(key.CellType) > 0
+                                                      : itemAttributes.count(key.Attribute) > 0 &&
+            (key.CellType.empty() || itemCellTypes.count(key.CellType) > 0);
+        if (readByItem && structure.AdiosAttributes.count(key) == 0)
+        {
+          throw std::runtime_error(
+            "WriteCollection: cell-grid items '" + owner[key] + "' and '" + name +
+            "' cannot share a file: '" + key.AdiosName() + "' (from '" + owner[key] +
+            "') would be read as part of '" + name +
+            "', which does not define it. Cell-grid items share their (unprefixed) ADIOS2 "
+            "attributes, so items with the same cell attribute on the same cell type must "
+            "define it identically; rename the cell attribute in one of them, or make the "
+            "definitions match.");
+        }
+      }
+    }
+    return merged;
+  }
+
+  /// The kind the schema gives a collection item (rule 5): DataSet or
+  /// CellGrid, or None when the item is not in the schema (rule 2).
+  Kind SchemaItemKind(const std::string& name) const
+  {
+    if (this->DataSetTargets.count(name) > 0)
+    {
+      return Kind::DataSet;
+    }
+    if (this->CellGridTargets.count(name) > 0)
+    {
+      return Kind::CellGrid;
+    }
+    return Kind::None;
+  }
 
   void DoWriteCollection(const std::vector<CollectionItem>& items, const AssemblyNode* assembly)
   {
@@ -4676,43 +5153,78 @@ struct FidesWriter::Impl
         }
       }
     }
+    // An item holds data sets or cell grids. Its cell grids are checked as
+    // those of DoWriteCellGrid are: one structure for all its partitions,
+    // and, after the first step, the structure the first step fixed for the
+    // item (rule 7) and this rank's partition count (rule 8).
     std::vector<std::vector<PartitionInfo>> partitions(items.size());
     std::vector<RankFields> fields(items.size());
+    std::vector<CellGridPartitions> cellGrids(items.size());
     for (size_t i = 0; i < items.size(); ++i)
     {
+      const std::string label = "Collection item '" + items[i].Name + "'";
       partitions[i] = WithData(items[i].Partitions);
+      if (error.empty() && !items[i].Partitions.empty() && !items[i].CellGrids.empty())
+      {
+        error = label +
+          " holds both data-set partitions and cell-grid partitions. An item must hold one "
+          "kind; put the data sets and the cell grids in separate items.";
+      }
       if (error.empty())
       {
         error = CheckDataSetPartitions(partitions[i], items[i].Name);
       }
       if (error.empty())
       {
-        error = this->CheckFieldsUnique(partitions[i], "Collection item '" + items[i].Name + "'");
+        error = this->CheckFieldsUnique(partitions[i], label);
       }
       if (error.empty())
       {
-        error = this->CheckArrayTypesOf(partitions[i], "Collection item '" + items[i].Name + "'");
+        error = this->CheckArrayTypesOf(partitions[i], label);
       }
       if (error.empty())
       {
-        error =
-          this->CheckEmptyBlocksSupported(partitions[i], "Collection item '" + items[i].Name + "'");
+        error = this->CheckEmptyBlocksSupported(partitions[i], label);
       }
       // An item that is not in the schema after the first step has no
       // fields; with data, it is refused below (rule 2).
       if (error.empty() && (first || this->DataSetTargets.count(items[i].Name) > 0))
       {
-        error = this->CollectFields(
-          items[i].Name, partitions[i], "Collection item '" + items[i].Name + "'", fields[i]);
+        error = this->CollectFields(items[i].Name, partitions[i], label, fields[i]);
+      }
+      if (error.empty())
+      {
+        error = this->PrepareCellGridPartitions(items[i].CellGrids, label, cellGrids[i]);
+      }
+      auto fixed = this->CellGridTargets.find(items[i].Name);
+      if (error.empty() && fixed != this->CellGridTargets.end())
+      {
+        error = CheckCellGridAgainstFirstStep(fixed->second.Structure, cellGrids[i], label);
+      }
+      if (error.empty())
+      {
+        error = this->CheckCellGridEmptyBlocks(
+          cellGrids[i],
+          fixed != this->CellGridTargets.end() ? fixed->second.Structure : cellGrids[i].Structure,
+          label);
+      }
+      // Also without data on this rank (a count of 0). A rank with data
+      // sets for a cell-grid item is refused below, as an item that changes
+      // kind (rule 5), which says more.
+      if (error.empty() && fixed != this->CellGridTargets.end() && partitions[i].empty())
+      {
+        error = this->CheckStaticPartitions(fixed->second, cellGrids[i], label);
       }
     }
 
     // (b) Two collective calls. The first agrees on failures, on the time,
-    // on the assembly and on the item names and order: VTK's PDC contract is that they are
-    // the same on all ranks, but VTK does not enforce it, and the per-item
-    // entries of the second call (has data, types) only line up when they
-    // are. Disagreement on names or order would otherwise be silent
-    // corruption: each rank would put under a different variable prefix.
+    // on the assembly, on the static attributes when some rank has a
+    // cell-grid item, and on the item names and order: VTK's PDC contract is
+    // that the names and order are the same on all ranks, but VTK does not
+    // enforce it, and the per-item entries of the second call (has data,
+    // types) only line up when they are. Disagreement on names or order
+    // would otherwise be silent corruption: each rank would put under a
+    // different variable prefix.
     std::string names;
     for (const auto& item : items)
     {
@@ -4733,12 +5245,29 @@ struct FidesWriter::Impl
       AppendAssemblyJSON(*assembly, tree.GetAllocator(), tree);
       assemblyHash = HashValue(ToJSON(tree)) + 1;
     }
+    // The static attributes matter to cell-grid items only (rule 8 above,
+    // and the schema), so the ranks compare them when some rank has a
+    // cell-grid item, which a rank without data for the item may not know:
+    // every rank sends its names, and whether it knows of one.
+    bool hasCellGrids = !this->CellGridTargets.empty();
+    for (const auto& item : items)
+    {
+      hasCellGrids = hasCellGrids || !item.CellGrids.empty();
+    }
     std::vector<long long> header{ this->RankIf(!error.empty()) };
     this->AppendTime(header);
     AppendValue(header, true, static_cast<long long>(items.size()));
     AppendValue(header, true, HashValue(names));
     AppendValue(header, true, assemblyHash);
+    header.push_back(this->RankIf(hasCellGrids));
+    this->AppendStatic(header);
     const auto agreedHeader = this->Agree(header);
+    // Before the failures, since a rank's rule 8 check (above) depends on
+    // the static attributes.
+    if (LowestRank(agreedHeader[9]) >= 0)
+    {
+      this->CheckStaticAgreed(agreedHeader, 10);
+    }
     this->ThrowIfFailed(agreedHeader[0], error);
     CheckTimeAgreed(agreedHeader, 1);
     if (!SameValue(agreedHeader, 3))
@@ -4758,23 +5287,54 @@ struct FidesWriter::Impl
     // Thrown below, after the errors of the ranks' own assemblies, which
     // say more.
     const bool assemblyDiffers = !SameValue(agreedHeader, 7);
+    // Per item, the entries of its data sets, then those of its cell grids.
     std::vector<long long> row;
     std::vector<size_t> columns(items.size(), 0);
+    std::vector<size_t> cellGridColumns(items.size(), 0);
     for (size_t i = 0; i < items.size(); ++i)
     {
       columns[i] = row.size();
       this->AppendDataSetRow(
         partitions[i], fields[i], first, this->NumberOfAgreedFields(items[i].Name), row);
+      cellGridColumns[i] = row.size();
+      this->AppendCellGridItemRow(cellGrids[i], row);
     }
     const auto agreed = this->Agree(row);
     std::vector<DataSetPlan> plans(items.size());
+    // Per item: its kind (None when no rank has data for it), the lowest
+    // rank with data for it, and, for a cell-grid item, whether the ranks
+    // with data have different structures.
+    std::vector<Kind> kinds(items.size(), Kind::None);
+    std::vector<int> roots(items.size(), -1);
+    std::vector<bool> structuresDiffer(items.size(), false);
     bool anyData = false;
     for (size_t i = 0; i < items.size(); ++i)
     {
+      const std::string label = "Collection item '" + items[i].Name + "'";
       plans[i] = ReadDataSetRow(agreed, columns[i], this->AgreedFields(items[i].Name));
-      this->CheckDataSetRanksAgree(
-        plans[i], partitions[i], "Collection item '" + items[i].Name + "'");
-      anyData = anyData || plans[i].HasData;
+      const int cellGridRoot = LowestRank(agreed[cellGridColumns[i] + kHasCellGrids]);
+      // A rank holds one kind for an item (checked in (a)), so the ranks
+      // with data hold different kinds when both kinds have a lowest rank.
+      if (plans[i].HasData && cellGridRoot >= 0)
+      {
+        throw std::runtime_error(
+          label + " holds data-set partitions on MPI rank " + std::to_string(plans[i].Root) +
+          " and cell-grid partitions on rank " + std::to_string(cellGridRoot) +
+          ". The two are written differently, so an item must hold one kind on all ranks.");
+      }
+      if (plans[i].HasData)
+      {
+        kinds[i] = Kind::DataSet;
+        roots[i] = plans[i].Root;
+      }
+      else if (cellGridRoot >= 0)
+      {
+        kinds[i] = Kind::CellGrid;
+        roots[i] = cellGridRoot;
+        structuresDiffer[i] = !SameValue(agreed, cellGridColumns[i] + kStructureHash);
+      }
+      this->CheckDataSetRanksAgree(plans[i], partitions[i], label);
+      anyData = anyData || kinds[i] != Kind::None;
     }
 
     // (c) Against the first step.
@@ -4820,9 +5380,19 @@ struct FidesWriter::Impl
       for (size_t i = 0; i < items.size(); ++i)
       {
         const std::string label = "Collection item '" + items[i].Name + "'";
+        const Kind schemaKind = this->SchemaItemKind(items[i].Name);
+        // Rule 5: the schema names each item a data set or a cell grid.
+        if (kinds[i] != Kind::None && schemaKind != Kind::None && kinds[i] != schemaKind)
+        {
+          throw std::runtime_error(label + " holds " + KindName(kinds[i]) +
+                                   " in this step but held " + KindName(schemaKind) +
+                                   " in the first step written. The collection schema is written "
+                                   "once and names each item a data set or a cell grid, so an "
+                                   "item cannot change kind between steps.");
+        }
         // Rule 2: an item without data in the first step is not in the
         // schema, so data it gets later would never be read.
-        if (plans[i].HasData && this->DataSetTargets.count(items[i].Name) == 0)
+        if (kinds[i] != Kind::None && schemaKind == Kind::None)
         {
           throw std::runtime_error(label +
                                    " has data, but had none in the first step written. The "
@@ -4845,19 +5415,23 @@ struct FidesWriter::Impl
     }
 
     // The schema's datasets[] entries: an item's body comes from the lowest
-    // rank with data for it. Two more collective calls, in the first step,
-    // which also give every rank each item's fields (see
+    // rank with data for it, a data-set item's as JSON, a cell-grid item's
+    // as its structure, which every rank needs to define the item's
+    // attributes and variables. Two more collective calls, in the first
+    // step, which also give every rank each data-set item's fields (see
     // ShareFirstStepFields): the lowest rank with data for the item sends
-    // its fields, and when the ranks' fields differ, every rank does.
+    // its fields, and when the ranks' fields differ, every rank does. Every
+    // rank also sends its structure of a cell-grid item whose structures
+    // differ among the ranks, to name the ranks that differ.
     std::vector<CollectionSchemaEntry> entries;
     fides::AssemblyNode prunedAssembly;
+    std::vector<CellGridStructure> cellGridStructures(items.size());
+    MergedCellGridAttributes merged;
     if (first)
     {
-      std::vector<int> roots(items.size(), -1);
       std::set<std::string> leftOut;
       for (size_t i = 0; i < items.size(); ++i)
       {
-        roots[i] = plans[i].Root;
         if (roots[i] < 0)
         {
           leftOut.insert(items[i].Name); // rule 2: left out of the schema
@@ -4873,6 +5447,17 @@ struct FidesWriter::Impl
       {
         for (size_t i = 0; i < items.size(); ++i)
         {
+          if (kinds[i] == Kind::CellGrid)
+          {
+            // A rank without cell grids for the item sends an empty token.
+            if (roots[i] == this->Rank || structuresDiffer[i])
+            {
+              AppendToken(bodies,
+                          cellGrids[i].Written.empty() ? std::string()
+                                                       : cellGrids[i].Structure.Serialize());
+            }
+            continue;
+          }
           if (roots[i] == this->Rank)
           {
             rapidjson::Document body;
@@ -4947,15 +5532,47 @@ struct FidesWriter::Impl
                                  (rank0 != 0 && other != 0 ? ", with other nodes or items" : "") +
                                  "). Every rank must pass the same assembly, or none.");
       }
-      // Each rank sent, per item in order, the body when it is the item's
-      // root, then the item's fields when it is its root or they differ.
+      // Each rank sent, per item in order: for a data-set item, the body
+      // when it is the item's root, then the item's fields when it is its
+      // root or they differ; for a cell-grid item, its structure when it is
+      // the item's root or the structures differ.
+      std::vector<std::string> cellGridNames;
+      std::vector<const CellGridStructure*> cellGridItems;
       for (size_t i = 0; i < items.size(); ++i)
       {
         if (roots[i] < 0)
         {
           continue;
         }
+        const std::string label = "Collection item '" + items[i].Name + "'";
         const auto root = static_cast<size_t>(roots[i]);
+        if (kinds[i] == Kind::CellGrid)
+        {
+          std::vector<std::string> structures(gathered.size());
+          for (size_t r = 0; r < gathered.size(); ++r)
+          {
+            if (r == root || structuresDiffer[i])
+            {
+              structures[r] = NextToken(gathered[r], positions[r]);
+            }
+          }
+          // The union of the ranks' structures, which must agree where
+          // they overlap (rule 7): that of the root when all are the same.
+          cellGridStructures[i] = structuresDiffer[i]
+            ? MergeRankStructures(structures, label)
+            : CellGridStructure::Deserialize(structures[root]);
+          rapidjson::Document body;
+          body.SetObject();
+          FillCellGridBody(cellGridStructures[i],
+                           /*cellTypeFilter=*/true,
+                           this->StaticCellAttributes,
+                           body.GetAllocator(),
+                           body);
+          entries.push_back({ items[i].Name, "cell_grid", ToJSON(body), {} });
+          cellGridNames.push_back(items[i].Name);
+          cellGridItems.push_back(&cellGridStructures[i]);
+          continue;
+        }
         std::string body;
         std::vector<std::string> itemFields;
         for (size_t r = 0; r < gathered.size(); ++r)
@@ -4969,11 +5586,31 @@ struct FidesWriter::Impl
             itemFields.push_back(NextToken(gathered[r], positions[r]));
           }
         }
-        this->MergeFirstStepFields(
-          plans[i], fields[i], itemFields, "Collection item '" + items[i].Name + "'");
-        this->CheckFieldsOnPartitions(plans[i], "Collection item '" + items[i].Name + "'");
+        this->MergeFirstStepFields(plans[i], fields[i], itemFields, label);
+        this->CheckFieldsOnPartitions(plans[i], label);
         entries.push_back({ items[i].Name, "data_set", body, plans[i].Fields });
       }
+      // Only a rank itself sees whether its partitions need empty blocks
+      // of what other ranks have for an item, which the engine may not read
+      // back: one more collective call, with such an engine and structures
+      // that differ among the ranks only.
+      if (!this->EngineReadsEmptyBlocks() &&
+          std::count(structuresDiffer.begin(), structuresDiffer.end(), true) > 0)
+      {
+        std::string blocksError;
+        for (size_t i = 0; i < items.size() && blocksError.empty(); ++i)
+        {
+          if (structuresDiffer[i])
+          {
+            blocksError = this->CheckCellGridEmptyBlocks(
+              cellGrids[i], cellGridStructures[i], "Collection item '" + items[i].Name + "'");
+          }
+        }
+        this->ThrowIfAnyRankFailed(blocksError);
+      }
+      // The cell-grid items share the file-scope attributes: check that
+      // they can, from the agreed structures, before anything is written.
+      merged = MergeCellGridItems(cellGridNames, cellGridItems);
       if (!dropped.empty() && this->Rank == 0)
       {
         std::string list;
@@ -4995,21 +5632,27 @@ struct FidesWriter::Impl
       this->CollectionItemNames = itemNames;
       for (size_t i = 0; i < items.size(); ++i)
       {
-        if (plans[i].HasData)
+        if (kinds[i] == Kind::DataSet)
         {
           this->DataSetTargets[items[i].Name] = plans[i].Types;
           this->DataSetFields[items[i].Name] = plans[i].Fields;
         }
+        else if (kinds[i] == Kind::CellGrid)
+        {
+          this->CellGridTargets[items[i].Name] =
+            CellGridTarget{ std::move(cellGridStructures[i]), PartitionCellTypesOf(cellGrids[i]) };
+        }
       }
     }
-    // Laying out an item's blocks is collective, so every rank does it for
-    // every item with data, even after a failure on this rank.
+    // Laying out a data-set item's blocks is collective, so every rank does
+    // it for every data-set item with data, even after a failure on this
+    // rank. Cell-grid items make no collective call here.
     this->RunPutPhase([&](std::string& putError) {
       for (size_t i = 0; i < items.size(); ++i)
       {
         // An item without data on any rank puts nothing, and reads back
         // with no partitions in this step (rule 1).
-        if (!plans[i].HasData)
+        if (kinds[i] != Kind::DataSet)
         {
           continue;
         }
@@ -5023,6 +5666,35 @@ struct FidesWriter::Impl
           this->WriteCoordinates(partitions[i]);
           this->WriteCells(partitions[i]);
           this->WriteFields(partitions[i], plans[i]);
+        });
+      }
+      // Every rank defines the cell-grid attributes, once, and the
+      // variables of every cell-grid item in the schema, from the agreed
+      // structures, so that a rank without data now can write later.
+      if (first && std::count(kinds.begin(), kinds.end(), Kind::CellGrid) > 0)
+      {
+        Attempt(putError, [&]() {
+          this->DefineCellGridAttributes(merged.CellTypes, merged.Attributes);
+          for (size_t i = 0; i < items.size(); ++i)
+          {
+            if (kinds[i] == Kind::CellGrid)
+            {
+              this->ItemPrefix = items[i].Name;
+              this->DefineCellGridVariables(this->CellGridTargets.at(items[i].Name).Structure);
+            }
+          }
+        });
+      }
+      for (size_t i = 0; i < items.size(); ++i)
+      {
+        if (kinds[i] != Kind::CellGrid)
+        {
+          continue;
+        }
+        this->ItemPrefix = items[i].Name;
+        Attempt(putError, [&]() {
+          this->PutCellGridVariables(cellGrids[i],
+                                     this->CellGridTargets.at(items[i].Name).Structure);
         });
       }
       this->ItemPrefix.clear();
@@ -5232,13 +5904,14 @@ struct FidesWriter::Impl
   std::map<std::string, std::vector<FieldDefinition>> DataSetFields;
   // The items of a collection, in order.
   std::vector<std::string> CollectionItemNames;
-  // Cell-grid structure agreed on when the variables were defined.
-  CellGridStructure CellGridAgreed;
-  // Cell attributes the schema marks static, and the partition counts
-  // (over all ranks) they were first written with.
+  // The structure and this rank's partition count of each cell-grid target
+  // in its first step: "" for Write, the item name for a collection item in
+  // the schema. A collection item in the schema is in exactly one of
+  // DataSetTargets and CellGridTargets, which is the kind the schema gives
+  // it (rule 5).
+  std::map<std::string, CellGridTarget> CellGridTargets;
+  // Cell attributes the schema marks static, in every cell-grid target.
   std::set<std::string> StaticCellAttributes;
-  // This rank's partitions with data in the cell grid's first step.
-  size_t CellGridPartitionCount = 0;
   bool CloseCalled = false;
   // A step is open in Fides (BeginStep, not yet ended or abandoned).
   bool InStep = false;

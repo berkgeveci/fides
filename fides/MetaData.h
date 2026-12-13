@@ -18,6 +18,7 @@
 #include <cmath>
 #include <cstddef>
 #include <functional>
+#include <map>
 #include <set>
 #include <unordered_map>
 
@@ -200,6 +201,21 @@ struct FIDES_EXPORT Set : public MetaDataItem
 
 protected:
   Set* CloneImpl() const override { return new Set(*this); }
+};
+
+/// \brief Meta-data item to store a map.
+template <typename K, typename V>
+struct FIDES_EXPORT Map : public MetaDataItem
+{
+  Map(std::map<K, V> data)
+    : Data(data)
+  {
+  }
+  Map() = default;
+  std::map<K, V> Data;
+
+protected:
+  Map* CloneImpl() const override { return new Map(*this); }
 };
 
 /// \brief Meta-data item to store a string.

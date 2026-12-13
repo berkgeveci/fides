@@ -198,7 +198,7 @@ void CellGridModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType& s
 
 size_t CellGridModel::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
                                         DataSourcesType& sources,
-                                        const std::string& /*groupName*/)
+                                        const std::string& groupName)
 {
   if (this->Attributes.empty())
   {
@@ -216,7 +216,9 @@ size_t CellGridModel::GetNumberOfBlocks(const std::unordered_map<std::string, st
   // Find the first attribute / cell-type / values variable defined in the
   // file. Its block count is the cellgrid partition count: every
   // per-(attr,ct) variable in a well-formed cellgrid file is written in
-  // lockstep, so any defined values variable answers the question.
+  // lockstep, so any defined values variable answers the question. In a
+  // collection the variables live under the item name, the attributes
+  // naming them do not.
   auto cellTypes =
     ApplyCellTypeFilter(source.ReadAttribute<std::string>("cell_types"), this->CellTypeFilter);
   for (const auto& attr : this->Attributes)
@@ -227,7 +229,7 @@ size_t CellGridModel::GetNumberOfBlocks(const std::unordered_map<std::string, st
         ReadStringAttribute(source, attr->ObjectName + "/" + cellTypeName + "/values");
       if (!valuesVar.empty())
       {
-        return source.GetNumberOfBlocks(valuesVar);
+        return source.GetNumberOfBlocks(valuesVar, groupName);
       }
     }
   }
@@ -559,6 +561,25 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
   if (nBlocks == 0)
   {
     return;
+  }
+  // Blocks are paired with partitions by position, so a variable with a
+  // different block count would attach its arrays to the wrong partitions.
+  for (const auto& info : attrData)
+  {
+    for (const auto& [cellTypeName, perType] : info.PerCellType)
+    {
+      for (const auto& [role, roleInfo] : perType.Roles)
+      {
+        if (!roleInfo.Blocks.empty() && roleInfo.Blocks.size() != nBlocks)
+        {
+          throw std::runtime_error(
+            "cell_grid variable '" + roleInfo.Group + "/" + roleInfo.ArrayName + "' (attribute '" +
+            info.Name + "', cell type '" + cellTypeName + "', role '" + role + "') has " +
+            std::to_string(roleInfo.Blocks.size()) + " blocks but other variables have " +
+            std::to_string(nBlocks) + "; every variable must have one block per partition.");
+        }
+      }
+    }
   }
 
   // Pass 2: emit one cellgrid token per block.

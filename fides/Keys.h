@@ -57,6 +57,20 @@ FIDES_EXPORT KeyType GROUP_SELECTION();
 /// Uses fides::metadata::Vector<fides::metadata::String>
 FIDES_EXPORT KeyType DATASET_SELECTION();
 
+/// Key used for selecting the blocks to read per item of a multi-dataset /
+/// multi-group collection, for collections whose items have different
+/// numbers of blocks. Maps an item name (as returned by
+/// \c DataSetReader::GetDataSetNames) to the blocks to read for that item;
+/// \c ReadMetaData(paths, itemName) reports each item's NUMBER_OF_BLOCKS.
+/// An item with an entry reads those blocks instead of \c BLOCK_SELECTION
+/// (an empty entry reads no blocks, leaving the item with no partitions).
+/// An item without an entry uses \c BLOCK_SELECTION, or all of its blocks
+/// when that is absent. An entry whose name is not that of an item of the
+/// collection is refused (one for an item that \c DATASET_SELECTION leaves
+/// out is ignored).
+/// Uses fides::metadata::Map<std::string, std::vector<size_t>>
+FIDES_EXPORT KeyType DATASET_BLOCK_SELECTION();
+
 /// Key used for retrieving the time value of a step.
 /// Should only be used when streaming.
 /// Uses fides::metadata::Time

@@ -39,4 +39,5 @@ Also fixed in `WriteCollection`:
   without data on the rank that defines the schema is no longer left out;
 - collection writes now store the `time` variable their schema refers to.
 
-Collections whose items are `vtkCellGrid`s are still not supported.
+Collections whose items are `vtkCellGrid`s are covered in
+`cellgrid-collection-write.md`.

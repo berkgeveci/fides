@@ -61,7 +61,7 @@ constexpr std::int32_t kOffset = 5;
 // Writes a minimal one-hexahedron cell_grid whose shape attribute carries
 // connectivity, a ghost-node array, and offset/blanked source scalars.
 // The layout mirrors what the Python cell-grid generators emit.
-void WriteGhostSpecFixture(const std::string& fileName)
+void WriteGhostSpecFixture(const std::string& fileName, bool extraPointsBlock = false)
 {
 #if FIDES_USE_MPI
   adios2::ADIOS adios(MPI_COMM_WORLD);
@@ -103,6 +103,11 @@ void WriteGhostSpecFixture(const std::string& fileName)
   auto writer = io.Open(fileName, adios2::Mode::Write);
   writer.BeginStep();
   writer.Put(points, ptData.data());
+  if (extraPointsBlock)
+  {
+    // A second points block without matching connectivity / ghost blocks.
+    writer.Put(points, ptData.data());
+  }
   writer.Put(conn, connData.data());
   writer.Put(ghost, kGhostMarks.data());
   writer.EndStep();
@@ -200,9 +205,29 @@ int main(int argc, char** argv)
     FAIL("partition 0 is not a vtkCellGrid");
   }
 
+  // Blocks are paired with partitions by position: a variable with more
+  // blocks than the others must be rejected, not read misaligned.
+  const std::string mismatchedName = "cellgrid-mismatched-blocks.bp";
+  WriteGhostSpecFixture(mismatchedName, /*extraPointsBlock=*/true);
+  try
+  {
+    fides::io::DataSetReader mismatchedReader(argv[1]);
+    std::unordered_map<std::string, std::string> mismatchedPaths{ { "source", mismatchedName } };
+    mismatchedReader.ReadDataSet(mismatchedPaths, selections, fides::DataSetType::VTK);
+    FAIL("mismatched block counts were not rejected");
+  }
+  catch (const std::exception& e)
+  {
+    if (std::string(e.what()).find("one block per partition") == std::string::npos)
+    {
+      FAIL("unexpected error for mismatched block counts: " << e.what());
+    }
+  }
+
   // BP files are directories; remove the whole tree. The error_code
   // overload keeps a failed cleanup non-fatal (and non-throwing).
   std::error_code ec;
+  std::filesystem::remove_all(mismatchedName, ec);
   std::filesystem::remove_all(fileName, ec);
   if (ec)
   {

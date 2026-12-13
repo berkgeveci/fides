@@ -112,7 +112,8 @@ bool FromRank0(bool ok)
 /// \c Kind is "img" (vtkImageData), "rg" (vtkRectilinearGrid), "ug"
 /// (vtkUnstructuredGrid), "pd" (vtkPolyData) or "cg" (vtkCellGrid), or "ugt"
 /// (a vtkUnstructuredGrid whose field is named "temp" instead of
-/// "density"). \c Patterns has one
+/// "density"), or "cgx" (a vtkCellGrid whose scalar is named "other" instead
+/// of "scalar0"). \c Patterns has one
 /// string per rank (the last one is reused for higher ranks) and one
 /// character per step: 'S' data, 'E' no partitions, 'Z' a partition without
 /// data (a zero-cell cell grid, or a data set without points), 'I' an image
@@ -121,7 +122,8 @@ bool FromRank0(bool ok)
 /// with point and cell fields named like the variables the writer defines
 /// (see WriterNames), 'D' data
 /// with a point field named like the coordinate variable, 'C' with a cell
-/// field named so, 'Q' with both.
+/// field named so, 'Q' with both, 'G' a cell grid whatever the kind, 'O' a
+/// cell grid whose shape is of order 2 (another structure).
 struct Target
 {
   std::string Name;
@@ -211,6 +213,12 @@ std::string Probe(const std::string& kind)
   return kind == "rg" ? "x_array" : "coordinates";
 }
 
+/// Whether \c t has a cell grid where its pattern has \c c.
+bool IsCellGrid(const Target& t, char c)
+{
+  return ((t.Kind == "cg" || t.Kind == "cgx") && c != 'I') || c == 'G' || c == 'O';
+}
+
 vtkSmartPointer<vtkPartitionedDataSet> Build(const Scenario& s, const Target& t, size_t step)
 {
   auto pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
@@ -219,10 +227,15 @@ vtkSmartPointer<vtkPartitionedDataSet> Build(const Scenario& s, const Target& t,
   {
     return pds;
   }
-  if (t.Kind == "cg" && c != 'I')
+  if (IsCellGrid(t, c))
   {
     cgtest::CellGridOptions o;
     o.CellsPerType = c == 'Z' ? 0 : Cells(s, step, Rank);
+    o.ShapeOrder = c == 'O' ? 2 : 1;
+    if (t.Kind == "cgx")
+    {
+      o.Scalars = { "other" };
+    }
     pds->SetPartition(0, cgtest::BuildCellGrid(o));
     return pds;
   }
@@ -363,7 +376,7 @@ std::string Expected(const Scenario& s, const Target& t, size_t step)
   for (int r = 0; r < Size; ++r)
   {
     const char c = t.At(r, step);
-    if (c == 'S' && t.Kind == "cg")
+    if (IsCellGrid(t, c) && c != 'Z' && c != 'E')
     {
       m.push_back("c" + std::to_string(Cells(s, step, r)));
     }
@@ -994,7 +1007,7 @@ bool TestCellGridStatic()
 bool TestCollections()
 {
   bool ok = true;
-  for (const std::string kind : { "img", "ug" })
+  for (const std::string kind : { "img", "ug", "cg" })
   {
     ok = Run(Collection(kind + " item empty middle step",
                         { { "a", "img", { "SSS" } }, { "b", kind, { "SES" } } })) &&
@@ -1054,6 +1067,157 @@ bool TestCollections()
   ok = Run(Collection("item type change",
                       { { "a", "img", { "SSS" } }, { "b", "ug", { "SIS" } } },
                       { "", "Collection item 'b' has 'uniform' partitions" })) &&
+    ok;
+  return ok;
+}
+
+/// The rules for cell-grid collection items (TestCollections runs its
+/// data-set item cases on a cell-grid item too).
+bool TestCellGridItems()
+{
+  bool ok = true;
+  // Rule 1: cell-grid items empty in a later step, with the step times;
+  // a step where no item has data.
+  {
+    auto s = Collection("cg items empty steps with time",
+                        { { "a", "cg", { "SSE" } }, { "b", "cgx", { "SES" } } });
+    s.WithTime = true;
+    ok = Run(s) && ok;
+  }
+  ok = Run(Collection("cg items all empty in a step",
+                      { { "a", "cg", { "SES" } }, { "b", "cgx", { "SES" } } })) &&
+    ok;
+  // Rule 2: an item without data in the first step is left out; it may
+  // stay empty, and the other items still read back.
+  ok = Run(Collection("cg item never with data",
+                      { { "a", "cg", { "SSS" } }, { "b", "cgx", { "EEE" } } })) &&
+    ok;
+  ok =
+    Run(Collection("cg item appearing after the first step among cg items",
+                   { { "a", "cg", { "SSS" } }, { "b", "cgx", { "EES" } } },
+                   { "", "", "Collection item 'b' has data, but had none in the first step" })) &&
+    ok;
+
+  // Rule 5: an item keeps its kind, in both directions, also after a step
+  // without data.
+  const std::string toDataSets =
+    "Collection item 'b' holds data sets in this step but held cell grids in the first step";
+  const std::string toCellGrids =
+    "Collection item 'b' holds cell grids in this step but held data sets in the first step";
+  ok = Run(Collection("cg item becomes a data set",
+                      { { "a", "img", { "SSS" } }, { "b", "cg", { "SIS" } } },
+                      { "", toDataSets })) &&
+    ok;
+  ok = Run(Collection("data-set item becomes a cell grid",
+                      { { "a", "img", { "SSS" } }, { "b", "img", { "SGS" } } },
+                      { "", toCellGrids })) &&
+    ok;
+  ok = Run(Collection("data-set item becomes a cell grid after an empty step",
+                      { { "a", "img", { "SSSS" } }, { "b", "img", { "SEGS" } } },
+                      { "", "", toCellGrids })) &&
+    ok;
+
+  // Rule 7: the structure of a cell-grid item is fixed by its first step.
+  ok = Run(Collection("cg item structure change",
+                      { { "a", "img", { "SSS" } }, { "b", "cg", { "SOS" } } },
+                      { "", "Collection item 'b' differs from the first step written" })) &&
+    ok;
+  // Cell-grid items share their file-scope attributes: two items with the
+  // same cell attribute on the same cell type defined differently cannot
+  // share a file. Refused before anything is written, the step is written
+  // again with matching items.
+  ok = Run(Collection("cg items with conflicting shared attributes",
+                      { { "a", "cg", { "SSS" } }, { "b", "cgx", { "OSS" } } },
+                      { "cell-grid items 'a' and 'b' cannot share a file: "
+                        "'shape/vtkDGHex/order' is 1 in 'a' but 2 in 'b'" })) &&
+    ok;
+
+  // Rule 8, per item: an item with a static attribute keeps its partitions,
+  // and may not be empty in a later step, while an item without one may.
+  const std::string staticRefused =
+    "Collection item 'a' has static cell attributes, so its partitions cannot change or "
+    "disappear between steps";
+  {
+    auto s = Collection("cg static item with an item going empty",
+                        { { "a", "cg", { "SSS" } }, { "b", "cgx", { "SES" } } });
+    s.StaticAttributes = { "scalar0" };
+    s.ConstantCells = true;
+    ok = Run(s) && ok;
+  }
+  {
+    auto s = Collection("cg static item going empty",
+                        { { "a", "cg", { "SES" } }, { "b", "cgx", { "SSS" } } },
+                        { "", staticRefused });
+    s.StaticAttributes = { "scalar0" };
+    s.ConstantCells = true;
+    ok = Run(s) && ok;
+  }
+  // Rule 8 is per rank (MPI only): a rank may neither lose its partitions,
+  // nor get partitions it did not have in the first step, even when the
+  // number of partitions over all ranks stays the same.
+  {
+    auto s = Collection("cg static item losing a rank",
+                        { { "a", "cg", { "SSS", "SES" } }, { "b", "cgx", { "SSS" } } },
+                        { "", staticRefused });
+    s.StaticAttributes = { "scalar0" };
+    s.ConstantCells = true;
+    ok = Run(s) && ok;
+  }
+  {
+    auto s = Collection("cg static item partition moving between ranks",
+                        { { "a", "cg", { "SES", "ESE", "EEE" } }, { "b", "cgx", { "SSS" } } },
+                        { "", staticRefused });
+    s.StaticAttributes = { "scalar0" };
+    s.ConstantCells = true;
+    ok = Run(s) && ok;
+  }
+
+  // Across ranks (MPI only).
+  // Rule 5: the ranks with data for an item must agree on its kind.
+  ok = Run(Collection("cg item kinds differ across ranks in the first step",
+                      { { "a", "img", { "SSS" } }, { "b", "cg", { "SSS", "ISS" } } },
+                      { "Collection item 'b' holds data-set partitions on MPI rank 1 and "
+                        "cell-grid partitions on rank 0" })) &&
+    ok;
+  ok = Run(Collection("cg item kinds differ across ranks in a later step",
+                      { { "a", "img", { "SSS" } }, { "b", "img", { "SSS", "SGS" } } },
+                      { "",
+                        "Collection item 'b' holds data-set partitions on MPI rank 0 and "
+                        "cell-grid partitions on rank 1" })) &&
+    ok;
+  // Rule 7: the ranks with data for an item must agree on its structure;
+  // every rank names the two ranks.
+  ok = Run(Collection("cg item structure differs across ranks",
+                      { { "a", "img", { "SSS" } }, { "b", "cg", { "SSS", "OSS" } } },
+                      { "Collection item 'b' differs between MPI rank 0 and rank 1: "
+                        "'shape/vtkDGHex/order' is 1 vs 2" })) &&
+    ok;
+  ok = Run(Collection("cg item structure differs across ranks, rank 0 empty",
+                      { { "a", "img", { "SSS" } }, { "b", "cg", { "ESS", "SSS", "OSS" } } },
+                      { "Collection item 'b' differs between MPI rank 1 and rank 2" })) &&
+    ok;
+  ok = Run(Collection("cg item structure changes on one rank",
+                      { { "a", "img", { "SSS" } }, { "b", "cg", { "SSS", "SOS" } } },
+                      { "", "Collection item 'b' differs from the first step written" })) &&
+    ok;
+  // An item that had no data in the first step, or held data sets in it, is
+  // refused as such (rules 2 and 5) when it gets cell grids of different
+  // structures on different ranks later, not as a structure difference.
+  ok = Run(Collection("cg item appearing with structures differing across ranks",
+                      { { "a", "img", { "SSS" } }, { "b", "cg", { "ESE", "EOE" } } },
+                      { "", "Collection item 'b' has data, but had none in the first step" })) &&
+    ok;
+  ok = Run(Collection("data-set item becoming cell grids differing across ranks",
+                      { { "a", "img", { "SSS" } }, { "b", "img", { "SGS", "SOS" } } },
+                      { "", toCellGrids })) &&
+    ok;
+  // A rank without data for an item in the first step writes it later.
+  ok = Run(Collection("cg item rank 0 empty in the first step",
+                      { { "a", "img", { "SSS" } }, { "b", "cg", { "ESS", "SSS" } } })) &&
+    ok;
+  ok =
+    Run(Collection("cg item ranks gaining and losing data",
+                   { { "a", "cg", { "SES", "ESS", "SSE" } }, { "b", "cgx", { "ESE", "SES" } } })) &&
     ok;
   return ok;
 }
@@ -1522,6 +1686,27 @@ bool TestBP4()
     s.Engine = "BP4";
     ok = Run(s) && ok;
   }
+  // Cell-grid items: an empty item in a step where another item (of either
+  // kind) has data, and a step where no cell-grid item has data.
+  for (const std::string other : { "img", "cgx" })
+  {
+    auto s = Collection("BP4 cg item empty step next to " + other,
+                        { { "a", other, { "SSS" } }, { "b", "cg", { "SES" } } });
+    s.Engine = "BP4";
+    ok = Run(s) && ok;
+  }
+  {
+    auto s = Collection("BP4 all cg items empty step",
+                        { { "a", "cg", { "SES" } }, { "b", "cgx", { "SES" } } },
+                        { "", NoVariable });
+    s.Engine = "BP4";
+    ok = Run(s) && ok;
+    s = Collection("BP4 all cg items empty step with time",
+                   { { "a", "cg", { "SES" } }, { "b", "cgx", { "SES" } } });
+    s.Engine = "BP4";
+    s.WithTime = true;
+    ok = Run(s) && ok;
+  }
   return ok;
 }
 
@@ -1954,6 +2139,7 @@ int main(int argc, char** argv)
   bool ok = TestSingle();
   ok = TestCellGridStatic() && ok;
   ok = TestCollections() && ok;
+  ok = TestCellGridItems() && ok;
   ok = TestBP4() && ok;
   ok = TestReservedNames() && ok;
   ok = TestCellGridArrayNamedTime("BP4") && ok;
