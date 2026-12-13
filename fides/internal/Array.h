@@ -285,6 +285,13 @@ private:
                        OutputBuilder& builder,
                        conduit::Node& blocks);
 
+  /// Reads the blocks of \c unitSelections (one partition's units) as one
+  /// array. A static array is read from the first step that holds it, as
+  /// \c ReadSelf does, and kept per list of units.
+  std::vector<fides::RawArray> ReadUnits(const std::unordered_map<std::string, std::string>& paths,
+                                         DataSourcesType& sources,
+                                         const fides::metadata::MetaData& unitSelections);
+
   /// Errors when \c distribution or \c extra_units is given in a data
   /// model without a partitioning.
   void CheckNoDistribution() const;
@@ -304,6 +311,13 @@ private:
 
   DistributionType Distribution = DistributionType::Unspecified;
   int64_t ExtraUnits = 0;
+
+  /// For a static array: the partitions' reads, per list of units.
+  std::vector<std::pair<ReadCacheKey, std::vector<fides::RawArray>>> UnitsCache;
+  /// For a static array with the auto distribution: whether it was found
+  /// partitioned, per group. Decided once, as the steps after the first
+  /// that holds it may not have it.
+  std::map<std::string, bool> StaticIsPartitioned;
 };
 
 /// \brief Class to create uniform point coordinates.

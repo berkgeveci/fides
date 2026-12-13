@@ -199,6 +199,10 @@ target_compile_definitions(test-custom-types PRIVATE ${MPI_DEFS})
 target_link_libraries(test-custom-types PRIVATE fides conduit::conduit ${MPI_LIBS})
 add_test(NAME test-custom-types COMMAND test-custom-types ${CMAKE_CURRENT_SOURCE_DIR}/data)
 
+# Partitioning over several steps (static partitioned arrays, random access
+# and step by step), on a BP file the test writes.
+fides_add_ir_test(test-custom-partitioning WORKDIR)
+
 # Public IR container (fides::OutputBuilder) in isolation; no backend needed.
 add_executable(test-ir-builder test-ir-builder.cxx)
 target_compile_definitions(test-ir-builder PRIVATE ${MPI_DEFS})

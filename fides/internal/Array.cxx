@@ -506,8 +506,20 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
     {
       group = selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
     }
-    partitioned =
-      ds->GetNumberOfBlocks(this->VariableName, group) == static_cast<size_t>(numberOfUnits);
+    auto decided = this->StaticIsPartitioned.find(group);
+    if (this->IsStatic && decided != this->StaticIsPartitioned.end())
+    {
+      partitioned = decided->second;
+    }
+    else
+    {
+      const size_t numberOfBlocks = ds->GetNumberOfBlocks(this->VariableName, group);
+      partitioned = numberOfBlocks == static_cast<size_t>(numberOfUnits);
+      if (this->IsStatic && numberOfBlocks > 0)
+      {
+        this->StaticIsPartitioned[group] = partitioned;
+      }
+    }
   }
 
   if (!partitioned)
@@ -553,7 +565,7 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
     fides::metadata::MetaData unitSelections = selections;
     unitSelections.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>(units));
     unitSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), fides::metadata::Bool(true));
-    auto raw = ds->ReadMultiBlockVariable(this->VariableName, unitSelections);
+    auto raw = this->ReadUnits(paths, sources, unitSelections);
     if (raw.empty())
     {
       // No partition gets the array when one cannot.
@@ -565,6 +577,35 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
     block["values_units/start"] = static_cast<conduit::int64>(entry.second.Start);
     block["values_units/count"] = static_cast<conduit::int64>(units.size());
   }
+}
+
+std::vector<fides::RawArray> ArrayBasic::ReadUnits(
+  const std::unordered_map<std::string, std::string>& paths,
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& unitSelections)
+{
+  const auto& ds = sources[this->DataSourceName];
+  ds->OpenSource(paths, this->DataSourceName);
+  if (!this->IsStatic)
+  {
+    return ds->ReadMultiBlockVariable(this->VariableName, unitSelections);
+  }
+  const DataModelBase::ReadCacheKey cacheKey(unitSelections, true, fides::io::IsVector::No);
+  for (const auto& entry : this->UnitsCache)
+  {
+    if (entry.first == cacheKey)
+    {
+      return entry.second;
+    }
+  }
+  fides::metadata::MetaData firstStep = unitSelections;
+  firstStep.Remove(fides::keys::STEP_SELECTION());
+  auto raw = ds->ReadMultiBlockVariable(this->VariableName, firstStep);
+  if (!raw.empty())
+  {
+    this->UnitsCache.emplace_back(cacheKey, raw);
+  }
+  return raw;
 }
 
 ReadRequest ArrayBasic::MakeReadRequest(const fides::metadata::MetaData& selections) const

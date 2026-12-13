@@ -1,0 +1,298 @@
+//============================================================================
+//  Copyright (c) Kitware, Inc.
+//  All rights reserved.
+//  See LICENSE.txt for details.
+//  This software is distributed WITHOUT ANY WARRANTY; without even
+//  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+//  PURPOSE.  See the above copyright notice for more information.
+//
+//============================================================================
+
+// Custom types and partitioning (docs/dev/ir.md, "Custom types and
+// partitioning") over several steps, on the IR alone. The test writes a
+// small BP file with one ADIOS block per unit, so that every value read can
+// be checked: a static partitioned array written only in the first step is
+// read in every step, by random access and step by step.
+//
+// usage: test-custom-partitioning
+// (run in a scratch directory; it writes its BP files there)
+
+#include <fides/DataSetReader.h>
+#include <fides/Keys.h>
+#include <fides/OutputBuilder.h>
+
+#include "IRTestUtils.h"
+
+#include <adios2.h>
+
+#include <conduit.hpp>
+
+#include <cstdint>
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+using fides_test::Check;
+
+namespace
+{
+
+using Paths = std::unordered_map<std::string, std::string>;
+
+constexpr size_t NumUnits = 4;
+constexpr size_t NumSteps = 3;
+constexpr size_t NumPoints = 3;
+
+const std::string UnitsFile = "custom-units.bp";
+
+/// The values of unit \c unit of the per-step array "f" in step \c step.
+double FValue(size_t step, size_t unit, size_t i)
+{
+  return 100.0 * static_cast<double>(step) + 10.0 * static_cast<double>(unit) +
+    static_cast<double>(i);
+}
+
+/// The values of unit \c unit of the static array "geom" (written once).
+double GeomValue(size_t unit, size_t i)
+{
+  return 1000.0 * static_cast<double>(unit) + static_cast<double>(i);
+}
+
+/// Writes \c NumSteps steps under \c prefix: the unit count "nunits" in
+/// every step; "rz", "conn" and "geom" (one block per unit) in the first
+/// step only; "f" (one block per unit) in every step.
+void PutUnits(adios2::IO& io, adios2::Engine& engine, const std::string& prefix, size_t step)
+{
+  const std::int32_t nunits = static_cast<std::int32_t>(NumUnits);
+  engine.Put(io.InquireVariable<std::int32_t>(prefix + "nunits"), nunits, adios2::Mode::Sync);
+  if (step == 0)
+  {
+    const std::vector<double> rz(2 * NumPoints, 0.5);
+    engine.Put(io.InquireVariable<double>(prefix + "rz"), rz.data(), adios2::Mode::Sync);
+    const std::vector<std::int64_t> conn{ 0, 1, 2 };
+    engine.Put(io.InquireVariable<std::int64_t>(prefix + "conn"), conn.data(), adios2::Mode::Sync);
+    for (size_t unit = 0; unit < NumUnits; ++unit)
+    {
+      std::vector<double> geom(NumPoints);
+      for (size_t i = 0; i < NumPoints; ++i)
+      {
+        geom[i] = GeomValue(unit, i);
+      }
+      engine.Put(io.InquireVariable<double>(prefix + "geom"), geom.data(), adios2::Mode::Sync);
+    }
+  }
+  for (size_t unit = 0; unit < NumUnits; ++unit)
+  {
+    std::vector<double> f(NumPoints);
+    for (size_t i = 0; i < NumPoints; ++i)
+    {
+      f[i] = FValue(step, unit, i);
+    }
+    engine.Put(io.InquireVariable<double>(prefix + "f"), f.data(), adios2::Mode::Sync);
+  }
+}
+
+void DefineUnits(adios2::IO& io, const std::string& prefix)
+{
+  io.DefineVariable<std::int32_t>(prefix + "nunits");
+  io.DefineVariable<double>(prefix + "rz", {}, {}, { 2 * NumPoints });
+  io.DefineVariable<std::int64_t>(prefix + "conn", {}, {}, { 3 });
+  io.DefineVariable<double>(prefix + "geom", {}, {}, { NumPoints });
+  io.DefineVariable<double>(prefix + "f", {}, {}, { NumPoints });
+}
+
+/// Writes \c filename with the variables of every prefix in \c prefixes.
+void WriteUnits(const std::string& filename, const std::vector<std::string>& prefixes)
+{
+  std::error_code ec;
+  std::filesystem::remove_all(filename, ec);
+  adios2::ADIOS adios;
+  auto io = adios.DeclareIO("write-units");
+  io.SetEngine("BP5");
+  for (const auto& prefix : prefixes)
+  {
+    DefineUnits(io, prefix);
+  }
+  auto writer = io.Open(filename, adios2::Mode::Write);
+  for (size_t step = 0; step < NumSteps; ++step)
+  {
+    writer.BeginStep();
+    for (const auto& prefix : prefixes)
+    {
+      PutUnits(io, writer, prefix, step);
+    }
+    writer.EndStep();
+  }
+  writer.Close();
+}
+
+/// A data set body over the written variables: a custom coordinate system
+/// with the static "rz" (shared) and "geom" (partitioned, auto) arrays, a
+/// custom cell set, the static "geom" as a field partitioned explicitly,
+/// and "f". Two groups of two units, each with the first unit of the next.
+std::string Body(const std::string& fields = "")
+{
+  return R"(
+    "partitioning": {"type": "unit_groups",
+                     "count": {"source": "scalar", "data_source": "source", "variable": "nunits"},
+                     "group_size": 2, "overlap": 1, "wrap": true},
+    "coordinate_system": {"array": {"array_type": "custom", "name": "test/units",
+      "arrays": {
+        "rz_values": {"array_type": "basic", "data_source": "source", "variable": "rz",
+                      "static": true},
+        "geom_values": {"array_type": "basic", "data_source": "source", "variable": "geom",
+                        "static": true}}}},
+    "cell_set": {"cell_set_type": "custom", "name": "test/units",
+      "arrays": {"connectivity": {"array_type": "basic", "data_source": "source",
+                                  "variable": "conn", "static": true}}},
+    "fields": [
+      {"name": "geom", "association": "points",
+       "array": {"array_type": "basic", "data_source": "source", "variable": "geom",
+                 "static": true, "distribution": "partitioned"}},
+      {"name": "f", "association": "points",
+       "array": {"array_type": "basic", "data_source": "source", "variable": "f"}})" +
+    fields + R"(
+    ])";
+}
+
+std::string Model(const std::string& fields = "")
+{
+  return R"({"units": {
+    "data_sources": [{"name": "source", "filename_mode": "input"}],)" +
+    Body(fields) + "}}";
+}
+
+Paths UnitsPaths()
+{
+  return { { "source", UnitsFile } };
+}
+
+/// The values of \c leaf as doubles.
+std::vector<double> ValuesOf(const fides::OutputBuilder& ir,
+                             const conduit::Node& node,
+                             const std::string& key)
+{
+  return irtest::AsDoubles(fides::BufferFromNode(ir, node, key));
+}
+
+/// The values a partition holding \c units has for an array with \c value.
+template <typename F>
+std::vector<double> Expected(const std::vector<size_t>& units, F&& value)
+{
+  std::vector<double> result;
+  for (size_t unit : units)
+  {
+    for (size_t i = 0; i < NumPoints; ++i)
+    {
+      result.push_back(value(unit, i));
+    }
+  }
+  return result;
+}
+
+/// Checks one item read from step \c step: two partitions holding units
+/// {0, 1, 2} and {2, 3, 0}, the static arrays and the step's "f".
+bool CheckStep(const fides::OutputBuilder& ir,
+               const conduit::Node& item,
+               size_t step,
+               const std::string& label)
+{
+  bool ok = true;
+  const conduit::Node& parts = irtest::Partitions(item);
+  if (!Check(parts.number_of_children() == 2, label + ": two partitions"))
+  {
+    return false;
+  }
+  const std::vector<std::vector<size_t>> units{ { 0, 1, 2 }, { 2, 3, 0 } };
+  for (conduit::index_t p = 0; p < 2; ++p)
+  {
+    const std::string where = label + ", partition " + std::to_string(p);
+    const conduit::Node& part = parts[p];
+    const auto& u = units[static_cast<size_t>(p)];
+    ok &= Check(part["units/start"].to_int64() == 2 * p && part["units/count"].to_int64() == 3,
+                where + ": units");
+    const conduit::Node& cs = part["coordinate_system"];
+    ok &= Check(ValuesOf(ir, cs, "rz_values").size() == 2 * NumPoints,
+                where + ": the static shared array");
+    ok &= Check(ValuesOf(ir, cs, "geom_values") == Expected(u, GeomValue) &&
+                  cs["geom_values_units/start"].to_int64() == 2 * p &&
+                  cs["geom_values_units/count"].to_int64() == 3,
+                where + ": the static partitioned custom array (auto)");
+    ok &= Check(ValuesOf(ir, part["cell_set"], "connectivity").size() == 3,
+                where + ": the static cell set array");
+    const conduit::Node* geom = irtest::FindField(part, "geom");
+    ok &= Check(geom && ValuesOf(ir, *geom, "values") == Expected(u, GeomValue),
+                where + ": the static partitioned field");
+    const conduit::Node* f = irtest::FindField(part, "f");
+    ok &= Check(f &&
+                  ValuesOf(ir, *f, "values") ==
+                    Expected(u, [step](size_t unit, size_t i) { return FValue(step, unit, i); }),
+                where + ": f of the step");
+  }
+  return ok;
+}
+
+const conduit::Node& FirstItem(const fides::OutputBuilder& ir)
+{
+  return ir.GetOutputNode()["items"][0];
+}
+
+/// A static partitioned array written only in the first step is read in
+/// every step, in any order, by random access; and step by step.
+bool TestStaticPartitionedSteps()
+{
+  bool ok = true;
+  fides::io::DataSetReader reader(Model(), fides::io::DataSetReader::DataModelInput::JSONString);
+  const Paths paths = UnitsPaths();
+  reader.ReadMetaData(paths);
+  for (size_t step : { 2, 0, 1, 2 })
+  {
+    auto ir = irtest::ReadStep(reader, paths, step);
+    ok &= CheckStep(*ir, FirstItem(*ir), step, "random access, step " + std::to_string(step));
+  }
+
+  fides::io::DataSetReader stepper(Model(), fides::io::DataSetReader::DataModelInput::JSONString);
+  for (size_t step = 0; step < NumSteps; ++step)
+  {
+    if (!Check(stepper.PrepareNextStep(paths) == fides::StepStatus::OK,
+               "step by step: step " + std::to_string(step)))
+    {
+      return false;
+    }
+    auto ir = stepper.ReadDataSet(paths, fides::metadata::MetaData());
+    ok &= CheckStep(*ir, FirstItem(*ir), step, "step by step, step " + std::to_string(step));
+  }
+  return ok;
+}
+
+} // anonymous namespace
+
+int main(int argc, char** argv)
+{
+#if FIDES_USE_MPI
+  MPI_Init(&argc, &argv);
+#else
+  (void)argc;
+  (void)argv;
+#endif
+  bool ok = true;
+  try
+  {
+    WriteUnits(UnitsFile, { "" });
+    ok &= TestStaticPartitionedSteps();
+  }
+  catch (const std::exception& e)
+  {
+    std::cerr << "unexpected exception: " << e.what() << std::endl;
+    ok = false;
+  }
+  std::cout << (ok ? "test-custom-partitioning passed" : "test-custom-partitioning FAILED")
+            << std::endl;
+#if FIDES_USE_MPI
+  MPI_Finalize();
+#endif
+  return ok ? 0 : 1;
+}
