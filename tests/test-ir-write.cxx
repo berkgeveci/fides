@@ -571,6 +571,57 @@ bool TestEmptyPartitionRejected()
                   label + "the partition after the dropped one keeps its values");
   }
   RemoveBP(fname);
+
+  // So is a partition with no coordinate_system and nothing else. One with
+  // a cell_set or fields but no coordinate_system is refused instead: its
+  // producer left the coordinates out.
+  const auto writeWithout = [&](bool cells, bool field) {
+    fides::OutputBuilder ir;
+    conduit::Node& irItem = ir.AddItem();
+    AddTriangleBlock(ir, irItem, 1, 0.0, 0.0);
+    conduit::Node& part = ir.AddPartition(irItem);
+    if (cells)
+    {
+      part["cell_set/type"] = "single_type";
+      part["cell_set/shape"] = "triangle";
+      part["cell_set/verts_per_cell"] = static_cast<conduit::int32>(3);
+      ir.BindBuffer(part["cell_set"], "connectivity", WrapVec(std::vector<int64_t>{ 0, 1, 2 }));
+    }
+    if (field)
+    {
+      AddField(ir, part, "value", fides::FieldAssociation::Points, Ramp(3, 0.0, 10.0));
+    }
+    std::string error;
+    try
+    {
+      WriteOneStep(fname, ir);
+    }
+    catch (const std::runtime_error& e)
+    {
+      error = e.what();
+    }
+    return error;
+  };
+  const std::string noCoordinates = "partition has a cell_set or fields but no coordinate_system";
+  std::string error = writeWithout(false, false);
+  if (Check(error.empty(), "empty: a partition with nothing in it is dropped: " + error))
+  {
+    auto rb = Read(fname);
+    ok &= Check(NumPartitions(*rb.IR) == 1, "empty: the partition with points reads back");
+  }
+  else
+  {
+    ok = false;
+  }
+  RemoveBP(fname);
+  error = writeWithout(true, false);
+  ok &= Check(error.find(noCoordinates) != std::string::npos,
+              "empty: a cell_set without a coordinate_system is refused: " + error);
+  RemoveBP(fname);
+  error = writeWithout(false, true);
+  ok &= Check(error.find(noCoordinates) != std::string::npos,
+              "empty: fields without a coordinate_system are refused: " + error);
+  RemoveBP(fname);
   return ok;
 }
 

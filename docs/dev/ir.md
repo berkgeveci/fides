@@ -369,7 +369,9 @@ Partitions without data, fields or cells (rule 3, rule 7):
 - A data-set partition has data when it has at least one point; one
   without points is dropped (a partition with no `coordinate_system`, or
   one whose coordinates hold no points, is passed through as such and
-  dropped). A cell-grid partition has data when it has cells.
+  dropped). A partition with a `cell_set` or fields but no
+  `coordinate_system` is refused: it is taken for a producer that left its
+  coordinates out. A cell-grid partition has data when it has cells.
 - A `single_type`, `explicit` or `polydata` partition with points but no
   cells is written with an empty block of each of its cell variables and
   cell fields, and reads back with its points and no cells. In the IR its

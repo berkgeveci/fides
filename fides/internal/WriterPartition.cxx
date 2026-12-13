@@ -363,6 +363,14 @@ std::vector<IRItem> ItemsFromIR(const OutputBuilder& ir)
         {
           // A partition without points has no data, and the writer drops it
           // (rule 3 of the write rules): pass it on as one without points.
+          // One that has cells or fields all the same is a producer that
+          // forgot its coordinates, not an empty partition.
+          if (partition.has_child("cell_set") ||
+              (partition.has_child("fields") && partition["fields"].number_of_children() > 0))
+          {
+            throw std::runtime_error(
+              "DataSetWriter: partition has a cell_set or fields but no coordinate_system.");
+          }
           pi.Coordinates = PartitionInfo::CoordType::Explicit;
           out.DataSets.push_back(std::move(pi));
           continue;
