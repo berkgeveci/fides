@@ -227,6 +227,7 @@ install(EXPORT ${FIDES_EXPORT_NAME}
 )
 
 export(EXPORT ${FIDES_EXPORT_NAME}
+  NAMESPACE fides::
   FILE FidesTargets.cmake
 )
 
