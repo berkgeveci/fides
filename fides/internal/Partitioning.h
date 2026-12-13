@@ -72,7 +72,7 @@ public:
   std::vector<UnitRange> Groups(int64_t numberOfUnits) const;
 
   /// The groups \c BLOCK_SELECTION selects (all of them without it), with
-  /// their group ids.
+  /// their group ids. A selected id that is not a group's is refused.
   std::vector<std::pair<size_t, UnitRange>> Selected(
     const std::unordered_map<std::string, std::string>& paths,
     DataSourcesType& sources,

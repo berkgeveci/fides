@@ -381,6 +381,48 @@ bool TestOptionalAndMissing()
   return ok;
 }
 
+/// BLOCK_SELECTION selects unit groups: a group that does not exist is
+/// refused; a subset reads its groups' units, with an array's extra units
+/// wrapped around to unit 0.
+bool TestBlockSelection()
+{
+  bool ok = true;
+  const Paths paths = UnitsPaths();
+  const std::string model = Model(R"(,
+      {"name": "f_next", "association": "points",
+       "array": {"array_type": "basic", "data_source": "source", "variable": "f",
+                 "extra_units": 1}})");
+
+  fides::metadata::MetaData outOfRange;
+  outOfRange.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>({ 0, 2 }));
+  const std::string error = ErrorOf([&] { ReadModel(model, paths, 1, outOfRange); });
+  ok &= Check(Contains(error, "BLOCK_SELECTION has block 2") && Contains(error, "2 groups"),
+              "a unit group that does not exist is refused: " + error);
+
+  fides::metadata::MetaData second;
+  second.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>({ 1 }));
+  auto ir = ReadModel(model, paths, 1, second);
+  const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
+  if (!Check(parts.number_of_children() == 1, "a subset: one partition"))
+  {
+    return false;
+  }
+  const conduit::Node& part = parts[0];
+  ok &= Check(part["units/start"].to_int64() == 2 && part["units/count"].to_int64() == 3 &&
+                part["units/total"].to_int64() == 4 && part["units/partitions"].to_int64() == 2,
+              "a subset: the partition is the second group");
+  const conduit::Node* next = irtest::FindField(part, "f_next");
+  const auto fOfStep1 = [](size_t unit, size_t i) { return FValue(1, unit, i); };
+  ok &= Check(next && (*next)["values_units/start"].to_int64() == 2 &&
+                (*next)["values_units/count"].to_int64() == 4 &&
+                ValuesOf(*ir, *next, "values") == Expected({ 2, 3, 0, 1 }, fOfStep1),
+              "a subset: the extra unit continues the wrapped group (units 2, 3, 0, 1)");
+  const conduit::Node* f = irtest::FindField(part, "f");
+  ok &= Check(f && ValuesOf(*ir, *f, "values") == Expected({ 2, 3, 0 }, fOfStep1),
+              "a subset: the group's own units");
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -397,6 +439,7 @@ int main(int argc, char** argv)
     WriteUnits(UnitsFile, { "" });
     ok &= TestStaticPartitionedSteps();
     ok &= TestOptionalAndMissing();
+    ok &= TestBlockSelection();
   }
   catch (const std::exception& e)
   {

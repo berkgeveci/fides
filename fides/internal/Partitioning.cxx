@@ -149,10 +149,13 @@ std::vector<std::pair<size_t, UnitRange>> UnitPartitioning::Selected(
       selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data;
     for (size_t id : ids)
     {
-      if (id < groups.size())
+      if (id >= groups.size())
       {
-        selected.emplace_back(id, groups[id]);
+        throw std::runtime_error("BLOCK_SELECTION has block " + std::to_string(id) +
+                                 ", which is not a unit group of the partitioning: there are " +
+                                 std::to_string(groups.size()) + " groups.");
       }
+      selected.emplace_back(id, groups[id]);
     }
   }
   else

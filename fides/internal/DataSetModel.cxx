@@ -390,7 +390,7 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
   {
     numberOfUnits = this->Partitioning->NumberOfUnits(paths, sources);
     numberOfGroups = this->Partitioning->Groups(numberOfUnits).size();
-    units = this->Partitioning->Selected(paths, sources, selections);
+    units = this->Partitioning->Selected(paths, sources, readSelections);
     if (units.size() != static_cast<size_t>(nPartitions))
     {
       throw std::runtime_error("The coordinate system and cell set produced " +

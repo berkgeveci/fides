@@ -344,8 +344,10 @@ group_size` groups, at least one; the first `count % groups` hold one more
 unit. With more than one group, each also holds the first `overlap` units
 of the next, and with `wrap` the last group's overlap continues at unit 0
 (without it, the overlap is cut at the end). A single group holds every
-unit and no overlap. `BLOCK_SELECTION` selects groups, and
-`NUMBER_OF_BLOCKS` counts them. Every partition records its group:
+unit and no overlap. `BLOCK_SELECTION` (or the item's entry in
+`DATASET_BLOCK_SELECTION`) selects groups, and `NUMBER_OF_BLOCKS` counts
+them; selecting a group that does not exist is refused, as selecting a
+block a variable does not have is. Every partition records its group:
 
 ```
 units/start, units/count     the partition's units
