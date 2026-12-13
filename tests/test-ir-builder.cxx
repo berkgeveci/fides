@@ -356,19 +356,19 @@ bool TestTypedEmptyLeaves()
   struct Case
   {
     const char* Key;
-    fides::DataType Type;
     conduit::index_t DtypeId;
+    fides::DataType Type;
     int Components;
   };
   const Case cases[] = {
-    { "f32", fides::DataType::Float32, conduit::DataType::FLOAT32_ID, 1 },
-    { "f64", fides::DataType::Float64, conduit::DataType::FLOAT64_ID, 3 },
-    { "i8", fides::DataType::Int8, conduit::DataType::INT8_ID, 1 },
-    { "i32", fides::DataType::Int32, conduit::DataType::INT32_ID, 2 },
-    { "i64", fides::DataType::Int64, conduit::DataType::INT64_ID, 1 },
-    { "u8", fides::DataType::UInt8, conduit::DataType::UINT8_ID, 1 },
-    { "u16", fides::DataType::UInt16, conduit::DataType::UINT16_ID, 4 },
-    { "u64", fides::DataType::UInt64, conduit::DataType::UINT64_ID, 9 },
+    { "f32", conduit::DataType::FLOAT32_ID, fides::DataType::Float32, 1 },
+    { "f64", conduit::DataType::FLOAT64_ID, fides::DataType::Float64, 3 },
+    { "i8", conduit::DataType::INT8_ID, fides::DataType::Int8, 1 },
+    { "i32", conduit::DataType::INT32_ID, fides::DataType::Int32, 2 },
+    { "i64", conduit::DataType::INT64_ID, fides::DataType::Int64, 1 },
+    { "u8", conduit::DataType::UINT8_ID, fides::DataType::UInt8, 1 },
+    { "u16", conduit::DataType::UINT16_ID, fides::DataType::UInt16, 4 },
+    { "u64", conduit::DataType::UINT64_ID, fides::DataType::UInt64, 9 },
   };
   for (const auto& c : cases)
   {

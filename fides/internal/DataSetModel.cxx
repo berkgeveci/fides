@@ -22,6 +22,7 @@
 #include <fides/internal/XGCCommon.h>
 
 #include <algorithm>
+#include <array>
 #include <stdexcept>
 
 namespace fides
@@ -69,14 +70,9 @@ bool HasNoCells(const fides::OutputBuilder& builder, const conduit::Node& partit
   if (type == "polydata")
   {
     // The reader emits only the kinds with cells (see CellSetPolyData::Emit).
-    for (const char* kind : { "verts", "lines", "polys", "strips" })
-    {
-      if (cells.has_child(kind))
-      {
-        return false;
-      }
-    }
-    return true;
+    const std::array<const char*, 4> kinds = { "verts", "lines", "polys", "strips" };
+    return std::none_of(
+      kinds.begin(), kinds.end(), [&cells](const char* kind) { return cells.has_child(kind); });
   }
   return false;
 }

@@ -129,7 +129,7 @@ struct Layout
   /// When reading step by step, the steps in which the target must be read
   /// with partitions, if not \c DataSteps: a static mesh cannot be read
   /// before the first step that holds it.
-  std::set<size_t> StreamingDataSteps = {};
+  std::set<size_t> StreamingDataSteps;
 
   const std::set<size_t>& GetDataSteps(bool streaming) const
   {

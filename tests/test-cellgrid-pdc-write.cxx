@@ -66,8 +66,8 @@ using cgir::WrapVec;
 struct ItemSpec
 {
   std::string Name;
-  std::vector<cgir::CellGridOptions> Grids{};
-  std::vector<double> Images{};
+  std::vector<cgir::CellGridOptions> Grids;
+  std::vector<double> Images;
 };
 
 using Collection = std::vector<ItemSpec>;
@@ -235,11 +235,11 @@ bool CheckErrors(const std::vector<std::string>& errors,
 struct Expected
 {
   std::string Name;
-  std::vector<cgir::CellGridOptions> Grids{};
-  std::vector<double> Images{};
+  std::vector<cgir::CellGridOptions> Grids;
+  std::vector<double> Images;
   /// The x offset of the points of every cell grid, when it is not the
   /// option's Offset (a static shape, or static scalars).
-  std::optional<double> PointOffset{};
+  std::optional<double> PointOffset;
 };
 
 using ExpectedStep = std::vector<Expected>;

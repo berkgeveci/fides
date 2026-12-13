@@ -39,12 +39,15 @@ namespace
 
 int retVal = 0;
 
+// msg is a chain of << operands, so it cannot be parenthesized.
+// NOLINTBEGIN(bugprone-macro-parentheses)
 #define FAIL(msg)                                                 \
   do                                                              \
   {                                                               \
     std::cerr << "FAIL " << __LINE__ << ": " << msg << std::endl; \
     retVal = 1;                                                   \
   } while (0)
+// NOLINTEND(bugprone-macro-parentheses)
 
 const conduit::Node* Partition(const fides::OutputBuilder& ir, int part)
 {

@@ -1911,10 +1911,15 @@ bool TestGlobalStartRoundTrip()
   bool result = true;
   for (Kind kind : { Kind::Uniform, Kind::Rectilinear, Kind::Curvilinear })
   {
-    const std::string label = kind == Kind::Uniform
-      ? "start round trip (uniform)"
-      : (kind == Kind::Rectilinear ? "start round trip (rectilinear)"
-                                   : "start round trip (curvilinear)");
+    std::string label = "start round trip (curvilinear)";
+    if (kind == Kind::Uniform)
+    {
+      label = "start round trip (uniform)";
+    }
+    else if (kind == Kind::Rectilinear)
+    {
+      label = "start round trip (rectilinear)";
+    }
     const std::string filename = "test-viskores-write-start.bp";
     RemoveBP(filename);
     {

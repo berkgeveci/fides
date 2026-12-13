@@ -98,6 +98,7 @@ Part Tet(double base, bool floatPoints)
     irtest::SetExplicitCells(
       b, part, { { static_cast<int>(fides::CellShape::Tetra), { 0, 1, 2, 3 } } });
     std::vector<double> temp;
+    temp.reserve(4);
     for (int i = 0; i < 4; ++i)
     {
       temp.push_back(base + 10.0 * Rank + static_cast<double>(i));
@@ -114,6 +115,7 @@ Part Image(double base, bool floatField = false)
     conduit::Node& part = b.AddPartition(item);
     irtest::SetUniform(b, part, { 3, 3, 3 }, { 0.0, 0.0, 0.0 }, { 1.0, 1.0, 1.0 });
     std::vector<double> density;
+    density.reserve(27);
     for (int i = 0; i < 27; ++i)
     {
       density.push_back(base + 10.0 * Rank + static_cast<double>(i));

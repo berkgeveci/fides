@@ -738,9 +738,15 @@ struct FieldDefinition
   /// as field data to a local variable (see DefineFieldVariables).
   bool OnWholeDataSet() const { return this->Association == FieldAssociation::WholeDataSet; }
   /// "point", "cell" or "whole-dataset"
-  std::string AssociationName() const
+  std::string AssociationName() const { return this->Pick("point", "cell", "whole-dataset"); }
+  /// \c onPoints, \c onCells or \c onWholeDataSet, by the field's association.
+  const char* Pick(const char* onPoints, const char* onCells, const char* onWholeDataSet) const
   {
-    return this->OnPoints() ? "point" : (this->OnWholeDataSet() ? "whole-dataset" : "cell");
+    if (this->OnPoints())
+    {
+      return onPoints;
+    }
+    return this->OnWholeDataSet() ? onWholeDataSet : onCells;
   }
   /// "the point field 'name'"
   std::string Label() const
@@ -781,8 +787,7 @@ void AddFieldsMember(const std::vector<FieldDefinition>& fields,
   {
     rapidjson::Value fieldObj(rapidjson::kObjectType);
     fieldObj.AddMember("name", fides::predefined::SetString(alloc, field.Name), alloc);
-    const std::string assocStr =
-      field.OnPoints() ? "points" : (field.OnWholeDataSet() ? "field_data" : "cell_set");
+    const std::string assocStr = field.Pick("points", "cell_set", "field_data");
     fieldObj.AddMember("association", fides::predefined::SetString(alloc, assocStr), alloc);
     rapidjson::Value arrObj(rapidjson::kObjectType);
     fides::predefined::CreateArrayBasic(alloc,
@@ -4437,8 +4442,7 @@ struct FidesWriter::Impl
         continue;
       }
       const auto& field = plan.Fields[k];
-      const std::string elements =
-        field.OnPoints() ? "points" : (field.OnWholeDataSet() ? "data" : "cells");
+      const std::string elements = field.Pick("points", "cells", "data");
       const std::string where = this->NumRanks > 1
         ? " (the first on MPI rank " + std::to_string(plan.FieldOn[k]) +
           ") but not on others (the first on MPI rank " + std::to_string(plan.FieldOff[k]) + ")"

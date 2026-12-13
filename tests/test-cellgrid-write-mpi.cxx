@@ -332,7 +332,7 @@ bool TestErrors(const std::string& engine)
              return false;
            }
            bool good = true;
-           for (conduit::index_t r = 0; r < 3; ++r)
+           for (conduit::index_t r : { 0, 1, 2 })
            {
              good = cgir::CheckCellGrid(*ir,
                                         items[0]["partitions"][r],
@@ -1227,6 +1227,15 @@ bool TestLocalErrors(const std::string& engine)
   };
   // Write one unnamed item (Write of a single data set or cell grid), or
   // one item "x" (a collection).
+  // What this rank holds: \c zero on rank 0, \c one on rank 1, \c other on
+  // the remaining ranks.
+  const auto byRank = [rank](Holds zero, Holds one, Holds other) {
+    if (rank == 0)
+    {
+      return zero;
+    }
+    return rank == 1 ? one : other;
+  };
   auto writeItem = [&](Holds holds, bool collection) {
     return [&, holds, collection]() {
       RemoveOnRankZero(filename);
@@ -1274,21 +1283,19 @@ bool TestLocalErrors(const std::string& engine)
     ok;
   // Also when a rank (rank 2) has no partitions for it and the lowest rank
   // with data has cell grids.
-  ok = AllRanksThrow(
-         writeItem(rank == 0 ? Holds::Grid : rank == 1 ? Holds::Image : Holds::Nothing, true),
-         -1,
-         "",
-         "holds data-set partitions on MPI rank 1 and cell-grid partitions on rank 0",
-         "errors: collection, item kinds disagree across ranks, rank 2 empty") &&
+  ok = AllRanksThrow(writeItem(byRank(Holds::Grid, Holds::Image, Holds::Nothing), true),
+                     -1,
+                     "",
+                     "holds data-set partitions on MPI rank 1 and cell-grid partitions on rank 0",
+                     "errors: collection, item kinds disagree across ranks, rank 2 empty") &&
     ok;
   // So is a cell-grid item whose structure differs between the ranks with
   // data in its first step (rank 0 has none): the message names the lowest
   // rank with data and the lowest rank that differs from it.
-  ok = AllRanksThrowSame(
-         writeItem(rank == 0 ? Holds::Nothing : rank == 1 ? Holds::Grid : Holds::GridOrder2, true),
-         "Collection item 'x' differs between MPI rank 1 and rank 2: "
-         "'shape/vtkDGHex/order' is 1 vs 2",
-         "errors: collection, item structure differs on rank 2") &&
+  ok = AllRanksThrowSame(writeItem(byRank(Holds::Nothing, Holds::Grid, Holds::GridOrder2), true),
+                         "Collection item 'x' differs between MPI rank 1 and rank 2: "
+                         "'shape/vtkDGHex/order' is 1 vs 2",
+                         "errors: collection, item structure differs on rank 2") &&
     ok;
 
   if (rank == 0 && ok)

@@ -174,8 +174,7 @@ bool TestExplicitMixed()
                                           viskores::CELL_SHAPE_QUAD };
   std::vector<viskores::IdComponent> numInds = { 3, 4 };
   std::vector<viskores::Id> connectivity = { 0, 1, 4, 0, 1, 2, 3 };
-  viskores::cont::DataSetBuilderExplicit builder;
-  auto ds = builder.Create(coords, shapes, numInds, connectivity);
+  auto ds = viskores::cont::DataSetBuilderExplicit::Create(coords, shapes, numInds, connectivity);
 
   viskores::cont::PartitionedDataSet pds;
   pds.AppendPartition(ds);
