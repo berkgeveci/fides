@@ -598,6 +598,28 @@ bool TestCountPerStep()
   return ok;
 }
 
+/// A wildcard field cannot have a custom block: the fields it expands to
+/// are made from the file's attributes, which do not carry it.
+bool TestWildcardCustomRefused()
+{
+  const std::string error = ErrorOf([&] {
+    fides::io::DataSetReader reader(
+      R"({"wildcard": {
+          "data_sources": [{"name": "source", "filename_mode": "input"}],
+          "coordinate_system": {"array": {"array_type": "basic", "data_source": "source",
+                                          "variable": "rz"}},
+          "cell_set": {"cell_set_type": "single_type", "cell_type": "triangle",
+                       "data_source": "source", "variable": "conn"},
+          "fields": [{"variable_list_attribute_name": "Fides_Variable_List",
+                      "variable_association_attribute_name": "Fides_Variable_Associations",
+                      "array": {"array_type": "basic", "data_source": "source", "variable": ""},
+                      "custom": {"name": "test/field"}}]}})",
+      fides::io::DataSetReader::DataModelInput::JSONString);
+  });
+  return Check(Contains(error, "wildcard field") && Contains(error, "custom block"),
+               "a wildcard field with a custom block is refused: " + error);
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -618,6 +640,7 @@ int main(int argc, char** argv)
     ok &= TestEmptyUnits();
     ok &= TestConduitSource();
     ok &= TestCountPerStep();
+    ok &= TestWildcardCustomRefused();
   }
   catch (const std::exception& e)
   {

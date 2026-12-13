@@ -295,7 +295,8 @@ schema features, so that Fides itself knows nothing about it.
 
 **Custom types.** A coordinate system (`"array_type": "custom"`), a cell
 set (`"cell_set_type": "custom"`) or a field (a `"custom"` block next to its
-`array`) names a type and lists named arrays and values:
+`array`; a wildcard field cannot have one) names a type and lists named
+arrays and values:
 
 ```json
 "coordinate_system": { "array": {

@@ -99,6 +99,14 @@ void Field::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   this->Array->ObjectName = "array";
   if (this->WildcardField)
   {
+    // The fields a wildcard expands to are made from the attributes of the
+    // file, which do not carry the block.
+    if (json.HasMember("custom"))
+    {
+      throw std::runtime_error("The wildcard field '" + this->Name +
+                               "' has a custom block, which wildcard fields do not support: list "
+                               "the field with its custom block explicitly.");
+    }
     this->Array->CreatePlaceholder(json["array"], sources);
   }
   else
