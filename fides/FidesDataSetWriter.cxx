@@ -112,6 +112,12 @@ void FidesDataSetWriter::SetWriteAllFields(bool writeAll)
   this->Writer->SetWriteAllFields(writeAll);
 }
 
+void FidesDataSetWriter::SetStaticCellAttributes(const std::vector<std::string>& attributeNames)
+{
+  this->Writer->SetStaticCellAttributes(
+    std::set<std::string>(attributeNames.begin(), attributeNames.end()));
+}
+
 void FidesDataSetWriter::BeginStep()
 {
   this->Writer->BeginStep();
@@ -125,12 +131,35 @@ void FidesDataSetWriter::SetCurrentTime(double t)
 void FidesDataSetWriter::Write(const fides::VTKCollection& dataSets)
 {
 #if FIDES_USE_VTK
-  auto extraction = fides::ExtractVTKPartitions(
-    dataSets.Get(), this->WriteAll ? std::set<std::string>() : this->FieldsToWrite);
+  // Extraction can fail on one rank only; the writer turns that into an
+  // error on every rank, so none is left waiting in a collective call.
+  fides::VTKExtraction extraction;
+  std::string error;
+  try
+  {
+    extraction = fides::ExtractVTKPartitions(
+      dataSets.Get(), this->WriteAll ? std::set<std::string>() : this->FieldsToWrite);
+  }
+  catch (const std::exception& e)
+  {
+    error = e.what();
+  }
   // ExtractVTKPartitions throws if both kinds are present in one step,
-  // so exactly one of these vectors is non-empty here (or both are
-  // empty, which also means "nothing to do").
+  // so at most one of these vectors is non-empty here. A rank with
+  // neither cannot tell which collective write path the others take, so
+  // the ranks agree on it (and on the extraction errors, in the same call).
+  using Kind = FidesWriter::WriteKind;
+  Kind kind = Kind::None;
   if (!extraction.CellGrids.empty())
+  {
+    kind = Kind::CellGrid;
+  }
+  else if (!extraction.DataSets.empty())
+  {
+    kind = Kind::DataSet;
+  }
+  kind = this->Writer->NegotiateWriteKind(kind, error);
+  if (kind == Kind::CellGrid)
   {
     this->Writer->Write(extraction.CellGrids);
   }
@@ -140,19 +169,29 @@ void FidesDataSetWriter::Write(const fides::VTKCollection& dataSets)
   }
 #else
   (void)dataSets;
-  throw std::runtime_error("Fides was not built with VTK support");
+  this->Writer->ThrowIfAnyRankFailed("Fides was not built with VTK support");
 #endif
 }
 
 void FidesDataSetWriter::Write(const fides::ViskoresCollection& dataSets)
 {
 #if FIDES_USE_VISKORES
-  auto partitions = fides::ExtractViskoresPartitions(
-    dataSets, this->WriteAll ? std::set<std::string>() : this->FieldsToWrite);
+  std::vector<fides::PartitionInfo> partitions;
+  std::string error;
+  try
+  {
+    partitions = fides::ExtractViskoresPartitions(
+      dataSets, this->WriteAll ? std::set<std::string>() : this->FieldsToWrite);
+  }
+  catch (const std::exception& e)
+  {
+    error = e.what();
+  }
+  this->Writer->ThrowIfAnyRankFailed(error);
   this->Writer->Write(partitions);
 #else
   (void)dataSets;
-  throw std::runtime_error("Fides was not built with Viskores support");
+  this->Writer->ThrowIfAnyRankFailed("Fides was not built with Viskores support");
 #endif
 }
 
@@ -172,44 +211,56 @@ void FidesDataSetWriter::Write(fides::DataContainer& container)
     return;
   }
 #endif
-  throw std::runtime_error("DataContainer does not hold a supported VTK or Viskores collection");
+  this->Writer->ThrowIfAnyRankFailed(
+    "DataContainer does not hold a supported VTK or Viskores collection");
 }
 
 void FidesDataSetWriter::WriteCollection(const fides::VTKPDC& pdc)
 {
 #if FIDES_USE_VTK
   auto* p = pdc.Get();
-  if (!p)
-  {
-    throw std::runtime_error("WriteCollection: null vtkPartitionedDataSetCollection");
-  }
   const std::set<std::string> fields =
     this->WriteAll ? std::set<std::string>() : this->FieldsToWrite;
 
+  // Extraction can fail on one rank only; the writer turns that into an
+  // error on every rank, so none is left waiting in a collective call.
   std::vector<fides::CollectionItem> items;
   std::vector<std::string> slotToName;
-  for (unsigned int i = 0; i < p->GetNumberOfPartitionedDataSets(); ++i)
+  std::string error;
+  try
   {
-    fides::CollectionItem item;
-    item.Name = "dataset_" + std::to_string(i);
-    if (p->HasMetaData(i) && p->GetMetaData(i)->Has(vtkCompositeDataSet::NAME()))
+    if (!p)
     {
-      item.Name = p->GetMetaData(i)->Get(vtkCompositeDataSet::NAME());
+      throw std::runtime_error("WriteCollection: null vtkPartitionedDataSetCollection");
     }
-    auto extraction = fides::ExtractVTKPartitions(p->GetPartitionedDataSet(i), fields);
-    // WriteCollection currently only carries DataSet items; cellgrid PDC
-    // items are a separate (not-yet-implemented) feature. Reject early
-    // with a clear error rather than silently dropping the cellgrid.
-    if (!extraction.CellGrids.empty())
+    for (unsigned int i = 0; i < p->GetNumberOfPartitionedDataSets(); ++i)
     {
-      throw std::runtime_error("WriteCollection: dataset '" + item.Name +
-                               "' contains vtkCellGrid partitions; multi-item PDCs containing "
-                               "cellgrids are not yet supported.");
+      fides::CollectionItem item;
+      item.Name = "dataset_" + std::to_string(i);
+      if (p->HasMetaData(i) && p->GetMetaData(i)->Has(vtkCompositeDataSet::NAME()))
+      {
+        item.Name = p->GetMetaData(i)->Get(vtkCompositeDataSet::NAME());
+      }
+      auto extraction = fides::ExtractVTKPartitions(p->GetPartitionedDataSet(i), fields);
+      // WriteCollection only carries data-set items; collections of cell
+      // grids are a separate (not yet implemented) feature. Reject them
+      // rather than silently dropping the cell grids.
+      if (!extraction.CellGrids.empty())
+      {
+        throw std::runtime_error("WriteCollection: dataset '" + item.Name +
+                                 "' contains vtkCellGrid partitions; multi-item PDCs containing "
+                                 "cellgrids are not yet supported.");
+      }
+      item.Partitions = std::move(extraction.DataSets);
+      slotToName.push_back(item.Name);
+      items.push_back(std::move(item));
     }
-    item.Partitions = std::move(extraction.DataSets);
-    slotToName.push_back(item.Name);
-    items.push_back(std::move(item));
   }
+  catch (const std::exception& e)
+  {
+    error = e.what();
+  }
+  this->Writer->ThrowIfAnyRankFailed(error);
 
   // Translate the schema-declared assembly subtrees (everything under
   // the root except the reader-synthesized auto-names subtree, which is
@@ -236,7 +287,7 @@ void FidesDataSetWriter::WriteCollection(const fides::VTKPDC& pdc)
   this->Writer->WriteCollection(items, hasAssembly ? &assembly : nullptr);
 #else
   (void)pdc;
-  throw std::runtime_error("Fides was not built with VTK support");
+  this->Writer->ThrowIfAnyRankFailed("Fides was not built with VTK support");
 #endif
 }
 
@@ -244,26 +295,37 @@ void FidesDataSetWriter::WriteCollection(const std::vector<std::string>& names,
                                          const std::vector<fides::ViskoresCollection>& datasets)
 {
 #if FIDES_USE_VISKORES
-  if (names.size() != datasets.size())
-  {
-    throw std::runtime_error("WriteCollection: names and datasets size mismatch (" +
-                             std::to_string(names.size()) + " vs " +
-                             std::to_string(datasets.size()) + ").");
-  }
   const std::set<std::string> fields =
     this->WriteAll ? std::set<std::string>() : this->FieldsToWrite;
+  // Extraction can fail on one rank only; the writer turns that into an
+  // error on every rank, so none is left waiting in a collective call.
   std::vector<fides::CollectionItem> items;
-  items.reserve(datasets.size());
-  for (size_t i = 0; i < datasets.size(); ++i)
+  std::string error;
+  try
   {
-    items.push_back({ names[i], fides::ExtractViskoresPartitions(datasets[i], fields) });
+    if (names.size() != datasets.size())
+    {
+      throw std::runtime_error("WriteCollection: names and datasets size mismatch (" +
+                               std::to_string(names.size()) + " vs " +
+                               std::to_string(datasets.size()) + ").");
+    }
+    items.reserve(datasets.size());
+    for (size_t i = 0; i < datasets.size(); ++i)
+    {
+      items.push_back({ names[i], fides::ExtractViskoresPartitions(datasets[i], fields) });
+    }
   }
+  catch (const std::exception& e)
+  {
+    error = e.what();
+  }
+  this->Writer->ThrowIfAnyRankFailed(error);
   // Viskores has no assembly concept.
   this->Writer->WriteCollection(items, nullptr);
 #else
   (void)names;
   (void)datasets;
-  throw std::runtime_error("Fides was not built with Viskores support");
+  this->Writer->ThrowIfAnyRankFailed("Fides was not built with Viskores support");
 #endif
 }
 

@@ -9,7 +9,7 @@
 
 .ubuntu24:
     extends: .linux
-    image: "kitware/vtk:fides-ci-ubuntu24-ompi-20260429"
+    image: "kitware/vtk:fides-ci-ubuntu24-ompi-20261211"
 
 .ubuntu_compiler_gcc_mixin:
     variables:
@@ -58,7 +58,7 @@
     extends:
         - .ubuntu24
         - .ubuntu_compiler_gcc_mixin
-    image: "kitware/vtk:fides-ci-ubuntu24-20260429"
+    image: "kitware/vtk:fides-ci-ubuntu24-20261211"
 
     variables:
         CMAKE_BUILD_TYPE: RelWithDebInfo

@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Fides is a C++ library that bridges simulation data (in the form of ADIOS2 `.bp` files or in-memory Conduit nodes) and specific backend representations, such as Viskores (VTK-m visualization framework) or VTK. It adds metadata to input data via JSON data models so they can be read and visualized by Viskores or VTK. Users create `.json` files describing how to map variables to Viskores or VTK dataset structures (coordinate systems, cell sets, fields).
 
-**Dependencies:** ADIOS2 (>= 2.10.0), RapidJSON (bundled by default), Optional: VTK (>= 9.6.2), Viskores (>= 1.0), Conduit (>= 0.9.6)
+**Dependencies:** ADIOS2 (>= 2.10.2), RapidJSON (bundled by default), Optional: VTK (>= 9.6.2), Viskores (>= 1.0), Conduit (>= 0.9.6)
 
 ## Build Commands
 

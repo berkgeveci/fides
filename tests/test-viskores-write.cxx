@@ -1649,6 +1649,115 @@ bool TestWriteDataContainer()
   return result;
 }
 
+// --------------------------------------------------------------------------
+// Fields that differ between partitions. The reader pairs the blocks of a
+// field with the partitions by position. On BP5 a partition without a field
+// gets an empty block and reads back without it; other engines cannot read
+// empty blocks back, so there a field must be on every partition or on none.
+// (test-vtk-write-fields covers the rules in full, also under MPI.)
+// --------------------------------------------------------------------------
+bool TestFieldsAcrossPartitions()
+{
+  auto makePartition = [](float offset, bool withField) {
+    auto ds = viskores::cont::DataSetBuilderUniform::Create(
+      viskores::Id3(3, 3, 2), viskores::Vec3f(offset, 0.0f, 0.0f), viskores::Vec3f(1.0f));
+    if (withField)
+    {
+      std::vector<viskores::FloatDefault> vals(static_cast<size_t>(ds.GetNumberOfPoints()));
+      for (size_t i = 0; i < vals.size(); i++)
+      {
+        vals[i] = static_cast<viskores::FloatDefault>(offset * 100.0f + static_cast<float>(i));
+      }
+      ds.AddPointField("temperature", vals);
+    }
+    return ds;
+  };
+  // Write one step per entry of steps, each with one partition per flag.
+  auto write = [&](const std::string& filename,
+                   const std::string& engine,
+                   const std::vector<std::vector<bool>>& steps) {
+    RemoveBP(filename);
+    fides::io::FidesDataSetWriter writer(filename, engine);
+    for (const auto& step : steps)
+    {
+      viskores::cont::PartitionedDataSet pds;
+      for (size_t i = 0; i < step.size(); i++)
+      {
+        pds.AppendPartition(makePartition(10.0f * static_cast<float>(i), step[i]));
+      }
+      writer.BeginStep();
+      writer.Write(pds);
+      writer.EndStep();
+    }
+    writer.Close();
+  };
+  bool result = true;
+  try
+  {
+    write("test-viskores-write-fields-bp4.bp", "BP4", { { false, true } });
+    result = Check(false, "fields: a partial field should be refused on BP4");
+  }
+  catch (const std::exception& e)
+  {
+    result = Check(std::string(e.what()).find("Use BP5") != std::string::npos,
+                   std::string("fields: unexpected error on BP4: ") + e.what());
+  }
+
+  const std::vector<std::vector<bool>> steps{
+    { true, true }, { false, false }, { false, true }, { true, false }
+  };
+  const std::string filename = "test-viskores-write-fields.bp";
+  write(filename, "BP5", steps);
+  fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
+  std::unordered_map<std::string, std::string> paths;
+  paths["source"] = filename;
+  reader.ReadMetaData(paths);
+  // Read the steps out of order: a random-access read must not take a field
+  // from another step.
+  for (size_t step : { 3, 1, 0, 2 })
+  {
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
+    auto container = reader.ReadDataSet(paths, selections);
+    auto output = fides::GetAsViskoresPDS(*container);
+    const std::string label = "fields step " + std::to_string(step);
+    if (!Check(output.GetNumberOfPartitions() == 2, label + ": expected 2 partitions"))
+    {
+      result = false;
+      continue;
+    }
+    for (viskores::Id p = 0; p < 2; p++)
+    {
+      const auto& ds = output.GetPartition(p);
+      const std::string where = label + ", partition " + std::to_string(p);
+      if (!steps[step][static_cast<size_t>(p)])
+      {
+        result =
+          Check(!ds.HasPointField("temperature"), where + ": temperature should be absent") &&
+          result;
+        continue;
+      }
+      if (!Check(ds.HasPointField("temperature"), where + ": missing temperature"))
+      {
+        result = false;
+        continue;
+      }
+      auto vals = ReadScalarField(ds, "temperature");
+      const auto expected = static_cast<viskores::FloatDefault>(1000 * p);
+      result = Check(vals.size() == 18 && std::abs(vals[0] - expected) < 1e-5,
+                     where + ": wrong temperature") &&
+        result;
+    }
+  }
+
+  RemoveBP(filename);
+  if (result)
+  {
+    std::cout << "TestFieldsAcrossPartitions passed" << std::endl;
+  }
+  return result;
+}
+
 int main(int argc, char** argv)
 {
 #if FIDES_USE_MPI
@@ -1673,6 +1782,7 @@ int main(int argc, char** argv)
   result = result && TestSetWriteFieldsEmpty();
   result = result && TestSetWriteAllFieldsTrue();
   result = result && TestWriteDataContainer();
+  result = result && TestFieldsAcrossPartitions();
 
 #if FIDES_USE_MPI
   MPI_Finalize();

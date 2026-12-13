@@ -46,6 +46,13 @@ namespace io
 ///   writer.Write(dataSets);
 ///   writer.EndStep();
 ///   writer.Close();
+///
+/// Which steps may be empty, which are refused, and what the first step
+/// fixes are listed once, under "Write rules" in FidesWriter.h. Partitions
+/// without points (data sets) or without cells (cell grids) are dropped.
+/// A write that throws ends the current step on every MPI rank, and a write
+/// refused by the checks leaves no step in the file; the next BeginStep()
+/// and Close() work as usual (see FidesWriter).
 class FIDES_EXPORT FidesDataSetWriter
 {
 public:
@@ -73,6 +80,14 @@ public:
   /// written regardless of any previous SetWriteFields filter. When false,
   /// no fields are written (geometry only).
   void SetWriteAllFields(bool writeAll);
+
+  /// Mark vtkCellGrid cell attributes (e.g. "shape") as static: the reader
+  /// reads them once and reuses them for every later step. Only use this
+  /// when the attribute and the partitions do not change between steps;
+  /// the writer checks that the number of partitions stays the same. By
+  /// default no attribute is static. Must be called before the first
+  /// BeginStep().
+  void SetStaticCellAttributes(const std::vector<std::string>& attributeNames);
 
   // --- write (always explicit step lifecycle) ---
 

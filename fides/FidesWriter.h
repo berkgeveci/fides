@@ -43,6 +43,157 @@ namespace fides
 ///   writer.Close();
 ///
 /// This is the core writer that VTK and Viskores wrappers delegate to.
+///
+/// \section fides_writer_rules Write rules
+///
+/// A \e target is what gets an entry in the schema: the partitioned dataset
+/// of a Write(), or each item of a WriteCollection(). The schema is an
+/// ADIOS2 attribute, written once, with the first step, so the first step
+/// fixes what every later step can hold.
+///
+/// 1. A target may have no data on any rank in any step after the first;
+///    the writer then puts none of its variables in that step, and it reads
+///    back with no partitions. Individual ranks may always be empty. With
+///    engines other than BP5 and SST, a step in which the writer would put
+///    no variable at all (no target has data and no time is set) is refused:
+///    ADIOS2 cannot read such a BP4 step back. Use BP5. (A cell grid with
+///    static attributes cannot be empty either, see rule 8.)
+/// 2. A collection item without data on any rank in the first step is left
+///    out of the schema, and refused if it gets data in a later step. The
+///    assembly of WriteCollection loses its references to such items (rank
+///    0 names them on std::cerr); its nodes are kept. What is left of the
+///    assembly in the first step (it is not written later) must pass the
+///    reader's checks: a node name, when given, is a valid vtkDataAssembly
+///    node name other than fides::kAutoNamesAssemblySubtree, and a node
+///    lists items of the collection, each at most once. Every rank passes
+///    the same assembly, or none.
+/// 3. A data set partition has data when it has at least one point, a cell
+///    grid partition when it has cells. Partitions without data are dropped.
+///    A single-type, explicit or polydata partition with points but no
+///    cells is written, with an empty block of each of its cell variables
+///    and cell fields, so that the blocks of every variable pair with the
+///    partitions; it reads back with its points and no cells. So is a
+///    polydata partition without cells of a kind (verts, lines, polys,
+///    strips) that other partitions have: it puts an empty block of that
+///    kind's variables. Only the BP5 and SST engines read empty blocks
+///    back, so with other engines such a partition is refused. Use BP5.
+///    (The writer has only been checked with BP4, BP5 and SST, so every
+///    other engine is treated like BP4 here and in rule 1.)
+///    Polydata cells without vertices do not read back: the writer puts
+///    their offsets and an empty block of their connectivity, but the
+///    reader takes a kind whose connectivity is empty in a partition for
+///    absent, so the partition reads back without the cells of that kind,
+///    and with the values its cell fields have for them.
+/// 4. A first step in which no target has data is refused.
+/// 5. The kind of the file (data sets, cell grid, collection) is fixed by
+///    the first step; a step without data takes the file's write path.
+/// 6. The names and order of collection items are fixed by the first step.
+///    An item name may be any non-empty string without a '/' (the reader
+///    accepts any non-empty name): an item's variables are named
+///    "<item>/<variable>", and some variables have a '/' themselves, so with
+///    a '/' in item names two items could write one variable.
+///    A data-set field is written to the variable "points/<name>" or
+///    "cells/<name>" (under "<item>/" in a collection), so a point field and
+///    a cell field may share a name, and a field may be named like a
+///    variable the writer defines itself ("dims", "coordinates", "time",
+///    ...). Two fields of one association in a partition may not share a
+///    name. The reader finds the groups of a file by variables with a
+///    prefix ("<group>/coordinates"); it does not take a variable under
+///    "points/" or "cells/" for one when the file has the variable without
+///    the prefix too, so such a field ("points/coordinates") does not make
+///    the file one of groups. Cell-grid arrays are written to variables
+///    named after them, so in a step with a time (SetCurrentTime) a cell
+///    grid may not have an array written to the variable "time" (an array
+///    "time" without a group), which holds the step's time.
+/// 7. The structure of a target is fixed by its first step, and is the same
+///    on every rank and in every partition; the writer checks all of it, and
+///    refuses a step that differs. For a cell grid, it is the cell types,
+///    attributes, function spaces, array names and element types. For a
+///    data set (each collection item has its own), it is:
+///    - the coordinate and cell types;
+///    - for cells of a single type, the cell shape and the number of
+///      vertices per cell, which the schema names: partitions without cells
+///      take no part in it, but some partition must have cells in the data
+///      set's first step;
+///    - for polydata, the kinds of cells (verts, lines, polys, strips) that
+///      some partition on some rank has in the first step, which the schema
+///      lists; a later step with cells of another kind is refused;
+///    - the element types of the coordinate and cell arrays: those of the
+///      lowest rank with such arrays in the first step (int64 for a
+///      connectivity that no rank has then). The x, y and z coordinates of
+///      a rectilinear grid share one; the cell types and vertex counts of
+///      explicit cells are always uint8 and int32 (uniform coordinates have
+///      no arrays);
+///    - the fields: the point and cell fields that the field filter
+///      (SetWriteFields) lets through, of all its partitions on all ranks in
+///      its first step. A field is a name and an association (see rule 6),
+///      and has one element type and number of components on every
+///      partition and rank, in every step. A later step cannot add a field
+///      or change one. An empty array (the cell field of a partition without
+///      cells) defines its field too.
+///    Every rank defines the variables of a data set in its first step, a
+///    rank without data for it then included, so such a rank can write data
+///    for it later. In each step, a field on no partition is not written,
+///    and reads back as absent; a partition with points (with cells, for a
+///    cell field) without a field that other partitions have puts an empty
+///    block of it, and reads back without it. Only the BP5 and SST engines
+///    read empty blocks back, so with other engines a field must be on every
+///    such partition or on none. Use BP5.
+/// 8. The number of partitions may change between steps, except for a cell
+///    grid with any static attribute (SetStaticCellAttributes): the reader
+///    reads static attributes once and reuses them by block index, so every
+///    rank must keep the number of partitions it had in the first step.
+///    Such a cell grid can therefore not be empty in a later step either,
+///    whether all or only some of its attributes are static. Every rank
+///    gives the same names to SetStaticCellAttributes.
+/// 9. A refused write throws on every MPI rank, with the message of the
+///    lowest rank that failed (the other ranks prefix it with
+///    "MPI rank <r> failed: "). It leaves nothing in the file, and the
+///    writer stays usable: the step is ended, and later steps can be
+///    written (see below).
+/// 10. Without MPI, or without a communicator, the same rules apply.
+/// 11. The time of a step (SetCurrentTime) is set on every rank, or on none.
+///     The ranks are expected to set the same value; this is not checked.
+///     Set a time in every step of a file, or in none: this is not checked
+///     either, and a file with times in some steps only has fewer times
+///     than steps, and a schema that names the time variable only when the
+///     first step has one.
+/// 12. A step takes one write. A second write in a step is refused (it
+///     would put a second set of blocks to the variables of the first), and
+///     ends the step, which keeps what the first write put.
+/// 13. The arrays of a data set partition are put as they are, so the
+///     writer refuses, as any other write it refuses, an array or a field
+///     with values (NumValues > 0) but no buffer, explicit coordinates
+///     that do not have 3 components, a field with values that does not
+///     have one per point (or per cell) of its partition, a single-type
+///     cell shape the schema has no name for, and uniform or rectilinear
+///     coordinates with cells that are not structured (give the points of
+///     such a partition as explicit coordinates; the Viskores extraction
+///     does).
+///
+/// Every write checks these rules before it defines or puts anything, and
+/// agrees on them among the MPI ranks. Every write therefore makes
+/// collective MPI calls, refused or not: all ranks of the communicator must
+/// call it, a rank without partitions included.
+///
+/// When a write (or ThrowIfAnyRankFailed / NegotiateWriteKind) throws, the
+/// writer ends the current step itself, on every MPI rank: IsStepOpen()
+/// returns false, EndStep() does nothing, and BeginStep() and Close() work
+/// as usual. A write refused by the checks above leaves nothing in the
+/// file, so its step is dropped (the file's steps are those written, and a
+/// refused first step does not fix the schema). ADIOS2 cannot drop a step
+/// once data has been put to it, so the step of a second write (rule 12)
+/// is kept as the first write left it, and so is a step that fails after
+/// the checks (on an ADIOS2 error, say), with whatever was put before the
+/// failure. When that step
+/// is the file's first, the schema was not written with it, so the file
+/// cannot be continued: every later BeginStep() and write throws, on every
+/// MPI rank, while Close() and the destructor still work. When the ADIOS2
+/// engine cannot begin the step on some rank, the write throws on every
+/// rank before anything is put, but the ranks' engines no longer agree on
+/// the step, so the file cannot be continued either, and Close() and the
+/// destructor do not close the engine (a collective close could wait
+/// forever); ADIOS2 releases it, and the steps written before stay.
 class FIDES_EXPORT FidesWriter
 {
 public:
@@ -52,8 +203,45 @@ public:
 #endif
   ~FidesWriter();
 
-  /// Open a new step. Must be called before Write().
+  /// Open a new step. Must be called before Write(), and not while a step
+  /// is open. The engine's step is opened by the first write of the step
+  /// that passes its checks, so a step without a write is not a step of the
+  /// file.
   void BeginStep();
+
+  /// What a rank is about to write in a step.
+  enum class WriteKind
+  {
+    None,      ///< nothing: the rank has no partitions
+    DataSet,   ///< Write(std::vector<PartitionInfo>)
+    CellGrid,  ///< Write(std::vector<CellGridPartitionInfo>)
+    Collection ///< WriteCollection
+  };
+
+  /// Agree with the other MPI ranks on what the current step writes
+  /// (collective). The three write paths make different collective calls,
+  /// so a rank that has nothing to write cannot pick one on its own: it
+  /// gets the kind the other ranks write and must call the matching
+  /// overload with no partitions. When no rank writes anything, it returns
+  /// the kind fixed by the file's first step (None before it), so that a
+  /// step without data takes the file's write path. Throws, on every rank,
+  /// when ranks with data disagree, or when some ranks write a collection
+  /// and others carry no items. A non-empty \c localError is reported as by
+  /// ThrowIfAnyRankFailed, in the same collective call.
+  /// Without MPI, or without a communicator, this rank is the only one and
+  /// no collective call is made: it returns \c local, or the kind fixed by
+  /// the file's first step when \c local is None, and throws a non-empty
+  /// \c localError.
+  WriteKind NegotiateWriteKind(WriteKind local, const std::string& localError = std::string());
+
+  /// Throw on every MPI rank when any rank passes a non-empty
+  /// \c localError (collective; without MPI, throws \c localError when it
+  /// is not empty). Code that prepares partitions for a write can fail on
+  /// one rank only; it reports the failure here, so that the other ranks
+  /// throw too instead of waiting in a collective call. The lowest rank
+  /// that failed throws its own message, and the others throw
+  /// "MPI rank <r> failed: " followed by that message.
+  void ThrowIfAnyRankFailed(const std::string& localError);
 
   /// Write partition data for the current step.
   /// BeginStep() must have been called first.
@@ -64,6 +252,15 @@ public:
   /// called, the other will throw to keep the schema consistent across
   /// steps. WriteCollection (below) further extends this to a third
   /// "collection" mode that cannot be mixed with either Write overload.
+  ///
+  /// Each partition with data becomes one block of every cell-grid
+  /// variable, so all partitions, on all MPI ranks and in all steps, must
+  /// share one structure: cell types, cell attributes, function spaces,
+  /// array names and element types. Partitions without cells are skipped;
+  /// a partition with data in some roles but not others (e.g. no cells of
+  /// one of its cell types) is rejected, since empty blocks cannot be read
+  /// back. Under MPI this call is collective, and a rank without partitions
+  /// must still call it. See "Write rules" above.
   void Write(const std::vector<CellGridPartitionInfo>& partitions);
 
   /// Write a multi-dataset (PDC) collection for the current step. Each
@@ -72,6 +269,9 @@ public:
   /// optional assembly tree) is emitted. \c assembly may be null. The
   /// collection path is single-kind: it cannot be mixed with either of
   /// the Write overloads on the same engine.
+  ///
+  /// Items hold data-set partitions; vtkCellGrid items are not supported
+  /// yet (FidesDataSetWriter refuses them).
   ///
   /// File-size note: write-side array deduplication is not implemented.
   /// Each item's coordinates and cells are serialized to their own
@@ -85,11 +285,14 @@ public:
                        const AssemblyNode* assembly = nullptr);
 
   /// Close the current step. Must be called after Write() and before the next
-  /// BeginStep() or Close().
+  /// BeginStep() or Close(). Does nothing when a failed write already ended
+  /// the step, and leaves no step in the file when nothing was written in
+  /// it (to write a step without data, call a write with no partitions).
   void EndStep();
 
   /// Close the engine. EndStep() must have been called before Close() if a
-  /// step is still open.
+  /// step is still open. The destructor closes the engine too, committing
+  /// a step left open after a successful write; it never throws.
   void Close();
 
   /// Returns true if a step is currently open (BeginStep has been called but
@@ -105,7 +308,10 @@ public:
   void SetEngineParameters(const std::map<std::string, std::string>& params);
 
   /// Set the current time value. If called before Write(), the time is written
-  /// as a step-scoped ADIOS2 scalar variable named "time".
+  /// as a step-scoped ADIOS2 scalar variable named "time". A data-set field
+  /// may be named "time" (its variable is "points/time" or "cells/time"); a
+  /// cell-grid array written to the variable "time" is refused (see rule 6).
+  /// With MPI, every rank must set the time of a step, or none (rule 11).
   void SetCurrentTime(double t);
 
   /// Set the field filter. Only fields whose names are in this set will be
@@ -119,8 +325,17 @@ public:
   /// Must be called before the first BeginStep().
   void SetWriteAllFields(bool writeAll);
 
+  /// Mark cell-grid attributes as static in the schema: the reader reads
+  /// them once and reuses them for every later step. Only correct when the
+  /// attributes and the partitions do not change between steps; the writer
+  /// throws when the number of partitions changes. By default no attribute
+  /// is static. Must be called before the first BeginStep().
+  void SetStaticCellAttributes(const std::set<std::string>& attributeNames);
+
   /// Generate a Fides JSON schema string from PartitionInfo metadata,
-  /// without writing any file. Useful for inspecting the data layout.
+  /// without writing any file. Useful for inspecting the data layout. The
+  /// schema lists the fields of all partitions; throws when two partitions
+  /// define a field differently.
   static std::string GenerateSchema(const std::vector<PartitionInfo>& partitions);
 
 private:

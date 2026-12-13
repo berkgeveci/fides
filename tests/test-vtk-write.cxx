@@ -580,7 +580,8 @@ bool TestStructuredGrid()
 }
 
 // --------------------------------------------------------------------------
-// Test unstructured single-type (all triangles) round-trip
+// Test unstructured all-triangles round-trip (written with the explicit
+// layout, like every vtkUnstructuredGrid)
 // --------------------------------------------------------------------------
 bool TestUnstructuredSingleType()
 {
@@ -1323,7 +1324,7 @@ bool TestZeroCopyExtraction()
     Check(pi.ExplicitCoords.Data.get() == origPointsPtr,
           "zero-copy: explicit coords buffer pointer does not match VTK source");
   result = result &&
-    Check(pi.SingleTypeConnectivity.Data.get() == origConnPtr,
+    Check(pi.ExplicitConnectivity.Data.get() == origConnPtr,
           "zero-copy: connectivity buffer pointer does not match VTK source");
 
   // The shared_ptr deleter holds a vtkSmartPointer, so the VTK array's

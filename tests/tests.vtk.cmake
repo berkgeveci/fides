@@ -87,6 +87,17 @@ add_test(NAME test-vtk-write
 )
 fides_test_workdir(test-vtk-write)
 
+# Fields that differ between partitions, ranks and steps (FidesWriter.h,
+# rule 7), serially here and under MPI below.
+add_executable(test-vtk-write-fields test-vtk-write-fields.cxx)
+target_compile_definitions(test-vtk-write-fields PRIVATE ${MPI_DEFS})
+target_link_libraries(test-vtk-write-fields PRIVATE fides VTK::CommonCore VTK::CommonDataModel
+  ${MPI_LIBS})
+add_test(NAME test-vtk-write-fields
+  COMMAND test-vtk-write-fields
+)
+fides_test_workdir(test-vtk-write-fields)
+
 add_executable(test-random-access-steps test-random-access-steps.cxx)
 target_compile_definitions(test-random-access-steps PRIVATE ${MPI_DEFS})
 target_link_libraries(test-random-access-steps PRIVATE fides adios2::adios2 VTK::CommonCore
@@ -118,6 +129,22 @@ add_test(NAME test-empty-blocks
 )
 fides_test_workdir(test-empty-blocks)
 
+add_executable(test-vtk-ugrid-layout test-vtk-ugrid-layout.cxx)
+target_compile_definitions(test-vtk-ugrid-layout PRIVATE ${MPI_DEFS})
+target_link_libraries(test-vtk-ugrid-layout PRIVATE fides VTK::CommonCore VTK::CommonDataModel
+  ${MPI_LIBS})
+add_test(NAME test-vtk-ugrid-layout
+  COMMAND test-vtk-ugrid-layout
+)
+fides_test_workdir(test-vtk-ugrid-layout)
+if(ADIOS2_HAVE_SST)
+  add_test(NAME test-vtk-ugrid-layout-sst
+    COMMAND test-vtk-ugrid-layout sst
+  )
+  set_tests_properties(test-vtk-ugrid-layout-sst PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-vtk-ugrid-layout-sst)
+endif()
+
 add_executable(test-vtk-cellgrid-write test-vtk-cellgrid-write.cxx)
 target_compile_definitions(test-vtk-cellgrid-write PRIVATE ${MPI_DEFS})
 target_link_libraries(test-vtk-cellgrid-write PRIVATE fides VTK::CommonCore
@@ -126,6 +153,31 @@ add_test(NAME test-vtk-cellgrid-write
   COMMAND test-vtk-cellgrid-write
 )
 fides_test_workdir(test-vtk-cellgrid-write)
+
+# The writer's step rules (FidesWriter.h), without a communicator here and
+# on 3 ranks below.
+add_executable(test-write-step-rules test-write-step-rules.cxx)
+target_compile_definitions(test-write-step-rules PRIVATE ${MPI_DEFS})
+target_link_libraries(test-write-step-rules PRIVATE fides VTK::CommonCore VTK::CommonDataModel
+  VTK::FiltersCellGrid VTK::IOCellGrid ${MPI_LIBS})
+if(FIDES_USE_VISKORES)
+  # Reads some files back as Viskores data sets too.
+  target_link_libraries(test-write-step-rules PRIVATE viskores::cont)
+endif()
+add_test(NAME test-write-step-rules
+  COMMAND test-write-step-rules
+)
+fides_test_workdir(test-write-step-rules)
+
+# A refused write leaves the writer usable and no step in the file.
+add_executable(test-write-step-error test-write-step-error.cxx)
+target_compile_definitions(test-write-step-error PRIVATE ${MPI_DEFS})
+target_link_libraries(test-write-step-error PRIVATE fides adios2::adios2 VTK::CommonCore
+  VTK::CommonDataModel VTK::FiltersCellGrid VTK::IOCellGrid ${MPI_LIBS})
+add_test(NAME test-write-step-error
+  COMMAND test-write-step-error
+)
+fides_test_workdir(test-write-step-error)
 
 add_executable(test-vtk-aliasing test-vtk-array-aliasing.cxx)
 target_link_libraries(test-vtk-aliasing PRIVATE fides adios2::adios2 ${TEST_DEP_LIBS})
@@ -152,4 +204,49 @@ if(FIDES_USE_MPI)
       ${MPIEXEC_NUMPROC_FLAG} 2 $<TARGET_FILE:test-vtk-write-mpi>
   )
   fides_test_workdir(test-vtk-write-mpi)
+
+  add_test(NAME test-vtk-ugrid-layout-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-vtk-ugrid-layout>
+  )
+  # A collective mismatch shows up as a hang, not a failure.
+  set_tests_properties(test-vtk-ugrid-layout-mpi PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-vtk-ugrid-layout-mpi)
+
+  add_executable(test-cellgrid-write-mpi test-cellgrid-write-mpi.cxx)
+  target_link_libraries(test-cellgrid-write-mpi PRIVATE fides VTK::CommonCore
+    VTK::CommonDataModel VTK::FiltersCellGrid VTK::IOCellGrid ${MPI_LIBS})
+  add_test(NAME test-cellgrid-write-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-cellgrid-write-mpi>
+  )
+  # A collective mismatch shows up as a hang, not a failure.
+  set_tests_properties(test-cellgrid-write-mpi PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-cellgrid-write-mpi)
+
+  add_test(NAME test-write-step-rules-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-write-step-rules>
+  )
+  # A collective mismatch shows up as a hang, not a failure.
+  set_tests_properties(test-write-step-rules-mpi PROPERTIES TIMEOUT 300)
+  fides_test_workdir(test-write-step-rules-mpi)
+
+  add_test(NAME test-write-step-error-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 3 $<TARGET_FILE:test-write-step-error>
+  )
+  # A collective mismatch shows up as a hang, not a failure.
+  set_tests_properties(test-write-step-error-mpi PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-write-step-error-mpi)
+
+  foreach(np 2 3)
+    add_test(NAME test-vtk-write-fields-mpi-${np}
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+        ${MPIEXEC_NUMPROC_FLAG} ${np} $<TARGET_FILE:test-vtk-write-fields>
+    )
+    # A collective mismatch shows up as a hang, not a failure.
+    set_tests_properties(test-vtk-write-fields-mpi-${np} PROPERTIES TIMEOUT 300)
+    fides_test_workdir(test-vtk-write-fields-mpi-${np})
+  endforeach()
 endif()

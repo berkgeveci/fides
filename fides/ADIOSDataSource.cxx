@@ -333,6 +333,15 @@ void ADIOSDataSource::Refresh()
       }
       const auto lastPiece = pieces.back();
       pieces.pop_back();
+      // FidesWriter puts the fields of a single data set in "points/<name>"
+      // and "cells/<name>", next to its own variables, which have no prefix.
+      // A field named like one of those ("points/coordinates" next to
+      // "coordinates") is not the data set of a group "points".
+      if ((pieces.front() == "points" || pieces.front() == "cells") &&
+          this->AvailVars.count(lastPiece) > 0)
+      {
+        continue;
+      }
       this->AvailGroups[lastPiece].insert(JoinString(pieces, '/'));
     }
   }

@@ -73,6 +73,10 @@ struct CellSetBase : public DataModelBase
   /// dataset data.
   virtual void PostRead(fides::DataContainer&, const fides::metadata::MetaData&);
 
+  /// A cell set without cells, for a partition that EmitTokens returned no
+  /// token for, or \c InvalidToken when this kind cannot make one.
+  virtual size_t CreateCellSetWithoutCells(OutputBuilder&) { return OutputBuilder::InvalidToken; }
+
   virtual ~CellSetBase(){};
 
 protected:
@@ -125,6 +129,9 @@ struct CellSet : public DataModelBase
   /// enabling any work that needs to access array values and other
   /// dataset data.
   void PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections);
+
+  /// Forwards to the underlying CellSetBase.
+  size_t CreateCellSetWithoutCells(OutputBuilder& builder);
 
 private:
   std::unique_ptr<CellSetBase> CellSetImpl = nullptr;
@@ -248,6 +255,11 @@ struct CellSetPolyData : public CellSetBase
                                  const fides::metadata::MetaData& selections,
                                  const ReadResultMap& results,
                                  OutputBuilder& builder) override;
+
+  /// A vtkPolyData partition whose schema lists no cell roles (no
+  /// partition had cells in the first step written) has no blocks to
+  /// count, so its partitions get their cell sets here.
+  size_t CreateCellSetWithoutCells(OutputBuilder& builder) override;
 
 #if FIDES_USE_VISKORES
   /// Viskores has no native polydata. Flatten the four cell-array roles

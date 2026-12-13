@@ -72,8 +72,8 @@ const char* kMultipleRoots = R"({
                "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } }
 })";
 
-// datasets[].name with an illegal character ('/'); would otherwise be
-// silently mangled into the materialized vtkDataAssembly.
+// datasets[].name with a character a vtkDataAssembly node name cannot
+// have ('/'). Dataset names are plain labels: accepted.
 const char* kInvalidDatasetName = R"({
   "label": {
     "data_sources": [ { "name": "source", "filename_mode": "input" } ],
@@ -83,12 +83,22 @@ const char* kInvalidDatasetName = R"({
   }
 })";
 
-// datasets[].name in VTK's reserved "da*" namespace.
+// datasets[].name that is not a valid assembly node name: accepted.
 const char* kReservedDatasetName = R"({
   "label": {
     "data_sources": [ { "name": "source", "filename_mode": "input" } ],
     "datasets": [
       { "name": "database", "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } }
+    ]
+  }
+})";
+
+// An empty datasets[].name: refused.
+const char* kEmptyDatasetName = R"({
+  "label": {
+    "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+    "datasets": [
+      { "name": "", "cell_grid": { "cell_attributes": [ { "name": "shape", "data_source": "source" } ] } }
     ]
   }
 })";
@@ -214,14 +224,17 @@ int main(int argc, char** argv)
   // A schema with two top-level root keys is ambiguous and must be rejected.
   CHECK(ConstructThrows(kMultipleRoots), "schema with multiple top-level root keys should throw");
 
-  // Schema names must be valid vtkDataAssembly node names. Invalid
-  // characters in a dataset name, a reserved "da*" name, and an
-  // invalid character in an assembly node name must all throw at parse
-  // time rather than be silently mangled downstream.
-  CHECK(ConstructThrows(kInvalidDatasetName),
-        "datasets[].name with an illegal character should throw");
-  CHECK(ConstructThrows(kReservedDatasetName),
-        "datasets[].name in VTK's reserved 'da*' namespace should throw");
+  // Dataset names are plain labels, any non-empty string; only assembly
+  // node names must be valid vtkDataAssembly node names, and an invalid
+  // one throws at parse time rather than being mangled downstream.
+  CHECK(!ConstructThrows(kInvalidDatasetName), "datasets[].name 'bad/name' should parse");
+  {
+    fides::io::DataSetReader reader(kInvalidDatasetName, Input::JSONString);
+    CHECK(reader.GetDataSetNames() == std::vector<std::string>{ "bad/name" },
+          "datasets[].name 'bad/name' should be kept exactly");
+  }
+  CHECK(!ConstructThrows(kReservedDatasetName), "datasets[].name 'database' should parse");
+  CHECK(ConstructThrows(kEmptyDatasetName), "an empty datasets[].name should throw");
   CHECK(ConstructThrows(kInvalidAssemblyName),
         "assembly node name with an illegal character should throw");
   CHECK(ConstructThrows(kReservedAutoNamesAssemblyChild),
