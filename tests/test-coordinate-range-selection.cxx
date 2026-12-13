@@ -8,14 +8,20 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
+// Reads the *-8-blocks fixtures with a SPATIAL_SELECTION and checks, in the
+// IR, that only the blocks whose coordinates intersect it are read.
+
 #include <fides/DataSetReader.h>
 #include <fides/Keys.h>
+#include <fides/OutputBuilder.h>
+
+#include "IRTestUtils.h"
 
 #if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <memory>
@@ -24,14 +30,11 @@
 #include <string>
 #include <vector>
 
-#include <viskores/cont/Initialize.h>
-#include <viskores/cont/PartitionedDataSet.h>
-
 namespace
 {
 
-constexpr viskores::IdComponent ExpectedBlockCount = 8;
-constexpr viskores::IdComponent ExpectedSelectedBlockCount = 4;
+constexpr conduit::index_t ExpectedBlockCount = 8;
+constexpr conduit::index_t ExpectedSelectedBlockCount = 4;
 constexpr double SelectionMin = 4.0;
 constexpr double SelectionMax = 5.0;
 constexpr double CoordinateMin = 0.0;
@@ -56,12 +59,65 @@ void CheckEqual(Ta a,
 
 #define CHECK_EQUAL(a, b) CheckEqual(a, b, #a, #b, __FILE__, __LINE__);
 
-bool IntersectsSelection(const viskores::Range& range)
+// The extent of a block's points along one axis.
+struct Range
+{
+  double Min;
+  double Max;
+};
+
+// What was read: the IR, and its partitions (those of its one item).
+struct Output
+{
+  std::shared_ptr<fides::OutputBuilder> IR;
+
+  conduit::index_t GetNumberOfPartitions() const
+  {
+    conduit::index_t count = 0;
+    const conduit::Node& items = irtest::Items(*this->IR);
+    for (conduit::index_t i = 0; i < items.number_of_children(); ++i)
+    {
+      count += irtest::NumberOfPartitions(items[i]);
+    }
+    return count;
+  }
+
+  // The range of the coordinates of partition \c index along \c axis (0, 1
+  // or 2), from the points of its coordinate system.
+  Range GetCoordinateRange(conduit::index_t index, int axis) const
+  {
+    const conduit::Node& items = irtest::Items(*this->IR);
+    for (conduit::index_t i = 0; i < items.number_of_children(); ++i)
+    {
+      const conduit::Node& partitions = irtest::Partitions(items[i]);
+      if (index >= partitions.number_of_children())
+      {
+        index -= partitions.number_of_children();
+        continue;
+      }
+      const std::vector<double> xyz = irtest::Points(*this->IR, partitions[index]);
+      if (xyz.size() < 3 || xyz.size() % 3 != 0)
+      {
+        throw std::runtime_error("Error: a partition was read without points");
+      }
+      Range range{ xyz[static_cast<size_t>(axis)], xyz[static_cast<size_t>(axis)] };
+      for (size_t p = static_cast<size_t>(axis); p < xyz.size(); p += 3)
+      {
+        range.Min = std::min(range.Min, xyz[p]);
+        range.Max = std::max(range.Max, xyz[p]);
+      }
+      return range;
+    }
+    throw std::runtime_error("Error: no partition " + std::to_string(index));
+  }
+};
+
+bool IntersectsSelection(const Range& range)
 {
   return range.Max >= SelectionMin && range.Min <= SelectionMax;
 }
 
-void CheckIntersectsSelection(const viskores::Range& range)
+void CheckIntersectsSelection(const Range& range)
 {
   if (!IntersectsSelection(range))
   {
@@ -80,20 +136,16 @@ void SetXSpatialSelection(fides::metadata::MetaData& selectionMetaData)
                                                        { CoordinateMin, CoordinateMax }));
 }
 
-viskores::cont::PartitionedDataSet Read(const std::string& fileName,
-                                        const fides::metadata::MetaData& selections)
+Output Read(const std::string& fileName, const fides::metadata::MetaData& selections)
 {
   fides::io::DataSetReader reader(fileName);
   reader.ReadMetaData();
-  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(selections);
-  return fides::GetAsViskoresPDS(*container);
+  return Output{ reader.ReadDataSet(selections) };
 }
 
-viskores::cont::PartitionedDataSet Read(fides::io::DataSetReader& reader,
-                                        const fides::metadata::MetaData& selections)
+Output Read(fides::io::DataSetReader& reader, const fides::metadata::MetaData& selections)
 {
-  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(selections);
-  return fides::GetAsViskoresPDS(*container);
+  return Output{ reader.ReadDataSet(selections) };
 }
 
 void CheckInvalidRange()
@@ -116,7 +168,7 @@ void TestDataSet(const std::string& fileName)
   std::string label = std::filesystem::path(fileName).filename().string();
 
   std::cout << "Read " << label << ", full data" << std::endl;
-  viskores::cont::PartitionedDataSet fullOutput = Read(fileName, fides::metadata::MetaData());
+  Output fullOutput = Read(fileName, fides::metadata::MetaData());
   CHECK_EQUAL(fullOutput.GetNumberOfPartitions(), ExpectedBlockCount);
 
   std::cout << "Read " << label << ", select X range" << std::endl;
@@ -124,15 +176,12 @@ void TestDataSet(const std::string& fileName)
     fides::metadata::MetaData selectionMetaData;
     SetXSpatialSelection(selectionMetaData);
 
-    viskores::cont::PartitionedDataSet selectedOutput = Read(fileName, selectionMetaData);
+    Output selectedOutput = Read(fileName, selectionMetaData);
     CHECK_EQUAL(selectedOutput.GetNumberOfPartitions(), ExpectedSelectedBlockCount);
 
-    for (viskores::IdComponent i = 0; i < selectedOutput.GetNumberOfPartitions(); ++i)
+    for (conduit::index_t i = 0; i < selectedOutput.GetNumberOfPartitions(); ++i)
     {
-      const auto& dataSet = selectedOutput.GetPartition(i);
-      viskores::Bounds blockBounds = dataSet.GetCoordinateSystem().GetBounds();
-
-      CheckIntersectsSelection(blockBounds.X);
+      CheckIntersectsSelection(selectedOutput.GetCoordinateRange(i, 0));
     }
   }
 
@@ -143,7 +192,7 @@ void TestDataSet(const std::string& fileName)
       fides::keys::SPATIAL_SELECTION(),
       fides::metadata::SpatialBounds({ 20.0, 30.0 }, { 20.0, 30.0 }, { 20.0, 30.0 }));
 
-    viskores::cont::PartitionedDataSet selectedOutput = Read(fileName, selectionMetaData);
+    Output selectedOutput = Read(fileName, selectionMetaData);
     CHECK_EQUAL(selectedOutput.GetNumberOfPartitions(), 0);
   }
 
@@ -152,13 +201,11 @@ void TestDataSet(const std::string& fileName)
     fides::metadata::Vector<size_t> explicitBlocks;
     explicitBlocks.Data = { 0, 2, 4, 6 };
 
-    viskores::IdComponent expectedBlocks = 0;
+    conduit::index_t expectedBlocks = 0;
     for (size_t blockId : explicitBlocks.Data)
     {
-      if (IntersectsSelection(fullOutput.GetPartition(static_cast<viskores::IdComponent>(blockId))
-                                .GetCoordinateSystem()
-                                .GetBounds()
-                                .X))
+      if (IntersectsSelection(
+            fullOutput.GetCoordinateRange(static_cast<conduit::index_t>(blockId), 0)))
       {
         ++expectedBlocks;
       }
@@ -168,11 +215,11 @@ void TestDataSet(const std::string& fileName)
     selectionMetaData.Set(fides::keys::BLOCK_SELECTION(), explicitBlocks);
     SetXSpatialSelection(selectionMetaData);
 
-    viskores::cont::PartitionedDataSet selectedOutput = Read(fileName, selectionMetaData);
+    Output selectedOutput = Read(fileName, selectionMetaData);
     CHECK_EQUAL(selectedOutput.GetNumberOfPartitions(), expectedBlocks);
-    for (viskores::IdComponent i = 0; i < selectedOutput.GetNumberOfPartitions(); ++i)
+    for (conduit::index_t i = 0; i < selectedOutput.GetNumberOfPartitions(); ++i)
     {
-      CheckIntersectsSelection(selectedOutput.GetPartition(i).GetCoordinateSystem().GetBounds().X);
+      CheckIntersectsSelection(selectedOutput.GetCoordinateRange(i, 0));
     }
   }
 
@@ -184,15 +231,12 @@ void TestDataSet(const std::string& fileName)
                                                          { SelectionMin, SelectionMax },
                                                          { CoordinateMin, CoordinateMax }));
 
-    viskores::cont::PartitionedDataSet selectedOutput = Read(fileName, selectionMetaData);
+    Output selectedOutput = Read(fileName, selectionMetaData);
     CHECK_EQUAL(selectedOutput.GetNumberOfPartitions(), ExpectedSelectedBlockCount);
 
-    for (viskores::IdComponent i = 0; i < selectedOutput.GetNumberOfPartitions(); ++i)
+    for (conduit::index_t i = 0; i < selectedOutput.GetNumberOfPartitions(); ++i)
     {
-      const auto& dataSet = selectedOutput.GetPartition(i);
-      viskores::Bounds blockBounds = dataSet.GetCoordinateSystem().GetBounds();
-
-      CheckIntersectsSelection(blockBounds.Y);
+      CheckIntersectsSelection(selectedOutput.GetCoordinateRange(i, 1));
     }
   }
 
@@ -204,15 +248,12 @@ void TestDataSet(const std::string& fileName)
                                                          { CoordinateMin, CoordinateMax },
                                                          { SelectionMin, SelectionMax }));
 
-    viskores::cont::PartitionedDataSet selectedOutput = Read(fileName, selectionMetaData);
+    Output selectedOutput = Read(fileName, selectionMetaData);
     CHECK_EQUAL(selectedOutput.GetNumberOfPartitions(), ExpectedSelectedBlockCount);
 
-    for (viskores::IdComponent i = 0; i < selectedOutput.GetNumberOfPartitions(); ++i)
+    for (conduit::index_t i = 0; i < selectedOutput.GetNumberOfPartitions(); ++i)
     {
-      const auto& dataSet = selectedOutput.GetPartition(i);
-      viskores::Bounds blockBounds = dataSet.GetCoordinateSystem().GetBounds();
-
-      CheckIntersectsSelection(blockBounds.Z);
+      CheckIntersectsSelection(selectedOutput.GetCoordinateRange(i, 2));
     }
   }
 
@@ -222,15 +263,15 @@ void TestDataSet(const std::string& fileName)
     reader.ReadMetaData();
 
     fides::metadata::MetaData selectionMetaData;
-    viskores::cont::PartitionedDataSet fullOutput = Read(reader, selectionMetaData);
-    CHECK_EQUAL(fullOutput.GetNumberOfPartitions(), ExpectedBlockCount);
+    Output fullOutputFirst = Read(reader, selectionMetaData);
+    CHECK_EQUAL(fullOutputFirst.GetNumberOfPartitions(), ExpectedBlockCount);
 
     SetXSpatialSelection(selectionMetaData);
-    viskores::cont::PartitionedDataSet selectedOutput = Read(reader, selectionMetaData);
+    Output selectedOutput = Read(reader, selectionMetaData);
     CHECK_EQUAL(selectedOutput.GetNumberOfPartitions(), ExpectedSelectedBlockCount);
 
     selectionMetaData.Remove(fides::keys::SPATIAL_SELECTION());
-    viskores::cont::PartitionedDataSet fullOutputAgain = Read(reader, selectionMetaData);
+    Output fullOutputAgain = Read(reader, selectionMetaData);
     CHECK_EQUAL(fullOutputAgain.GetNumberOfPartitions(), ExpectedBlockCount);
   }
 
@@ -244,8 +285,6 @@ int main(int argc, char** argv)
 #if FIDES_USE_MPI
   MPI_Init(&argc, &argv);
 #endif
-
-  viskores::cont::Initialize(argc, argv);
 
   int retVal = 0;
 

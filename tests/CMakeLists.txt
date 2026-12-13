@@ -229,6 +229,18 @@ add_test(NAME test-multiblock-read
   COMMAND test-multiblock-read)
 fides_test_workdir(test-multiblock-read)
 
+# Blocks selected by coordinate range (SPATIAL_SELECTION), checked in the IR.
+fides_add_ir_test(test-coordinate-range-selection
+  ARGS
+    ${CMAKE_CURRENT_SOURCE_DIR}/uniform-8-blocks.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/uniform-8-blocks-array-dimensions.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-8-blocks.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-8-blocks-no-minmax.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/explicit-8-blocks.json)
+
+# A reader stays usable after a read fails with deferred Gets queued.
+fides_add_ir_test(test-read-error-recovery WORKDIR)
+
 add_executable(test-array-block-min-max test-array-block-min-max.cxx)
 target_compile_definitions(test-array-block-min-max PRIVATE ${MPI_DEFS})
 target_link_libraries(test-array-block-min-max PRIVATE fides fides_rapidjson adios2::adios2 ${MPI_LIBS})
