@@ -8,11 +8,8 @@
 //
 //============================================================================
 
-#include <fides/Deprecated.h>
-
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/DataSetWriter.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/VectorAnalysis.h>
 #include <viskores/cont/ArrayHandleCartesianProduct.h>
@@ -357,8 +354,8 @@ viskores::cont::PartitionedDataSet ReadData(const std::vector<int>& numBlocks,
   paths["source"] = fname;
   auto metaData = reader.ReadMetaData(paths);
   metaData.Set(fides::keys::BLOCK_SELECTION(), blockSelection);
-  auto container = reader.ReadDataSet(paths, metaData);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(paths, metaData);
+  auto output = fides::ToViskores(*ir, metaData);
 
   return output;
 }
@@ -930,14 +927,15 @@ int RunTests(const std::vector<std::vector<int>>& numBlocksArray,
     {
       for (const auto& pds1 : vecPDS1)
       {
-        FIDES_DEPRECATED_SUPPRESS_BEGIN
         {
-          fides::io::DataSetWriter writer(fname);
+          fides::io::ViskoresDataSetWriter writer(fname);
           if (!(wf.size() == 1 && wf[0] == "ALL"))
             writer.SetWriteFields(wf);
-          writer.Write(pds1, "BPFile");
+          writer.BeginStep();
+          writer.Write(pds1);
+          writer.EndStep();
+          writer.Close();
         }
-        FIDES_DEPRECATED_SUPPRESS_END
         auto pds2 = ReadData(numBlocks, rank, fname);
         retVal = ValidateDataSets(pds1, pds2, wf);
 
@@ -1016,20 +1014,20 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
         }
 
         //Write each step.
-        FIDES_DEPRECATED_SUPPRESS_BEGIN
         {
-          fides::io::DataSetAppendWriter writer(fname);
+          fides::io::ViskoresDataSetWriter writer(fname);
           if (!(wf.size() == 1 && wf[0] == "ALL"))
             writer.SetWriteFields(wf);
 
           for (std::size_t t = 0; t < nTime; t++)
           {
             auto pds = allPDS1[t][i];
-            writer.Write(pds, "BPFile");
+            writer.BeginStep();
+            writer.Write(pds);
+            writer.EndStep();
           }
           writer.Close();
         }
-        FIDES_DEPRECATED_SUPPRESS_END
 
         //Now, read them back in.
         auto blockSelection = CreateBlockSelection(rank, numBlocks);
@@ -1057,8 +1055,8 @@ int RunAppendTests(const std::vector<std::vector<int>>& numBlocksArray,
         {
           auto selections = metaData;
           selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(t));
-          auto container = reader.ReadDataSet(paths, selections);
-          auto pds2 = fides::GetAsViskoresPDS(*container);
+          auto ir = reader.ReadDataSet(paths, selections);
+          auto pds2 = fides::ToViskores(*ir, selections);
           retVal = ValidateDataSets(allPDS1[t][i], pds2, wf);
           if (retVal)
             break;

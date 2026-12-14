@@ -8,37 +8,36 @@
 //
 //============================================================================
 
-// vtkCellGrid writes whose partitions do not all have cells of every cell
-// type: a cell type a partition does not register, and one it registers
-// with zero cells. Both are written as empty blocks, which only BP5 and SST
-// can read back, and both read back as a partition without that cell type.
-// Covers partitioned datasets and collection items over several steps,
-// grids converted from unstructured grids (ParaView's "Convert To Cell
-// Grid"), whose cell types share arrays,
-// partitions that disagree on a cell type they both have, the refusal on
-// other engines, judged from the engine actually opened, and streaming over
-// SST.
+// Cell-grid writes (fides::io::DataSetWriter, IRs built by hand) whose
+// partitions do not all have cells of every cell type: a cell type a
+// partition does not register, and one it registers with zero cells. Both
+// are written as empty blocks, which only BP5 and SST can read back, and
+// both read back as a partition without that cell type. Covers single cell
+// grids and collection items over several steps, the partitions VTK gives
+// for grids converted from unstructured grids (ParaView's "Convert To Cell
+// Grid"), whose cell types share arrays, partitions that disagree on a cell
+// type they both have, the refusal on other engines, judged from the engine
+// actually opened, and streaming over SST.
 
-#include "CellGridTestUtils.h"
-
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/FidesDataSetWriter.h>
+#include <fides/DataSetWriter.h>
+#include <fides/FidesTypes.h>
+#include <fides/OutputBuilder.h>
 
-#include <vtkCompositeDataSet.h>
-#include <vtkDataArray.h>
-#include <vtkDataSetAttributes.h>
-#include <vtkInformation.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkPartitionedDataSetCollection.h>
+#include "CellGridIRTestUtils.h"
+#include "TestUtilities.h"
+
+#include <conduit.hpp>
 
 #if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <iostream>
+#include <set>
 #include <string>
 #include <thread>
 #include <utility>
@@ -47,8 +46,8 @@
 namespace
 {
 
-using cgtest::Check;
-using Options = cgtest::CellGridOptions;
+using cgir::Check;
+using Options = cgir::CellGridOptions;
 
 Options Both(double offset)
 {
@@ -83,41 +82,19 @@ Options ZeroTets(double offset)
   return o;
 }
 
-vtkSmartPointer<vtkPartitionedDataSet> GridPDS(const std::vector<Options>& opts)
-{
-  std::vector<vtkSmartPointer<vtkCellGrid>> grids;
-  grids.reserve(opts.size());
-  for (const auto& o : opts)
-  {
-    grids.push_back(cgtest::BuildCellGrid(o));
-  }
-  return cgtest::MakePDS(grids);
-}
-
 /// One collection item per entry: its name and its partitions.
 using Items = std::vector<std::pair<std::string, std::vector<Options>>>;
 
-vtkSmartPointer<vtkPartitionedDataSetCollection> MakePDC(const Items& items)
-{
-  auto pdc = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
-  for (unsigned int i = 0; i < items.size(); ++i)
-  {
-    pdc->SetPartitionedDataSet(i, GridPDS(items[i].second));
-    pdc->GetMetaData(i)->Set(vtkCompositeDataSet::NAME(), items[i].first.c_str());
-  }
-  return pdc;
-}
-
-/// Write one partitioned dataset per step. With \c config, the engine
-/// comes from that ADIOS2 XML file and \c engine is only the output mode.
+/// Write one cell grid per step. With \c config, the engine comes from that
+/// ADIOS2 XML file and \c engine is only the output mode.
 void WritePDS(const std::string& filename,
               const std::string& engine,
               const std::vector<std::vector<Options>>& steps,
               const std::string& config = "",
-              const std::vector<std::string>& staticAttributes = {})
+              const std::set<std::string>& staticAttributes = {})
 {
-  cgtest::RemoveBP(filename);
-  fides::io::FidesDataSetWriter writer(filename, engine);
+  cgir::RemoveBP(filename);
+  fides::io::DataSetWriter writer(filename, engine);
   writer.SetStaticCellAttributes(staticAttributes);
   if (!config.empty())
   {
@@ -125,8 +102,10 @@ void WritePDS(const std::string& filename,
   }
   for (const auto& step : steps)
   {
+    fides::OutputBuilder b;
+    cgir::AddCellGridItem(b, "", step);
     writer.BeginStep();
-    writer.Write(GridPDS(step));
+    writer.Write(b);
     writer.EndStep();
   }
   writer.Close();
@@ -135,39 +114,54 @@ void WritePDS(const std::string& filename,
 void WritePDC(const std::string& filename,
               const std::string& engine,
               const std::vector<Items>& steps,
-              const std::vector<std::string>& staticAttributes = {})
+              const std::set<std::string>& staticAttributes = {})
 {
-  cgtest::RemoveBP(filename);
-  fides::io::FidesDataSetWriter writer(filename, engine);
+  cgir::RemoveBP(filename);
+  fides::io::DataSetWriter writer(filename, engine);
   writer.SetStaticCellAttributes(staticAttributes);
   for (const auto& step : steps)
   {
+    fides::OutputBuilder b;
+    for (const auto& [name, opts] : step)
+    {
+      cgir::AddCellGridItem(b, name, opts);
+    }
     writer.BeginStep();
-    writer.WriteCollection(MakePDC(step));
+    writer.Write(b);
     writer.EndStep();
   }
   writer.Close();
 }
 
-bool CheckPartitions(vtkPartitionedDataSet* pds,
+bool CheckPartitions(const fides::OutputBuilder& ir,
+                     const conduit::Node* item,
                      const std::vector<Options>& expected,
                      const std::string& label)
 {
-  if (!Check(pds && pds->GetNumberOfPartitions() == expected.size(),
+  const auto count = item ? cgir::NumberOfPartitions(*item) : 0;
+  if (!Check(count == static_cast<conduit::index_t>(expected.size()),
              label + ": expected " + std::to_string(expected.size()) + " partitions, got " +
-               std::to_string(pds ? pds->GetNumberOfPartitions() : 0)))
+               std::to_string(count)))
   {
     return false;
   }
   bool ok = true;
-  for (unsigned int p = 0; p < expected.size(); ++p)
+  for (size_t p = 0; p < expected.size(); ++p)
   {
-    ok = cgtest::CheckCellGrid(pds->GetPartitionAsDataObject(p),
-                               expected[p],
-                               label + " partition " + std::to_string(p)) &&
+    ok = cgir::CheckCellGrid(ir,
+                             (*item)["partitions"][static_cast<conduit::index_t>(p)],
+                             expected[p],
+                             label + " partition " + std::to_string(p)) &&
       ok;
   }
   return ok;
+}
+
+/// The single item of a cell grid read back (nullptr when there is none).
+const conduit::Node* OnlyItem(const fides::OutputBuilder& ir)
+{
+  const conduit::Node& items = cgir::Items(ir);
+  return items.number_of_children() == 1 ? &items[0] : nullptr;
 }
 
 /// Read \c filename step by step and check each step's partitions.
@@ -182,14 +176,13 @@ bool CheckPDSSteps(const std::string& filename,
   for (size_t step = 0; step < steps.size(); ++step)
   {
     const std::string where = label + " step " + std::to_string(step);
-    if (!Check(reader.PrepareNextStep(cgtest::Paths(filename)) == fides::StepStatus::OK,
+    if (!Check(reader.PrepareNextStep(cgir::Paths(filename)) == fides::StepStatus::OK,
                where + ": PrepareNextStep failed"))
     {
       return false;
     }
-    auto container =
-      reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
-    ok = CheckPartitions(fides::GetAsVTKPDS(*container), steps[step], where) && ok;
+    auto ir = reader.ReadDataSet(cgir::Paths(filename), selections);
+    ok = CheckPartitions(*ir, OnlyItem(*ir), steps[step], where) && ok;
   }
   return ok;
 }
@@ -205,26 +198,27 @@ bool CheckPDCSteps(const std::string& filename,
   for (size_t step = 0; step < steps.size(); ++step)
   {
     const std::string where = label + " step " + std::to_string(step);
-    if (!Check(reader.PrepareNextStep(cgtest::Paths(filename)) == fides::StepStatus::OK,
+    if (!Check(reader.PrepareNextStep(cgir::Paths(filename)) == fides::StepStatus::OK,
                where + ": PrepareNextStep failed"))
     {
       return false;
     }
-    auto container =
-      reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
-    auto pdc = fides::GetAsVTKPDC(*container);
-    if (!Check(pdc && pdc->GetNumberOfPartitionedDataSets() == steps[step].size(),
+    auto ir = reader.ReadDataSet(cgir::Paths(filename), selections);
+    const conduit::Node& items = cgir::Items(*ir);
+    if (!Check(items.number_of_children() == static_cast<conduit::index_t>(steps[step].size()),
                where + ": wrong number of items"))
     {
       ok = false;
       continue;
     }
-    for (unsigned int i = 0; i < steps[step].size(); ++i)
+    for (size_t i = 0; i < steps[step].size(); ++i)
     {
-      ok = CheckPartitions(pdc->GetPartitionedDataSet(i),
-                           steps[step][i].second,
-                           where + " item '" + steps[step][i].first + "'") &&
+      const conduit::Node& item = items[static_cast<conduit::index_t>(i)];
+      const std::string name = steps[step][i].first;
+      ok = Check(item.has_child("name") && item["name"].as_string() == name,
+                 where + ": item " + std::to_string(i) + " is not '" + name + "'") &&
         ok;
+      ok = CheckPartitions(*ir, &item, steps[step][i].second, where + " item '" + name + "'") && ok;
     }
   }
   return ok;
@@ -242,9 +236,8 @@ bool TestPDS()
     { HexOnly(60.0), ZeroTets(70.0) },
   };
   WritePDS(filename, "BP5", steps);
-  bool ok =
-    Check(cgtest::NumberOfBlocks(filename) == 4,
-          "pds: expected 4 blocks, got " + std::to_string(cgtest::NumberOfBlocks(filename)));
+  bool ok = Check(cgir::NumberOfBlocks(filename) == 4,
+                  "pds: expected 4 blocks, got " + std::to_string(cgir::NumberOfBlocks(filename)));
   ok = CheckPDSSteps(filename, steps, "pds") && ok;
   if (ok)
   {
@@ -271,90 +264,92 @@ bool TestCollection()
   return ok;
 }
 
-/// Grids as vtkUnstructuredGridToCellGrid makes them, one per rank of a
-/// parallel "Convert To Cell Grid": a partition with tetrahedra only next
-/// to ones with hexahedra and tetrahedra, and with hexahedra only, as the
-/// partitions of one data set and of one collection item.
+/// The partitions VTK gives for grids made by vtkUnstructuredGridToCellGrid
+/// (cgir::AddConvertedPartition), one per rank of a parallel "Convert To
+/// Cell Grid": a partition with tetrahedra only next to ones with
+/// hexahedra and tetrahedra, and with hexahedra only, as the partitions of
+/// one cell grid and of one collection item.
 bool TestConverted()
 {
-  const std::vector<vtkSmartPointer<vtkCellGrid>> grids{ cgtest::ConvertedGrid("tt", 0.0),
-                                                         cgtest::ConvertedGrid("hth", 10.0),
-                                                         cgtest::ConvertedGrid("h", 20.0) };
-  for (const auto& grid : grids)
-  {
-    if (!Check(grid != nullptr, "converted: the conversion gave no cell grid"))
+  const std::vector<std::pair<std::string, double>> grids{ { "tt", 0.0 },
+                                                           { "hth", 10.0 },
+                                                           { "h", 20.0 } };
+  // The partitions written, as one item "mixed" of all three and one item
+  // "hexes" of the last.
+  auto build = [&](fides::OutputBuilder& b, bool collection) {
+    conduit::Node& mixed = cgir::AddItem(b, collection ? "mixed" : "");
+    for (const auto& [kinds, x0] : grids)
+    {
+      cgir::AddConvertedPartition(b, mixed, kinds, x0);
+    }
+    if (collection)
+    {
+      conduit::Node& hexes = cgir::AddItem(b, "hexes");
+      cgir::AddConvertedPartition(b, hexes, grids[2].first, grids[2].second);
+    }
+  };
+  auto same = [&](const fides::OutputBuilder& written,
+                  const conduit::Node& writtenItem,
+                  const fides::OutputBuilder& read,
+                  const conduit::Node& readItem,
+                  const std::string& label) {
+    const auto count = cgir::NumberOfPartitions(writtenItem);
+    if (!Check(cgir::NumberOfPartitions(readItem) == count,
+               label + ": expected " + std::to_string(count) + " partitions"))
     {
       return false;
     }
-  }
-  auto check = [&](vtkPartitionedDataSet* pds, const std::string& label) {
-    if (!Check(pds && pds->GetNumberOfPartitions() == grids.size(),
-               label + ": expected " + std::to_string(grids.size()) + " partitions"))
+    bool ok = true;
+    for (conduit::index_t p = 0; p < count; ++p)
     {
-      return false;
+      ok = cgir::SameCellGrid(written,
+                              writtenItem["partitions"][p],
+                              read,
+                              readItem["partitions"][p],
+                              label + " partition " + std::to_string(p)) &&
+        ok;
     }
-    bool same = true;
-    for (unsigned int p = 0; p < grids.size(); ++p)
-    {
-      same = cgtest::SameCellGrid(grids[p],
-                                  pds->GetPartitionAsDataObject(p),
-                                  label + " partition " + std::to_string(p)) &&
-        same;
-    }
-    return same;
+    return ok;
   };
 
   bool ok = true;
-  try
+  for (const bool collection : { false, true })
   {
-    const std::string filename = "test-cellgrid-missing-types-converted-pds.bp";
-    cgtest::RemoveBP(filename);
-    fides::io::FidesDataSetWriter writer(filename, "BP5");
-    writer.BeginStep();
-    writer.Write(cgtest::MakePDS(grids));
-    writer.EndStep();
-    writer.Close();
-    auto container = cgtest::ReadVTK(filename);
-    ok = check(fides::GetAsVTKPDS(*container), "converted pds") && ok;
-  }
-  catch (const std::exception& e)
-  {
-    ok = Check(false, std::string("converted pds: ") + e.what());
-  }
-  try
-  {
-    const std::string filename = "test-cellgrid-missing-types-converted-pdc.bp";
-    cgtest::RemoveBP(filename);
-    auto pdc = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
-    pdc->SetPartitionedDataSet(0, cgtest::MakePDS(grids));
-    pdc->GetMetaData(0u)->Set(vtkCompositeDataSet::NAME(), "mixed");
-    pdc->SetPartitionedDataSet(1, cgtest::MakePDS({ grids[2] }));
-    pdc->GetMetaData(1u)->Set(vtkCompositeDataSet::NAME(), "hexes");
-    fides::io::FidesDataSetWriter writer(filename, "BP5");
-    writer.BeginStep();
-    writer.WriteCollection(pdc);
-    writer.EndStep();
-    writer.Close();
-    auto container = cgtest::ReadVTK(filename);
-    auto read = fides::GetAsVTKPDC(*container);
-    if (Check(read && read->GetNumberOfPartitionedDataSets() == 2,
-              "converted pdc: expected 2 items"))
+    const std::string label = collection ? "converted pdc" : "converted pds";
+    const std::string filename =
+      std::string("test-cellgrid-missing-types-converted-") + (collection ? "pdc" : "pds") + ".bp";
+    try
     {
-      ok = check(read->GetPartitionedDataSet(0), "converted pdc item 'mixed'") && ok;
-      auto* hexes = read->GetPartitionedDataSet(1);
-      ok = Check(hexes->GetNumberOfPartitions() == 1, "converted pdc item 'hexes': 1 partition") &&
-        cgtest::SameCellGrid(
-             grids[2], hexes->GetPartitionAsDataObject(0), "converted pdc item 'hexes'") &&
-        ok;
+      cgir::RemoveBP(filename);
+      fides::OutputBuilder written;
+      build(written, collection);
+      {
+        fides::io::DataSetWriter writer(filename, "BP5");
+        writer.BeginStep();
+        writer.Write(written);
+        writer.EndStep();
+        writer.Close();
+      }
+      auto ir = cgir::ReadIR(filename);
+      const conduit::Node& items = cgir::Items(*ir);
+      const conduit::Node& writtenItems = cgir::Items(written);
+      if (!Check(items.number_of_children() == writtenItems.number_of_children(),
+                 label + ": expected " + std::to_string(writtenItems.number_of_children()) +
+                   " items"))
+      {
+        ok = false;
+        continue;
+      }
+      for (conduit::index_t i = 0; i < items.number_of_children(); ++i)
+      {
+        const std::string name = collection ? cgir::Items(written)[i]["name"].as_string() : "";
+        ok = same(written, writtenItems[i], *ir, items[i], label + " item '" + name + "'") && ok;
+      }
     }
-    else
+    catch (const std::exception& e)
     {
-      ok = false;
+      ok = Check(false, label + ": " + e.what());
     }
-  }
-  catch (const std::exception& e)
-  {
-    ok = Check(false, std::string("converted pdc: ") + e.what());
   }
   if (ok)
   {
@@ -377,7 +372,7 @@ bool TestErrors()
   bool ok = true;
   auto expectThrow =
     [&](const std::function<void()>& write, const std::string& expected, const std::string& label) {
-      ok = cgtest::Throws(write, expected, label) && ok;
+      ok = cgir::Throws(write, expected, label) && ok;
     };
 
   // Partitions that both have a cell type must still agree on it.
@@ -393,12 +388,33 @@ bool TestErrors()
   // Only a cell type without cells may have roles without data.
   {
     auto write = [&]() {
-      auto grid = cgtest::BuildCellGrid(Both(0.0));
-      grid->GetAttributes(vtkStringToken("scalar0"))->GetArray("vtkDGHex")->SetNumberOfTuples(0);
-      cgtest::RemoveBP(filename);
-      fides::io::FidesDataSetWriter writer(filename, "BP5");
+      fides::OutputBuilder b;
+      conduit::Node& item = cgir::AddItem(b);
+      cgir::AddCellGridPartition(b, item, Both(0.0));
+      conduit::Node& attributes = item["partitions"][0]["cell_grid/attributes"];
+      for (conduit::index_t a = 0; a < attributes.number_of_children(); ++a)
+      {
+        if (attributes[a]["name"].as_string() != "scalar0")
+        {
+          continue;
+        }
+        conduit::Node& perType = attributes[a]["per_cell_type"];
+        for (conduit::index_t t = 0; t < perType.number_of_children(); ++t)
+        {
+          if (perType[t]["cell_type_name"].as_string() == "vtkDGHex")
+          {
+            // The values of scalar0 on the hexes: an array of no tuples.
+            b.BindBuffer(
+              perType[t]["roles/values"],
+              "data",
+              fides::Buffer(nullptr, 0, 8, fides::DataType::Float64, fides::MemorySpace::Host));
+          }
+        }
+      }
+      cgir::RemoveBP(filename);
+      fides::io::DataSetWriter writer(filename, "BP5");
       writer.BeginStep();
-      writer.Write(cgtest::MakePDS({ grid }));
+      writer.Write(b);
       writer.EndStep();
     };
     expectThrow(write,
@@ -410,19 +426,15 @@ bool TestErrors()
   // A cell type registered without cells must still be defined as in the
   // partitions with cells of it; the message says which partition has none.
   {
-    auto write = [&]() {
-      auto grid = cgtest::BuildCellGrid(ZeroTets(0.0));
-      grid->GetCellAttributeByName("scalar0")->SetCellTypeInfo(vtkStringToken("vtkDGTet"),
-                                                               vtkCellAttribute::CellTypeInfo{});
-      cgtest::RemoveBP(filename);
-      fides::io::FidesDataSetWriter writer(filename, "BP5");
-      writer.BeginStep();
-      writer.Write(cgtest::MakePDS({ cgtest::BuildCellGrid(Both(0.0)), grid }));
-      writer.EndStep();
-    };
-    expectThrow(write,
-                "vs not set. Partition 1 registers cell type 'vtkDGTet' without cells.",
-                "errors: cell type without cells that lacks an attribute");
+    // scalar0 is not defined on the tets that partition 1 registers.
+    Options undefinedOnTets = ZeroTets(0.0);
+    undefinedOnTets.Omit = { { "scalar0", "vtkDGTet" } };
+    expectThrow(
+      [&]() {
+        WritePDS(filename, "BP5", { { Both(0.0), undefinedOnTets } });
+      },
+      "vs not set. Partition 1 registers cell type 'vtkDGTet' without cells.",
+      "errors: cell type without cells that lacks an attribute");
   }
 
   // A later step may leave out cell types of the first, but not add any.
@@ -500,7 +512,7 @@ bool TestStatic()
   bool ok = true;
   auto expectThrow =
     [&](const std::function<void()>& write, const std::string& expected, const std::string& label) {
-      ok = cgtest::Throws(write, expected, label) && ok;
+      ok = cgir::Throws(write, expected, label) && ok;
     };
   const std::string keep = "has static cell attributes, so each of its partitions must keep the "
                            "cell types it had cells of in the first step, but partition ";
@@ -598,18 +610,23 @@ bool TestSST(const std::string& marshal)
     { HexOnly(40.0), TetOnly(50.0) },
     { HexOnly(60.0), ZeroTets(70.0) },
   };
+  // A contact file left by a killed run would make the reader wait for a dead writer.
+  std::error_code ec;
+  std::filesystem::remove(filename + ".sst", ec);
   // The writer's Open waits for the reader to connect, so it runs on its
   // own thread.
   std::string writeError;
   std::thread writer([&]() {
     try
     {
-      fides::io::FidesDataSetWriter w(filename, "SST");
+      fides::io::DataSetWriter w(filename, "SST");
       w.SetEngineParameters({ { "MarshalMethod", marshal } });
       for (const auto& step : steps)
       {
+        fides::OutputBuilder b;
+        cgir::AddCellGridItem(b, "", step);
         w.BeginStep();
-        w.Write(GridPDS(step));
+        w.Write(b);
         w.EndStep();
       }
       w.Close();
@@ -631,7 +648,7 @@ bool TestSST(const std::string& marshal)
     size_t step = 0;
     while (true)
     {
-      const auto status = reader.PrepareNextStep(cgtest::Paths(filename));
+      const auto status = reader.PrepareNextStep(cgir::Paths(filename));
       if (status == fides::StepStatus::NotReady)
       {
         continue;
@@ -646,9 +663,8 @@ bool TestSST(const std::string& marshal)
         ok = false;
         break;
       }
-      auto container =
-        reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
-      ok = CheckPartitions(fides::GetAsVTKPDS(*container), steps[step], where) && ok;
+      auto ir = reader.ReadDataSet(cgir::Paths(filename), selections);
+      ok = CheckPartitions(*ir, OnlyItem(*ir), steps[step], where) && ok;
       ++step;
     }
     ok = Check(step == steps.size(),

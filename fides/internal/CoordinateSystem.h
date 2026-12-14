@@ -15,11 +15,6 @@
 #include <fides/internal/Array.h>
 #include <fides/internal/DataModel.h>
 
-#if FIDES_USE_VISKORES
-#include <viskores/cont/CoordinateSystem.h>
-#include <viskores/cont/PartitionedDataSet.h>
-#endif
-
 namespace fides
 {
 namespace datamodel
@@ -36,14 +31,15 @@ struct CoordinateSystem : public DataModelBase
   /// object determines the actual type of the coordinate system.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns coordinate system tokens via the OutputBuilder.
+  /// Reads and appends one \c coordinate_system IR node per block.
   /// The heavy-lifting is handled by the underlying Array object.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
-  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
-                           DataSourcesType& sources,
-                           const fides::metadata::MetaData& selections,
-                           OutputBuilder& builder);
+  void Read(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            OutputBuilder& builder,
+            conduit::Node& blocks);
 
   /// Two-pass plan phase: forwards to the underlying Array.
   void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
@@ -52,16 +48,12 @@ struct CoordinateSystem : public DataModelBase
                            std::vector<ReadRequest>& out);
 
   /// Two-pass emit phase: forwards to the underlying Array.
-  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
-                                 DataSourcesType& sources,
-                                 const fides::metadata::MetaData& selections,
-                                 const ReadResultMap& results,
-                                 OutputBuilder& builder);
-
-  /// This is called after all data is read from disk/buffers,
-  /// enabling any work that needs to access array values and other
-  /// dataset data.
-  void PostRead(fides::DataContainer& partitions, const fides::metadata::MetaData& selections);
+  void Emit(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            const ReadResultMap& results,
+            OutputBuilder& builder,
+            conduit::Node& blocks);
 
   /// Returns the number of blocks in the underlying Array variable inside the given group.
   /// Used by the reader to provide meta-data on blocks.
@@ -83,6 +75,10 @@ struct CoordinateSystem : public DataModelBase
                                          std::vector<size_t>& blocks);
 
 private:
+  /// Turn the underlying Array's per-block nodes into coordinate_system
+  /// nodes (wrapping a plain array as type "array").
+  void WrapArrays(const conduit::Node& arrays, conduit::Node& blocks);
+
   std::shared_ptr<fides::datamodel::Array> Array;
   size_t NumberOfBlocks = 0;
 };

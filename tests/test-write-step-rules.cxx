@@ -8,48 +8,37 @@
 //
 //============================================================================
 
-// The writer's step rules (see FidesWriter.h): which steps without data a
-// target may have, which steps are refused, and what reads back. Each
-// scenario writes a few steps through FidesDataSetWriter, with a pattern per
-// MPI rank and step saying what the rank has, and reads the file back on
-// rank 0, by streaming and by random access (STEP_SELECTION).
+// The writer's step rules (see fides/internal/FidesWriter.h): which steps
+// without data a target may have, which steps are refused, and what reads
+// back. Each scenario writes a few steps of hand-built IR (docs/dev/ir.md)
+// through fides::io::DataSetWriter, with a pattern per MPI rank and step
+// saying what the rank has, and reads the file back on rank 0, by streaming
+// and by random access (STEP_SELECTION), as IR and, for some scenarios when
+// Fides is built with Viskores, through fides::ToViskores. Some cases drive
+// the writer engine (fides::FidesWriter) directly, as they did before.
 //
 // Run on 1 rank, the writer is created without a communicator, as in a
 // build without MPI, where this test runs too. Run on 3 ranks, it uses
 // MPI_COMM_WORLD, and the scenarios with per-rank patterns run too.
 
-#include "CellGridTestUtils.h"
-
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/FidesDataSetWriter.h>
-#include <fides/FidesWriter.h>
-#include <fides/vtk/FidesDataSetWriterVTK.h>
+#include <fides/DataSetWriter.h>
+#include <fides/FidesTypes.h>
+#include <fides/Keys.h>
+#include <fides/OutputBuilder.h>
+#include <fides/internal/FidesWriter.h>
+#include <fides/internal/PartitionInfo.h>
 
-#include <vtkCellArray.h>
-#include <vtkCellData.h>
-#include <vtkCellGrid.h>
-#include <vtkCompositeDataSet.h>
-#include <vtkDataAssembly.h>
-#include <vtkDoubleArray.h>
-#include <vtkFloatArray.h>
-#include <vtkImageData.h>
-#include <vtkInformation.h>
-#include <vtkLogger.h>
-#include <vtkNew.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkPartitionedDataSetCollection.h>
-#include <vtkPointData.h>
-#include <vtkPoints.h>
-#include <vtkPolyData.h>
-#include <vtkRectilinearGrid.h>
-#include <vtkUnstructuredGrid.h>
+#include "IRTestUtils.h"
+
+#include <conduit.hpp>
 
 #if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
 #if FIDES_USE_VISKORES
+#include <fides/viskores/Adapter.h>
 #include <viskores/cont/ArrayHandle.h>
 #include <viskores/cont/DataSet.h>
 #include <viskores/cont/PartitionedDataSet.h>
@@ -58,6 +47,7 @@
 #include <algorithm>
 #include <iostream>
 #include <memory>
+#include <set>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -77,43 +67,22 @@ bool Check(bool condition, const std::string& msg)
   return condition;
 }
 
-bool AllRanks(bool ok)
-{
-#if FIDES_USE_MPI
-  int mine = ok ? 1 : 0;
-  int all = 0;
-  MPI_Allreduce(&mine, &all, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
-  return all == 1;
-#else
-  return ok;
-#endif
-}
+using irtest::AllRanks;
+using irtest::Barrier;
+using irtest::FromRank0;
+using Paths = std::unordered_map<std::string, std::string>;
 
-void Barrier()
+Paths PathsOf(const std::string& filename)
 {
-#if FIDES_USE_MPI
-  MPI_Barrier(MPI_COMM_WORLD);
-#endif
-}
-
-/// Rank 0's \c ok, on every rank.
-bool FromRank0(bool ok)
-{
-#if FIDES_USE_MPI
-  int value = ok ? 1 : 0;
-  MPI_Bcast(&value, 1, MPI_INT, 0, MPI_COMM_WORLD);
-  return value == 1;
-#else
-  return ok;
-#endif
+  return { { "source", filename } };
 }
 
 /// One target (the partitioned dataset of Write, or a collection item).
-/// \c Kind is "img" (vtkImageData), "rg" (vtkRectilinearGrid), "ug"
-/// (vtkUnstructuredGrid), "pd" (vtkPolyData) or "cg" (vtkCellGrid), or "ugt"
-/// (a vtkUnstructuredGrid whose field is named "temp" instead of
-/// "density"), or "cgx" (a vtkCellGrid whose scalar is named "other" instead
-/// of "scalar0"). \c Patterns has one
+/// \c Kind is "img" (uniform coordinates), "rg" (rectilinear coordinates),
+/// "ug" (explicit cells), "pd" (polydata cells) or "cg" (a cell grid), or
+/// "ugt" (explicit cells whose field is named "temp" instead of "density"),
+/// or "cgx" (a cell grid whose scalar is named "other" instead of
+/// "scalar0"). \c Patterns has one
 /// string per rank (the last one is reused for higher ranks) and one
 /// character per step: 'S' data, 'E' no partitions, 'Z' a partition without
 /// data (a zero-cell cell grid, or a data set without points), 'I' an image
@@ -152,7 +121,7 @@ struct Scenario
   /// for a step that must be written).
   std::vector<std::string> Refused;
   bool WithTime = false;
-  std::vector<std::string> StaticAttributes;
+  std::set<std::string> StaticAttributes;
   /// The cell grids keep the same number of cells in every step (needed
   /// with static attributes).
   bool ConstantCells = false;
@@ -173,24 +142,6 @@ double Marker(size_t step, int rank)
 int Cells(const Scenario& s, size_t step, int rank)
 {
   return s.ConstantCells ? 2 + rank : 1 + static_cast<int>(step) + 3 * rank;
-}
-
-/// A point field (or a cell field) of value \c v. A cell field gets
-/// v + 0.5, so that it cannot be taken for the point field.
-void AddDensity(vtkDataSet* ds, double v, const char* name = "density", bool cells = false)
-{
-  vtkNew<vtkDoubleArray> a;
-  a->SetName(name);
-  a->SetNumberOfTuples(cells ? ds->GetNumberOfCells() : ds->GetNumberOfPoints());
-  a->FillValue(cells ? v + 0.5 : v);
-  if (cells)
-  {
-    ds->GetCellData()->AddArray(a);
-  }
-  else
-  {
-    ds->GetPointData()->AddArray(a);
-  }
 }
 
 /// Names of variables the writer defines itself for some data set (and of
@@ -219,30 +170,37 @@ bool IsCellGrid(const Target& t, char c)
   return ((t.Kind == "cg" || t.Kind == "cgx") && c != 'I') || c == 'G' || c == 'O';
 }
 
-vtkSmartPointer<vtkPartitionedDataSet> Build(const Scenario& s, const Target& t, size_t step)
+/// Add this rank's partitions of target \c t in \c step to \c item.
+void BuildItem(fides::OutputBuilder& b,
+               conduit::Node& item,
+               const Scenario& s,
+               const Target& t,
+               size_t step)
 {
-  auto pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
   const char c = t.At(Rank, step);
   if (c == 'E')
   {
-    return pds;
+    return;
   }
   if (IsCellGrid(t, c))
   {
-    cgtest::CellGridOptions o;
+    cgir::CellGridOptions o;
     o.CellsPerType = c == 'Z' ? 0 : Cells(s, step, Rank);
     o.ShapeOrder = c == 'O' ? 2 : 1;
     if (t.Kind == "cgx")
     {
       o.Scalars = { "other" };
     }
-    pds->SetPartition(0, cgtest::BuildCellGrid(o));
-    return pds;
+    cgir::AddCellGridPartition(b, item, o);
+    return;
   }
+  conduit::Node& part = b.AddPartition(item);
   if (c == 'Z')
   {
-    pds->SetPartition(0, vtkSmartPointer<vtkUnstructuredGrid>::New());
-    return pds;
+    // A data set without points (an empty unstructured grid).
+    irtest::SetExplicitPoints(b, part, std::vector<double>{});
+    irtest::SetExplicitCells(b, part, {});
+    return;
   }
   const char* field = t.Kind == "ugt" ? "temp" : "density";
   if (c == 'T')
@@ -252,96 +210,90 @@ vtkSmartPointer<vtkPartitionedDataSet> Build(const Scenario& s, const Target& t,
   // The points span x = m .. m + 1, where m is the value of the fields
   // (see Describe).
   const double m = Marker(step, Rank);
-  vtkSmartPointer<vtkDataSet> ds;
+  size_t numPoints = 4;
+  const size_t numCells = 1;
   if (t.Kind == "img" || c == 'I')
   {
-    auto img = vtkSmartPointer<vtkImageData>::New();
-    img->SetDimensions(2, 2, 2);
-    img->SetOrigin(m, 0.0, 0.0);
-    ds = img;
+    irtest::SetUniform(b, part, { 2, 2, 2 }, { m, 0.0, 0.0 }, { 1.0, 1.0, 1.0 });
+    numPoints = 8;
   }
   else if (t.Kind == "rg")
   {
-    auto rg = vtkSmartPointer<vtkRectilinearGrid>::New();
-    rg->SetDimensions(2, 2, 2);
-    vtkSmartPointer<vtkDataArray> x;
-    vtkSmartPointer<vtkDataArray> axis;
     if (s.FloatPoints)
     {
-      x = vtkSmartPointer<vtkFloatArray>::New();
-      axis = vtkSmartPointer<vtkFloatArray>::New();
+      irtest::SetRectilinear<float>(b,
+                                    part,
+                                    { static_cast<float>(m), static_cast<float>(m + 1.0) },
+                                    { 0.0f, 1.5f },
+                                    { 0.0f, 1.5f });
     }
     else
     {
-      x = vtkSmartPointer<vtkDoubleArray>::New();
-      axis = vtkSmartPointer<vtkDoubleArray>::New();
+      irtest::SetRectilinear<double>(b, part, { m, m + 1.0 }, { 0.0, 1.5 }, { 0.0, 1.5 });
     }
-    x->InsertNextTuple1(m);
-    x->InsertNextTuple1(m + 1.0);
-    axis->InsertNextTuple1(0.0);
-    axis->InsertNextTuple1(1.5);
-    rg->SetXCoordinates(x);
-    rg->SetYCoordinates(axis);
-    rg->SetZCoordinates(axis);
-    ds = rg;
+    numPoints = 8;
   }
   else
   {
-    vtkNew<vtkPoints> pts;
+    const std::vector<double> xyz{ m, 0, 0, m + 1, 0, 0, m, 1, 0, m, 0, 1 };
     if (s.FloatPoints)
     {
-      pts->SetDataTypeToFloat();
+      irtest::SetExplicitPoints(b, part, std::vector<float>(xyz.begin(), xyz.end()));
     }
     else
     {
-      pts->SetDataTypeToDouble();
+      irtest::SetExplicitPoints(b, part, xyz);
     }
-    pts->InsertNextPoint(m, 0, 0);
-    pts->InsertNextPoint(m + 1, 0, 0);
-    pts->InsertNextPoint(m, 1, 0);
-    pts->InsertNextPoint(m, 0, 1);
-    vtkIdType ids[4] = { 0, 1, 2, 3 };
     if (t.Kind == "pd")
     {
-      auto pd = vtkSmartPointer<vtkPolyData>::New();
-      pd->SetPoints(pts);
-      vtkNew<vtkCellArray> polys;
-      polys->InsertNextCell(3, ids);
-      pd->SetPolys(polys);
-      ds = pd;
+      irtest::SetPolyDataCells(
+        b, part, { { static_cast<int>(fides::CellShape::Triangle), { 0, 1, 2 } } });
     }
     else
     {
-      auto ug = vtkSmartPointer<vtkUnstructuredGrid>::New();
-      ug->SetPoints(pts);
-      ug->InsertNextCell(VTK_TETRA, 4, ids);
-      ds = ug;
+      irtest::SetExplicitCells(
+        b, part, { { static_cast<int>(fides::CellShape::Tetra), { 0, 1, 2, 3 } } });
     }
   }
-  AddDensity(ds, Marker(step, Rank), field);
+  // A point field (or a cell field) of value v. A cell field gets v + 0.5,
+  // so that it cannot be taken for the point field.
+  auto addDensity = [&](const std::string& name, bool cells) {
+    const double v = Marker(step, Rank);
+    irtest::AddField(b,
+                     part,
+                     name,
+                     cells ? fides::FieldAssociation::Cells : fides::FieldAssociation::Points,
+                     std::vector<double>(cells ? numCells : numPoints, cells ? v + 0.5 : v));
+  };
+  addDensity(field, false);
   if (c == 'P')
   {
-    AddDensity(ds, Marker(step, Rank), field, /*cells=*/true);
+    addDensity(field, /*cells=*/true);
   }
   const std::string probe = Probe(c == 'I' ? "img" : t.Kind);
   if (c == 'N')
   {
     for (const auto& name : WriterNames())
     {
-      AddDensity(ds, Marker(step, Rank), name.c_str());
-      AddDensity(ds, Marker(step, Rank), name.c_str(), /*cells=*/true);
+      addDensity(name, false);
+      addDensity(name, /*cells=*/true);
     }
   }
   if (c == 'D' || c == 'Q')
   {
-    AddDensity(ds, Marker(step, Rank), probe.c_str());
+    addDensity(probe, false);
   }
   if (c == 'C' || c == 'Q')
   {
-    AddDensity(ds, Marker(step, Rank), probe.c_str(), /*cells=*/true);
+    addDensity(probe, /*cells=*/true);
   }
-  pds->SetPartition(0, ds);
-  return pds;
+}
+
+/// A DataSetWriter on MPI_COMM_WORLD, or without a communicator on one rank.
+std::unique_ptr<fides::io::DataSetWriter> MakeWriter(const std::string& filename,
+                                                     const std::string& engine = "BP5")
+{
+  return irtest::MakeWriter(filename, engine, /*serialWithoutComm=*/true);
 }
 
 /// A FidesWriter on MPI_COMM_WORLD, or without a communicator on one rank.
@@ -351,11 +303,10 @@ std::unique_ptr<fides::FidesWriter> MakeFidesWriter(const std::string& filename,
 #if FIDES_USE_MPI
   if (Size > 1)
   {
-    return std::unique_ptr<fides::FidesWriter>(
-      new fides::FidesWriter(filename, MPI_COMM_WORLD, engine));
+    return std::make_unique<fides::FidesWriter>(filename, MPI_COMM_WORLD, engine);
   }
 #endif
-  return std::unique_ptr<fides::FidesWriter>(new fides::FidesWriter(filename, engine));
+  return std::make_unique<fides::FidesWriter>(filename, engine);
 }
 
 std::string Join(std::vector<std::string> m)
@@ -406,72 +357,103 @@ std::string Expected(const Scenario& s, const Target& t, size_t step)
   return Join(m);
 }
 
-/// Whether every array of \c fd has \c n tuples, all of value \c v.
-bool AllValues(vtkFieldData* fd, vtkIdType n, double v)
+/// The fields of \c association of a partition.
+std::vector<const conduit::Node*> FieldsOf(const conduit::Node& part,
+                                           const std::string& association)
 {
-  for (int i = 0; i < fd->GetNumberOfArrays(); ++i)
+  std::vector<const conduit::Node*> out;
+  if (part.has_child("fields"))
   {
-    auto* a = fd->GetArray(i);
-    if (!a || a->GetNumberOfTuples() != n)
+    for (conduit::index_t k = 0; k < part["fields"].number_of_children(); ++k)
+    {
+      if (part["fields"][k]["association"].as_string() == association)
+      {
+        out.push_back(&part["fields"][k]);
+      }
+    }
+  }
+  return out;
+}
+
+/// Whether every field of \c association has \c n tuples, all of value \c v.
+bool AllValues(const fides::OutputBuilder& ir,
+               const conduit::Node& part,
+               const std::string& association,
+               size_t n,
+               double v)
+{
+  for (const conduit::Node* field : FieldsOf(part, association))
+  {
+    const fides::Buffer values = fides::BufferFromNode(ir, *field, "values");
+    if (values.NumValues != n)
     {
       return false;
     }
-    for (vtkIdType t = 0; t < n; ++t)
+    for (double value : irtest::AsDoubles(values))
     {
-      for (int c = 0; c < a->GetNumberOfComponents(); ++c)
+      if (value != v)
       {
-        if (a->GetComponent(t, c) != v)
-        {
-          return false;
-        }
+        return false;
       }
     }
   }
   return true;
 }
 
-std::string Describe(vtkPartitionedDataSet* pds)
+/// The partitions of \c item (none when null), as Expected gives them.
+std::string Describe(const fides::OutputBuilder& ir, const conduit::Node* item)
 {
   std::vector<std::string> m;
-  for (unsigned int i = 0; pds && i < pds->GetNumberOfPartitions(); ++i)
+  static const conduit::Node none;
+  const conduit::Node& parts = item ? irtest::Partitions(*item) : none;
+  for (conduit::index_t i = 0; i < parts.number_of_children(); ++i)
   {
-    auto* obj = pds->GetPartitionAsDataObject(i);
+    const conduit::Node& part = parts[i];
     std::ostringstream os;
-    if (auto* cg = vtkCellGrid::SafeDownCast(obj))
+    if (part.has_child("cell_grid"))
     {
-      os << "c" << cg->GetNumberOfCells();
+      os << "c" << irtest::NumberOfCells(ir, part);
     }
-    else if (auto* ds = vtkDataSet::SafeDownCast(obj))
+    else if (part.has_child("coordinate_system"))
     {
-      vtkDataArray* a = nullptr;
+      const conduit::Node* first = nullptr;
       for (const char* name : { "density", "temp", "time" })
       {
-        a = a ? a : ds->GetPointData()->GetArray(name);
+        first = first ? first : irtest::FindField(part, name, "points");
       }
-      if (a && a->GetNumberOfTuples() > 0)
+      const auto firstValues = first
+        ? irtest::AsDoubles(fides::BufferFromNode(ir, *first, "values"))
+        : std::vector<double>{};
+      if (!firstValues.empty())
       {
         // Every point field holds the value v of the first, every cell
-        // field v + 0.5 (see AddDensity); the counts are given when they
+        // field v + 0.5 (see BuildItem); the counts are given when they
         // are not one point field and no cell field.
-        const double v = a->GetComponent(0, 0);
+        const double v = firstValues[0];
         os << "d" << v;
-        const int np = ds->GetPointData()->GetNumberOfArrays();
-        const int nc = ds->GetCellData()->GetNumberOfArrays();
+        const size_t np = FieldsOf(part, "points").size();
+        const size_t nc = FieldsOf(part, "cells").size();
         if (np != 1 || nc != 0)
         {
           os << "/p" << np << "c" << nc;
         }
-        if (!AllValues(ds->GetPointData(), ds->GetNumberOfPoints(), v) ||
-            !AllValues(ds->GetCellData(), ds->GetNumberOfCells(), v + 0.5))
+        if (!AllValues(ir, part, "points", irtest::NumberOfPoints(ir, part), v) ||
+            !AllValues(ir, part, "cells", irtest::NumberOfCells(ir, part), v + 0.5))
         {
           os << "!";
         }
-        // The points span x = v .. v + 1 (see Build).
-        double bounds[6];
-        ds->GetBounds(bounds);
-        if (bounds[0] != v || bounds[1] != v + 1.0)
+        // The points span x = v .. v + 1 (see BuildItem).
+        const auto points = irtest::Points(ir, part);
+        double xmin = points.empty() ? 0.0 : points[0];
+        double xmax = xmin;
+        for (size_t p = 0; p < points.size(); p += 3)
         {
-          os << "@x" << bounds[0] << ".." << bounds[1];
+          xmin = std::min(xmin, points[p]);
+          xmax = std::max(xmax, points[p]);
+        }
+        if (xmin != v || xmax != v + 1.0)
+        {
+          os << "@x" << xmin << ".." << xmax;
         }
       }
       else
@@ -605,21 +587,11 @@ bool WriteScenario(const Scenario& s)
   const std::string filename = FileName(s);
   if (Rank == 0)
   {
-    cgtest::RemoveBP(filename);
+    irtest::RemoveBP(filename);
   }
   Barrier();
 
-  std::unique_ptr<fides::io::FidesDataSetWriter> writer;
-#if FIDES_USE_MPI
-  if (Size > 1)
-  {
-    writer.reset(new fides::io::FidesDataSetWriter(filename, MPI_COMM_WORLD, s.Engine));
-  }
-#endif
-  if (!writer)
-  {
-    writer.reset(new fides::io::FidesDataSetWriter(filename, s.Engine));
-  }
+  auto writer = MakeWriter(filename, s.Engine);
   writer->SetStaticCellAttributes(s.StaticAttributes);
 
   bool ok = true;
@@ -635,22 +607,20 @@ bool WriteScenario(const Scenario& s)
       {
         writer->SetCurrentTime(static_cast<double>(step));
       }
+      fides::OutputBuilder b;
       if (s.Collection)
       {
-        auto coll = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
-        const auto order = ItemOrder(s, step);
-        for (unsigned int i = 0; i < order.size(); ++i)
+        for (size_t index : ItemOrder(s, step))
         {
-          const Target& t = s.Targets[order[i]];
-          coll->SetPartitionedDataSet(i, Build(s, t, step));
-          coll->GetMetaData(i)->Set(vtkCompositeDataSet::NAME(), t.Name.c_str());
+          const Target& t = s.Targets[index];
+          BuildItem(b, irtest::AddItem(b, t.Name), s, t, step);
         }
-        writer->WriteCollection(fides::VTKPDC(coll));
       }
       else
       {
-        writer->Write(fides::VTKCollection(Build(s, s.Targets[0], step)));
+        BuildItem(b, irtest::AddItem(b), s, s.Targets[0], step);
       }
+      writer->Write(b);
       writer->EndStep();
     }
     catch (const std::exception& e)
@@ -683,35 +653,26 @@ bool WriteScenario(const Scenario& s)
   return ok;
 }
 
-/// Compare what \c container holds with what the targets must read back
-/// with in the scenario's step \c step.
+/// Compare what \c ir holds with what the targets must read back with in
+/// the scenario's step \c step.
 bool CheckStep(const Scenario& s,
                size_t step,
-               fides::DataContainer& container,
+               const fides::OutputBuilder& ir,
                const std::string& where)
 {
   bool ok = true;
   for (const auto& t : s.Targets)
   {
-    vtkPartitionedDataSet* pds = nullptr;
+    const conduit::Node* item = nullptr;
     bool inSchema = true;
     if (s.Collection)
     {
-      auto coll = fides::GetAsVTKPDC(container);
-      inSchema = false;
-      for (unsigned int i = 0; coll && i < coll->GetNumberOfPartitionedDataSets(); ++i)
-      {
-        const char* n = coll->GetMetaData(i)->Get(vtkCompositeDataSet::NAME());
-        if (n && t.Name == n)
-        {
-          pds = coll->GetPartitionedDataSet(i);
-          inSchema = true;
-        }
-      }
+      item = irtest::FindItem(ir, t.Name);
+      inSchema = item != nullptr;
     }
-    else
+    else if (irtest::Items(ir).number_of_children() > 0)
     {
-      pds = fides::GetAsVTKPDS(container);
+      item = &irtest::Items(ir)[0];
     }
     const std::string label = where + (t.Name.empty() ? "" : " item '" + t.Name + "'");
     const std::string expected = Expected(s, t, step);
@@ -722,7 +683,7 @@ bool CheckStep(const Scenario& s,
       ok = Check(expected == "[]", label + ": item missing, expected " + expected) && ok;
       continue;
     }
-    const std::string got = Describe(pds);
+    const std::string got = Describe(ir, item);
     ok = Check(got == expected, label + ": expected " + expected + ", got " + got) && ok;
   }
   return ok;
@@ -730,23 +691,23 @@ bool CheckStep(const Scenario& s,
 
 #if FIDES_USE_VISKORES
 /// CheckStep for the \c index-th step of the file (the scenario's step
-/// \c step), read as Viskores data sets. Every target must be in the
+/// \c step), read through fides::ToViskores. Every target must be in the
 /// schema.
 bool CheckViskoresStep(const Scenario& s, const std::string& filename, size_t index, size_t step)
 {
   const std::string where = s.Label + ": Viskores step " + std::to_string(index);
   fides::io::DataSetReader r(filename, fides::io::DataSetReader::DataModelInput::BPFile);
-  auto m = r.ReadMetaData(cgtest::Paths(filename));
+  auto m = r.ReadMetaData(PathsOf(filename));
   m.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(index));
-  auto c = r.ReadDataSet(cgtest::Paths(filename), m, fides::DataSetType::Viskores);
+  auto ir = r.ReadDataSet(PathsOf(filename), m);
   std::vector<viskores::cont::PartitionedDataSet> items;
   if (s.Collection)
   {
-    items = fides::GetAsViskoresCollection(*c);
+    items = fides::ToViskoresCollection(*ir);
   }
   else
   {
-    items.push_back(fides::GetAsViskoresPDS(*c));
+    items.push_back(fides::ToViskores(*ir));
   }
   if (!Check(items.size() == s.Targets.size(), where + ": wrong number of items"))
   {
@@ -791,7 +752,7 @@ bool ReadScenario(const Scenario& s)
       fides::metadata::MetaData selections;
       for (size_t i = 0; i <= written.size(); ++i)
       {
-        const auto status = reader.PrepareNextStep(cgtest::Paths(filename));
+        const auto status = reader.PrepareNextStep(PathsOf(filename));
         if (i == written.size())
         {
           good = Check(status == fides::StepStatus::EndOfStream,
@@ -808,15 +769,16 @@ bool ReadScenario(const Scenario& s)
         }
         if (s.WithTime)
         {
-          auto md = reader.ReadMetaData(cgtest::Paths(filename));
+          auto md = reader.ReadMetaData(PathsOf(filename));
           good = Check(md.Has(fides::keys::TIME_VALUE()) &&
                          md.Get<fides::metadata::Time>(fides::keys::TIME_VALUE()).Data ==
                            static_cast<double>(written[i]),
                        s.Label + ": stream step " + std::to_string(i) + ": wrong or no time") &&
             good;
         }
-        auto c = reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
-        good = CheckStep(s, written[i], *c, s.Label + ": stream step " + std::to_string(i)) && good;
+        auto ir = reader.ReadDataSet(PathsOf(filename), selections);
+        good =
+          CheckStep(s, written[i], *ir, s.Label + ": stream step " + std::to_string(i)) && good;
       }
     }
     catch (const std::exception& e)
@@ -826,7 +788,7 @@ bool ReadScenario(const Scenario& s)
     try
     {
       fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
-      auto md = reader.ReadMetaData(cgtest::Paths(filename));
+      auto md = reader.ReadMetaData(PathsOf(filename));
       const size_t n = md.Has(fides::keys::NUMBER_OF_STEPS())
         ? md.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS()).NumberOfItems
         : 0;
@@ -847,10 +809,11 @@ bool ReadScenario(const Scenario& s)
       for (size_t i = 0; i < written.size() && i < n; ++i)
       {
         fides::io::DataSetReader r(filename, fides::io::DataSetReader::DataModelInput::BPFile);
-        auto m = r.ReadMetaData(cgtest::Paths(filename));
+        auto m = r.ReadMetaData(PathsOf(filename));
         m.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(i));
-        auto c = r.ReadDataSet(cgtest::Paths(filename), m, fides::DataSetType::VTK);
-        good = CheckStep(s, written[i], *c, s.Label + ": random step " + std::to_string(i)) && good;
+        auto ir = r.ReadDataSet(PathsOf(filename), m);
+        good =
+          CheckStep(s, written[i], *ir, s.Label + ": random step " + std::to_string(i)) && good;
 #if FIDES_USE_VISKORES
         if (s.Viskores)
         {
@@ -871,7 +834,7 @@ bool ReadScenario(const Scenario& s)
       try
       {
         fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
-        const auto groups = reader.GetGroupNames(cgtest::Paths(filename));
+        const auto groups = reader.GetGroupNames(PathsOf(filename));
         good = Check(groups.empty(),
                      s.Label + ": the reader finds " + std::to_string(groups.size()) +
                        " group(s) in a file of one data set" +
@@ -1223,13 +1186,12 @@ bool TestCellGridItems()
 }
 
 /// A cell grid whose scalar array is the variable "time" (an array "time"
-/// without a group), written through FidesWriter: the variable "time" holds
-/// the step's time, so a step with a time is refused before anything is
-/// written (rule 9), in the first step and after a first step without a
-/// time; the steps without a time read back. Written again with the array
-/// in a group (the variable "g/time"), the refused first step is written
-/// with a time, and so are the later steps; the values and the times read
-/// back.
+/// without a group): the variable "time" holds the step's time, so a step
+/// with a time is refused before anything is written (rule 9), in the first
+/// step and after a first step without a time; the steps without a time
+/// read back. Written again with the array in a group (the variable
+/// "g/time"), the refused first step is written with a time, and so are
+/// the later steps; the values and the times read back.
 bool TestCellGridArrayNamedTime(const std::string& engine)
 {
   const std::string label = engine + " cell-grid array named time";
@@ -1239,31 +1201,29 @@ bool TestCellGridArrayNamedTime(const std::string& engine)
       ".bp";
   };
   auto options = [](size_t step, int rank) {
-    cgtest::CellGridOptions o;
+    cgir::CellGridOptions o;
     o.Offset = 10.0 * static_cast<double>(step) + 1000.0 * rank;
     return o;
   };
-  // The grids own the arrays the partitions point to.
-  std::vector<vtkSmartPointer<vtkPartitionedDataSet>> grids;
-  auto partitions = [&](size_t step, const std::string& group) {
-    grids.push_back(cgtest::MakePDS({ cgtest::BuildCellGrid(options(step, Rank)) }));
-    auto cellGrids = fides::ExtractVTKPartitions(grids.back(), {}).CellGrids;
-    for (auto& p : cellGrids)
+  // This rank's cell grid of \c step, its scalar array named "time" in
+  // \c group.
+  auto build = [&](fides::OutputBuilder& b, size_t step, const std::string& group) {
+    conduit::Node& item = cgir::AddItem(b);
+    cgir::AddCellGridPartition(b, item, options(step, Rank));
+    conduit::Node& attributes = item["partitions"][0]["cell_grid"]["attributes"];
+    for (conduit::index_t a = 0; a < attributes.number_of_children(); ++a)
     {
-      for (auto& attr : p.Attributes)
+      if (attributes[a]["name"].as_string() != "scalar0")
       {
-        if (attr.Name != "scalar0")
-        {
-          continue;
-        }
-        for (auto& perType : attr.PerCellType)
-        {
-          perType.Roles["values"].Group = group;
-          perType.Roles["values"].ArrayName = "time";
-        }
+        continue;
+      }
+      conduit::Node& perType = attributes[a]["per_cell_type"];
+      for (conduit::index_t k = 0; k < perType.number_of_children(); ++k)
+      {
+        perType[k]["roles/values/group"] = group;
+        perType[k]["roles/values/array_name"] = "time";
       }
     }
-    return cellGrids;
   };
   // Per step: the array's group, whether the step sets a time, and
   // whether the write must be refused.
@@ -1285,13 +1245,13 @@ bool TestCellGridArrayNamedTime(const std::string& engine)
     const std::string name = filename(c.Which);
     if (Rank == 0)
     {
-      cgtest::RemoveBP(name);
+      irtest::RemoveBP(name);
     }
     Barrier();
     std::vector<size_t> written;
     try
     {
-      auto writer = MakeFidesWriter(name, engine);
+      auto writer = MakeWriter(name, engine);
       for (size_t step = 0; step < c.WithTime.size(); ++step)
       {
         writer->BeginStep();
@@ -1302,7 +1262,9 @@ bool TestCellGridArrayNamedTime(const std::string& engine)
         std::string error;
         try
         {
-          writer->Write(partitions(step, c.Groups[step]));
+          fides::OutputBuilder b;
+          build(b, step, c.Groups[step]);
+          writer->Write(b);
           writer->EndStep();
         }
         catch (const std::exception& e)
@@ -1339,7 +1301,7 @@ bool TestCellGridArrayNamedTime(const std::string& engine)
         fides::metadata::MetaData selections;
         for (size_t i = 0; i <= written.size(); ++i)
         {
-          const auto status = reader.PrepareNextStep(cgtest::Paths(name));
+          const auto status = reader.PrepareNextStep(PathsOf(name));
           if (i == written.size())
           {
             ok = Check(status == fides::StepStatus::EndOfStream, where + ": more steps") && ok;
@@ -1354,17 +1316,17 @@ bool TestCellGridArrayNamedTime(const std::string& engine)
           }
           if (c.WithTime[step])
           {
-            auto md = reader.ReadMetaData(cgtest::Paths(name));
+            auto md = reader.ReadMetaData(PathsOf(name));
             ok = Check(md.Has(fides::keys::TIME_VALUE()) &&
                          md.Get<fides::metadata::Time>(fides::keys::TIME_VALUE()).Data ==
                            0.5 * static_cast<double>(step),
                        at + ": wrong or no time") &&
               ok;
           }
-          auto container =
-            reader.ReadDataSet(cgtest::Paths(name), selections, fides::DataSetType::VTK);
-          auto pds = fides::GetAsVTKPDS(*container);
-          if (!Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
+          auto ir = reader.ReadDataSet(PathsOf(name), selections);
+          const conduit::Node& items = irtest::Items(*ir);
+          const conduit::Node* item = items.number_of_children() > 0 ? &items[0] : nullptr;
+          if (!Check(item && irtest::NumberOfPartitions(*item) == Size,
                      at + ": expected one partition per rank"))
           {
             ok = false;
@@ -1372,9 +1334,10 @@ bool TestCellGridArrayNamedTime(const std::string& engine)
           }
           for (int r = 0; r < Size; ++r)
           {
-            ok = cgtest::CheckCellGrid(pds->GetPartitionAsDataObject(static_cast<unsigned int>(r)),
-                                       options(step, r),
-                                       at + " partition " + std::to_string(r)) &&
+            ok = cgir::CheckCellGrid(*ir,
+                                     (*item)["partitions"][r],
+                                     options(step, r),
+                                     at + " partition " + std::to_string(r)) &&
               ok;
           }
         }
@@ -1405,7 +1368,7 @@ bool TestFieldNameClash()
   const std::string filename = "test-write-step-rules-" + std::to_string(Size) + "-clash.bp";
   if (Rank == 0)
   {
-    cgtest::RemoveBP(filename);
+    irtest::RemoveBP(filename);
   }
   Barrier();
   auto image = [](fides::FieldAssociation association, double value) {
@@ -1473,25 +1436,30 @@ bool TestFieldNameClash()
     try
     {
       fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
-      auto md = reader.ReadMetaData(cgtest::Paths(filename));
+      auto md = reader.ReadMetaData(PathsOf(filename));
       ok = Check(md.Has(fides::keys::NUMBER_OF_STEPS()) &&
                    md.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS()).NumberOfItems == 1,
                  label + ": expected one step") &&
         ok;
-      auto c = cgtest::ReadVTK(filename);
-      auto pds = fides::GetAsVTKPDS(*c);
-      ok = Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
+      auto ir = cgir::ReadIR(filename);
+      const conduit::Node& items = irtest::Items(*ir);
+      const conduit::Node* item = items.number_of_children() == 1 ? &items[0] : nullptr;
+      ok = Check(item && irtest::NumberOfPartitions(*item) == Size,
                  label + ": expected one partition per rank") &&
         ok;
-      for (unsigned int i = 0; ok && i < pds->GetNumberOfPartitions(); ++i)
+      for (conduit::index_t i = 0; ok && i < irtest::NumberOfPartitions(*item); ++i)
       {
-        auto* ds = vtkDataSet::SafeDownCast(pds->GetPartition(i));
-        auto* f = ds ? ds->GetPointData()->GetArray("f") : nullptr;
-        ok = Check(f && f->GetNumberOfTuples() == 8 && f->GetComponent(7, 0) == 3.0,
+        const conduit::Node& part = (*item)["partitions"][i];
+        const conduit::Node* f = irtest::FindField(part, "f", "points");
+        const auto fv =
+          f ? irtest::AsDoubles(fides::BufferFromNode(*ir, *f, "values")) : std::vector<double>{};
+        ok = Check(fv.size() == 8 && fv[7] == 3.0,
                    label + ": partition " + std::to_string(i) + " has no point field 'f' of 3") &&
           ok;
-        auto* g = ds ? ds->GetCellData()->GetArray("f") : nullptr;
-        ok = Check(g && g->GetNumberOfTuples() == 1 && g->GetComponent(0, 0) == 4.0,
+        const conduit::Node* g = irtest::FindField(part, "f", "cells");
+        const auto gv =
+          g ? irtest::AsDoubles(fides::BufferFromNode(*ir, *g, "values")) : std::vector<double>{};
+        ok = Check(gv.size() == 1 && gv[0] == 4.0,
                    label + ": partition " + std::to_string(i) + " has no cell field 'f' of 4") &&
           ok;
       }
@@ -1518,9 +1486,12 @@ bool TestReservedNames()
   bool ok = true;
   const std::string itemName = "an item has an empty name";
   {
+    // DataSetWriter writes a single unnamed item as one data set, so the
+    // item without a name is written next to item "a" (without data in
+    // this step) to make the IR a collection.
     auto s = Collection(
       "item name empty", { { "", "img", { "SE" } }, { "a", "img", { "ES" } } }, { itemName });
-    s.ItemOrder = { { 0 }, { 1 } };
+    s.ItemOrder = { { 0, 1 }, { 1 } };
     ok = Run(s) && ok;
   }
   // An item "a" with a point field "dims" and an item "a/points" with
@@ -1553,8 +1524,8 @@ bool TestReservedNames()
 /// field and a cell field may share a name, and a field may have the name
 /// of a variable the writer defines itself, or of the step's time: with a
 /// time in every step, the fields and the times read back (ReadScenario
-/// checks both), as VTK data sets, and as Viskores data sets but for
-/// polydata, which the Viskores backend does not read.
+/// checks both), as IR, and through fides::ToViskores but for polydata,
+/// which the Viskores backend does not read.
 bool TestFieldNames()
 {
   bool ok = true;
@@ -1597,10 +1568,11 @@ bool TestFieldNames()
 /// The reader finds the groups of a file by the coordinate variable of
 /// its data set ("dims" for an image, "x_array" for a rectilinear grid,
 /// "coordinates" for an unstructured grid) under a prefix. A field named
-/// like that variable is written to "points/dims" or "cells/dims", which the reader does not take for the
-/// data set of a group "points", since the file has "dims" too: the file
-/// reads back as one data set, without groups (see ReadScenario), on which
-/// vtkFidesReader depends.
+/// like that variable is written to "points/dims" or "cells/dims", which
+/// the reader does not take for the data set of a group "points", since the
+/// file has "dims" too: the file reads back as one data set, without groups
+/// (see ReadScenario), on which vtkFidesReader depends. (The "field_data/"
+/// variant is in test-ir-write, TestWholeDataSetFieldRules.)
 bool TestFieldGroups()
 {
   bool ok = true;
@@ -1718,7 +1690,7 @@ bool TestDropPartitionsWithoutData()
   const std::string filename = "test-write-step-rules-" + std::to_string(Size) + "-drop.bp";
   if (Rank == 0)
   {
-    cgtest::RemoveBP(filename);
+    irtest::RemoveBP(filename);
   }
   Barrier();
   bool ok = true;
@@ -1740,9 +1712,9 @@ bool TestDropPartitionsWithoutData()
   Barrier();
   if (Rank == 0 && ok)
   {
-    auto c = cgtest::ReadVTK(filename);
-    auto pds = fides::GetAsVTKPDS(*c);
-    ok = Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
+    auto ir = cgir::ReadIR(filename);
+    const conduit::Node& items = irtest::Items(*ir);
+    ok = Check(items.number_of_children() == 1 && irtest::NumberOfPartitions(items[0]) == Size,
                "drop partitions without data: expected one partition per rank");
   }
   ok = AllRanks(ok);
@@ -1751,6 +1723,47 @@ bool TestDropPartitionsWithoutData()
     std::cout << (ok ? "passed: " : "FAILED: ") << "drop partitions without data" << std::endl;
   }
   return ok;
+}
+
+/// The node named \c name of an assembly (depth first), or nullptr.
+const conduit::Node* FindAssemblyNode(const conduit::Node& node, const std::string& name)
+{
+  if (node.has_child("name") && node["name"].as_string() == name)
+  {
+    return &node;
+  }
+  if (node.has_child("children"))
+  {
+    for (conduit::index_t c = 0; c < node["children"].number_of_children(); ++c)
+    {
+      if (const conduit::Node* found = FindAssemblyNode(node["children"][c], name))
+      {
+        return found;
+      }
+    }
+  }
+  return nullptr;
+}
+
+/// The node named \c name of the assembly of \c ir, or nullptr.
+const conduit::Node* FindAssemblyNode(const fides::OutputBuilder& ir, const std::string& name)
+{
+  const conduit::Node& root = ir.GetOutputNode();
+  return root.has_child("assembly") ? FindAssemblyNode(root["assembly"], name) : nullptr;
+}
+
+/// The items an assembly node lists (its datasets).
+std::vector<std::string> AssemblyDatasets(const conduit::Node& node)
+{
+  std::vector<std::string> out;
+  if (node.has_child("datasets"))
+  {
+    for (conduit::index_t d = 0; d < node["datasets"].number_of_children(); ++d)
+    {
+      out.push_back(node["datasets"][d].as_string());
+    }
+  }
+  return out;
 }
 
 /// Rule 2 and the assembly: an assembly that references an item left out
@@ -1762,7 +1775,7 @@ bool TestAssemblyWithItemLeftOut()
   const std::string filename = "test-write-step-rules-" + std::to_string(Size) + "-assembly.bp";
   if (Rank == 0)
   {
-    cgtest::RemoveBP(filename);
+    irtest::RemoveBP(filename);
   }
   Barrier();
   bool ok = true;
@@ -1795,27 +1808,21 @@ bool TestAssemblyWithItemLeftOut()
   {
     try
     {
-      auto c = cgtest::ReadVTK(filename);
-      auto coll = fides::GetAsVTKPDC(*c);
-      auto* a = coll ? coll->GetDataAssembly() : nullptr;
-      ok = Check(coll && coll->GetNumberOfPartitionedDataSets() == 1,
+      auto ir = cgir::ReadIR(filename);
+      const conduit::Node& items = irtest::Items(*ir);
+      ok = Check(items.number_of_children() == 1 && irtest::ItemName(items[0]) == "a",
                  label + ": expected item 'a' alone") &&
         ok;
-      ok = Check(a != nullptr, label + ": no assembly") && ok;
-      if (a)
+      ok = Check(ir->GetOutputNode().has_child("assembly"), label + ": no assembly") && ok;
+      const conduit::Node* both = FindAssemblyNode(*ir, "both");
+      const conduit::Node* onlyB = FindAssemblyNode(*ir, "onlyB");
+      ok = Check(both && onlyB, label + ": assembly nodes missing") && ok;
+      if (both && onlyB)
       {
-        const int both = a->FindFirstNodeWithName("both");
-        const int onlyB = a->FindFirstNodeWithName("onlyB");
-        ok = Check(both >= 0 && onlyB >= 0, label + ": assembly nodes missing") && ok;
-        if (both >= 0 && onlyB >= 0)
-        {
-          ok = Check(a->GetDataSetIndices(both, false) == std::vector<unsigned int>{ 0 },
-                     label + ": node 'both' must hold item 'a' alone") &&
-            ok;
-          ok = Check(a->GetDataSetIndices(onlyB, false).empty(),
-                     label + ": node 'onlyB' must be empty") &&
-            ok;
-        }
+        ok = Check(AssemblyDatasets(*both) == std::vector<std::string>{ "a" },
+                   label + ": node 'both' must hold item 'a' alone") &&
+          ok;
+        ok = Check(AssemblyDatasets(*onlyB).empty(), label + ": node 'onlyB' must be empty") && ok;
       }
     }
     catch (const std::exception& e)
@@ -1845,7 +1852,7 @@ bool TestAssemblyChecks()
     "test-write-step-rules-" + std::to_string(Size) + "-assembly-checks.bp";
   if (Rank == 0)
   {
-    cgtest::RemoveBP(filename);
+    irtest::RemoveBP(filename);
   }
   Barrier();
   fides::PartitionInfo data;
@@ -1935,17 +1942,16 @@ bool TestAssemblyChecks()
     try
     {
       fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
-      auto md = reader.ReadMetaData(cgtest::Paths(filename));
+      auto md = reader.ReadMetaData(PathsOf(filename));
       ok = Check(md.Has(fides::keys::NUMBER_OF_STEPS()) &&
                    md.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS()).NumberOfItems == 1,
                  label + ": expected one step") &&
         ok;
-      auto c = cgtest::ReadVTK(filename);
-      auto coll = fides::GetAsVTKPDC(*c);
-      auto* a = coll ? coll->GetDataAssembly() : nullptr;
-      const int node = a ? a->FindFirstNodeWithName("data") : -1;
-      ok = Check(coll && coll->GetNumberOfPartitionedDataSets() == 1 && node >= 0 &&
-                   a->GetDataSetIndices(node, false) == std::vector<unsigned int>{ 0 },
+      auto ir = cgir::ReadIR(filename);
+      const conduit::Node& readItems = irtest::Items(*ir);
+      const conduit::Node* node = FindAssemblyNode(*ir, "data");
+      ok = Check(readItems.number_of_children() == 1 && irtest::ItemName(readItems[0]) == "a" &&
+                   node && AssemblyDatasets(*node) == std::vector<std::string>{ "a" },
                  label + ": expected item 'a' alone, under node 'data'") &&
         ok;
     }
@@ -1962,53 +1968,12 @@ bool TestAssemblyChecks()
   return ok;
 }
 
-/// The error messages VTK logs while a test runs.
-int VTKErrors = 0;
-
-void CountVTKError(void*, const vtkLogger::Message&)
-{
-  ++VTKErrors;
-}
-
-/// Item \c name, with index \c index, read back from \c coll: its NAME
-/// metadata is exact, and a node of the auto-names subtree points at it
-/// alone. Returns an error message, or an empty string.
-std::string CheckItemName(vtkPartitionedDataSetCollection* coll,
-                          unsigned int index,
-                          const std::string& name)
-{
-  if (!coll || index >= coll->GetNumberOfPartitionedDataSets())
-  {
-    return "item " + std::to_string(index) + " missing";
-  }
-  const char* got = coll->GetMetaData(index)->Get(vtkCompositeDataSet::NAME());
-  if (!got || name != got)
-  {
-    return "item " + std::to_string(index) + " is named '" + (got ? got : "") + "', expected '" +
-      name + "'";
-  }
-  auto* a = coll->GetDataAssembly();
-  const int names = a ? a->FindFirstNodeWithName(fides::kAutoNamesAssemblySubtree) : -1;
-  if (names < 0)
-  {
-    return "no auto-names subtree";
-  }
-  for (int node : a->GetChildNodes(names, /*traverse_subtree=*/false))
-  {
-    if (a->GetDataSetIndices(node, false) == std::vector<unsigned int>{ index })
-    {
-      return {};
-    }
-  }
-  return "no auto-names node points at item '" + name + "' alone";
-}
-
 /// Collection item names are plain labels: any non-empty string is written
 /// and read back exactly, the names VTK's assembly node names cannot have
-/// included (VTK reserves "dataset", and "dataset_<i>"
-/// is the name FidesDataSetWriter gives an unnamed item). The VTK builder makes a
-/// node name for each in the auto-names subtree, without logging a VTK
-/// error, and an assembly references the items by their names.
+/// included (VTK reserves "dataset", and "dataset_<i>" is the name VTK's
+/// writer gives an unnamed item), an assembly references the items by their
+/// names, and the reader selects items by their names. Items without a name
+/// are not a collection DataSetWriter can write: they are refused.
 bool TestItemNames()
 {
   const std::string label = "item names";
@@ -2017,34 +1982,27 @@ bool TestItemNames()
   const std::string namedFile = "test-write-step-rules-" + std::to_string(Size) + "-item-names.bp";
   if (Rank == 0)
   {
-    cgtest::RemoveBP(unnamedFile);
-    cgtest::RemoveBP(namedFile);
+    irtest::RemoveBP(unnamedFile);
+    irtest::RemoveBP(namedFile);
   }
   Barrier();
   const std::vector<std::string> names{ "dataset_0", "damage", "a b", "1a", "dataset", "#dataset" };
   bool ok = true;
   try
   {
-    // Unnamed items, through FidesDataSetWriter.
-    std::unique_ptr<fides::io::FidesDataSetWriter> writer;
-#if FIDES_USE_MPI
-    if (Size > 1)
-    {
-      writer.reset(new fides::io::FidesDataSetWriter(unnamedFile, MPI_COMM_WORLD));
-    }
-#endif
-    if (!writer)
-    {
-      writer.reset(new fides::io::FidesDataSetWriter(unnamedFile));
-    }
+    // Unnamed items, through DataSetWriter: two items make a collection,
+    // whose items must have names.
+    auto writer = MakeWriter(unnamedFile);
     Scenario s;
     Target t{ "", "img", { "S" } };
-    auto coll = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
-    coll->SetPartitionedDataSet(0, Build(s, t, 0));
-    coll->SetPartitionedDataSet(1, Build(s, t, 0));
+    fides::OutputBuilder b;
+    BuildItem(b, irtest::AddItem(b), s, t, 0);
+    BuildItem(b, irtest::AddItem(b), s, t, 0);
     writer->BeginStep();
-    writer->WriteCollection(fides::VTKPDC(coll));
-    writer->EndStep();
+    ok = irtest::ThrowsOnAllRanks(
+           [&]() { writer->Write(b); }, "an item has an empty name", label + ": unnamed items") &&
+      ok;
+    ok = Check(!writer->IsStepOpen(), label + ": the refused step is still open") && ok;
     writer->Close();
 
     // Named items, with an assembly, through FidesWriter.
@@ -2074,35 +2032,31 @@ bool TestItemNames()
   Barrier();
   if (Rank == 0 && ok)
   {
-    VTKErrors = 0;
-    vtkLogger::AddCallback("count-errors", CountVTKError, nullptr, vtkLogger::VERBOSITY_ERROR);
     try
     {
-      auto c = cgtest::ReadVTK(unnamedFile);
-      auto coll = fides::GetAsVTKPDC(*c);
-      for (unsigned int i = 0; i < 2; ++i)
+      auto ir = cgir::ReadIR(namedFile);
+      const conduit::Node& items = irtest::Items(*ir);
+      ok = Check(items.number_of_children() == static_cast<conduit::index_t>(names.size()),
+                 label + ": expected " + std::to_string(names.size()) + " items") &&
+        ok;
+      for (conduit::index_t i = 0;
+           i < items.number_of_children() && i < static_cast<conduit::index_t>(names.size());
+           ++i)
       {
-        const std::string error = CheckItemName(coll, i, "dataset_" + std::to_string(i));
-        ok = Check(error.empty(), label + ": unnamed items: " + error) && ok;
+        const std::string got = irtest::ItemName(items[i]);
+        ok = Check(got == names[static_cast<size_t>(i)],
+                   label + ": item " + std::to_string(i) + " is named '" + got + "', expected '" +
+                     names[static_cast<size_t>(i)] + "'") &&
+          ok;
       }
-
-      c = cgtest::ReadVTK(namedFile);
-      coll = fides::GetAsVTKPDC(*c);
-      for (unsigned int i = 0; i < names.size(); ++i)
-      {
-        const std::string error = CheckItemName(coll, i, names[i]);
-        ok = Check(error.empty(), label + ": " + error) && ok;
-      }
-      auto* a = coll ? coll->GetDataAssembly() : nullptr;
-      const int odd = a ? a->FindFirstNodeWithName("odd") : -1;
-      ok = Check(odd >= 0 && a->GetDataSetIndices(odd, false) == std::vector<unsigned int>{ 1, 3 },
+      const conduit::Node* odd = FindAssemblyNode(*ir, "odd");
+      ok = Check(odd && AssemblyDatasets(*odd) == std::vector<std::string>{ "damage", "1a" },
                  label + ": node 'odd' must hold items 'damage' and '1a'") &&
         ok;
 
       // Selecting items by their names.
-      c = cgtest::ReadVTK(namedFile, { "a b", "damage" });
-      coll = fides::GetAsVTKPDC(*c);
-      ok = Check(coll && coll->GetNumberOfPartitionedDataSets() == 2,
+      ir = cgir::ReadIR(namedFile, { "a b", "damage" });
+      ok = Check(irtest::Items(*ir).number_of_children() == 2,
                  label + ": expected the 2 items selected") &&
         ok;
     }
@@ -2110,9 +2064,6 @@ bool TestItemNames()
     {
       ok = Check(false, label + ": read threw: " + e.what());
     }
-    vtkLogger::RemoveCallback("count-errors");
-    ok =
-      Check(VTKErrors == 0, label + ": VTK logged " + std::to_string(VTKErrors) + " errors") && ok;
   }
   ok = AllRanks(FromRank0(ok) && ok);
   if (Rank == 0)
@@ -2134,7 +2085,6 @@ int main(int argc, char** argv)
   (void)argc;
   (void)argv;
 #endif
-  cgtest::EnsureCellGridRegistration();
 
   bool ok = TestSingle();
   ok = TestCellGridStatic() && ok;

@@ -11,18 +11,13 @@
 #ifndef fides_datamodel_CellSet_H_
 #define fides_datamodel_CellSet_H_
 
-#include <fides/DataContainer.h>
 #include <fides/internal/Array.h>
 #include <fides/internal/DataModel.h>
 #include <fides/internal/Value.h>
 
-#if FIDES_USE_VISKORES
-#include <fides/xgc/XGCCommon.h>
+#include <fides/internal/XGCCommon.h>
 
-#include <viskores/cont/ArrayHandleSOA.h>
-#include <viskores/cont/PartitionedDataSet.h>
-#include <viskores/cont/UnknownCellSet.h>
-#endif
+#include <cstdint>
 
 namespace fides
 {
@@ -36,60 +31,46 @@ namespace datamodel
 /// an abstract class that establishes the API.
 struct CellSetBase : public DataModelBase
 {
-  /// Reads and returns cell set tokens via the OutputBuilder.
+  /// Reads data and appends one \c cell_set IR node (docs/dev/ir.md) per
+  /// block to \c blocks (a list node), binding buffers through \c builder.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
   ///
-  /// Legacy single-pass entry point — issues \c DataSource reads inline.
-  /// Concrete subclasses are being converted to the two-pass
-  /// \c CollectReadRequests / \c EmitTokens flow; until conversion is
-  /// complete, the default \c EmitTokens implementation falls back to
-  /// calling \c Read.
-  virtual std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
-                                   DataSourcesType& sources,
-                                   const fides::metadata::MetaData& selections,
-                                   OutputBuilder& builder) = 0;
+  /// Legacy single-pass entry point that issues \c DataSource reads
+  /// inline. Subclasses on the two-pass \c CollectReadRequests / \c Emit
+  /// flow read through the plan; the default \c Emit falls back to \c Read.
+  virtual void Read(const std::unordered_map<std::string, std::string>& paths,
+                    DataSourcesType& sources,
+                    const fides::metadata::MetaData& selections,
+                    OutputBuilder& builder,
+                    conduit::Node& blocks) = 0;
 
   /// Two-pass plan phase: append the \c ReadRequest entries this cell
-  /// set needs to satisfy a subsequent \c EmitTokens call. Default:
+  /// set needs to satisfy a subsequent \c Emit call. Default:
   /// no-op (subclass still uses legacy \c Read via the default
-  /// \c EmitTokens).
+  /// \c Emit).
   virtual void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
                                    DataSourcesType& sources,
                                    const fides::metadata::MetaData& selections,
                                    std::vector<ReadRequest>& out);
 
-  /// Two-pass emit phase: pull \c RawArrays out of \c results and emit
-  /// the corresponding \c OutputBuilder tokens. Default: ignores
+  /// Two-pass emit phase: pull \c RawArrays out of \c results and append
+  /// the per-block \c cell_set nodes to \c blocks. Default: ignores
   /// \c results and delegates to legacy \c Read.
-  virtual std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
-                                         DataSourcesType& sources,
-                                         const fides::metadata::MetaData& selections,
-                                         const ReadResultMap& results,
-                                         OutputBuilder& builder);
+  virtual void Emit(const std::unordered_map<std::string, std::string>& paths,
+                    DataSourcesType& sources,
+                    const fides::metadata::MetaData& selections,
+                    const ReadResultMap& results,
+                    OutputBuilder& builder,
+                    conduit::Node& blocks);
 
-  /// This is called after all data is read from disk/buffers,
-  /// enabling any work that needs to access array values and other
-  /// dataset data.
-  virtual void PostRead(fides::DataContainer&, const fides::metadata::MetaData&);
-
-  /// A cell set without cells, for a partition that EmitTokens returned no
-  /// token for, or \c InvalidToken when this kind cannot make one.
-  virtual size_t CreateCellSetWithoutCells(OutputBuilder&) { return OutputBuilder::InvalidToken; }
+  /// Give \c partition a cell set without cells when this kind can make
+  /// one and the partition has none: a cell set with no blocks to read (a
+  /// polydata schema that lists no kinds of cells) has no blocks to count.
+  /// Default: nothing.
+  virtual void CreateCellSetWithoutCells(conduit::Node& /*partition*/) {}
 
   virtual ~CellSetBase(){};
-
-protected:
-#if FIDES_USE_VISKORES
-  virtual void ProcessViskores(std::vector<viskores::cont::DataSet>&,
-                               const fides::metadata::MetaData&)
-  {
-  }
-#endif
-
-#if FIDES_USE_VTK
-  virtual void ProcessVTK(fides::VTKCollection&, const fides::metadata::MetaData&) {}
-#endif
 };
 
 /// \brief Data model object for cell sets.
@@ -104,13 +85,14 @@ struct CellSet : public DataModelBase
   /// Overridden to handle CellSet specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns cell set tokens via the OutputBuilder.
+  /// Reads and appends one \c cell_set IR node per block.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
-  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
-                           DataSourcesType& sources,
-                           const fides::metadata::MetaData& selections,
-                           OutputBuilder& builder);
+  void Read(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            OutputBuilder& builder,
+            conduit::Node& blocks);
 
   /// Two-pass plan phase: forwards to the underlying CellSetBase.
   void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
@@ -119,19 +101,15 @@ struct CellSet : public DataModelBase
                            std::vector<ReadRequest>& out);
 
   /// Two-pass emit phase: forwards to the underlying CellSetBase.
-  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
-                                 DataSourcesType& sources,
-                                 const fides::metadata::MetaData& selections,
-                                 const ReadResultMap& results,
-                                 OutputBuilder& builder);
-
-  /// This is called after all data is read from disk/buffers,
-  /// enabling any work that needs to access array values and other
-  /// dataset data.
-  void PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections);
+  void Emit(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            const ReadResultMap& results,
+            OutputBuilder& builder,
+            conduit::Node& blocks);
 
   /// Forwards to the underlying CellSetBase.
-  size_t CreateCellSetWithoutCells(OutputBuilder& builder);
+  void CreateCellSetWithoutCells(conduit::Node& partition);
 
 private:
   std::unique_ptr<CellSetBase> CellSetImpl = nullptr;
@@ -146,35 +124,28 @@ struct CellSetSingleType : public CellSetBase
   /// Overridden to handle CellSetSingleType specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns cell set tokens via the OutputBuilder.
+  /// Reads and appends one \c cell_set IR node per block.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
-  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
-                           DataSourcesType& sources,
-                           const fides::metadata::MetaData& selections,
-                           OutputBuilder& builder) override;
+  void Read(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            OutputBuilder& builder,
+            conduit::Node& blocks) override;
 
   void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
                            DataSourcesType& sources,
                            const fides::metadata::MetaData& selections,
                            std::vector<ReadRequest>& out) override;
 
-  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
-                                 DataSourcesType& sources,
-                                 const fides::metadata::MetaData& selections,
-                                 const ReadResultMap& results,
-                                 OutputBuilder& builder) override;
+  void Emit(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            const ReadResultMap& results,
+            OutputBuilder& builder,
+            conduit::Node& blocks) override;
 
 protected:
-#if FIDES_USE_VISKORES
-  /// This is called after all data is read from disk/buffers,
-  /// enabling any work that needs to access array values and other
-  /// dataset data. In this case, it is necessary to know the number
-  /// of points to create the Viskores cellset.
-  void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
-                       const fides::metadata::MetaData& selections) override;
-#endif
-
   std::pair<unsigned char, int> CellInformation;
   std::vector<fides::RawArray> ConnectivityArrays;
   std::optional<DataModelBase::ReadCacheKey> CacheKey;
@@ -189,35 +160,28 @@ struct CellSetExplicit : public CellSetBase
   /// Overridden to handle CellSetExplicit specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns cell set tokens via the OutputBuilder.
+  /// Reads and appends one \c cell_set IR node per block.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
-  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
-                           DataSourcesType& sources,
-                           const fides::metadata::MetaData& selections,
-                           OutputBuilder& builder) override;
+  void Read(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            OutputBuilder& builder,
+            conduit::Node& blocks) override;
 
   void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
                            DataSourcesType& sources,
                            const fides::metadata::MetaData& selections,
                            std::vector<ReadRequest>& out) override;
 
-  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
-                                 DataSourcesType& sources,
-                                 const fides::metadata::MetaData& selections,
-                                 const ReadResultMap& results,
-                                 OutputBuilder& builder) override;
+  void Emit(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            const ReadResultMap& results,
+            OutputBuilder& builder,
+            conduit::Node& blocks) override;
 
 protected:
-#if FIDES_USE_VISKORES
-  /// This is called after all data is read from disk/buffers,
-  /// enabling any work that needs to access array values and other
-  /// dataset data. In this case, it is necessary to know the number
-  /// of points to create the Viskores cellset.
-  void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
-                       const fides::metadata::MetaData& selections) override;
-#endif
-
   std::unique_ptr<Array> CellTypes = nullptr;
   std::unique_ptr<Array> NumberOfVertices = nullptr;
   std::unique_ptr<Array> Connectivity = nullptr;
@@ -239,39 +203,34 @@ struct CellSetPolyData : public CellSetBase
   /// Overridden to handle CellSetPolyData specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns cell set tokens via the OutputBuilder.
-  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
-                           DataSourcesType& sources,
-                           const fides::metadata::MetaData& selections,
-                           OutputBuilder& builder) override;
+  /// Reads and appends one \c cell_set IR node per block.
+  void Read(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            OutputBuilder& builder,
+            conduit::Node& blocks) override;
 
   void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
                            DataSourcesType& sources,
                            const fides::metadata::MetaData& selections,
                            std::vector<ReadRequest>& out) override;
 
-  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
-                                 DataSourcesType& sources,
-                                 const fides::metadata::MetaData& selections,
-                                 const ReadResultMap& results,
-                                 OutputBuilder& builder) override;
+  void Emit(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            const ReadResultMap& results,
+            OutputBuilder& builder,
+            conduit::Node& blocks) override;
 
   /// A vtkPolyData partition whose schema lists no cell roles (no
   /// partition had cells in the first step written) has no blocks to
-  /// count, so its partitions get their cell sets here.
-  size_t CreateCellSetWithoutCells(OutputBuilder& builder) override;
-
-#if FIDES_USE_VISKORES
-  /// Viskores has no native polydata. Flatten the four cell-array roles
-  /// into a single CellSetExplicit so downstream Viskores filters can
-  /// still consume the data; strips are expanded to triangles.
-  void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
-                       const fides::metadata::MetaData& selections) override;
-#endif
+  /// count, so its partitions get their cell sets here: a polydata cell
+  /// set without roles.
+  void CreateCellSetWithoutCells(conduit::Node& partition) override;
 
   /// One vtkPolyData cell-array role. \c Offsets / \c Connectivity are
   /// non-null when the role appears in the JSON schema; the raw vectors
-  /// are populated by EmitTokens after the read plan executes. Public so
+  /// are populated by Emit after the read plan executes. Public so
   /// helpers in CellSet.cxx can populate it during ProcessJSON.
   struct Role
   {
@@ -298,30 +257,23 @@ struct CellSetStructured : public CellSetBase
   /// Overridden to handle CellSetSingleType specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns cell set tokens via the OutputBuilder.
+  /// Reads and appends one \c cell_set IR node per block.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
-  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
-                           DataSourcesType& sources,
-                           const fides::metadata::MetaData& selections,
-                           OutputBuilder& builder) override;
+  void Read(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            OutputBuilder& builder,
+            conduit::Node& blocks) override;
 
 protected:
-#if FIDES_USE_VISKORES
-  /// This is called after all data is read from disk/buffers,
-  /// enabling any work that needs to access array values and other
-  /// dataset data. In this case, the dimensions, origin, and spacing
-  /// can be read from file, which is not available at Read() time.
-  void ProcessViskores(std::vector<viskores::cont::DataSet>&,
-                       const fides::metadata::MetaData&) override;
-#endif
-
 private:
   std::unique_ptr<Value> Dimensions = nullptr;
-  std::vector<fides::RawArray> DimensionArrays;
+  // Global index of each block's first point (the extent start). Optional:
+  // nullptr for schemas that do not record it, in which case a start is
+  // only known when the dimensions come from variable_dimensions.
+  std::unique_ptr<Value> Start = nullptr;
 };
-
-#if FIDES_USE_VISKORES
 
 /// \brief Class to read XGC 2.5D cell set.
 ///
@@ -337,28 +289,21 @@ struct CellSetXGC : public CellSetBase
   /// Overridden to handle CellSetXGC specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns cell set tokens via the OutputBuilder.
+  /// Reads and appends one \c cell_set IR node per block.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
-  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
-                           DataSourcesType& sources,
-                           const fides::metadata::MetaData& selections,
-                           OutputBuilder& builder) override;
-
-  // cuda doesn't like this class being private...
-  class CalcPsi;
-
-protected:
-  void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
-                       const fides::metadata::MetaData& selections) override;
+  void Read(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            OutputBuilder& builder,
+            conduit::Node& blocks) override;
 
 private:
   std::unique_ptr<Array> CellConnectivity = nullptr;
-  viskores::cont::ArrayHandle<viskores::Int32> StoredCellConnectivity;
-  std::vector<XGCBlockInfo> StoredBlocksInfo;
-  viskores::Id NumberOfPlanes = -1;
+  /// Per-plane triangle connectivity (static across steps).
+  fides::RawArray CellConnectivityArray;
+  int64_t NumberOfPlanes = -1;
   bool ConnectivityRead = false;
-  bool StoredIsPeriodic = true;
   std::unique_ptr<XGCCommon> CommonImpl;
 };
 
@@ -371,48 +316,23 @@ struct CellSetGTC : public CellSetBase
   /// Overridden to handle CellSetGTC specific items.
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
 
-  /// Reads and returns cell set tokens via the OutputBuilder.
+  /// Reads and appends one \c cell_set IR node per block.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
-  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
-                           DataSourcesType& sources,
-                           const fides::metadata::MetaData& selections,
-                           OutputBuilder& builder) override;
-
-protected:
-  void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
-                       const fides::metadata::MetaData& selections) override;
+  void Read(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            OutputBuilder& builder,
+            conduit::Node& blocks) override;
 
 private:
-  using GTCCoordsType32 = viskores::cont::ArrayHandleSOA<viskores::Vec3f_32>;
-  using GTCCoordsType64 = viskores::cont::ArrayHandleSOA<viskores::Vec3f_64>;
-
+  /// igrid / index_shift are static across steps: read once, re-bound
+  /// into every step's IR.
   bool IsCached = false;
-  viskores::cont::UnknownCellSet CachedCellSet;
-
-  void ComputeCellSet(viskores::cont::DataSet& dataSet);
-
-  template <typename T, typename C>
-  std::vector<viskores::Id> ComputeConnectivity(
-    const viskores::cont::ArrayHandle<viskores::Vec<T, 3>, C>& coords,
-    const viskores::cont::ArrayHandle<int>& igrid,
-    const viskores::cont::ArrayHandle<int>& indexShift);
-
-  // ArrayHandles wrapping the deferred-read igrid / index_shift buffers.
-  // Populated in Read(); buffers are filled by the flush before
-  // ProcessViskores() consumes them.
-  std::vector<viskores::cont::UnknownArrayHandle> IGridArrays;
-  std::vector<viskores::cont::UnknownArrayHandle> IndexShiftArrays;
+  fides::RawArray IGridArray;
+  fides::RawArray IndexShiftArray;
   std::unique_ptr<Array> IGrid = nullptr;
   std::unique_ptr<Array> IndexShift = nullptr;
-  viskores::Id NumberOfPlanes = -1;
-  viskores::Id NumberOfPointsPerPlane = -1;
-
-  bool RArrayCached = false;
-  bool PhiArrayCached = false;
-  viskores::cont::ArrayHandle<viskores::Float32> RArray;
-  viskores::cont::ArrayHandle<viskores::Float32> PhiArray;
-  bool PeriodicCellSet = true;
 };
 
 /// \brief Class to read GX cell set.
@@ -429,25 +349,15 @@ struct CellSetGX : public CellSetBase
   /// Overridden to handle CellSetGX specific items.
   void ProcessJSON(const rapidjson::Value&, DataSourcesType&) override {}
 
-  /// Reads and returns cell set tokens via the OutputBuilder.
+  /// Reads and appends one \c cell_set IR node per block.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
-  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
-                           DataSourcesType& sources,
-                           const fides::metadata::MetaData& selections,
-                           OutputBuilder& builder) override;
-
-protected:
-  void ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
-                       const fides::metadata::MetaData& selections) override;
-
-private:
-  viskores::Id GetMetaDataValue(const viskores::cont::DataSet& ds,
-                                const std::string& fieldNm) const;
+  void Read(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            OutputBuilder& builder,
+            conduit::Node& blocks) override;
 };
-
-#endif // FIDES_USE_VISKORES
-
 }
 }
 #endif

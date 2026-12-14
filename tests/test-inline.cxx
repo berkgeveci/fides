@@ -8,8 +8,8 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/viskores/Adapter.h>
 
 #if FIDES_USE_MPI
 #include <mpi.h>
@@ -55,8 +55,8 @@ void analysis(fides::io::DataSetReader& reader, int min, int max)
     fides::metadata::FieldInformation("testvar", fides::FieldAssociation::Points));
   selections.Set(fides::keys::FIELDS(), fieldSelection);
 
-  std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(selections);
-  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(selections);
+  viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::stringstream ss;

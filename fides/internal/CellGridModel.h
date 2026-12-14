@@ -61,12 +61,8 @@ struct CellGridModel : public DataObjectModel
   void Read(const std::unordered_map<std::string, std::string>& paths,
             DataSourcesType& sources,
             const fides::metadata::MetaData& selections,
-            fides::OutputBuilder& builder) override;
-
-  void PostRead(fides::DataContainer& container,
-                const fides::metadata::MetaData& selections) override;
-
-  bool RequiresVTK() const override { return true; }
+            fides::OutputBuilder& builder,
+            conduit::Node& item) override;
 };
 
 }

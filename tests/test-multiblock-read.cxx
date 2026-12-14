@@ -110,7 +110,7 @@ bool CheckRead(fides::io::ADIOSDataSource& source, const std::vector<size_t>& bl
     expected.insert(expected.end(), values.begin(), values.end());
   }
 
-  std::vector<fides::RawArray> arrays = source.ReadMultiBlockVariable("values", selections);
+  std::vector<fides::Buffer> arrays = source.ReadMultiBlockVariable("values", selections);
   source.DoAllReads();
 
   if (arrays.size() != 1 || arrays[0].NumValues != expected.size() ||

@@ -8,8 +8,9 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/OutputBuilder.h>
+#include <fides/viskores/Adapter.h>
 
 #include <adios2.h>
 
@@ -956,20 +957,20 @@ bool RunTest(const TestCase& test)
     std::unordered_map<std::string, std::string> paths;
     paths["source"] = bpFile;
 
-    std::unique_ptr<fides::DataContainer> container;
+    std::shared_ptr<fides::OutputBuilder> ir;
     if (test.Model == ModelSource::ExternalJSON)
     {
       fides::io::DataSetReader reader(jsonFile);
       reader.ReadMetaData(paths);
-      container = reader.ReadDataSet(paths, fides::metadata::MetaData());
+      ir = reader.ReadDataSet(paths, fides::metadata::MetaData());
     }
     else
     {
       fides::io::DataSetReader reader(bpFile, fides::io::DataSetReader::DataModelInput::BPFile);
       reader.ReadMetaData(paths);
-      container = reader.ReadDataSet(paths, fides::metadata::MetaData());
+      ir = reader.ReadDataSet(paths, fides::metadata::MetaData());
     }
-    return ValidateOutput(test, fides::GetAsViskoresPDS(*container));
+    return ValidateOutput(test, fides::ToViskores(*ir));
   }
   catch (const std::exception& e)
   {

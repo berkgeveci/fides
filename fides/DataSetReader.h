@@ -11,8 +11,6 @@
 #ifndef fides_io_DataSetReader_h
 #define fides_io_DataSetReader_h
 
-#include <fides/DataContainer.h>
-#include <fides/Deprecated.h>
 #include <fides/FidesTypes.h>
 #include <fides/MetaData.h>
 
@@ -26,8 +24,15 @@
 #include <fides/fides_mpi.h>
 #endif
 
+namespace conduit
+{
+class Node;
+}
+
 namespace fides
 {
+class OutputBuilder;
+
 namespace io
 {
 
@@ -148,26 +153,32 @@ public:
     const std::unordered_map<std::string, std::string>& paths = {},
     const std::string& groupName = "");
 
-  /// Read heavy-data and return an opaque wrapper containing the backend-
-  /// specific dataset.
-  /// \param paths a map that provides
-  /// the paths (filenames usually) corresponding to each data source.
-  /// \param selections provides support for reading a subset of
-  /// the data by providing choices for things such as time and blocks.
-  /// \param dsType Dataset type to produce. Allowed values depend on
-  /// backend support selected at configure time (currently possibilities
-  /// are Viskores and VTK).
-  std::unique_ptr<fides::DataContainer> ReadDataSet(
+  /// Read heavy-data and return it as the Fides intermediate
+  /// representation (see fides/OutputBuilder.h and docs/dev/ir.md): a
+  /// backend-agnostic Conduit tree of items, partitions and zero-copy
+  /// buffers. Backends materialize their own data objects from it, for
+  /// example fides::ToViskores (fides/viskores/Adapter.h) or VTK's
+  /// IO/Fides module. The buffers stay alive as long as the returned
+  /// builder, or any Buffer recovered from it, does.
+  /// \param paths a map that provides the paths (filenames usually)
+  /// corresponding to each data source.
+  /// \param selections provides support for reading a subset of the
+  /// data by providing choices for things such as time and blocks.
+  std::shared_ptr<fides::OutputBuilder> ReadDataSet(
     const std::unordered_map<std::string, std::string>& paths,
-    const fides::metadata::MetaData& selections,
-    fides::DataSetType dsType = fides::DataSetType::Viskores);
+    const fides::metadata::MetaData& selections);
 
-  /// Read and return heavy-data.
-  /// \param selections provides support for reading a subset of
-  /// the data by providing choices for things such as time and blocks.
-  std::unique_ptr<fides::DataContainer> ReadDataSet(
-    const fides::metadata::MetaData& selections,
-    fides::DataSetType dsType = fides::DataSetType::Viskores);
+  /// Read heavy-data with an empty paths map (streaming sources that
+  /// were opened by PrepareNextStep, or paths set at construction).
+  std::shared_ptr<fides::OutputBuilder> ReadDataSet(
+    const fides::metadata::MetaData& selections = fides::metadata::MetaData());
+
+  /// The assembly tree declared by a `datasets[]` schema, in the
+  /// /assembly/ layout of the intermediate representation
+  /// ({name, children[], datasets[]}). Available right after construction,
+  /// before any data is read, so a backend can build its hierarchy UI
+  /// first. Empty node when the schema declares no assembly.
+  const conduit::Node& GetSchemaAssembly() const;
 
   /// When reading in streaming mode, this method has to be called before
   /// reading any meta-data or heavy data. It will also move the reader

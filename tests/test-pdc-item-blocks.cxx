@@ -14,22 +14,18 @@
 // each item's blocks over 2 and 3 ranks would use them, and the fallback to a
 // shared BLOCK_SELECTION. Then the same selections for the groups of a file
 // read with a data model of one data set: all groups, and one group picked
-// with GROUP_SELECTION.
+// with GROUP_SELECTION. The files are written from IRs built by hand with
+// fides::io::DataSetWriter, and the reads are checked in the IR.
 
-#include "CellGridTestUtils.h"
+#include "IRTestUtils.h"
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/FidesDataSetWriter.h>
+#include <fides/DataSetWriter.h>
 #include <fides/FidesTypes.h>
+#include <fides/Keys.h>
+#include <fides/OutputBuilder.h>
 
-#include <vtkCellGrid.h>
-#include <vtkCompositeDataSet.h>
-#include <vtkInformation.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkPartitionedDataSetCollection.h>
-#include <vtkPoints.h>
-#include <vtkUnstructuredGrid.h>
+#include <conduit.hpp>
 
 #if FIDES_USE_MPI
 #include <mpi.h>
@@ -43,89 +39,75 @@
 namespace
 {
 
-using cgtest::Check;
+using irtest::Check;
 using BlockMap = fides::metadata::Map<std::string, std::vector<size_t>>;
 
 const std::string FileName = "pdc-item-blocks.bp";
 
 /// Number of cells of partition \c p of each item: distinct per partition so
 /// the check can tell which blocks were read.
-vtkIdType CellsOf(size_t p)
+size_t CellsOf(size_t p)
 {
-  return static_cast<vtkIdType>(p + 1);
+  return p + 1;
 }
 
 /// Partition \c p of item "grid": a cell grid of CellsOf(p) hexahedra.
-cgtest::CellGridOptions GridOptions(size_t p)
+cgir::CellGridOptions GridOptions(size_t p)
 {
-  cgtest::CellGridOptions o;
+  cgir::CellGridOptions o;
   o.CellsPerType = static_cast<int>(CellsOf(p));
   o.Offset = 10.0 * static_cast<double>(p);
   return o;
 }
 
-/// A vtkUnstructuredGrid of \c n separate tetrahedra.
-vtkSmartPointer<vtkUnstructuredGrid> MakeTets(vtkIdType n, double offset)
+/// A partition of \c n separate tetrahedra, as explicit cells (the layout
+/// of an unstructured grid).
+void AddTets(fides::OutputBuilder& b, conduit::Node& item, size_t n, double offset)
 {
-  auto ug = vtkSmartPointer<vtkUnstructuredGrid>::New();
-  auto points = vtkSmartPointer<vtkPoints>::New();
-  points->SetDataTypeToDouble();
-  ug->SetPoints(points);
-  ug->Allocate(n);
+  conduit::Node& part = b.AddPartition(item);
+  std::vector<double> points;
+  std::vector<irtest::Cell> cells;
   const double corners[4][3] = { { 0, 0, 0 }, { 1, 0, 0 }, { 0, 1, 0 }, { 0, 0, 1 } };
-  for (vtkIdType c = 0; c < n; ++c)
+  for (size_t c = 0; c < n; ++c)
   {
-    vtkIdType ids[4];
+    irtest::Cell cell{ static_cast<int>(fides::CellShape::Tetra), {} };
     for (int k = 0; k < 4; ++k)
     {
-      ids[k] =
-        points->InsertNextPoint(corners[k][0] + offset + 2.0 * c, corners[k][1], corners[k][2]);
+      cell.Ids.push_back(static_cast<int64_t>(points.size() / 3));
+      points.insert(
+        points.end(),
+        { corners[k][0] + offset + 2.0 * static_cast<double>(c), corners[k][1], corners[k][2] });
     }
-    ug->InsertNextCell(VTK_TETRA, 4, ids);
+    cells.push_back(cell);
   }
-  return ug;
+  irtest::SetExplicitPoints(b, part, std::move(points));
+  irtest::SetExplicitCells(b, part, cells);
 }
 
-void WriteFile()
+void Write(const std::string& filename, const fides::OutputBuilder& b)
 {
-  auto grids = vtkSmartPointer<vtkPartitionedDataSet>::New();
-  grids->SetNumberOfPartitions(2);
-  for (unsigned int p = 0; p < 2; ++p)
-  {
-    grids->SetPartition(p, cgtest::BuildCellGrid(GridOptions(p)));
-  }
-  auto tets = vtkSmartPointer<vtkPartitionedDataSet>::New();
-  tets->SetNumberOfPartitions(3);
-  for (unsigned int p = 0; p < 3; ++p)
-  {
-    tets->SetPartition(p, MakeTets(CellsOf(p), 10.0 * p));
-  }
-
-  auto pdc = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
-  pdc->SetPartitionedDataSet(0, grids);
-  pdc->GetMetaData(0u)->Set(vtkCompositeDataSet::NAME(), "grid");
-  pdc->SetPartitionedDataSet(1, tets);
-  pdc->GetMetaData(1u)->Set(vtkCompositeDataSet::NAME(), "tets");
-
-  fides::io::FidesDataSetWriter writer(FileName);
+  fides::io::DataSetWriter writer(filename);
   writer.BeginStep();
-  writer.WriteCollection(pdc);
+  writer.Write(b);
   writer.EndStep();
   writer.Close();
 }
 
-vtkIdType NumberOfCells(vtkDataObject* obj)
+void WriteFile()
 {
-  if (auto* cg = vtkCellGrid::SafeDownCast(obj))
+  fides::OutputBuilder b;
+  std::vector<cgir::CellGridOptions> grids;
+  for (size_t p = 0; p < 2; ++p)
   {
-    return cg->GetNumberOfCells();
+    grids.push_back(GridOptions(p));
   }
-  if (auto* ds = vtkDataSet::SafeDownCast(obj))
+  cgir::AddCellGridItem(b, "grid", grids);
+  conduit::Node& tets = irtest::AddItem(b, "tets");
+  for (size_t p = 0; p < 3; ++p)
   {
-    return ds->GetNumberOfCells();
+    AddTets(b, tets, CellsOf(p), 10.0 * static_cast<double>(p));
   }
-  std::cerr << "partition is a " << (obj ? obj->GetClassName() : "nullptr") << std::endl;
-  return -1;
+  Write(FileName, b);
 }
 
 /// Read with \c selections and check that item "grid" holds partitions
@@ -136,37 +118,32 @@ bool CheckRead(const fides::metadata::MetaData& selections,
                const std::string& label)
 {
   fides::io::DataSetReader reader(FileName, fides::io::DataSetReader::DataModelInput::BPFile);
-  std::unique_ptr<fides::DataContainer> container;
+  std::shared_ptr<fides::OutputBuilder> ir;
   try
   {
-    container = reader.ReadDataSet(cgtest::Paths(FileName), selections, fides::DataSetType::VTK);
+    ir = reader.ReadDataSet(irtest::Paths(FileName), selections);
   }
   catch (const std::exception& e)
   {
     return Check(false, label + ": read threw: " + e.what());
   }
-  auto pdc = fides::GetAsVTKPDC(*container);
-  if (!Check(pdc != nullptr, label + ": expected a vtkPartitionedDataSetCollection") ||
-      !Check(pdc->GetNumberOfPartitionedDataSets() == 2,
-             label + ": expected 2 items, got " +
-               std::to_string(pdc->GetNumberOfPartitionedDataSets())))
+  const conduit::Node& items = irtest::Items(*ir);
+  if (!Check(items.number_of_children() == 2,
+             label + ": expected 2 items, got " + std::to_string(items.number_of_children())))
   {
     return false;
   }
   bool ok = true;
   const std::vector<std::pair<std::string, std::vector<size_t>>> expected{ { "grid", grid },
                                                                            { "tets", tets } };
-  for (unsigned int i = 0; i < 2; ++i)
+  for (conduit::index_t i = 0; i < 2; ++i)
   {
-    const auto& [name, blocks] = expected[i];
+    const auto& [name, blocks] = expected[static_cast<size_t>(i)];
     const std::string where = label + " item '" + name + "'";
-    const char* readName =
-      pdc->HasMetaData(i) && pdc->GetMetaData(i)->Has(vtkCompositeDataSet::NAME())
-      ? pdc->GetMetaData(i)->Get(vtkCompositeDataSet::NAME())
-      : "";
+    const std::string readName = irtest::ItemName(items[i]);
     ok &= Check(name == readName, where + ": read back as '" + readName + "'");
-    auto* pds = pdc->GetPartitionedDataSet(i);
-    const unsigned int nParts = pds ? pds->GetNumberOfPartitions() : 0;
+    const conduit::Node& parts = irtest::Partitions(items[i]);
+    const auto nParts = static_cast<size_t>(parts.number_of_children());
     if (!Check(nParts == blocks.size(),
                where + ": expected " + std::to_string(blocks.size()) + " partitions, got " +
                  std::to_string(nParts)))
@@ -174,18 +151,18 @@ bool CheckRead(const fides::metadata::MetaData& selections,
       ok = false;
       continue;
     }
-    for (unsigned int p = 0; p < nParts; ++p)
+    for (size_t p = 0; p < nParts; ++p)
     {
-      const vtkIdType cells = NumberOfCells(pds->GetPartitionAsDataObject(p));
+      const conduit::Node& part = parts[static_cast<conduit::index_t>(p)];
+      const size_t cells = irtest::NumberOfCells(*ir, part);
       ok &= Check(cells == CellsOf(blocks[p]),
                   where + " partition " + std::to_string(p) + ": expected " +
                     std::to_string(CellsOf(blocks[p])) + " cells (block " +
                     std::to_string(blocks[p]) + "), got " + std::to_string(cells));
       if (name == "grid")
       {
-        ok &= cgtest::CheckCellGrid(pds->GetPartitionAsDataObject(p),
-                                    GridOptions(blocks[p]),
-                                    where + " partition " + std::to_string(p));
+        ok &= cgir::CheckCellGrid(
+          *ir, part, GridOptions(blocks[p]), where + " partition " + std::to_string(p));
       }
     }
   }
@@ -216,33 +193,28 @@ const std::string TetsModel = R"({
 /// Groups "a" and "b", of 2 and 3 blocks of tetrahedra.
 void WriteGroupsFile()
 {
-  auto pdc = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
-  const std::vector<std::pair<std::string, unsigned int>> groups{ { "a", 2 }, { "b", 3 } };
-  for (unsigned int i = 0; i < groups.size(); ++i)
+  fides::OutputBuilder b;
+  const std::vector<std::pair<std::string, size_t>> groups{ { "a", 2 }, { "b", 3 } };
+  for (const auto& [name, count] : groups)
   {
-    auto tets = vtkSmartPointer<vtkPartitionedDataSet>::New();
-    tets->SetNumberOfPartitions(groups[i].second);
-    for (unsigned int p = 0; p < groups[i].second; ++p)
+    conduit::Node& item = irtest::AddItem(b, name);
+    for (size_t p = 0; p < count; ++p)
     {
-      tets->SetPartition(p, MakeTets(CellsOf(p), 10.0 * p));
+      AddTets(b, item, CellsOf(p), 10.0 * static_cast<double>(p));
     }
-    pdc->SetPartitionedDataSet(i, tets);
-    pdc->GetMetaData(i)->Set(vtkCompositeDataSet::NAME(), groups[i].first.c_str());
   }
-  fides::io::FidesDataSetWriter writer(GroupsFileName);
-  writer.BeginStep();
-  writer.WriteCollection(pdc);
-  writer.EndStep();
-  writer.Close();
+  Write(GroupsFileName, b);
 }
 
-/// Check that the partitions of \c pds are the blocks \c blocks (by their
+/// Check that the partitions of \c item are the blocks \c blocks (by their
 /// cell counts).
-bool CheckBlocks(vtkPartitionedDataSet* pds,
+bool CheckBlocks(const fides::OutputBuilder& ir,
+                 const conduit::Node* item,
                  const std::vector<size_t>& blocks,
                  const std::string& where)
 {
-  const unsigned int nParts = pds ? pds->GetNumberOfPartitions() : 0;
+  const size_t nParts =
+    item ? static_cast<size_t>(irtest::Partitions(*item).number_of_children()) : 0;
   if (!Check(nParts == blocks.size(),
              where + ": expected " + std::to_string(blocks.size()) + " partitions, got " +
                std::to_string(nParts)))
@@ -250,9 +222,10 @@ bool CheckBlocks(vtkPartitionedDataSet* pds,
     return false;
   }
   bool ok = true;
-  for (unsigned int p = 0; p < nParts; ++p)
+  for (size_t p = 0; p < nParts; ++p)
   {
-    const vtkIdType cells = NumberOfCells(pds->GetPartitionAsDataObject(p));
+    const size_t cells =
+      irtest::NumberOfCells(ir, irtest::Partitions(*item)[static_cast<conduit::index_t>(p)]);
     ok &= Check(cells == CellsOf(blocks[p]),
                 where + " partition " + std::to_string(p) + ": expected " +
                   std::to_string(CellsOf(blocks[p])) + " cells (block " +
@@ -270,33 +243,29 @@ bool CheckGroups(const fides::metadata::MetaData& selections,
                  const std::string& label)
 {
   fides::io::DataSetReader reader(TetsModel, fides::io::DataSetReader::DataModelInput::JSONString);
-  std::unique_ptr<fides::DataContainer> container;
+  std::shared_ptr<fides::OutputBuilder> ir;
   try
   {
-    container =
-      reader.ReadDataSet(cgtest::Paths(GroupsFileName), selections, fides::DataSetType::VTK);
+    ir = reader.ReadDataSet(irtest::Paths(GroupsFileName), selections);
   }
   catch (const std::exception& e)
   {
     return Check(false, label + ": read threw: " + e.what());
   }
-  auto pdc = fides::GetAsVTKPDC(*container);
-  if (!Check(pdc != nullptr && pdc->GetNumberOfPartitionedDataSets() == 2,
-             label + ": expected a collection of 2 items"))
+  const conduit::Node& items = irtest::Items(*ir);
+  if (!Check(items.number_of_children() == 2, label + ": expected a collection of 2 items"))
   {
     return false;
   }
   bool ok = true;
   const std::vector<std::pair<std::string, std::vector<size_t>>> expected{ { "a", a }, { "b", b } };
-  for (unsigned int i = 0; i < 2; ++i)
+  for (conduit::index_t i = 0; i < 2; ++i)
   {
-    const std::string where = label + " group '" + expected[i].first + "'";
-    const char* readName =
-      pdc->HasMetaData(i) && pdc->GetMetaData(i)->Has(vtkCompositeDataSet::NAME())
-      ? pdc->GetMetaData(i)->Get(vtkCompositeDataSet::NAME())
-      : "";
-    ok &= Check(expected[i].first == readName, where + ": read back as '" + readName + "'");
-    ok &= CheckBlocks(pdc->GetPartitionedDataSet(i), expected[i].second, where);
+    const auto& [name, blocks] = expected[static_cast<size_t>(i)];
+    const std::string where = label + " group '" + name + "'";
+    const std::string readName = irtest::ItemName(items[i]);
+    ok &= Check(name == readName, where + ": read back as '" + readName + "'");
+    ok &= CheckBlocks(*ir, &items[i], blocks, where);
   }
   return ok;
 }
@@ -310,24 +279,31 @@ bool CheckGroup(fides::metadata::MetaData selections,
 {
   selections.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(group));
   fides::io::DataSetReader reader(TetsModel, fides::io::DataSetReader::DataModelInput::JSONString);
-  std::unique_ptr<fides::DataContainer> container;
+  std::shared_ptr<fides::OutputBuilder> ir;
   try
   {
-    container =
-      reader.ReadDataSet(cgtest::Paths(GroupsFileName), selections, fides::DataSetType::VTK);
+    ir = reader.ReadDataSet(irtest::Paths(GroupsFileName), selections);
   }
   catch (const std::exception& e)
   {
     return Check(false, label + ": read threw: " + e.what());
   }
-  return CheckBlocks(fides::GetAsVTKPDS(*container), blocks, label + " group '" + group + "'");
+  // One data set: a single item.
+  const conduit::Node& items = irtest::Items(*ir);
+  if (!Check(items.number_of_children() == 1,
+             label + ": expected one data set, got " + std::to_string(items.number_of_children()) +
+               " items"))
+  {
+    return false;
+  }
+  return CheckBlocks(*ir, &items[0], blocks, label + " group '" + group + "'");
 }
 
 /// The per-item block selections for the groups of a file read with a data
 /// model of one data set.
 bool TestGroups()
 {
-  cgtest::RemoveBP(GroupsFileName);
+  irtest::RemoveBP(GroupsFileName);
   WriteGroupsFile();
   const auto shared = fides::metadata::Vector<size_t>({ 1 });
   const BlockMap onlyB({ { "b", { 0, 2 } } });
@@ -387,14 +363,14 @@ bool TestGroups()
       }
       fides::io::DataSetReader reader(TetsModel,
                                       fides::io::DataSetReader::DataModelInput::JSONString);
-      reader.ReadDataSet(cgtest::Paths(GroupsFileName), selections, fides::DataSetType::VTK);
+      reader.ReadDataSet(irtest::Paths(GroupsFileName), selections);
     };
-    ok &= cgtest::Throws([&]() { read(false); }, expected, "groups: entry for an unknown group");
+    ok &= irtest::Throws([&]() { read(false); }, expected, "groups: entry for an unknown group");
     ok &=
-      cgtest::Throws([&]() { read(true); }, expected, "selected group: entry for an unknown group");
+      irtest::Throws([&]() { read(true); }, expected, "selected group: entry for an unknown group");
   }
 
-  cgtest::RemoveBP(GroupsFileName);
+  irtest::RemoveBP(GroupsFileName);
   return ok;
 }
 
@@ -421,12 +397,12 @@ int main(int argc, char** argv)
   (void)argc;
   (void)argv;
 #endif
-  cgtest::RemoveBP(FileName);
+  irtest::RemoveBP(FileName);
   WriteFile();
 
   bool ok = true;
-  ok &= Check(cgtest::NumberOfBlocks(FileName, "grid") == 2, "grid: NUMBER_OF_BLOCKS != 2");
-  ok &= Check(cgtest::NumberOfBlocks(FileName, "tets") == 3, "tets: NUMBER_OF_BLOCKS != 3");
+  ok &= Check(cgir::NumberOfBlocks(FileName, "grid") == 2, "grid: NUMBER_OF_BLOCKS != 2");
+  ok &= Check(cgir::NumberOfBlocks(FileName, "tets") == 3, "tets: NUMBER_OF_BLOCKS != 3");
 
   // All blocks of every item.
   ok &= CheckRead(fides::metadata::MetaData{}, { 0, 1 }, { 0, 1, 2 }, "all blocks");
@@ -470,19 +446,19 @@ int main(int argc, char** argv)
 
   // An entry that names no item is refused, since the item it was meant for
   // would silently read all of its blocks.
-  ok &= cgtest::Throws(
+  ok &= irtest::Throws(
     [&]() {
       fides::metadata::MetaData sel;
       sel.Set(fides::keys::DATASET_BLOCK_SELECTION(),
               BlockMap({ { "grid", { 1 } }, { "Tets", { 0, 2 } } }));
       fides::io::DataSetReader reader(FileName, fides::io::DataSetReader::DataModelInput::BPFile);
-      reader.ReadDataSet(cgtest::Paths(FileName), sel, fides::DataSetType::VTK);
+      reader.ReadDataSet(irtest::Paths(FileName), sel);
     },
     "DATASET_BLOCK_SELECTION has an entry for 'Tets', which is not the name of an item to read "
     "from (the items are 'grid', 'tets')",
     "entry for an unknown item");
 
-  cgtest::RemoveBP(FileName);
+  irtest::RemoveBP(FileName);
   ok &= TestGroups();
 #if FIDES_USE_MPI
   MPI_Finalize();

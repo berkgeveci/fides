@@ -23,12 +23,10 @@ std::unique_ptr<DataSource> MakeDataSource(const std::string& dsType)
   {
     return std::make_unique<ADIOSDataSource>();
   }
-#if FIDES_USE_CONDUIT
   else if (dsType == "conduit")
   {
     return std::make_unique<ConduitDataSource>();
   }
-#endif
   else
   {
     throw std::runtime_error("Unrecognized data source type: " + dsType);
@@ -42,12 +40,10 @@ std::unique_ptr<DataSource> MakeDataSource(const std::string& dsType, MPI_Comm c
   {
     return std::make_unique<ADIOSDataSource>(comm);
   }
-#if FIDES_USE_CONDUIT
   else if (dsType == "conduit")
   {
     return std::make_unique<ConduitDataSource>(comm);
   }
-#endif
   else
   {
     throw std::runtime_error("Unrecognized data source type: " + dsType);

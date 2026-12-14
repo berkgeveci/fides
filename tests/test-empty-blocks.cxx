@@ -17,26 +17,25 @@
 //   - a data-set partition without points has only empty blocks;
 //   - a cell-grid partition without cells of one of the cell types has empty
 //     blocks for that type's variables, and is read without that cell type.
-// Each is read by random access (STEP_SELECTION) and step by step.
+// Each is read by random access (STEP_SELECTION) and step by step, and
+// checked in the IR: an empty block is a typed zero-length leaf, so partition
+// 1 has the children of partition 0. The data sets are also materialized
+// with fides::ToViskores when Fides is built with Viskores.
 //
 // The fixtures are written with the raw ADIOS2 API, so they do not depend on
 // what the Fides writers can produce. Each of them has two steps and two
 // partitions; partition 0 is complete and partition 1 has the empty blocks.
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/FidesTypes.h>
+#include <fides/IRDecode.h>
+#include <fides/Keys.h>
+#include <fides/OutputBuilder.h>
 
-#include <vtkCellAttribute.h>
-#include <vtkCellGrid.h>
-#include <vtkDataArray.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkPointData.h>
-#include <vtkSmartPointer.h>
-#include <vtkStringToken.h>
-#include <vtkUnstructuredGrid.h>
+#include <conduit.hpp>
 
 #if FIDES_USE_VISKORES
+#include <fides/viskores/Adapter.h>
 #include <viskores/cont/PartitionedDataSet.h>
 #endif
 
@@ -46,6 +45,7 @@
 
 #include <adios2.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
@@ -123,12 +123,11 @@ void Write(const std::string& filename,
 }
 
 /// Read every step of \c filename by random access (the last step first) and
-/// step by step, calling \c check with the container, the step and a label.
+/// step by step, calling \c check with the IR, the step and a label.
 bool ReadSteps(const std::string& schema,
                const std::string& filename,
                const std::string& label,
-               fides::DataSetType type,
-               const std::function<bool(fides::DataContainer&, size_t, const std::string&)>& check)
+               const std::function<bool(fides::OutputBuilder&, size_t, const std::string&)>& check)
 {
   std::unordered_map<std::string, std::string> paths{ { "source", filename } };
   bool ok = true;
@@ -142,8 +141,8 @@ bool ReadSteps(const std::string& schema,
       {
         fides::metadata::MetaData selections;
         selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
-        auto container = reader.ReadDataSet(paths, selections, type);
-        ok = check(*container, step, slabel) && ok;
+        auto ir = reader.ReadDataSet(paths, selections);
+        ok = check(*ir, step, slabel) && ok;
       }
       catch (const std::exception& e)
       {
@@ -163,8 +162,8 @@ bool ReadSteps(const std::string& schema,
     try
     {
       fides::metadata::MetaData selections;
-      auto container = reader.ReadDataSet(paths, selections, type);
-      ok = check(*container, step, slabel) && ok;
+      auto ir = reader.ReadDataSet(paths, selections);
+      ok = check(*ir, step, slabel) && ok;
     }
     catch (const std::exception& e)
     {
@@ -260,55 +259,127 @@ std::string DataSetSchema(const DataSetCase& testCase)
 })";
 }
 
-bool CheckVTKDataSet(fides::DataContainer& container,
-                     size_t step,
-                     const DataSetCase& testCase,
-                     const std::string& label)
+/// The partitions of the first item of \c ir, or nullptr.
+const conduit::Node* Partitions(const fides::OutputBuilder& ir)
 {
-  auto pds = fides::GetAsVTKPDS(container);
-  if (!Check(pds && pds->GetNumberOfPartitions() == 2, label + ": expected two partitions"))
+  const conduit::Node& root = ir.GetOutputNode();
+  if (!root.has_path("items") || root["items"].number_of_children() < 1 ||
+      !root["items"][0].has_child("partitions"))
+  {
+    return nullptr;
+  }
+  return &root["items"][0]["partitions"];
+}
+
+const conduit::Node* FindField(const conduit::Node& part, const std::string& name)
+{
+  if (!part.has_child("fields"))
+  {
+    return nullptr;
+  }
+  for (conduit::index_t k = 0; k < part["fields"].number_of_children(); ++k)
+  {
+    if (part["fields"][k]["name"].as_string() == name)
+    {
+      return &part["fields"][k];
+    }
+  }
+  return nullptr;
+}
+
+/// A bulk leaf that must be there with \c count values of \c type: a typed
+/// empty leaf when \c count is 0.
+bool CheckLeaf(const fides::OutputBuilder& ir,
+               const conduit::Node& parent,
+               const std::string& key,
+               fides::DataType type,
+               size_t count,
+               const std::string& label)
+{
+  if (!Check(parent.has_child(key), label + ": " + key + " is missing"))
+  {
+    return false;
+  }
+  const fides::Buffer b = fides::FlatBufferFromNode(ir, parent, key);
+  return Check(b.HasType() && b.Type == type && b.NumValues == count &&
+                 (count == 0) == b.IsTypedEmpty(),
+               label + ": " + key + " has " + std::to_string(b.NumValues) + " values, expected " +
+                 std::to_string(count) + " of its element type");
+}
+
+bool CheckIRDataSet(fides::OutputBuilder& ir,
+                    size_t step,
+                    const DataSetCase& testCase,
+                    const std::string& label)
+{
+  const conduit::Node* parts = Partitions(ir);
+  if (!Check(parts && parts->number_of_children() == 2, label + ": expected two partitions"))
   {
     return false;
   }
   bool ok = true;
-  for (unsigned int part = 0; part < 2; ++part)
+  for (conduit::index_t part = 0; part < 2; ++part)
   {
     const std::string plabel = label + " partition " + std::to_string(part);
-    auto* ug = vtkUnstructuredGrid::SafeDownCast(pds->GetPartition(part));
-    if (!Check(ug != nullptr, plabel + ": not a vtkUnstructuredGrid"))
+    const conduit::Node& p = (*parts)[part];
+    if (!Check(p.has_child("coordinate_system") && p.has_child("cell_set"),
+               plabel + ": coordinate_system or cell_set is missing"))
     {
       ok = false;
       continue;
     }
-    const auto points = static_cast<vtkIdType>(testCase.Points(part));
-    const auto cells = static_cast<vtkIdType>(testCase.Cells(part));
-    ok = Check(ug->GetNumberOfPoints() == points,
-               plabel + ": " + std::to_string(ug->GetNumberOfPoints()) + " points, expected " +
-                 std::to_string(points)) &&
-      ok;
-    ok = Check(ug->GetNumberOfCells() == cells,
-               plabel + ": " + std::to_string(ug->GetNumberOfCells()) + " cells, expected " +
-                 std::to_string(cells)) &&
-      ok;
-    vtkDataArray* f = ug->GetPointData()->GetArray("f");
+    const auto points = testCase.Points(static_cast<size_t>(part));
+    const auto cells = testCase.Cells(static_cast<size_t>(part));
+    // The points: Nx3 float64, typed empty without points.
+    const conduit::Node& cs = p["coordinate_system"];
+    ok = Check(cs["type"].as_string() == "array", plabel + ": coordinate system type") && ok;
+    ok = CheckLeaf(ir, cs, "values", fides::DataType::Float64, 3 * points, plabel) && ok;
+    const fides::Buffer pts = fides::BufferFromNode(ir, cs, "values");
+    ok = Check(pts.NumComponents == 3, plabel + ": points have 3 components") && ok;
+    // The cells: typed empty arrays without cells.
+    const conduit::Node& cellSet = p["cell_set"];
+    if (testCase.ExplicitCells)
+    {
+      ok = Check(cellSet["type"].as_string() == "explicit", plabel + ": cell set type") && ok;
+      ok = CheckLeaf(ir, cellSet, "cell_types", fides::DataType::UInt8, cells, plabel) && ok;
+      ok =
+        CheckLeaf(ir, cellSet, "number_of_vertices", fides::DataType::Int32, cells, plabel) && ok;
+    }
+    else
+    {
+      ok = Check(cellSet["type"].as_string() == "single_type" &&
+                   cellSet["shape"].as_string() == "triangle" &&
+                   cellSet["verts_per_cell"].to_int32() == 3,
+                 plabel + ": single-type triangles") &&
+        ok;
+    }
+    ok = CheckLeaf(ir, cellSet, "connectivity", fides::DataType::Int64, 3 * cells, plabel) && ok;
+
+    // The field: an empty block of a point field reads back as absent.
+    const conduit::Node* f = FindField(p, "f");
     if (points == 0)
     {
-      ok = Check(f == nullptr || f->GetNumberOfTuples() == 0,
-                 plabel + ": field f should have no values") &&
-        ok;
+      ok = Check(f == nullptr, plabel + ": field f should have no values") && ok;
       continue;
     }
-    if (!Check(f != nullptr && f->GetNumberOfTuples() == points,
-               plabel + ": field f is missing or has the wrong size"))
+    if (!Check(f != nullptr, plabel + ": field f is missing"))
     {
       ok = false;
       continue;
     }
-    for (vtkIdType i = 0; i < points; ++i)
+    const fides::Buffer values = fides::BufferFromNode(ir, *f, "values");
+    if (!Check(values.IsValid() && values.Type == fides::DataType::Float64 &&
+                 values.NumValues == points && values.NumComponents == 1,
+               plabel + ": field f has the wrong size"))
     {
-      ok =
-        Check(std::abs(f->GetComponent(i, 0) - Value(step, part, static_cast<size_t>(i))) < 1e-12,
-              plabel + ": wrong value of field f") &&
+      ok = false;
+      continue;
+    }
+    for (size_t i = 0; i < points; ++i)
+    {
+      ok = Check(std::abs(values.GetValue<double>(i) - Value(step, static_cast<size_t>(part), i)) <
+                   1e-12,
+                 plabel + ": wrong value of field f") &&
         ok;
     }
   }
@@ -316,11 +387,11 @@ bool CheckVTKDataSet(fides::DataContainer& container,
 }
 
 #if FIDES_USE_VISKORES
-bool CheckViskoresDataSet(fides::DataContainer& container,
+bool CheckViskoresDataSet(fides::OutputBuilder& ir,
                           const DataSetCase& testCase,
                           const std::string& label)
 {
-  auto pds = fides::GetAsViskoresPDS(container);
+  auto pds = fides::ToViskores(ir);
   if (!Check(pds.GetNumberOfPartitions() == 2, label + ": expected two partitions"))
   {
     return false;
@@ -372,19 +443,17 @@ bool TestDataSets()
     const std::string schema = DataSetSchema(testCase);
     ok = ReadSteps(schema,
                    filename,
-                   testCase.Name + " VTK",
-                   fides::DataSetType::VTK,
-                   [&](fides::DataContainer& container, size_t step, const std::string& label) {
-                     return CheckVTKDataSet(container, step, testCase, label);
+                   testCase.Name + " IR",
+                   [&](fides::OutputBuilder& ir, size_t step, const std::string& label) {
+                     return CheckIRDataSet(ir, step, testCase, label);
                    }) &&
       ok;
 #if FIDES_USE_VISKORES
     ok = ReadSteps(schema,
                    filename,
                    testCase.Name + " Viskores",
-                   fides::DataSetType::Viskores,
-                   [&](fides::DataContainer& container, size_t, const std::string& label) {
-                     return CheckViskoresDataSet(container, testCase, label);
+                   [&](fides::OutputBuilder& ir, size_t, const std::string& label) {
+                     return CheckViskoresDataSet(ir, testCase, label);
                    }) &&
       ok;
 #endif
@@ -469,7 +538,37 @@ const char* CellGridSchema = R"({ "cell_grid": {
   }
 })";
 
-bool CheckCellTypeValues(vtkCellAttribute* temp,
+/// The per_cell_type entry of \c cellType in attribute \c attr, or nullptr.
+const conduit::Node* PerCellType(const conduit::Node& attr, const std::string& cellType)
+{
+  if (!attr.has_child("per_cell_type"))
+  {
+    return nullptr;
+  }
+  for (conduit::index_t k = 0; k < attr["per_cell_type"].number_of_children(); ++k)
+  {
+    if (attr["per_cell_type"][k]["cell_type_name"].as_string() == cellType)
+    {
+      return &attr["per_cell_type"][k];
+    }
+  }
+  return nullptr;
+}
+
+const conduit::Node* Attribute(const conduit::Node& cg, const std::string& name)
+{
+  for (conduit::index_t j = 0; j < cg["attributes"].number_of_children(); ++j)
+  {
+    if (cg["attributes"][j]["name"].as_string() == name)
+    {
+      return &cg["attributes"][j];
+    }
+  }
+  return nullptr;
+}
+
+bool CheckCellTypeValues(const fides::OutputBuilder& ir,
+                         const conduit::Node& temp,
                          const std::string& cellType,
                          size_t step,
                          size_t part,
@@ -477,19 +576,22 @@ bool CheckCellTypeValues(vtkCellAttribute* temp,
                          size_t count,
                          const std::string& label)
 {
-  auto info = temp->GetCellTypeInfo(vtkStringToken(cellType));
-  auto* values = info.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("values"));
-  if (!Check(values != nullptr && values->GetNumberOfValues() == static_cast<vtkIdType>(count),
-             label + ": temp of " + cellType + " is missing or has the wrong size"))
+  const conduit::Node* perType = PerCellType(temp, cellType);
+  if (!Check(perType && perType->has_path("roles/values"),
+             label + ": temp of " + cellType + " is missing"))
+  {
+    return false;
+  }
+  const fides::Buffer values = fides::FlatBufferFromNode(ir, (*perType)["roles/values"], "data");
+  if (!Check(values.IsValid() && values.Type == fides::DataType::Float64 &&
+               values.NumValues == count,
+             label + ": temp of " + cellType + " has the wrong size"))
   {
     return false;
   }
   for (size_t i = 0; i < count; ++i)
   {
-    const auto id = static_cast<vtkIdType>(i);
-    const double got = values->GetComponent(id / values->GetNumberOfComponents(),
-                                            static_cast<int>(id % values->GetNumberOfComponents()));
-    if (!Check(std::abs(got - Value(step, part, offset + i)) < 1e-12,
+    if (!Check(std::abs(values.GetValue<double>(i) - Value(step, part, offset + i)) < 1e-12,
                label + ": wrong temp value of " + cellType))
     {
       return false;
@@ -498,47 +600,74 @@ bool CheckCellTypeValues(vtkCellAttribute* temp,
   return true;
 }
 
-bool CheckCellGrid(fides::DataContainer& container, size_t step, const std::string& label)
+/// The number of cells of \c cellType in a cell_grid partition: the tuples of
+/// its shape connectivity.
+size_t CellsOf(const fides::OutputBuilder& ir, const conduit::Node& cg, const std::string& cellType)
 {
-  auto pds = fides::GetAsVTKPDS(container);
-  if (!Check(pds && pds->GetNumberOfPartitions() == 2, label + ": expected two partitions"))
+  const conduit::Node* shape = Attribute(cg, "shape");
+  const conduit::Node* perType = shape ? PerCellType(*shape, cellType) : nullptr;
+  if (!perType || !perType->has_path("roles/connectivity"))
+  {
+    return 0;
+  }
+  return fides::BufferFromNode(ir, (*perType)["roles/connectivity"], "data").NumValues;
+}
+
+bool CheckCellGrid(fides::OutputBuilder& ir, size_t step, const std::string& label)
+{
+  const conduit::Node* parts = Partitions(ir);
+  if (!Check(parts && parts->number_of_children() == 2, label + ": expected two partitions"))
   {
     return false;
   }
   bool ok = true;
-  for (unsigned int part = 0; part < 2; ++part)
+  for (conduit::index_t part = 0; part < 2; ++part)
   {
     const std::string plabel = label + " partition " + std::to_string(part);
-    auto* cg = vtkCellGrid::SafeDownCast(pds->GetPartitionAsDataObject(part));
-    if (!Check(cg != nullptr, plabel + ": not a vtkCellGrid"))
+    const conduit::Node& p = (*parts)[part];
+    if (!Check(p.has_child("cell_grid"), plabel + ": not a cell_grid"))
     {
       ok = false;
       continue;
     }
+    const conduit::Node& cg = p["cell_grid"];
     const bool hasQuad = part == 0;
-    ok = Check(cg->GetCellType(vtkStringToken("vtkDGTri")) != nullptr,
-               plabel + ": cell type vtkDGTri is missing") &&
-      ok;
-    ok = Check((cg->GetCellType(vtkStringToken("vtkDGQuad")) != nullptr) == hasQuad,
+    std::vector<std::string> types;
+    for (conduit::index_t i = 0; i < cg["cell_types"].number_of_children(); ++i)
+    {
+      types.push_back(cg["cell_types"][i]["cell_type_name"].as_string());
+    }
+    auto has = [&](const std::string& t) {
+      return std::find(types.begin(), types.end(), t) != types.end();
+    };
+    ok = Check(has("vtkDGTri"), plabel + ": cell type vtkDGTri is missing") && ok;
+    ok = Check(has("vtkDGQuad") == hasQuad,
                plabel +
                  (hasQuad ? ": cell type vtkDGQuad is missing"
                           : ": cell type vtkDGQuad should be left out")) &&
       ok;
-    const vtkIdType cells = hasQuad ? 2 : 1;
-    ok = Check(cg->GetNumberOfCells() == cells,
-               plabel + ": " + std::to_string(cg->GetNumberOfCells()) + " cells, expected " +
-                 std::to_string(cells)) &&
+    const size_t cells = CellsOf(ir, cg, "vtkDGTri") + CellsOf(ir, cg, "vtkDGQuad");
+    ok = Check(cells == (hasQuad ? 2u : 1u),
+               plabel + ": " + std::to_string(cells) + " cells, expected " +
+                 std::to_string(hasQuad ? 2 : 1)) &&
       ok;
-    auto* temp = cg->GetCellAttributeByName("temp");
+    const conduit::Node* temp = Attribute(cg, "temp");
     if (!Check(temp != nullptr, plabel + ": attribute temp is missing"))
     {
       ok = false;
       continue;
     }
-    ok = CheckCellTypeValues(temp, "vtkDGTri", step, part, 0, 3, plabel) && ok;
+    ok = Check((PerCellType(*temp, "vtkDGQuad") != nullptr) == hasQuad,
+               plabel + ": temp of vtkDGQuad should be there only with the cell type") &&
+      ok;
+    ok =
+      CheckCellTypeValues(ir, *temp, "vtkDGTri", step, static_cast<size_t>(part), 0, 3, plabel) &&
+      ok;
     if (hasQuad)
     {
-      ok = CheckCellTypeValues(temp, "vtkDGQuad", step, part, QuadValueOffset, 4, plabel) && ok;
+      ok = CheckCellTypeValues(
+             ir, *temp, "vtkDGQuad", step, static_cast<size_t>(part), QuadValueOffset, 4, plabel) &&
+        ok;
     }
   }
   return ok;
@@ -548,7 +677,7 @@ bool TestCellGrid()
 {
   const std::string filename = "test-empty-blocks-cell-grid.bp";
   Write(filename, DefineCellGrid, PutCellGrid);
-  return ReadSteps(CellGridSchema, filename, "cell-grid", fides::DataSetType::VTK, CheckCellGrid);
+  return ReadSteps(CellGridSchema, filename, "cell-grid", CheckCellGrid);
 }
 
 } // namespace

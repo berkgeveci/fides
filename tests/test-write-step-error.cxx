@@ -13,32 +13,25 @@
 // only the steps written. Covers the data-set, cell-grid and collection
 // paths, refusals in the first step (which must not fix the schema or the
 // variables) and in later steps (which must not leave the blocks of the
-// items checked before the refused one), and refusals that only one MPI
-// rank sees. The step rules themselves are covered by
+// items checked before the refused one), refusals that only one MPI rank
+// sees, and failures of DataSetWriter's own front end on one rank: an IR it
+// cannot translate (ItemsFromIR, AssemblyFromIR) and a producer that reports
+// its failure with FailWrite. The step rules themselves are covered by
 // test-write-step-rules. Like vtkFidesWriter, the writes here do not call
-// EndStep after a refused write. Runs serially and on 3 MPI ranks.
+// EndStep after a refused write. The IR is built by hand (docs/dev/ir.md)
+// and written with fides::io::DataSetWriter; some cases drive the writer
+// engine (fides::FidesWriter) directly. Runs serially and on 3 MPI ranks.
 
-#include "CellGridTestUtils.h"
-
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/FidesDataSetWriter.h>
-#include <fides/FidesWriter.h>
+#include <fides/DataSetWriter.h>
+#include <fides/FidesTypes.h>
+#include <fides/OutputBuilder.h>
+#include <fides/internal/FidesWriter.h>
+#include <fides/internal/PartitionInfo.h>
 
-#include <vtkCellArray.h>
-#include <vtkCellType.h>
-#include <vtkCompositeDataSet.h>
-#include <vtkDoubleArray.h>
-#include <vtkFloatArray.h>
-#include <vtkImageData.h>
-#include <vtkInformation.h>
-#include <vtkNew.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkPartitionedDataSetCollection.h>
-#include <vtkPointData.h>
-#include <vtkPoints.h>
-#include <vtkPolyData.h>
-#include <vtkUnstructuredGrid.h>
+#include "IRTestUtils.h"
+
+#include <conduit.hpp>
 
 #include <adios2.h>
 
@@ -58,48 +51,23 @@
 namespace
 {
 
-using cgtest::Check;
+using fides_test::Check;
 
 int Rank = 0;
 int Size = 1;
 
-bool AllRanks(bool ok)
-{
-#if FIDES_USE_MPI
-  int mine = ok ? 1 : 0;
-  int all = mine;
-  MPI_Allreduce(&mine, &all, 1, MPI_INT, MPI_MIN, MPI_COMM_WORLD);
-  return all != 0;
-#else
-  return ok;
-#endif
-}
-
-void Barrier()
-{
-#if FIDES_USE_MPI
-  MPI_Barrier(MPI_COMM_WORLD);
-#endif
-}
+using irtest::AllRanks;
+using irtest::Barrier;
 
 void RemoveBP(const std::string& filename)
 {
-  Barrier();
-  if (Rank == 0)
-  {
-    cgtest::RemoveBP(filename);
-  }
-  Barrier();
+  irtest::RemoveBPOnRank0(filename);
 }
 
-std::unique_ptr<fides::io::FidesDataSetWriter> MakeWriter(const std::string& filename,
-                                                          const std::string& engine)
+std::unique_ptr<fides::io::DataSetWriter> MakeWriter(const std::string& filename,
+                                                     const std::string& engine)
 {
-#if FIDES_USE_MPI
-  return std::make_unique<fides::io::FidesDataSetWriter>(filename, MPI_COMM_WORLD, engine);
-#else
-  return std::make_unique<fides::io::FidesDataSetWriter>(filename, engine);
-#endif
+  return irtest::MakeWriter(filename, engine);
 }
 
 /// The last rank, or the second partition when serial, is the odd one out
@@ -109,100 +77,117 @@ bool OddOneOut()
   return Rank == Size - 1;
 }
 
-/// A tetrahedron whose points have \c floatPoints or double coordinates,
-/// with point field "temp" = base + 10 * rank + point index.
-vtkSmartPointer<vtkUnstructuredGrid> Tet(double base, bool floatPoints)
+/// Adds a partition to an item of an IR.
+using Part = std::function<void(fides::OutputBuilder&, conduit::Node& item)>;
+
+/// A tetrahedron (explicit cells) whose points have \c floatPoints or double
+/// coordinates, with point field "temp" = base + 10 * rank + point index.
+Part Tet(double base, bool floatPoints)
 {
-  vtkNew<vtkPoints> points;
-  points->SetDataTypeToDouble();
-  if (floatPoints)
-  {
-    points->SetDataTypeToFloat();
-  }
-  points->InsertNextPoint(0.0, 0.0, 0.0);
-  points->InsertNextPoint(1.0, 0.0, 0.0);
-  points->InsertNextPoint(0.0, 1.0, 0.0);
-  points->InsertNextPoint(0.0, 0.0, 1.0);
-  auto grid = vtkSmartPointer<vtkUnstructuredGrid>::New();
-  grid->SetPoints(points);
-  vtkIdType ids[4] = { 0, 1, 2, 3 };
-  grid->InsertNextCell(VTK_TETRA, 4, ids);
-  vtkNew<vtkDoubleArray> temp;
-  temp->SetName("temp");
-  temp->SetNumberOfTuples(4);
-  for (vtkIdType i = 0; i < 4; ++i)
-  {
-    temp->SetValue(i, base + 10.0 * Rank + static_cast<double>(i));
-  }
-  grid->GetPointData()->AddArray(temp);
-  return grid;
+  return [=](fides::OutputBuilder& b, conduit::Node& item) {
+    conduit::Node& part = b.AddPartition(item);
+    const std::vector<double> xyz{ 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 };
+    if (floatPoints)
+    {
+      irtest::SetExplicitPoints(b, part, std::vector<float>(xyz.begin(), xyz.end()));
+    }
+    else
+    {
+      irtest::SetExplicitPoints(b, part, xyz);
+    }
+    irtest::SetExplicitCells(
+      b, part, { { static_cast<int>(fides::CellShape::Tetra), { 0, 1, 2, 3 } } });
+    std::vector<double> temp;
+    temp.reserve(4);
+    for (int i = 0; i < 4; ++i)
+    {
+      temp.push_back(base + 10.0 * Rank + static_cast<double>(i));
+    }
+    irtest::AddField(b, part, "temp", fides::FieldAssociation::Points, temp);
+  };
 }
 
-/// A 3x3x3 image with point field "density" = base + 10 * rank + index,
-/// stored as float when \c floatField.
-vtkSmartPointer<vtkImageData> Image(double base, bool floatField = false)
+/// A 3x3x3 image (uniform coordinates) with point field "density" = base +
+/// 10 * rank + index, stored as float when \c floatField.
+Part Image(double base, bool floatField = false)
 {
-  auto image = vtkSmartPointer<vtkImageData>::New();
-  image->SetDimensions(3, 3, 3);
-  vtkSmartPointer<vtkDataArray> density;
-  if (floatField)
-  {
-    density = vtkSmartPointer<vtkFloatArray>::New();
-  }
-  else
-  {
-    density = vtkSmartPointer<vtkDoubleArray>::New();
-  }
-  density->SetName("density");
-  density->SetNumberOfTuples(27);
-  for (vtkIdType i = 0; i < 27; ++i)
-  {
-    density->SetComponent(i, 0, base + 10.0 * Rank + static_cast<double>(i));
-  }
-  image->GetPointData()->AddArray(density);
-  return image;
+  return [=](fides::OutputBuilder& b, conduit::Node& item) {
+    conduit::Node& part = b.AddPartition(item);
+    irtest::SetUniform(b, part, { 3, 3, 3 }, { 0.0, 0.0, 0.0 }, { 1.0, 1.0, 1.0 });
+    std::vector<double> density;
+    density.reserve(27);
+    for (int i = 0; i < 27; ++i)
+    {
+      density.push_back(base + 10.0 * Rank + static_cast<double>(i));
+    }
+    if (floatField)
+    {
+      irtest::AddField(b,
+                       part,
+                       "density",
+                       fides::FieldAssociation::Points,
+                       std::vector<float>(density.begin(), density.end()));
+    }
+    else
+    {
+      irtest::AddField(b, part, "density", fides::FieldAssociation::Points, density);
+    }
+  };
 }
 
-vtkSmartPointer<vtkPartitionedDataSet> PDS(const std::vector<vtkSmartPointer<vtkDataObject>>& parts)
+/// A cell grid of options \c o.
+Part Grid(const cgir::CellGridOptions& o)
 {
-  auto pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
-  pds->SetNumberOfPartitions(static_cast<unsigned int>(parts.size()));
-  for (unsigned int i = 0; i < parts.size(); ++i)
-  {
-    pds->SetPartition(i, parts[i]);
-  }
-  return pds;
+  return
+    [=](fides::OutputBuilder& b, conduit::Node& item) { cgir::AddCellGridPartition(b, item, o); };
 }
 
 /// \c good on this rank, and serially \c good plus \c bad; in parallel,
 /// \c bad replaces \c good on the last rank.
-vtkSmartPointer<vtkPartitionedDataSet> WithOddOneOut(vtkSmartPointer<vtkDataObject> good,
-                                                     vtkSmartPointer<vtkDataObject> bad)
+std::vector<Part> WithOddOneOut(const Part& good, const Part& bad)
 {
   if (Size == 1)
   {
-    return PDS({ good, bad });
+    return { good, bad };
   }
-  return PDS({ OddOneOut() ? bad : good });
+  return { OddOneOut() ? bad : good };
 }
 
-vtkSmartPointer<vtkPartitionedDataSetCollection> PDC(
-  const std::vector<std::pair<std::string, vtkSmartPointer<vtkPartitionedDataSet>>>& items)
+/// An IR item named \c name (none when empty) with \c parts.
+void AddItem(fides::OutputBuilder& b, const std::string& name, const std::vector<Part>& parts)
 {
-  auto pdc = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
-  for (unsigned int i = 0; i < items.size(); ++i)
+  conduit::Node& item = irtest::AddItem(b, name);
+  for (const auto& p : parts)
   {
-    pdc->SetPartitionedDataSet(i, items[i].second);
-    pdc->GetMetaData(i)->Set(vtkCompositeDataSet::NAME(), items[i].first.c_str());
+    p(b, item);
   }
-  return pdc;
+}
+
+/// Write one unnamed item of \c parts.
+void WriteParts(fides::io::DataSetWriter& w, const std::vector<Part>& parts)
+{
+  fides::OutputBuilder b;
+  AddItem(b, "", parts);
+  w.Write(b);
+}
+
+/// Write a collection of named items.
+void WriteItems(fides::io::DataSetWriter& w,
+                const std::vector<std::pair<std::string, std::vector<Part>>>& items)
+{
+  fides::OutputBuilder b;
+  for (const auto& item : items)
+  {
+    AddItem(b, item.first, item.second);
+  }
+  w.Write(b);
 }
 
 /// A step of a test: what to write, and whether the writer must refuse it
 /// with an error mentioning \c refusal (on every rank).
 struct Step
 {
-  std::function<void(fides::io::FidesDataSetWriter&)> Write;
+  std::function<void(fides::io::DataSetWriter&)> Write;
   std::string Refusal;
 };
 
@@ -241,7 +226,7 @@ bool WriteSteps(const std::string& filename,
       }
       continue;
     }
-    ok = cgtest::Throws([&]() { steps[s].Write(*writer); }, steps[s].Refusal, where) && ok;
+    ok = cgir::Throws([&]() { steps[s].Write(*writer); }, steps[s].Refusal, where) && ok;
     ok = Check(!writer->IsStepOpen(), where + ": the step is still open after the refusal") && ok;
   }
   try
@@ -278,11 +263,13 @@ size_t StepsInFile(const std::string& filename, std::string& model)
   }
 }
 
+using Expect = std::function<bool(const fides::OutputBuilder&)>;
+
 /// On rank 0, check that \c filename has \c expected.size() steps and data
-/// model \c model, and pass each step's data to \c expected[step].
+/// model \c model, and pass each step's IR to \c expected[step].
 bool CheckFile(const std::string& filename,
                const std::string& model,
-               const std::vector<std::function<bool(fides::DataContainer&)>>& expected,
+               const std::vector<Expect>& expected,
                const std::string& label)
 {
   Barrier();
@@ -311,15 +298,14 @@ bool CheckFile(const std::string& filename,
       for (size_t s = 0; ok && s < expected.size(); ++s)
       {
         const std::string where = label + " step " + std::to_string(s);
-        if (!Check(reader.PrepareNextStep(cgtest::Paths(filename)) == fides::StepStatus::OK,
+        if (!Check(reader.PrepareNextStep(cgir::Paths(filename)) == fides::StepStatus::OK,
                    where + ": PrepareNextStep failed"))
         {
           ok = false;
           break;
         }
-        auto container =
-          reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
-        ok = Check(expected[s](*container), where + ": data mismatch") && ok;
+        auto ir = reader.ReadDataSet(cgir::Paths(filename), selections);
+        ok = Check(expected[s](*ir), where + ": data mismatch") && ok;
       }
     }
     catch (const std::exception& e)
@@ -330,73 +316,139 @@ bool CheckFile(const std::string& filename,
   return AllRanks(ok);
 }
 
-/// Partition \c p of \c pds is a vtkUnstructuredGrid with "temp" written by
-/// rank \c p with \c base.
-bool CheckTets(vtkPartitionedDataSet* pds, double base, const std::string& label)
+/// Item \c index of an IR, or nullptr.
+const conduit::Node* ItemAt(const fides::OutputBuilder& ir, conduit::index_t index)
 {
-  if (!Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
-             label + ": expected " + std::to_string(Size) + " partitions"))
+  const conduit::Node& items = irtest::Items(ir);
+  return index < items.number_of_children() ? &items[index] : nullptr;
+}
+
+/// Whether \c item has one partition per rank.
+bool OnePerRank(const conduit::Node* item, const std::string& label)
+{
+  return Check(item && irtest::NumberOfPartitions(*item) == Size,
+               label + ": expected " + std::to_string(Size) + " partitions");
+}
+
+/// The values of field \c name of association \c association of a
+/// partition (empty when it has none).
+std::vector<double> FieldValues(const fides::OutputBuilder& ir,
+                                const conduit::Node& part,
+                                const std::string& name,
+                                const std::string& association = "points")
+{
+  const conduit::Node* field = irtest::FindField(part, name, association);
+  return field ? irtest::AsDoubles(fides::BufferFromNode(ir, *field, "values"))
+               : std::vector<double>{};
+}
+
+/// The x coordinate of the first point of a partition, or NaN.
+double FirstX(const fides::OutputBuilder& ir, const conduit::Node& part)
+{
+  const auto points = irtest::Points(ir, part);
+  return points.empty() ? std::nan("") : points[0];
+}
+
+/// Partition \c p of \c item holds explicit cells with "temp" written by
+/// rank \c p with \c base.
+bool CheckTets(const fides::OutputBuilder& ir,
+               const conduit::Node* item,
+               double base,
+               const std::string& label)
+{
+  if (!OnePerRank(item, label))
   {
     return false;
   }
   bool ok = true;
-  for (unsigned int p = 0; p < pds->GetNumberOfPartitions(); ++p)
+  for (conduit::index_t p = 0; p < irtest::NumberOfPartitions(*item); ++p)
   {
-    auto* grid = vtkUnstructuredGrid::SafeDownCast(pds->GetPartition(p));
-    auto* temp = grid ? grid->GetPointData()->GetArray("temp") : nullptr;
-    ok = Check(temp && grid->GetNumberOfCells() == 1 && temp->GetNumberOfTuples() == 4 &&
-                 std::abs(temp->GetComponent(3, 0) - (base + 10.0 * p + 3.0)) < 1e-12,
+    const conduit::Node& part = (*item)["partitions"][p];
+    const bool grid =
+      part.has_path("cell_set/type") && part["cell_set/type"].as_string() == "explicit";
+    const auto temp = FieldValues(ir, part, "temp");
+    ok = Check(grid && irtest::NumberOfCells(ir, part) == 1 && temp.size() == 4 &&
+                 std::abs(temp[3] - (base + 10.0 * static_cast<double>(p) + 3.0)) < 1e-12,
                label + ": partition " + std::to_string(p) + " mismatch" +
-                 (grid ? " (" + std::to_string(grid->GetNumberOfCells()) + " cells, " +
-                      std::to_string(grid->GetNumberOfPoints()) + " points, temp " +
-                      (temp ? std::to_string(temp->GetComponent(3, 0)) : "missing") + ")"
-                       : " (not an unstructured grid)")) &&
+                 (grid ? " (" + std::to_string(irtest::NumberOfCells(ir, part)) + " cells, " +
+                      std::to_string(irtest::NumberOfPoints(ir, part)) + " points, temp " +
+                      (temp.size() == 4 ? std::to_string(temp[3]) : "missing") + ")"
+                       : " (not explicit cells)")) &&
       ok;
   }
   return ok;
 }
 
-bool CheckImages(vtkPartitionedDataSet* pds, double base, const std::string& label)
+bool CheckImages(const fides::OutputBuilder& ir,
+                 const conduit::Node* item,
+                 double base,
+                 const std::string& label)
 {
-  if (!Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
-             label + ": expected " + std::to_string(Size) + " partitions"))
+  if (!OnePerRank(item, label))
   {
     return false;
   }
   bool ok = true;
-  for (unsigned int p = 0; p < pds->GetNumberOfPartitions(); ++p)
+  for (conduit::index_t p = 0; p < irtest::NumberOfPartitions(*item); ++p)
   {
-    auto* image = vtkImageData::SafeDownCast(pds->GetPartition(p));
-    auto* density = image ? image->GetPointData()->GetArray("density") : nullptr;
-    ok = Check(density && std::abs(density->GetComponent(26, 0) - (base + 10.0 * p + 26.0)) < 1e-12,
+    const conduit::Node& part = (*item)["partitions"][p];
+    const bool image = part.has_path("coordinate_system/type") &&
+      part["coordinate_system/type"].as_string() == "uniform";
+    const auto density = FieldValues(ir, part, "density");
+    ok = Check(image && density.size() == 27 &&
+                 std::abs(density[26] - (base + 10.0 * static_cast<double>(p) + 26.0)) < 1e-12,
                label + ": partition " + std::to_string(p) + " mismatch") &&
       ok;
   }
   return ok;
 }
 
-bool CheckGrids(vtkPartitionedDataSet* pds,
-                const cgtest::CellGridOptions& o,
+bool CheckGrids(const fides::OutputBuilder& ir,
+                const conduit::Node* item,
+                const cgir::CellGridOptions& o,
                 const std::string& label)
 {
-  if (!Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
-             label + ": expected " + std::to_string(Size) + " partitions"))
+  if (!OnePerRank(item, label))
   {
     return false;
   }
   bool ok = true;
-  for (unsigned int p = 0; p < pds->GetNumberOfPartitions(); ++p)
+  for (conduit::index_t p = 0; p < irtest::NumberOfPartitions(*item); ++p)
   {
-    ok = cgtest::CheckCellGrid(
-           pds->GetPartitionAsDataObject(p), o, label + " partition " + std::to_string(p)) &&
+    ok = cgir::CheckCellGrid(
+           ir, (*item)["partitions"][p], o, label + " partition " + std::to_string(p)) &&
       ok;
   }
   return ok;
 }
 
-cgtest::CellGridOptions GridOptions(double offset)
+/// Each partition of the only item has one cell, and its first point at x
+/// = base + its index (see Triangle); with \c density, the point field
+/// "density" of 3 values, the last 2.
+bool CheckTriangles(const fides::OutputBuilder& ir,
+                    double base,
+                    const std::string& label,
+                    bool density = false)
 {
-  cgtest::CellGridOptions o;
+  const conduit::Node* item = irtest::Items(ir).number_of_children() == 1 ? ItemAt(ir, 0) : nullptr;
+  bool result = Check(item && irtest::NumberOfPartitions(*item) == Size,
+                      label + ": expected one partition per rank");
+  for (conduit::index_t p = 0; result && p < irtest::NumberOfPartitions(*item); ++p)
+  {
+    const conduit::Node& part = (*item)["partitions"][p];
+    const auto values = FieldValues(ir, part, "density");
+    result = Check(irtest::NumberOfCells(ir, part) == 1 && irtest::NumberOfPoints(ir, part) == 3 &&
+                     FirstX(ir, part) == base + static_cast<double>(p) &&
+                     (!density || (values.size() == 3 && values[2] == 2.0)),
+                   label + ": partition " + std::to_string(p) + " mismatch") &&
+      result;
+  }
+  return result;
+}
+
+cgir::CellGridOptions GridOptions(double offset)
+{
+  cgir::CellGridOptions o;
   o.CellTypes = { "vtkDGHex", "vtkDGTet" };
   o.Scalars = { "scalar0" };
   o.Offset = offset;
@@ -408,37 +460,32 @@ bool TestDataSet(const std::string& engine)
   const std::string label = "data set (" + engine + ")";
   const std::string filename = "test-write-step-error-dataset-" + engine + ".bp";
   auto tets = [](double base) {
-    return [=](fides::io::FidesDataSetWriter& w) {
-      w.Write(fides::VTKCollection(PDS({ Tet(base, false) })));
-    };
+    return [=](fides::io::DataSetWriter& w) { WriteParts(w, { Tet(base, false) }); };
   };
   const std::vector<Step> steps = {
     // Refused in the first step, on one rank: the next step must be free to
     // choose another layout.
-    { [](fides::io::FidesDataSetWriter& w) {
-       w.Write(fides::VTKCollection(WithOddOneOut(Image(0.0), Tet(0.0, false))));
+    { [](fides::io::DataSetWriter& w) {
+       WriteParts(w, WithOddOneOut(Image(0.0), Tet(0.0, false)));
      },
       "CoordType and CellType" },
     { tets(100.0), "" },
     // Refused in a later step: the types are fixed by the first step.
-    { [](fides::io::FidesDataSetWriter& w) {
-       w.Write(fides::VTKCollection(PDS({ Image(200.0) })));
-     },
+    { [](fides::io::DataSetWriter& w) { WriteParts(w, { Image(200.0) }); },
       "cannot change between steps" },
-    // A cell grid on one rank: refused by the extraction serially (one
-    // partitioned dataset mixing both), by the agreement on what the step
+    // A cell grid on one rank: refused by the translation of the IR
+    // serially (one item mixing both), by the agreement on what the step
     // writes in parallel.
-    { [](fides::io::FidesDataSetWriter& w) {
-       w.Write(fides::VTKCollection(
-         WithOddOneOut(Tet(250.0, false), cgtest::BuildCellGrid(GridOptions(250.0)))));
+    { [](fides::io::DataSetWriter& w) {
+       WriteParts(w, WithOddOneOut(Tet(250.0, false), Grid(GridOptions(250.0))));
      },
-      Size == 1 ? "mixes vtkDataSet and vtkCellGrid" : "disagree on what this step writes" },
+      Size == 1 ? "mixes data set and cell grid partitions" : "disagree on what this step writes" },
     { tets(300.0), "" },
   };
   bool ok = WriteSteps(filename, engine, steps, label);
   auto expect = [&](double base) {
-    return [=](fides::DataContainer& c) {
-      return CheckTets(fides::GetAsVTKPDS(c).Get(), base, label + " tets");
+    return [=](const fides::OutputBuilder& ir) {
+      return CheckTets(ir, ItemAt(ir, 0), base, label + " tets");
     };
   };
   ok = CheckFile(filename, "unstructured", { expect(100.0), expect(300.0) }, label) && ok;
@@ -453,20 +500,16 @@ bool TestCellGrid(const std::string& engine)
 {
   const std::string label = "cell grid (" + engine + ")";
   const std::string filename = "test-write-step-error-cellgrid-" + engine + ".bp";
-  auto grids = [](const cgtest::CellGridOptions& good, const cgtest::CellGridOptions& bad) {
-    return [=](fides::io::FidesDataSetWriter& w) {
-      w.Write(fides::VTKCollection(
-        WithOddOneOut(cgtest::BuildCellGrid(good), cgtest::BuildCellGrid(bad))));
-    };
+  auto grids = [](const cgir::CellGridOptions& good, const cgir::CellGridOptions& bad) {
+    return
+      [=](fides::io::DataSetWriter& w) { WriteParts(w, WithOddOneOut(Grid(good), Grid(bad))); };
   };
-  auto valid = [](const cgtest::CellGridOptions& o) {
-    return [=](fides::io::FidesDataSetWriter& w) {
-      w.Write(fides::VTKCollection(PDS({ cgtest::BuildCellGrid(o) })));
-    };
+  auto valid = [](const cgir::CellGridOptions& o) {
+    return [=](fides::io::DataSetWriter& w) { WriteParts(w, { Grid(o) }); };
   };
-  cgtest::CellGridOptions order2 = GridOptions(0.0);
+  cgir::CellGridOptions order2 = GridOptions(0.0);
   order2.ShapeOrder = 2;
-  cgtest::CellGridOptions extraScalar = GridOptions(200.0);
+  cgir::CellGridOptions extraScalar = GridOptions(200.0);
   extraScalar.Scalars = { "scalar0", "scalar1" };
   const std::vector<Step> steps = {
     { grids(GridOptions(0.0), order2), "'shape/vtkDGHex/order' is 1 vs 2" },
@@ -476,8 +519,8 @@ bool TestCellGrid(const std::string& engine)
   };
   bool ok = WriteSteps(filename, engine, steps, label);
   auto expect = [&](double offset) {
-    return [=](fides::DataContainer& c) {
-      return CheckGrids(fides::GetAsVTKPDS(c).Get(), GridOptions(offset), label);
+    return [=](const fides::OutputBuilder& ir) {
+      return CheckGrids(ir, ItemAt(ir, 0), GridOptions(offset), label);
     };
   };
   ok = CheckFile(filename, "cell_grid", { expect(100.0), expect(300.0) }, label) && ok;
@@ -494,14 +537,13 @@ bool TestCollection(const std::string& engine)
 {
   const std::string label = "collection (" + engine + ")";
   const std::string filename = "test-write-step-error-pdc-" + engine + ".bp";
-  auto write = [](double base, vtkSmartPointer<vtkPartitionedDataSet> tets) {
-    return [=](fides::io::FidesDataSetWriter& w) {
-      w.WriteCollection(fides::VTKPDC(PDC({ { "image", PDS({ Image(base) }) },
-                                            { "tets", tets },
-                                            { "image2", PDS({ Image(base + 1.0) }) } })));
+  auto write = [](double base, const std::vector<Part>& tets) {
+    return [=](fides::io::DataSetWriter& w) {
+      WriteItems(
+        w, { { "image", { Image(base) } }, { "tets", tets }, { "image2", { Image(base + 1.0) } } });
     };
   };
-  auto good = [](double base) { return PDS({ Tet(base, false) }); };
+  auto good = [](double base) { return std::vector<Part>{ Tet(base, false) }; };
   auto bad = [](double base) { return WithOddOneOut(Tet(base, false), Image(base)); };
   const std::vector<Step> steps = {
     { write(0.0, bad(0.0)), "CoordType and CellType" },
@@ -511,16 +553,14 @@ bool TestCollection(const std::string& engine)
   };
   bool ok = WriteSteps(filename, engine, steps, label);
   auto expect = [&](double base) {
-    return [=](fides::DataContainer& c) {
-      auto pdc = fides::GetAsVTKPDC(c);
-      if (!Check(pdc && pdc->GetNumberOfPartitionedDataSets() == 3, label + ": expected 3 items"))
+    return [=](const fides::OutputBuilder& ir) {
+      if (!Check(irtest::Items(ir).number_of_children() == 3, label + ": expected 3 items"))
       {
         return false;
       }
-      bool result = CheckImages(pdc->GetPartitionedDataSet(0), base, label + " 'image'");
-      result = CheckTets(pdc->GetPartitionedDataSet(1), base, label + " 'tets'") && result;
-      result =
-        CheckImages(pdc->GetPartitionedDataSet(2), base + 1.0, label + " 'image2'") && result;
+      bool result = CheckImages(ir, ItemAt(ir, 0), base, label + " 'image'");
+      result = CheckTets(ir, ItemAt(ir, 1), base, label + " 'tets'") && result;
+      result = CheckImages(ir, ItemAt(ir, 2), base + 1.0, label + " 'image2'") && result;
       return result;
     };
   };
@@ -538,8 +578,8 @@ bool TestOnlyRefused(const std::string& engine)
 {
   const std::string filename = "test-write-step-error-only-" + engine + ".bp";
   bool ok = true;
-  auto refuse = [](fides::io::FidesDataSetWriter& w) {
-    w.Write(fides::VTKCollection(WithOddOneOut(Tet(0.0, false), Image(0.0))));
+  auto refuse = [](fides::io::DataSetWriter& w) {
+    WriteParts(w, WithOddOneOut(Tet(0.0, false), Image(0.0)));
   };
 
   // Close without EndStep, as vtkFidesWriter does after a failed write.
@@ -547,7 +587,7 @@ bool TestOnlyRefused(const std::string& engine)
   {
     auto writer = MakeWriter(filename, engine);
     writer->BeginStep();
-    ok = cgtest::Throws([&]() { refuse(*writer); }, "CoordType", "only refused") && ok;
+    ok = cgir::Throws([&]() { refuse(*writer); }, "CoordType", "only refused") && ok;
     try
     {
       writer->Close();
@@ -562,7 +602,7 @@ bool TestOnlyRefused(const std::string& engine)
   {
     auto writer = MakeWriter(filename, engine);
     writer->BeginStep();
-    ok = cgtest::Throws([&]() { refuse(*writer); }, "CoordType", "only refused") && ok;
+    ok = cgir::Throws([&]() { refuse(*writer); }, "CoordType", "only refused") && ok;
     try
     {
       writer->EndStep();
@@ -571,9 +611,9 @@ bool TestOnlyRefused(const std::string& engine)
     {
       ok = Check(false, std::string("only refused: EndStep threw: ") + e.what()) && ok;
     }
-    ok = cgtest::Throws([&]() { writer->EndStep(); },
-                        "BeginStep() must be called before EndStep()",
-                        "only refused: second EndStep") &&
+    ok = cgir::Throws([&]() { writer->EndStep(); },
+                      "BeginStep() must be called before EndStep()",
+                      "only refused: second EndStep") &&
       ok;
   }
   // Neither Close nor EndStep: the destructor alone.
@@ -581,7 +621,7 @@ bool TestOnlyRefused(const std::string& engine)
   {
     auto writer = MakeWriter(filename, engine);
     writer->BeginStep();
-    ok = cgtest::Throws([&]() { refuse(*writer); }, "CoordType", "only refused") && ok;
+    ok = cgir::Throws([&]() { refuse(*writer); }, "CoordType", "only refused") && ok;
   }
   Barrier();
   if (Rank == 0)
@@ -664,7 +704,7 @@ fides::CellGridPartitionInfo OneTet(bool noBuffer)
 /// and Close and the destructor must still work. The failure here is
 /// ADIOS2's: a cell-grid partition of a rank (in parallel the last rank
 /// only) has an array without a buffer, and ADIOS2 refuses to put it.
-/// Through FidesWriter, since VTK data always has a buffer. (This used to
+/// Through FidesWriter, since an IR leaf always has a buffer. (This used to
 /// be a data set array without a buffer, and before that a point field
 /// whose number of components differs between two partitions; both are now
 /// refused before anything is written.)
@@ -721,9 +761,9 @@ bool TestFirstStepFailed(const std::string& engine)
     for (int attempt = 0; attempt < 2; ++attempt)
     {
       ok =
-        cgtest::Throws([&]() { writer->BeginStep(); }, cannotContinue, label + ": BeginStep") && ok;
+        cgir::Throws([&]() { writer->BeginStep(); }, cannotContinue, label + ": BeginStep") && ok;
       ok = Check(!writer->IsStepOpen(), label + ": BeginStep opened a step") && ok;
-      ok = cgtest::Throws(
+      ok = cgir::Throws(
              [&]() { writer->Write(std::vector<fides::PartitionInfo>{ Rectilinear(100.0) }); },
              cannotContinue,
              label + ": Write") &&
@@ -758,17 +798,14 @@ bool TestNoWriteStep(const std::string& engine)
 {
   const std::string label = "no-write steps (" + engine + ")";
   const std::string filename = "test-write-step-error-no-write-" + engine + ".bp";
-  const Step none{ [](fides::io::FidesDataSetWriter&) {}, "" };
+  const Step none{ [](fides::io::DataSetWriter&) {}, "" };
   auto tets = [](double base) {
-    return Step{ [=](fides::io::FidesDataSetWriter& w) {
-                  w.Write(fides::VTKCollection(PDS({ Tet(base, false) })));
-                },
-                 "" };
+    return Step{ [=](fides::io::DataSetWriter& w) { WriteParts(w, { Tet(base, false) }); }, "" };
   };
   bool ok = WriteSteps(filename, engine, { none, tets(100.0), none, tets(300.0), none }, label);
   auto expect = [&](double base) {
-    return [=](fides::DataContainer& c) {
-      return CheckTets(fides::GetAsVTKPDS(c).Get(), base, label + " tets");
+    return [=](const fides::OutputBuilder& ir) {
+      return CheckTets(ir, ItemAt(ir, 0), base, label + " tets");
     };
   };
   ok = CheckFile(filename, "unstructured", { expect(100.0), expect(300.0) }, label) && ok;
@@ -800,20 +837,16 @@ bool TestTimeOfDroppedStep(const std::string& engine)
   const std::string filename = "test-write-step-error-droppedtime-" + engine + ".bp";
   RemoveBP(filename);
   bool ok = true;
-  auto tets = [](fides::io::FidesDataSetWriter& w, double base) {
-    w.Write(fides::VTKCollection(PDS({ Tet(base, false) })));
-  };
+  auto tets = [](fides::io::DataSetWriter& w, double base) { WriteParts(w, { Tet(base, false) }); };
   try
   {
     auto writer = MakeWriter(filename, engine);
     // Refused first step, with a time.
     writer->BeginStep();
     writer->SetCurrentTime(1.0);
-    ok =
-      cgtest::Throws(
-        [&]() { writer->Write(fides::VTKCollection(WithOddOneOut(Image(0.0), Tet(0.0, false)))); },
-        "CoordType and CellType",
-        label) &&
+    ok = cgir::Throws([&]() { WriteParts(*writer, WithOddOneOut(Image(0.0), Tet(0.0, false))); },
+                      "CoordType and CellType",
+                      label) &&
       ok;
     // The file's first step, without a time.
     writer->BeginStep();
@@ -834,8 +867,8 @@ bool TestTimeOfDroppedStep(const std::string& engine)
   }
   ok = AllRanks(ok);
   auto expect = [&](double base) {
-    return [=](fides::DataContainer& c) {
-      return CheckTets(fides::GetAsVTKPDS(c).Get(), base, label + " tets");
+    return [=](const fides::OutputBuilder& ir) {
+      return CheckTets(ir, ItemAt(ir, 0), base, label + " tets");
     };
   };
   ok = CheckFile(filename, "unstructured", { expect(100.0), expect(300.0) }, label) && ok;
@@ -922,7 +955,7 @@ bool TestSchemaBodyFails(const std::string& engine)
     // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     const auto bad = static_cast<fides::CellShape>(42);
     writer.BeginStep();
-    ok = cgtest::Throws(
+    ok = cgir::Throws(
            [&]() {
              writer.WriteCollection({ { "a", { Triangle(0.0, bad) } } });
            },
@@ -943,28 +976,12 @@ bool TestSchemaBodyFails(const std::string& engine)
     }
   }
   ok = AllRanks(ok);
-  auto expect = [&](fides::DataContainer& c) {
-    auto pdc = fides::GetAsVTKPDC(c);
-    if (!Check(pdc && pdc->GetNumberOfPartitionedDataSets() == 1, label + ": expected 1 item"))
+  auto expect = [&](const fides::OutputBuilder& ir) {
+    if (!Check(irtest::Items(ir).number_of_children() == 1, label + ": expected 1 item"))
     {
       return false;
     }
-    auto* pds = pdc->GetPartitionedDataSet(0);
-    bool result = Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
-                        label + ": expected one partition per rank");
-    for (unsigned int p = 0; result && p < pds->GetNumberOfPartitions(); ++p)
-    {
-      auto* grid = vtkDataSet::SafeDownCast(pds->GetPartition(p));
-      double x[3] = { 0, 0, 0 };
-      if (grid && grid->GetNumberOfPoints() == 3)
-      {
-        grid->GetPoint(0, x);
-      }
-      result = Check(grid && grid->GetNumberOfCells() == 1 && x[0] == 100.0 + p,
-                     label + ": partition " + std::to_string(p) + " mismatch") &&
-        result;
-    }
-    return result;
+    return CheckTriangles(ir, 100.0, label);
   };
   ok = CheckFile(filename, "collection", { expect }, label) && ok;
   if (Rank == 0 && ok)
@@ -994,7 +1011,7 @@ bool TestCellShape(const std::string& engine)
 #endif
     // Two partitions of one rank.
     writer.BeginStep();
-    ok = cgtest::Throws(
+    ok = cgir::Throws(
            [&]() {
              if (OddOneOut())
              {
@@ -1015,23 +1032,22 @@ bool TestCellShape(const std::string& engine)
     // NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
     const auto bad = static_cast<fides::CellShape>(42);
     writer.BeginStep();
-    ok = cgtest::Throws([&]() { writer.Write({ Triangle(0.0, OddOneOut() ? bad : triangle) }); },
-                        "unknown SingleCellShape",
-                        label + ": unknown shape") &&
+    ok = cgir::Throws([&]() { writer.Write({ Triangle(0.0, OddOneOut() ? bad : triangle) }); },
+                      "unknown SingleCellShape",
+                      label + ": unknown shape") &&
       ok;
     ok = Check(!writer.IsStepOpen(), label + ": the refused step is still open") && ok;
     // Two ranks.
     if (Size > 1)
     {
       writer.BeginStep();
-      ok =
-        cgtest::Throws([&]() { writer.Write({ Triangle(0.0, OddOneOut() ? other : triangle) }); },
-                       "all ranks must have cells of the same shape",
-                       label + ": two ranks") &&
+      ok = cgir::Throws([&]() { writer.Write({ Triangle(0.0, OddOneOut() ? other : triangle) }); },
+                        "all ranks must have cells of the same shape",
+                        label + ": two ranks") &&
         ok;
       writer.BeginStep();
       ok =
-        cgtest::Throws(
+        cgir::Throws(
           [&]() {
             writer.WriteCollection({ { "a", { Triangle(0.0, OddOneOut() ? other : triangle) } } });
           },
@@ -1051,9 +1067,9 @@ bool TestCellShape(const std::string& engine)
     }
     // Two steps.
     writer.BeginStep();
-    ok = cgtest::Throws([&]() { writer.Write({ Triangle(200.0, other) }); },
-                        "the cell shape cannot change between steps",
-                        label + ": two steps") &&
+    ok = cgir::Throws([&]() { writer.Write({ Triangle(200.0, other) }); },
+                      "the cell shape cannot change between steps",
+                      label + ": two steps") &&
       ok;
     try
     {
@@ -1069,24 +1085,7 @@ bool TestCellShape(const std::string& engine)
   }
   ok = AllRanks(ok);
   auto expect = [&](double base) {
-    return [=](fides::DataContainer& c) {
-      auto pds = fides::GetAsVTKPDS(c);
-      bool result = Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
-                          label + ": expected one partition per rank");
-      for (unsigned int p = 0; result && p < pds->GetNumberOfPartitions(); ++p)
-      {
-        auto* grid = vtkDataSet::SafeDownCast(pds->GetPartition(p));
-        double x[3] = { 0, 0, 0 };
-        if (grid && grid->GetNumberOfPoints() == 3)
-        {
-          grid->GetPoint(0, x);
-        }
-        result = Check(grid && grid->GetNumberOfCells() == 1 && x[0] == base + p,
-                       label + ": partition " + std::to_string(p) + " mismatch") &&
-          result;
-      }
-      return result;
-    };
+    return [=](const fides::OutputBuilder& ir) { return CheckTriangles(ir, base, label); };
   };
   ok = CheckFile(filename, "unstructured_single", { expect(100.0), expect(300.0) }, label) && ok;
   if (Rank == 0 && ok)
@@ -1122,7 +1121,7 @@ bool TestOneWritePerStep(const std::string& engine)
     {
       ok = Check(false, label + ": write threw: " + e.what()) && ok;
     }
-    ok = cgtest::Throws(
+    ok = cgir::Throws(
            [&]() { writer.Write({ Triangle(200.0, triangle) }); }, already, label + ": Write") &&
       ok;
     ok = Check(!writer.IsStepOpen(), label + ": the refused step is still open") && ok;
@@ -1156,7 +1155,7 @@ bool TestOneWritePerStep(const std::string& engine)
     {
       ok = Check(false, label + ": collection write threw: " + e.what()) && ok;
     }
-    ok = cgtest::Throws(
+    ok = cgir::Throws(
            [&]() {
              writer.WriteCollection({ { "b", { Triangle(0.0, triangle) } } });
            },
@@ -1175,24 +1174,7 @@ bool TestOneWritePerStep(const std::string& engine)
   }
   ok = AllRanks(ok);
   auto expect = [&](double base) {
-    return [=](fides::DataContainer& c) {
-      auto pds = fides::GetAsVTKPDS(c);
-      bool result = Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
-                          label + ": expected one partition per rank");
-      for (unsigned int p = 0; result && p < pds->GetNumberOfPartitions(); ++p)
-      {
-        auto* grid = vtkDataSet::SafeDownCast(pds->GetPartition(p));
-        double x[3] = { 0, 0, 0 };
-        if (grid && grid->GetNumberOfPoints() == 3)
-        {
-          grid->GetPoint(0, x);
-        }
-        result = Check(grid && grid->GetNumberOfCells() == 1 && x[0] == base + p,
-                       label + ": partition " + std::to_string(p) + " mismatch") &&
-          result;
-      }
-      return result;
-    };
+    return [=](const fides::OutputBuilder& ir) { return CheckTriangles(ir, base, label); };
   };
   ok = CheckFile(filename, "unstructured_single", { expect(100.0), expect(300.0) }, label) && ok;
   if (Rank == 0 && ok)
@@ -1294,14 +1276,14 @@ bool TestPartitionArrays(const std::string& engine)
           refused[i].first(p);
         }
         writer.BeginStep();
-        ok = cgtest::Throws([&]() { writer.Write({ p }); },
-                            refused[i].second,
-                            label + ": case " + std::to_string(i)) &&
+        ok = cgir::Throws([&]() { writer.Write({ p }); },
+                          refused[i].second,
+                          label + ": case " + std::to_string(i)) &&
           ok;
         ok = Check(!writer.IsStepOpen(), label + ": the refused step is still open") && ok;
       }
       writer.BeginStep();
-      ok = cgtest::Throws(
+      ok = cgir::Throws(
              [&]() {
                auto p = good(0.0);
                if (OddOneOut())
@@ -1335,25 +1317,8 @@ bool TestPartitionArrays(const std::string& engine)
   }
   ok = AllRanks(ok);
   auto expect = [&](double base) {
-    return [=](fides::DataContainer& c) {
-      auto pds = fides::GetAsVTKPDS(c);
-      bool result = Check(pds && pds->GetNumberOfPartitions() == static_cast<unsigned int>(Size),
-                          label + ": expected one partition per rank");
-      for (unsigned int p = 0; result && p < pds->GetNumberOfPartitions(); ++p)
-      {
-        auto* grid = vtkDataSet::SafeDownCast(pds->GetPartition(p));
-        auto* density = grid ? grid->GetPointData()->GetArray("density") : nullptr;
-        double x[3] = { 0, 0, 0 };
-        if (grid && grid->GetNumberOfPoints() == 3)
-        {
-          grid->GetPoint(0, x);
-        }
-        result = Check(grid && grid->GetNumberOfCells() == 1 && x[0] == base + p && density &&
-                         density->GetNumberOfTuples() == 3 && density->GetComponent(2, 0) == 2.0,
-                       label + ": partition " + std::to_string(p) + " mismatch") &&
-          result;
-      }
-      return result;
+    return [=](const fides::OutputBuilder& ir) {
+      return CheckTriangles(ir, base, label, /*density=*/true);
     };
   };
   ok = CheckFile(filename, "unstructured_single", { expect(100.0), expect(200.0) }, label) && ok;
@@ -1486,9 +1451,9 @@ bool TestPolyDataConnectivityType()
       ok = Check(false, label + ": write threw: " + e.what()) && ok;
     }
     writer.BeginStep();
-    ok = cgtest::Throws([&]() { writer.Write({ OddOneOut() ? Polys(0) : Polys(2) }); },
-                        "int64_t in the first step written",
-                        label + ": int32 connectivity in a later step") &&
+    ok = cgir::Throws([&]() { writer.Write({ OddOneOut() ? Polys(0) : Polys(2) }); },
+                      "int64_t in the first step written",
+                      label + ": int32 connectivity in a later step") &&
       ok;
     try
     {
@@ -1511,9 +1476,9 @@ bool TestPolyDataConnectivityType()
     ok = Check(StepsInFile(later, model) == 1, label + ": the refused step is in the file") && ok;
   }
   auto expect = [&](bool swap) {
-    return [=](fides::DataContainer& c) {
-      auto pds = fides::GetAsVTKPDS(c);
-      if (!Check(pds && pds->GetNumberOfPartitions() == 2, label + ": expected 2 partitions"))
+    return [=](const fides::OutputBuilder& ir) {
+      const conduit::Node* item = ItemAt(ir, 0);
+      if (!Check(item && irtest::NumberOfPartitions(*item) == 2, label + ": expected 2 partitions"))
       {
         return false;
       }
@@ -1521,14 +1486,15 @@ bool TestPolyDataConnectivityType()
       // swapped. (The reader gives a kind without connectivity no cells, so
       // the polys without vertices do not come back.)
       bool result = true;
-      for (unsigned int p = 0; p < 2; ++p)
+      for (conduit::index_t p = 0; p < 2; ++p)
       {
         const bool triangle = (p == 1) != swap;
-        auto* poly = vtkPolyData::SafeDownCast(pds->GetPartition(p));
-        result = Check(poly && poly->GetNumberOfPoints() == 3 &&
-                         (!triangle ||
-                          (poly->GetNumberOfPolys() == 1 &&
-                           poly->GetPolys()->GetNumberOfConnectivityIds() == 3)),
+        const conduit::Node& part = (*item)["partitions"][p];
+        const bool poly =
+          part.has_path("cell_set/type") && part["cell_set/type"].as_string() == "polydata";
+        const auto cells = irtest::Cells(ir, part);
+        result = Check(poly && irtest::NumberOfPoints(ir, part) == 3 &&
+                         (!triangle || (cells.size() == 1 && cells[0].Ids.size() == 3)),
                        label + ": partition " + std::to_string(p) + " mismatch") &&
           result;
       }
@@ -1574,7 +1540,7 @@ bool TestTimeOnSomeRanks(const std::string& engine)
       }
     };
     withTime(0.0);
-    ok = cgtest::Throws(
+    ok = cgir::Throws(
            [&]() { writer.Write({ Triangle(0.0, triangle) }); }, refused, label + ": first step") &&
       ok;
     ok = Check(!writer.IsStepOpen(), label + ": the refused step is still open") && ok;
@@ -1590,9 +1556,9 @@ bool TestTimeOnSomeRanks(const std::string& engine)
     }
     // A later step without data.
     withTime(1.0);
-    ok = cgtest::Throws([&]() { writer.Write(std::vector<fides::PartitionInfo>{}); },
-                        refused,
-                        label + ": step without data") &&
+    ok = cgir::Throws([&]() { writer.Write(std::vector<fides::PartitionInfo>{}); },
+                      refused,
+                      label + ": step without data") &&
       ok;
     try
     {
@@ -1637,7 +1603,7 @@ bool TestStaticOnSomeRanks(const std::string& engine)
 #endif
     writer.SetStaticCellAttributes(OddOneOut() ? odd : std::set<std::string>{ "shape" });
     writer.BeginStep();
-    ok = cgtest::Throws(
+    ok = cgir::Throws(
            [&]() { writer.Write(std::vector<fides::CellGridPartitionInfo>{ OneTet(false) }); },
            refused + " on MPI rank 0 and rank " + std::to_string(Size - 1),
            label + ": first step") &&
@@ -1660,6 +1626,236 @@ bool TestStaticOnSomeRanks(const std::string& engine)
   return ok;
 }
 
+/// A tetrahedron with composite (SOA) coordinates, which DataSetWriter
+/// cannot translate (ItemsFromIR throws).
+Part CompositeTet()
+{
+  return [](fides::OutputBuilder& b, conduit::Node& item) {
+    conduit::Node& part = b.AddPartition(item);
+    part["coordinate_system/type"] = "composite";
+    b.BindBuffer(part["coordinate_system"],
+                 "x_values",
+                 fides_test::WrapVec(std::vector<double>{ 0, 1, 0, 0 }));
+    b.BindBuffer(part["coordinate_system"],
+                 "y_values",
+                 fides_test::WrapVec(std::vector<double>{ 0, 0, 1, 0 }));
+    b.BindBuffer(part["coordinate_system"],
+                 "z_values",
+                 fides_test::WrapVec(std::vector<double>{ 0, 0, 0, 1 }));
+    irtest::SetExplicitCells(
+      b, part, { { static_cast<int>(fides::CellShape::Tetra), { 0, 1, 2, 3 } } });
+  };
+}
+
+/// Every rank throws a message with \c expected; the ranks other than the
+/// odd one out, which failed, throw it after "MPI rank <odd> failed: "
+/// (rule 9).
+bool ThrowsFromOddOneOut(const std::function<void()>& fn,
+                         const std::string& expected,
+                         const std::string& label)
+{
+  std::string error;
+  try
+  {
+    fn();
+  }
+  catch (const std::exception& e)
+  {
+    error = e.what();
+  }
+  bool ok = Check(error.find(expected) != std::string::npos,
+                  label + ": expected an error mentioning '" + expected + "', got '" + error + "'");
+  if (Size > 1 && !OddOneOut())
+  {
+    const std::string prefix = "MPI rank " + std::to_string(Size - 1) + " failed: ";
+    ok = Check(error.rfind(prefix, 0) == 0,
+               label + ": expected the error to start with '" + prefix + "': " + error) &&
+      ok;
+  }
+  return AllRanks(ok);
+}
+
+/// DataSetWriter's front end can fail on one rank only: the IR of that rank
+/// cannot be translated into the writer's partitions (ItemsFromIR), or its
+/// assembly cannot (AssemblyFromIR), or the producer of its IR failed and
+/// says so with FailWrite while the other ranks call Write. Every rank must
+/// then throw with the message of the rank that failed, and nothing may be
+/// left in the file, in the first step (which must not fix the schema) and
+/// later; the writer stays usable, and the steps written read back. In
+/// parallel only the last rank fails; serially the only rank does.
+bool TestFrontEndFailures(const std::string& engine)
+{
+  bool ok = true;
+  const std::string composite = "composite (SOA) coordinates are not supported by the writer yet";
+  const std::string producer = "the producer of this rank's IR failed";
+
+  // A data set: FailWrite in the first step, an untranslatable partition
+  // in a later one.
+  {
+    const std::string label = "front end, data set (" + engine + ")";
+    const std::string filename = "test-write-step-error-front-end-" + engine + ".bp";
+    RemoveBP(filename);
+    auto writer = MakeWriter(filename, engine);
+    auto writeOrFail = [&](double base) {
+      if (OddOneOut())
+      {
+        writer->FailWrite(producer);
+      }
+      WriteParts(*writer, { Image(base) });
+    };
+    writer->BeginStep();
+    ok = ThrowsFromOddOneOut([&]() { writeOrFail(0.0); }, producer, label + ": FailWrite") && ok;
+    ok = Check(!writer->IsStepOpen(), label + ": the FailWrite step is still open") && ok;
+    try
+    {
+      // The first step written: tets, which a step fixed by the refused
+      // images would not take.
+      writer->BeginStep();
+      WriteParts(*writer, { Tet(100.0, false) });
+      writer->EndStep();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": write threw: " + e.what()) && ok;
+    }
+    writer->BeginStep();
+    ok = ThrowsFromOddOneOut(
+           [&]() { WriteParts(*writer, { OddOneOut() ? CompositeTet() : Tet(200.0, false) }); },
+           composite,
+           label + ": ItemsFromIR") &&
+      ok;
+    ok = Check(!writer->IsStepOpen(), label + ": the refused step is still open") && ok;
+    writer->BeginStep();
+    ok =
+      ThrowsFromOddOneOut([&]() { writeOrFail(250.0); }, producer, label + ": later FailWrite") &&
+      ok;
+    try
+    {
+      writer->BeginStep();
+      WriteParts(*writer, { Tet(300.0, false) });
+      writer->EndStep();
+      writer->Close();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": write threw: " + e.what()) && ok;
+    }
+    auto expect = [&](double base) {
+      return [=](const fides::OutputBuilder& ir) {
+        return CheckTets(ir, ItemAt(ir, 0), base, label + " tets");
+      };
+    };
+    ok = CheckFile(filename, "unstructured", { expect(100.0), expect(300.0) }, label) && ok;
+  }
+
+  // A collection with an assembly: an untranslatable partition in the first
+  // step, then an assembly that cannot be translated, and FailWrite.
+  {
+    const std::string label = "front end, collection (" + engine + ")";
+    const std::string filename = "test-write-step-error-front-end-pdc-" + engine + ".bp";
+    RemoveBP(filename);
+    // Items "image" and "tets", with an assembly listing both; the odd one
+    // out gets \c tets for its "tets" item, and an assembly whose name is
+    // not a string when \c badAssembly.
+    auto write = [](fides::io::DataSetWriter& w, double base, const Part& tets, bool badAssembly) {
+      fides::OutputBuilder b;
+      AddItem(b, "image", { Image(base) });
+      AddItem(b, "tets", { OddOneOut() ? tets : Tet(base, false) });
+      conduit::Node assembly;
+      if (badAssembly && OddOneOut())
+      {
+        assembly["name"] = static_cast<conduit::int32>(7);
+      }
+      else
+      {
+        assembly["name"] = "top";
+      }
+      conduit::Node& child = assembly["children"].append();
+      child["name"] = "both";
+      child["datasets"].append() = "image";
+      child["datasets"].append() = "tets";
+      b.SetAssembly(assembly);
+      w.Write(b);
+    };
+    auto writer = MakeWriter(filename, engine);
+    writer->BeginStep();
+    ok = ThrowsFromOddOneOut([&]() { write(*writer, 0.0, CompositeTet(), false); },
+                             composite,
+                             label + ": ItemsFromIR in the first step") &&
+      ok;
+    ok = Check(!writer->IsStepOpen(), label + ": the refused step is still open") && ok;
+    try
+    {
+      writer->BeginStep();
+      write(*writer, 100.0, Tet(100.0, false), false);
+      writer->EndStep();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": write threw: " + e.what()) && ok;
+    }
+    // The odd one out's error is Conduit's: the assembly's name is not a
+    // string.
+    const std::string assemblyError = "DataType int32 at path assembly/name";
+    writer->BeginStep();
+    ok = ThrowsFromOddOneOut([&]() { write(*writer, 200.0, Tet(200.0, false), true); },
+                             assemblyError,
+                             label + ": AssemblyFromIR") &&
+      ok;
+    ok = Check(!writer->IsStepOpen(), label + ": the refused step is still open") && ok;
+    writer->BeginStep();
+    ok = ThrowsFromOddOneOut(
+           [&]() {
+             if (OddOneOut())
+             {
+               writer->FailWrite(producer);
+             }
+             write(*writer, 250.0, Tet(250.0, false), false);
+           },
+           producer,
+           label + ": FailWrite") &&
+      ok;
+    ok = Check(!writer->IsStepOpen(), label + ": the FailWrite step is still open") && ok;
+    try
+    {
+      writer->BeginStep();
+      write(*writer, 300.0, Tet(300.0, false), false);
+      writer->EndStep();
+      writer->Close();
+    }
+    catch (const std::exception& e)
+    {
+      ok = Check(false, label + ": write threw: " + e.what()) && ok;
+    }
+    auto expect = [&](double base) {
+      return [=](const fides::OutputBuilder& ir) {
+        if (!Check(irtest::Items(ir).number_of_children() == 2, label + ": expected 2 items"))
+        {
+          return false;
+        }
+        bool result = CheckImages(ir, ItemAt(ir, 0), base, label + " 'image'");
+        result = CheckTets(ir, ItemAt(ir, 1), base, label + " 'tets'") && result;
+        const conduit::Node& root = ir.GetOutputNode();
+        result =
+          Check(root.has_path("assembly/name") && root["assembly/name"].as_string() == "top" &&
+                  root.has_path("assembly/children") &&
+                  root["assembly/children"].number_of_children() == 1 &&
+                  root["assembly/children"][0]["datasets"].number_of_children() == 2,
+                label + ": assembly mismatch") &&
+          result;
+        return result;
+      };
+    };
+    ok = CheckFile(filename, "collection", { expect(100.0), expect(300.0) }, label) && ok;
+  }
+  ok = AllRanks(ok);
+  if (Rank == 0 && ok)
+  {
+    std::cout << "TestFrontEndFailures (" << engine << ") passed" << std::endl;
+  }
+  return ok;
+}
+
 } // namespace
 
 int main(int argc, char** argv)
@@ -1672,7 +1868,6 @@ int main(int argc, char** argv)
   (void)argc;
   (void)argv;
 #endif
-  cgtest::EnsureCellGridRegistration();
 
   bool ok = true;
   for (const std::string engine : { "BP4", "BP5" })
@@ -1690,6 +1885,7 @@ int main(int argc, char** argv)
     ok = TestStaticOnSomeRanks(engine) && ok;
     ok = TestOneWritePerStep(engine) && ok;
     ok = TestPartitionArrays(engine) && ok;
+    ok = TestFrontEndFailures(engine) && ok;
   }
   ok = TestPolyDataConnectivityType() && ok;
 

@@ -1,7 +1,7 @@
 // Fides headers MUST be included before <mpi.h> to prevent legacy MPI C++
 // binding linker errors (e.g., undefined reference to MPI::Comm).
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/cont/Algorithm.h>
 #include <viskores/cont/PartitionedDataSet.h>
@@ -54,8 +54,8 @@ int main(int argc, char** argv) {
         selections.Set(fides::keys::FIELDS(), fieldSelection);
 
 
-        std::unique_ptr<fides::DataContainer> container = fides_reader.ReadDataSet(paths, selections);
-        viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
+        auto ir = fides_reader.ReadDataSet(paths, selections);
+        viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
         auto inputData = output.GetPartition(0);
 
         auto pointFieldU = inputData.GetPointField("U");

@@ -8,90 +8,175 @@
 //
 //============================================================================
 
-// Regression test: build a 2-item vtkPartitionedDataSetCollection where
-// each item is a vtkPolyData (single triangle, distinct point coords),
-// write it via FidesDataSetWriter::WriteCollection, read it back, and
-// verify both items round-trip. Exercises the PDC * polydata
-// intersection: every polydata variable (coordinates, polys_offsets,
-// polys_connectivity, fields) must be group-prefixed per item or the
-// two items collide on shared bare names.
+// Multi-dataset write of polydata partitions through the IR: two named
+// items, each one triangle in the polydata cell set layout
+// (cell_set/type "polydata" with polys/{offsets, connectivity}), are
+// written with fides::io::DataSetWriter, read back and compared.
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/FidesDataSetWriter.h>
+#include <fides/DataSetWriter.h>
+#include <fides/FidesTypes.h>
+#include <fides/OutputBuilder.h>
 
-#include <vtkCellArray.h>
-#include <vtkCompositeDataSet.h>
-#include <vtkDataArray.h>
-#include <vtkDoubleArray.h>
-#include <vtkInformation.h>
-#include <vtkNew.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkPartitionedDataSetCollection.h>
-#include <vtkPointData.h>
-#include <vtkPoints.h>
-#include <vtkPolyData.h>
+#include "TestUtilities.h"
+
+#include <conduit.hpp>
 
 #if FIDES_USE_MPI
 #include <mpi.h>
 #endif
 
 #include <cmath>
-#include <filesystem>
+#include <cstdint>
 #include <iostream>
 #include <string>
-#include <system_error>
 #include <unordered_map>
+#include <vector>
+
+using fides_test::Check;
+using fides_test::RemoveBP;
+using fides_test::WrapVec;
 
 namespace
 {
-int retVal = 0;
 
-// NOLINTBEGIN(bugprone-macro-parentheses)
-#define CHECK(cond, msg)                                            \
-  do                                                                \
-  {                                                                 \
-    if (!(cond))                                                    \
-    {                                                               \
-      std::cerr << "FAIL " << __LINE__ << ": " << msg << std::endl; \
-      retVal = 1;                                                   \
-    }                                                               \
-  } while (0)
-// NOLINTEND(bugprone-macro-parentheses)
-
-// One vtkPolyData partition: a single triangle, three points, one
-// per-point density field. \c base offsets the point coords and the
-// field values so the two items in the collection are distinguishable.
-vtkSmartPointer<vtkPartitionedDataSet> MakeTrianglePDS(double base)
+// One triangle whose points start at x = base and whose density is
+// base + point index.
+void AddTriangleItem(fides::OutputBuilder& b, const std::string& name, double base)
 {
-  vtkNew<vtkPoints> pts;
-  pts->SetNumberOfPoints(3);
-  pts->SetPoint(0, base + 0.0, 0.0, 0.0);
-  pts->SetPoint(1, base + 1.0, 0.0, 0.0);
-  pts->SetPoint(2, base + 0.0, 1.0, 0.0);
+  conduit::Node& item = b.AddItem();
+  item["name"] = name;
+  conduit::Node& part = b.AddPartition(item);
 
-  vtkNew<vtkCellArray> polys;
-  polys->InsertNextCell({ 0, 1, 2 });
+  part["coordinate_system/type"] = "array";
+  std::vector<double> coords = { base + 0.0, 0.0, 0.0, base + 1.0, 0.0, 0.0, base + 0.0, 1.0, 0.0 };
+  b.BindBuffer(part["coordinate_system"], "values", WrapVec(std::move(coords), 3));
 
-  vtkNew<vtkDoubleArray> dens;
-  dens->SetName("density");
-  dens->SetNumberOfTuples(3);
-  for (vtkIdType i = 0; i < 3; ++i)
+  part["cell_set/type"] = "polydata";
+  b.BindBuffer(part["cell_set/polys"], "offsets", WrapVec<int64_t>({ 0, 3 }));
+  b.BindBuffer(part["cell_set/polys"], "connectivity", WrapVec<int64_t>({ 0, 1, 2 }));
+
+  std::vector<double> density = { base + 0.0, base + 1.0, base + 2.0 };
+  conduit::Node& field = part["fields"].append();
+  field["name"] = "density";
+  field["association"] = fides::FieldAssociationToString(fides::FieldAssociation::Points);
+  b.BindBuffer(field, "values", WrapVec(std::move(density)));
+}
+
+template <typename T>
+bool BufferEquals(const fides::Buffer& buf,
+                  const std::vector<T>& expected,
+                  const std::string& label)
+{
+  bool ok = Check(buf.IsValid(), label + ": buffer valid");
+  ok &= Check(buf.NumValues * static_cast<size_t>(buf.NumComponents) == expected.size(),
+              label + ": element count");
+  ok &= Check(buf.Type == fides::GetDataType<T>(), label + ": data type");
+  if (!ok)
   {
-    dens->SetValue(i, base + i);
+    return false;
+  }
+  for (size_t i = 0; i < expected.size(); ++i)
+  {
+    if (std::abs(static_cast<double>(buf.GetPointer<T>()[i]) - static_cast<double>(expected[i])) >
+        1e-9)
+    {
+      return Check(false, label + ": value mismatch at " + std::to_string(i));
+    }
+  }
+  return true;
+}
+
+bool Run()
+{
+  bool ok = true;
+  const std::string fileName = "pdc-polydata-write.bp";
+  RemoveBP(fileName);
+
+  // 2-item collection: shape_a starts at x=0, density 0..2; shape_b starts
+  // at x=100, density 100..102.
+  fides::OutputBuilder b;
+  AddTriangleItem(b, "shape_a", 0.0);
+  AddTriangleItem(b, "shape_b", 100.0);
+
+  {
+    fides::io::DataSetWriter writer(fileName, "BPFile");
+    writer.BeginStep();
+    writer.Write(b);
+    writer.EndStep();
+    writer.Close();
   }
 
-  vtkNew<vtkPolyData> pd;
-  pd->SetPoints(pts);
-  pd->SetPolys(polys);
-  pd->GetPointData()->AddArray(dens);
+  fides::io::DataSetReader reader(fileName, fides::io::DataSetReader::DataModelInput::BPFile);
+  auto names = reader.GetDataSetNames();
+  ok &= Check(names.size() == 2 && names[0] == "shape_a" && names[1] == "shape_b",
+              "dataset names [shape_a, shape_b]");
 
-  auto pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
-  pds->SetNumberOfPartitions(1);
-  pds->SetPartition(0, pd);
-  return pds;
+  std::unordered_map<std::string, std::string> paths{ { "source", fileName } };
+  fides::metadata::MetaData selections;
+  auto back = reader.ReadDataSet(paths, selections);
+  const conduit::Node& root = back->GetOutputNode();
+  ok &=
+    Check(root.has_child("items") && root["items"].number_of_children() == 2, "expected 2 items");
+  if (!root.has_child("items") || root["items"].number_of_children() != 2)
+  {
+    RemoveBP(fileName);
+    return false;
+  }
+
+  const char* expectedNames[2] = { "shape_a", "shape_b" };
+  const double expectedBase[2] = { 0.0, 100.0 };
+  for (int i = 0; i < 2; ++i)
+  {
+    const conduit::Node& item = root["items"][i];
+    const std::string label = std::string("item ") + expectedNames[i];
+    ok &= Check(item["name"].as_string() == expectedNames[i], label + ": name");
+    ok &= Check(item.has_child("partitions") && item["partitions"].number_of_children() == 1,
+                label + ": one partition");
+    if (!item.has_child("partitions") || item["partitions"].number_of_children() != 1)
+    {
+      continue;
+    }
+    const conduit::Node& p = item["partitions"][0];
+    const double base = expectedBase[i];
+
+    ok &= Check(p["coordinate_system/type"].as_string() == "array", label + ": array coords");
+    ok &= BufferEquals(
+      fides::BufferFromNode(*back, p["coordinate_system"], "values"),
+      std::vector<double>{ base + 0.0, 0.0, 0.0, base + 1.0, 0.0, 0.0, base + 0.0, 1.0, 0.0 },
+      label + ": points");
+
+    ok &= Check(p["cell_set/type"].as_string() == "polydata", label + ": polydata cells");
+    ok &= Check(p["cell_set"].has_child("polys") && !p["cell_set"].has_child("verts") &&
+                  !p["cell_set"].has_child("lines") && !p["cell_set"].has_child("strips"),
+                label + ": only the polys role comes back");
+    if (p["cell_set"].has_child("polys"))
+    {
+      ok &= BufferEquals(fides::BufferFromNode(*back, p["cell_set/polys"], "offsets"),
+                         std::vector<int64_t>{ 0, 3 },
+                         label + ": polys offsets");
+      ok &= BufferEquals(fides::BufferFromNode(*back, p["cell_set/polys"], "connectivity"),
+                         std::vector<int64_t>{ 0, 1, 2 },
+                         label + ": polys connectivity");
+    }
+
+    ok &= Check(p.has_child("fields") && p["fields"].number_of_children() == 1 &&
+                  p["fields"][0]["name"].as_string() == "density" &&
+                  p["fields"][0]["association"].as_string() == "points",
+                label + ": one point field 'density'");
+    if (p.has_child("fields") && p["fields"].number_of_children() == 1)
+    {
+      ok &= BufferEquals(fides::BufferFromNode(*back, p["fields"][0], "values"),
+                         std::vector<double>{ base + 0.0, base + 1.0, base + 2.0 },
+                         label + ": density");
+    }
+  }
+
+  RemoveBP(fileName);
+  return ok;
 }
-}
+
+} // anonymous namespace
 
 int main(int argc, char** argv)
 {
@@ -102,73 +187,19 @@ int main(int argc, char** argv)
   (void)argv;
 #endif
 
-  const std::string fileName = "pdc-polydata-write.bp";
+  int rc = 0;
+  try
   {
-    std::error_code ec;
-    std::filesystem::remove_all(fileName, ec);
+    rc = Run() ? 0 : 1;
   }
-
-  // 2-item PDC: shape_a starts at x=0, density 0..2; shape_b starts at
-  // x=100, density 100..102.
-  auto pdc = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
-  pdc->SetPartitionedDataSet(0, MakeTrianglePDS(0.0));
-  pdc->SetPartitionedDataSet(1, MakeTrianglePDS(100.0));
-  pdc->GetMetaData(0u)->Set(vtkCompositeDataSet::NAME(), "shape_a");
-  pdc->GetMetaData(1u)->Set(vtkCompositeDataSet::NAME(), "shape_b");
-
+  catch (const std::exception& e)
   {
-    fides::io::FidesDataSetWriter writer(fileName, "BPFile");
-    writer.BeginStep();
-    writer.WriteCollection(pdc);
-    writer.EndStep();
-    writer.Close();
+    std::cerr << "Exception: " << e.what() << std::endl;
+    rc = 1;
   }
-
-  fides::io::DataSetReader reader(fileName, fides::io::DataSetReader::DataModelInput::BPFile);
-  std::unordered_map<std::string, std::string> paths{ { "source", fileName } };
-  fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
-  auto out = fides::GetAsVTKPDC(*container);
-
-  CHECK(out != nullptr, "expected a vtkPartitionedDataSetCollection");
-  if (out)
-  {
-    CHECK(out->GetNumberOfPartitionedDataSets() == 2,
-          "expected 2 datasets, got " << out->GetNumberOfPartitionedDataSets());
-    const double expectedX0[2] = { 0.0, 100.0 };
-    const double expectedFirstDens[2] = { 0.0, 100.0 };
-    for (unsigned int i = 0; i < out->GetNumberOfPartitionedDataSets() && i < 2; ++i)
-    {
-      auto* pds = out->GetPartitionedDataSet(i);
-      auto* pd = pds && pds->GetNumberOfPartitions() == 1
-        ? vtkPolyData::SafeDownCast(pds->GetPartition(0))
-        : nullptr;
-      CHECK(pd != nullptr, "dataset " << i << " is not a 1-partition vtkPolyData");
-      if (!pd)
-      {
-        continue;
-      }
-      CHECK(pd->GetNumberOfPoints() == 3, "dataset " << i << ": expected 3 points");
-      CHECK(pd->GetNumberOfPolys() == 1, "dataset " << i << ": expected 1 poly");
-      if (pd->GetNumberOfPoints() == 3)
-      {
-        double p[3];
-        pd->GetPoint(0, p);
-        CHECK(std::abs(p[0] - expectedX0[i]) < 1e-9,
-              "dataset " << i << " point[0].x = " << p[0] << ", expected " << expectedX0[i]);
-      }
-      auto* d = pd->GetPointData()->GetArray("density");
-      CHECK(d && std::abs(d->GetComponent(0, 0) - expectedFirstDens[i]) < 1e-9,
-            "dataset " << i << " density[0] = " << (d ? d->GetComponent(0, 0) : 0.0)
-                       << ", expected " << expectedFirstDens[i]);
-    }
-  }
-
-  std::error_code ec;
-  std::filesystem::remove_all(fileName, ec);
 
 #if FIDES_USE_MPI
   MPI_Finalize();
 #endif
-  return retVal;
+  return rc;
 }

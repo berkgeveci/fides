@@ -10,7 +10,10 @@
 
 #include <fides/ExternalDataRegistry.h>
 
+#include <conduit.hpp>
+
 #include <mutex>
+#include <stdexcept>
 #include <unordered_map>
 
 namespace fides
@@ -22,7 +25,7 @@ class ExternalDataRegistry::InternalImpl
 {
 public:
   mutable std::mutex RegistryMutex;
-  std::unordered_map<std::string, std::shared_ptr<fides::DataContainer>> ObjectMap;
+  std::unordered_map<std::string, std::shared_ptr<conduit::Node>> ObjectMap;
   uint64_t ObjectCount = 0;
 };
 
@@ -42,7 +45,16 @@ ExternalDataRegistry& ExternalDataRegistry::Instance()
   return *registry;
 }
 
-std::string ExternalDataRegistry::Register(std::shared_ptr<fides::DataContainer> data)
+std::string ExternalDataRegistry::Register(conduit::Node* node)
+{
+  if (node == nullptr)
+  {
+    throw std::invalid_argument("ExternalDataRegistry::Register received a null conduit::Node.");
+  }
+  return this->Register(std::shared_ptr<conduit::Node>(node, [](conduit::Node*) {}));
+}
+
+std::string ExternalDataRegistry::Register(std::shared_ptr<conduit::Node> data)
 {
   std::lock_guard<std::mutex> guard(this->Internals->RegistryMutex);
   const std::string token = "ext-" + std::to_string(this->Internals->ObjectCount);
@@ -51,7 +63,7 @@ std::string ExternalDataRegistry::Register(std::shared_ptr<fides::DataContainer>
   return token;
 }
 
-std::shared_ptr<fides::DataContainer> ExternalDataRegistry::Get(const std::string& token) const
+std::shared_ptr<conduit::Node> ExternalDataRegistry::Get(const std::string& token) const
 {
   std::lock_guard<std::mutex> guard(this->Internals->RegistryMutex);
   auto it = this->Internals->ObjectMap.find(token);

@@ -1,7 +1,7 @@
 """Generate a multi-step dgHexahedra cell-grid BP fixture with permuted
 connectivity across steps.
 
-Used by test-vtk-cellgrid to verify the 'static_connectivity' per-role
+Used by test-cellgrid to verify the 'static_connectivity' per-role
 cache flag. Step 0 writes the canonical connectivity; subsequent steps
 write a per-cell-reversed permutation. A reader that caches the
 connectivity at step 0 will see the original layout on every step; a

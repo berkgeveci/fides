@@ -13,17 +13,16 @@
 // the reader must map the selected step to the variable's own. A variable
 // missing from the selected step is absent then, as when reading step by
 // step, except for a static variable, which is read from the first step
-// that holds it.
+// that holds it. What is read is checked in the IR that ReadDataSet returns.
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/FidesTypes.h>
+#include <fides/Keys.h>
+#include <fides/OutputBuilder.h>
 
-#include <vtkDataArray.h>
-#include <vtkDataSet.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkPointData.h>
-#include <vtkSmartPointer.h>
+#include "IRTestUtils.h"
+
+#include <conduit.hpp>
 
 #if FIDES_USE_MPI
 #include <mpi.h>
@@ -47,14 +46,7 @@ namespace
 constexpr size_t NumSteps = 4;
 constexpr size_t NumPoints = 2 * 2 * 3;
 
-bool Check(bool condition, const std::string& msg)
-{
-  if (!condition)
-  {
-    std::cerr << "FAIL: " << msg << std::endl;
-  }
-  return condition;
-}
+using irtest::Check;
 
 double Value(size_t step, size_t i)
 {
@@ -137,33 +129,54 @@ const char* DataModel = R"({
   }
 })";
 
-/// Check that field \c name of \c ds holds step \c step's values, or is
-/// absent when \c step is negative.
-bool CheckField(vtkDataSet* ds, const std::string& name, int step, const std::string& label)
+/// Check that point field \c name of partition \c part holds step \c step's
+/// values, or is absent when \c step is negative.
+bool CheckField(const fides::OutputBuilder& ir,
+                const conduit::Node& part,
+                const std::string& name,
+                int step,
+                const std::string& label)
 {
-  vtkDataArray* array = ds->GetPointData()->GetArray(name.c_str());
+  const conduit::Node* field = irtest::FindField(part, name, "points");
   if (step < 0)
   {
-    return Check(array == nullptr, label + ": '" + name + "' should be absent");
+    return Check(field == nullptr, label + ": '" + name + "' should be absent");
   }
-  if (!Check(array != nullptr, label + ": '" + name + "' is missing") ||
-      !Check(array->GetNumberOfTuples() == static_cast<vtkIdType>(NumPoints),
+  if (!Check(field != nullptr, label + ": '" + name + "' is missing"))
+  {
+    return false;
+  }
+  const fides::Buffer buffer = fides::BufferFromNode(ir, *field, "values");
+  if (!Check(buffer.IsValid() && buffer.NumValues == NumPoints,
              label + ": '" + name + "' has the wrong size"))
   {
     return false;
   }
-  for (vtkIdType i = 0; i < array->GetNumberOfTuples(); ++i)
+  const auto values = irtest::AsDoubles(buffer);
+  for (size_t i = 0; i < buffer.NumValues; ++i)
   {
-    const double want = Value(static_cast<size_t>(step), static_cast<size_t>(i));
-    if (std::abs(array->GetComponent(i, 0) - want) > 1e-12)
+    const double want = Value(static_cast<size_t>(step), i);
+    // The first component of tuple i.
+    if (std::abs(values[i * static_cast<size_t>(buffer.NumComponents)] - want) > 1e-12)
     {
       return Check(false,
                    label + ": '" + name + "' holds step " +
-                     std::to_string(static_cast<long>(array->GetComponent(0, 0) / 100)) +
+                     std::to_string(static_cast<long>(values[0] / 100)) +
                      "'s values, expected step " + std::to_string(step) + "'s");
     }
   }
   return true;
+}
+
+/// The single partition of the single item of \c ir, or nullptr.
+const conduit::Node* OnlyPartition(const fides::OutputBuilder& ir)
+{
+  const conduit::Node& items = irtest::Items(ir);
+  if (items.number_of_children() != 1 || irtest::NumberOfPartitions(items[0]) != 1)
+  {
+    return nullptr;
+  }
+  return &items[0]["partitions"][0];
 }
 
 bool TestEngine(const std::string& engine)
@@ -184,36 +197,36 @@ bool TestEngine(const std::string& engine)
 
   // Start with the last step, so the static coordinates are first read in
   // a step that does not hold them.
-  for (size_t step : { 3, 1, 2, 0 })
+  for (size_t step : std::vector<size_t>{ 3, 1, 2, 0 })
   {
     const std::string label = engine + " step " + std::to_string(step);
     fides::metadata::MetaData selections;
     selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
-    auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
-    auto pds = fides::GetAsVTKPDS(*container);
-    if (!Check(pds && pds->GetNumberOfPartitions() == 1, label + ": expected one partition"))
+    auto ir = reader.ReadDataSet(paths, selections);
+    const conduit::Node* ds = OnlyPartition(*ir);
+    if (!Check(ds != nullptr, label + ": expected one partition"))
     {
       ok = false;
       continue;
     }
-    auto* ds = vtkDataSet::SafeDownCast(pds->GetPartitionAsDataObject(0));
-    if (!Check(ds && ds->GetNumberOfPoints() == static_cast<vtkIdType>(NumPoints),
-               label + ": wrong number of points"))
+    if (!Check(irtest::NumberOfPoints(*ir, *ds) == NumPoints, label + ": wrong number of points"))
     {
       ok = false;
       continue;
     }
-    double p[3];
-    ds->GetPoint(static_cast<vtkIdType>(NumPoints - 1), p);
-    ok = Check(p[0] == 2.0 && p[1] == 1.0 && p[2] == 1.0, label + ": wrong coordinates") && ok;
+    const auto points = irtest::Points(*ir, *ds);
+    const size_t last = 3 * (NumPoints - 1);
+    ok = Check(points.size() == 3 * NumPoints && points[last] == 2.0 && points[last + 1] == 1.0 &&
+                 points[last + 2] == 1.0,
+               label + ": wrong coordinates") &&
+      ok;
     const int s = static_cast<int>(step);
-    ok = CheckField(ds, "always", s, label) && ok;
-    ok = CheckField(ds, "once", step == 0 ? 0 : -1, label) && ok;
-    ok = CheckField(ds, "gappy", (step == 1 || step == 3) ? s : -1, label) && ok;
+    ok = CheckField(*ir, *ds, "always", s, label) && ok;
+    ok = CheckField(*ir, *ds, "once", step == 0 ? 0 : -1, label) && ok;
+    ok = CheckField(*ir, *ds, "gappy", (step == 1 || step == 3) ? s : -1, label) && ok;
   }
   return ok;
 }
-
 
 /// A uniform grid whose dimensions come from \c dimensionsVariable.
 std::string DimensionsDataModel(const std::string& dimensionsVariable, bool isStatic)
@@ -242,28 +255,28 @@ std::string DimensionsDataModel(const std::string& dimensionsVariable, bool isSt
 })";
 }
 
-/// Check that \c container holds the grid with step \c step's "always", or no
+/// Check that \c ir holds the grid with step \c step's "always", or no
 /// partitions when \c hasGrid is false.
-bool CheckGrid(fides::DataContainer& container, size_t step, bool hasGrid, const std::string& label)
+bool CheckGrid(const fides::OutputBuilder& ir, size_t step, bool hasGrid, const std::string& label)
 {
-  auto pds = fides::GetAsVTKPDS(container);
-  if (!Check(pds != nullptr, label + ": no partitioned data set"))
+  const conduit::Node& items = irtest::Items(ir);
+  if (!Check(items.number_of_children() == 1, label + ": no partitioned data set"))
   {
     return false;
   }
+  const auto parts = irtest::NumberOfPartitions(items[0]);
   if (!hasGrid)
   {
-    return Check(pds->GetNumberOfPartitions() == 0, label + ": expected no partitions");
+    return Check(parts == 0, label + ": expected no partitions");
   }
-  if (!Check(pds->GetNumberOfPartitions() == 1, label + ": expected one partition"))
+  if (!Check(parts == 1, label + ": expected one partition"))
   {
     return false;
   }
-  auto* ds = vtkDataSet::SafeDownCast(pds->GetPartitionAsDataObject(0));
-  return Check(ds && ds->GetNumberOfPoints() == static_cast<vtkIdType>(NumPoints) &&
-                 ds->GetNumberOfCells() == 2,
+  const conduit::Node& ds = items[0]["partitions"][0];
+  return Check(irtest::NumberOfPoints(ir, ds) == NumPoints && irtest::NumberOfCells(ir, ds) == 2,
                label + ": wrong number of points or cells") &&
-    CheckField(ds, "always", static_cast<int>(step), label);
+    CheckField(ir, ds, "always", static_cast<int>(step), label);
 }
 
 /// Dimensions taken from a variable that is only in step 0 ("once"). Marked
@@ -284,15 +297,15 @@ bool TestDimensions(const std::string& engine)
     {
       fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
       reader.ReadMetaData(paths);
-      for (size_t step : { 3, 1, 2, 0, 3 })
+      for (size_t step : std::vector<size_t>{ 3, 1, 2, 0, 3 })
       {
         const std::string label = name + " random-access step " + std::to_string(step);
         try
         {
           fides::metadata::MetaData selections;
           selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
-          auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
-          ok = CheckGrid(*container, step, isStatic || step == 0, label) && ok;
+          auto ir = reader.ReadDataSet(paths, selections);
+          ok = CheckGrid(*ir, step, isStatic || step == 0, label) && ok;
         }
         catch (const std::exception& e)
         {
@@ -313,8 +326,8 @@ bool TestDimensions(const std::string& engine)
         try
         {
           fides::metadata::MetaData selections;
-          auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
-          ok = CheckGrid(*container, step, isStatic || step == 0, label) && ok;
+          auto ir = reader.ReadDataSet(paths, selections);
+          ok = CheckGrid(*ir, step, isStatic || step == 0, label) && ok;
         }
         catch (const std::exception& e)
         {
@@ -336,8 +349,8 @@ bool TestDimensions(const std::string& engine)
 struct PredefinedCase
 {
   std::string Name;
-  vtkIdType NumberOfPoints;
-  vtkIdType NumberOfCells;
+  size_t NumberOfPoints;
+  size_t NumberOfCells;
   std::function<void(adios2::IO&)> Define;
   /// Puts the mesh variables.
   std::function<void(adios2::IO&, adios2::Engine&)> PutMesh;
@@ -357,7 +370,7 @@ std::vector<PredefinedCase> PredefinedCases()
 
   // The 2x2x3 grid as a uniform grid whose dimensions come from "once".
   cases.push_back({ "uniform",
-                    static_cast<vtkIdType>(NumPoints),
+                    NumPoints,
                     2,
                     [](adios2::IO& io) {
                       const std::vector<double> origin{ 0, 0, 0 };
@@ -377,7 +390,7 @@ std::vector<PredefinedCase> PredefinedCases()
 
   // The same grid as a rectilinear grid.
   cases.push_back({ "rectilinear",
-                    static_cast<vtkIdType>(NumPoints),
+                    NumPoints,
                     2,
                     [](adios2::IO& io) {
                       io.DefineAttribute<std::string>("Fides_Data_Model", "rectilinear");
@@ -401,7 +414,7 @@ std::vector<PredefinedCase> PredefinedCases()
   // Twelve points and two triangles with an explicit cell set.
   cases.push_back(
     { "unstructured",
-      static_cast<vtkIdType>(NumPoints),
+      NumPoints,
       2,
       [](adios2::IO& io) {
         io.DefineAttribute<std::string>("Fides_Data_Model", "unstructured");
@@ -482,7 +495,7 @@ bool TestPredefined(const std::string& engine)
     std::unordered_map<std::string, std::string> paths{ { "source", filename } };
     fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
     reader.ReadMetaData(paths);
-    for (size_t step : { 3, 1, 0 })
+    for (size_t step : std::vector<size_t>{ 3, 1, 0 })
     {
       const std::string label =
         engine + " predefined " + testCase.Name + " step " + std::to_string(step);
@@ -490,19 +503,18 @@ bool TestPredefined(const std::string& engine)
       {
         fides::metadata::MetaData selections;
         selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
-        auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
-        auto pds = fides::GetAsVTKPDS(*container);
-        if (!Check(pds && pds->GetNumberOfPartitions() == 1, label + ": expected one partition"))
+        auto ir = reader.ReadDataSet(paths, selections);
+        const conduit::Node* ds = OnlyPartition(*ir);
+        if (!Check(ds != nullptr, label + ": expected one partition"))
         {
           ok = false;
           continue;
         }
-        auto* ds = vtkDataSet::SafeDownCast(pds->GetPartitionAsDataObject(0));
-        ok = Check(ds && ds->GetNumberOfPoints() == testCase.NumberOfPoints &&
-                     ds->GetNumberOfCells() == testCase.NumberOfCells,
+        ok = Check(irtest::NumberOfPoints(*ir, *ds) == testCase.NumberOfPoints &&
+                     irtest::NumberOfCells(*ir, *ds) == testCase.NumberOfCells,
                    label + ": wrong number of points or cells") &&
           ok;
-        ok = ds && CheckField(ds, "f", static_cast<int>(step), label) && ok;
+        ok = CheckField(*ir, *ds, "f", static_cast<int>(step), label) && ok;
       }
       catch (const std::exception& e)
       {

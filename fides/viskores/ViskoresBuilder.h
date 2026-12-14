@@ -11,51 +11,69 @@
 #ifndef fides_ViskoresBuilder_H_
 #define fides_ViskoresBuilder_H_
 
-#include <fides/internal/OutputBuilder.h>
+#include <fides/MetaData.h>
+#include <fides/OutputBuilder.h>
 
 #include <viskores/cont/DataSet.h>
 #include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/cont/UnknownArrayHandle.h>
 
-#include <unordered_map>
+#include <cstddef>
+#include <string>
 #include <vector>
 
 namespace fides
 {
 
-/// \brief OutputBuilder implementation that produces Viskores datasets.
+/// \brief Materializes Viskores datasets from the Fides intermediate
+/// representation (docs/dev/ir.md).
 ///
-/// ViskoresBuilder converts raw arrays and builder tokens into Viskores
-/// data structures (ArrayHandles, CoordinateSystems, CellSets, DataSets).
-/// All DataSet assembly is deferred to Finalize() because arrays are
-/// not populated until after ADIOS DoAllReads.
-class ViskoresBuilder : public OutputBuilder
+/// The constructor walks every /items/[i]/partitions/[j] of the IR once
+/// and builds one viskores::cont::DataSet per partition. Bulk arrays are
+/// wrapped zero-copy; each ArrayHandle captures its own reference to the
+/// underlying Buffer, so the results outlive both the IR and this builder.
+///
+/// Fusion partitions are completed here as well: "fides/gtc" gets its
+/// plane-inserted coordinates, wedge cell set and optional R / Phi
+/// fields, "fides/gx" gets its Fourier-synthesized coordinates and quad
+/// cells. Both are driven by the fusion selection keys (PLANE_INSERTION,
+/// ADD_R_FIELD, ...), and "fides/xgc" gets its extruded coordinates and
+/// cells, per-plane / field-following field completion and the optional
+/// R / Phi / Psi fields.
+class ViskoresBuilder
 {
 public:
-  // --- OutputBuilder interface ---
-  void Reset() override;
-  void Finalize() override;
+  explicit ViskoresBuilder(const OutputBuilder& ir,
+                           const metadata::MetaData& selections = metadata::MetaData());
 
-  // --- Viskores-specific accessors ---
+  /// Number of top-level items in the IR.
+  size_t GetNumberOfItems() const { return this->ItemDataSets.size(); }
 
-  /// Returns mutable reference to the internal DataSets vector.
-  /// Used by PostRead hooks (XGC/GTC/GX) to modify DataSets after Finalize.
-  std::vector<viskores::cont::DataSet>& GetDataSets();
+  /// True when the IR describes a collection: more than one item, or a
+  /// single item carrying a name.
+  bool IsMultiItem() const;
 
-  /// Assembles and returns the final PartitionedDataSet from added partitions.
-  viskores::cont::PartitionedDataSet GetResult();
+  /// Mutable access to item \c item's datasets (one per partition).
+  /// Returns an empty vector for a missing item.
+  std::vector<viskores::cont::DataSet>& GetDataSets(size_t item = 0);
 
-  /// One PartitionedDataSet per collection item (multi-dataset / PDC).
-  std::vector<viskores::cont::PartitionedDataSet> GetResultCollection();
+  /// Assemble a PartitionedDataSet from item \c item's partitions.
+  viskores::cont::PartitionedDataSet GetResult(size_t item = 0) const;
+
+  /// One PartitionedDataSet per item (multi-dataset / PDC schemas).
+  std::vector<viskores::cont::PartitionedDataSet> GetResultCollection() const;
+
+  /// Wrap a Buffer as a zero-copy UnknownArrayHandle (ArrayHandleBasic,
+  /// or ArrayHandleRuntimeVec when the buffer is multi-component).
+  static viskores::cont::UnknownArrayHandle MakeHandle(const Buffer& raw);
 
 private:
-  // --- Built during Finalize ---
-  std::vector<viskores::cont::DataSet> DataSetsVec;
+  std::vector<std::string> ItemNames;
+  std::vector<std::vector<viskores::cont::DataSet>> ItemDataSets;
+  std::vector<viskores::cont::DataSet> Empty;
 
   template <typename T>
-  static viskores::cont::UnknownArrayHandle MakeViskoresArrayHandle(const RawArray& raw);
-
-  static viskores::cont::UnknownArrayHandle MakeHandle(const RawArray& raw);
+  static viskores::cont::UnknownArrayHandle MakeViskoresArrayHandle(const Buffer& raw);
 };
 
 } // namespace fides

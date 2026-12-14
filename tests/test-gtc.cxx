@@ -8,8 +8,8 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/viskores/Adapter.h>
 #if FIDES_USE_MPI
 #include <mpi.h>
 #endif
@@ -82,8 +82,8 @@ int main(int argc, char** argv)
           break;
         }
 
-        auto container = reader.ReadDataSet(metaData);
-        auto output = fides::GetAsViskoresPDS(*container);
+        auto ir = reader.ReadDataSet(metaData);
+        viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, metaData);
         if (output.GetNumberOfPartitions() != 1)
         {
           std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()
@@ -210,6 +210,36 @@ int main(int argc, char** argv)
         std::cerr << "Should be 2 steps in GTC file." << std::endl;
         retVal = 1;
         break;
+      }
+    }
+  }
+
+  // The fusion options belong to the Viskores importer: one IR, read
+  // without them, gives every combination.
+  {
+    fides::io::DataSetReader reader(argv[1]);
+    reader.ReadMetaData();
+    reader.PrepareNextStep();
+    auto ir = reader.ReadDataSet(fides::metadata::MetaData());
+    for (const bool isPeriodic : { true, false })
+    {
+      for (size_t addPlanes = 0; addPlanes < 2; ++addPlanes)
+      {
+        fides::metadata::MetaData options;
+        options.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(),
+                    fides::metadata::Bool(isPeriodic));
+        options.Set(fides::keys::fusion::PLANE_INSERTION(), fides::metadata::Size(addPlanes));
+        viskores::cont::DataSet ds = fides::ToViskores(*ir, options).GetPartition(0);
+        const viskores::Id planes =
+          8 * static_cast<viskores::Id>(1 + addPlanes) - (isPeriodic ? 0 : 1);
+        if (ds.GetNumberOfCells() != 3868 * planes ||
+            ds.GetNumberOfPoints() != 17160 * static_cast<viskores::Id>(1 + addPlanes))
+        {
+          std::cerr << "One GTC IR imported with periodic=" << isPeriodic
+                    << " plane_insertion=" << addPlanes << ": " << ds.GetNumberOfCells()
+                    << " cells, " << ds.GetNumberOfPoints() << " points" << std::endl;
+          retVal = 1;
+        }
       }
     }
   }

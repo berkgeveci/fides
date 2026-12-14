@@ -26,13 +26,12 @@ include(FidesModule)
 
 find_package(ADIOS2 2.10.2 REQUIRED)
 
-option(FIDES_USE_VISKORES "Build with Viskores support" ON)
-option(FIDES_USE_VTK "Build with VTK support" OFF)
-option(FIDES_USE_CONDUIT "Build with Conduit support" OFF)
+option(FIDES_USE_VISKORES "Build the Viskores adapter (fides/viskores/Adapter.h)" ON)
 
-if(NOT FIDES_USE_VISKORES AND NOT FIDES_USE_VTK)
-  message(FATAL_ERROR "At least one of FIDES_USE_VISKORES or FIDES_USE_VTK must be enabled.")
-endif()
+# Conduit is a required dependency: it is the substrate of the Fides
+# intermediate representation. FIDES_USE_CONDUIT is kept (always ON) so that
+# downstream projects checking it keep configuring.
+set(FIDES_USE_CONDUIT ON)
 
 if(FIDES_USE_VISKORES)
   find_package(Viskores 1.0 REQUIRED)
@@ -41,16 +40,8 @@ if(FIDES_USE_VISKORES)
   endif()
 endif()
 
-if(FIDES_USE_VTK)
-  find_package(VTK REQUIRED COMPONENTS CommonCore CommonDataModel
-    FiltersCellGrid IOCellGrid)
-endif()
-
-if (FIDES_USE_CONDUIT)
-  message(STATUS "Looking for Conduit (Hint: Conduit_ROOT = ${Conduit_ROOT})")
-
-  find_package(Conduit REQUIRED)
-endif()
+message(STATUS "Looking for Conduit (Hint: Conduit_ROOT = ${Conduit_ROOT})")
+find_package(Conduit REQUIRED)
 
 option(BUILD_SHARED_LIBS "Build fides with shared libraries" ON)
 

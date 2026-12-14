@@ -8,11 +8,11 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/internal/predefined/DataModelFactory.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
 #include <fides/internal/predefined/SupportedDataModels.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/cont/PartitionedDataSet.h>
 
@@ -78,8 +78,8 @@ void testReader(const std::string& dir, const std::string& dataModelStr)
     randomAccess.ReadMetaData(paths);
     fides::metadata::MetaData last;
     last.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(nSteps.NumberOfItems - 1));
-    auto container = randomAccess.ReadDataSet(paths, last);
-    auto pds = fides::GetAsViskoresPDS(*container);
+    auto ir = randomAccess.ReadDataSet(paths, last);
+    auto pds = fides::ToViskores(*ir, last);
     if (pds.GetNumberOfPartitions() == 0)
     {
       throw std::runtime_error(dataModelStr + ": no partitions in the last step");

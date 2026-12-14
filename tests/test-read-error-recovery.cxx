@@ -24,15 +24,12 @@
 // leaves the step open: the caller can either retry the read on that step or
 // move on with PrepareNextStep().
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/OutputBuilder.h>
+
+#include "IRTestUtils.h"
 
 #include <adios2.h>
-
-#include <vtkDataArray.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkPointData.h>
-#include <vtkUnstructuredGrid.h>
 
 #if FIDES_USE_MPI
 #include <mpi.h>
@@ -160,7 +157,7 @@ bool FailingRead(fides::io::DataSetReader& reader,
 {
   try
   {
-    reader.ReadDataSet(paths, BlockSelection({ 0, 1 }, true), fides::DataSetType::VTK);
+    reader.ReadDataSet(paths, BlockSelection({ 0, 1 }, true));
   }
   catch (const std::exception&)
   {
@@ -170,26 +167,40 @@ bool FailingRead(fides::io::DataSetReader& reader,
   return false;
 }
 
+// The one partition of a read of one block, or nullptr when the read did not
+// give exactly one.
+const conduit::Node* OnlyPartition(const fides::OutputBuilder& ir)
+{
+  const conduit::Node& items = irtest::Items(ir);
+  if (items.number_of_children() != 1 || irtest::NumberOfPartitions(items[0]) != 1)
+  {
+    return nullptr;
+  }
+  return &irtest::Partitions(items[0])[0];
+}
+
 // A valid read of the small block only, so none of the large buffers
 // released by a failed read get reused. Checks the data is that of \c step.
 bool ReadSmallBlock(fides::io::DataSetReader& reader,
                     const std::unordered_map<std::string, std::string>& paths,
                     size_t step)
 {
-  auto container = reader.ReadDataSet(paths, BlockSelection({ 1 }, false), fides::DataSetType::VTK);
-  vtkSmartPointer<vtkPartitionedDataSet> output = fides::GetAsVTKPDS(*container);
-  auto* grid = (output && output->GetNumberOfPartitions() == 1)
-    ? vtkUnstructuredGrid::SafeDownCast(output->GetPartition(0))
-    : nullptr;
-  if (!grid || grid->GetNumberOfPoints() != static_cast<vtkIdType>(NumPointsBlock1) ||
-      grid->GetNumberOfCells() != 1)
+  auto ir = reader.ReadDataSet(paths, BlockSelection({ 1 }, false));
+  const conduit::Node* grid = ir ? OnlyPartition(*ir) : nullptr;
+  if (!grid || irtest::NumberOfPoints(*ir, *grid) != NumPointsBlock1 ||
+      irtest::NumberOfCells(*ir, *grid) != 1)
   {
     std::cerr << "Error: unexpected output for block 1" << std::endl;
     return false;
   }
+  const std::vector<double> points = irtest::Points(*ir, *grid);
+  if (points.size() != NumPointsBlock1 * 3)
+  {
+    std::cerr << "Error: unexpected number of coordinates for block 1" << std::endl;
+    return false;
+  }
   const double offset = static_cast<double>(step) * StepOffset;
-  double pt[3];
-  grid->GetPoint(2, pt);
+  const double pt[3] = { points[6], points[7], points[8] };
   if (pt[0] != 6.0 + offset || pt[1] != 7.0 + offset || pt[2] != 8.0 + offset)
   {
     std::cerr << "Error: unexpected coordinates for block 1 of step " << step << ": " << pt[0]
@@ -216,14 +227,14 @@ bool FailAndRecover(fides::io::DataSetReader& reader,
   }
 
   // 3. A valid read with the field (block 0 only) also works.
-  auto container = reader.ReadDataSet(paths, BlockSelection({ 0 }, true), fides::DataSetType::VTK);
-  vtkSmartPointer<vtkPartitionedDataSet> output = fides::GetAsVTKPDS(*container);
-  auto* grid = (output && output->GetNumberOfPartitions() == 1)
-    ? vtkUnstructuredGrid::SafeDownCast(output->GetPartition(0))
-    : nullptr;
-  auto* field = grid ? grid->GetPointData()->GetArray("point_value") : nullptr;
-  if (!field || field->GetNumberOfTuples() != static_cast<vtkIdType>(NumPointsBlock0) ||
-      field->GetComponent(NumPointsBlock0 - 1, 0) != 1.0)
+  auto ir = reader.ReadDataSet(paths, BlockSelection({ 0 }, true));
+  const conduit::Node* grid = ir ? OnlyPartition(*ir) : nullptr;
+  const conduit::Node* field = grid ? irtest::FindField(*grid, "point_value", "points") : nullptr;
+  const fides::Buffer values =
+    field ? fides::BufferFromNode(*ir, *field, "values") : fides::Buffer();
+  if (!values.IsValid() || values.NumValues != NumPointsBlock0 || values.NumComponents != 1 ||
+      values.Type != fides::DataType::Float64 ||
+      values.GetValue<double>(NumPointsBlock0 - 1) != 1.0)
   {
     std::cerr << "Error: unexpected point_value for block 0" << std::endl;
     return false;

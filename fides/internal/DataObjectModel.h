@@ -11,7 +11,6 @@
 #ifndef fides_datamodel_DataObjectModel_H_
 #define fides_datamodel_DataObjectModel_H_
 
-#include <fides/DataContainer.h>
 #include <fides/MetaData.h>
 #include <fides/internal/DataModel.h>
 
@@ -25,6 +24,11 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
+
+namespace conduit
+{
+class Node;
+}
 
 namespace fides
 {
@@ -74,21 +78,13 @@ struct DataObjectModel
     std::shared_ptr<fides::predefined::InternalMetadataSource>& metadataSource,
     DataSourcesType& sources) = 0;
 
-  /// Reads heavy data into \c builder.
+  /// Reads heavy data: appends one partition per block to \c item
+  /// (\c builder.AddPartition(item)) and fills it per docs/dev/ir.md.
   virtual void Read(const std::unordered_map<std::string, std::string>& paths,
                     DataSourcesType& sources,
                     const fides::metadata::MetaData& selections,
-                    fides::OutputBuilder& builder) = 0;
-
-  /// Post-processes the data wrapped in \c container. Called after the
-  /// \c OutputBuilder has been finalized.
-  virtual void PostRead(fides::DataContainer& container,
-                        const fides::metadata::MetaData& selections) = 0;
-
-  /// Returns true if this model can only produce output through the VTK
-  /// backend. The reader uses this to reject mismatched
-  /// \c fides::DataSetType selections at \c CreateBuilder time.
-  virtual bool RequiresVTK() const { return false; }
+                    fides::OutputBuilder& builder,
+                    conduit::Node& item) = 0;
 };
 
 }

@@ -11,12 +11,11 @@
 #ifndef fides_io_DataSetWriter_h
 #define fides_io_DataSetWriter_h
 
-#include <fides/Deprecated.h>
 #include <fides/FidesTypes.h>
-#include <fides/MetaData.h>
 
-#include <viskores/cont/DataSet.h>
-#include <viskores/cont/PartitionedDataSet.h>
+#if FIDES_USE_MPI
+#include <fides/fides_mpi.h>
+#endif
 
 #include <memory>
 #include <set>
@@ -25,140 +24,150 @@
 
 #include <fides/fides_export.h>
 
-#if FIDES_USE_MPI
-#include <fides/fides_mpi.h>
-#endif
-
 namespace fides
 {
+class FidesWriter;
+class OutputBuilder;
+
 namespace io
 {
 
-/// \brief General purpose writer for data described by an Fides data model.
+/// \brief Writes the Fides intermediate representation to ADIOS2.
 ///
-/// \c fides::io::DataSetWriter writes a viskores dataset to a file.
-/// This class provides functionality to configure the writing process,
-/// including setting the ADIOS configuration file and specifying which fields
-/// to write. When MPI is enabled, it also supports passing a communicator, with
-/// the default being MPI_COMM_WORLD.
+/// DataSetWriter is the backend-agnostic counterpart of
+/// DataSetReader::ReadDataSet: it consumes an OutputBuilder (see
+/// fides/OutputBuilder.h and docs/dev/ir.md) and produces a BP file (or an
+/// SST stream) with an embedded schema, so that any backend able to
+/// express its data as the IR can write Fides files without Fides
+/// depending on that backend. The on-disk layout is that of earlier Fides
+/// releases, with field variables named after their association
+/// ("points/<name>", "cells/<name>", "field_data/<name>"), which the
+/// schema records.
 ///
-/// \deprecated Use FidesDataSetWriter instead.
-class FIDES_EXPORT FIDES_DEPRECATED(2.1, "Use FidesDataSetWriter instead.") DataSetWriter
+/// Usage follows an explicit step lifecycle:
+/// \code
+///   fides::io::DataSetWriter writer("output.bp");
+///   for (...)
+///   {
+///     writer.BeginStep();
+///     writer.SetCurrentTime(t);
+///     writer.Write(builder);
+///     writer.EndStep();
+///   }
+///   writer.Close();
+/// \endcode
+///
+/// A single unnamed IR item is written as one data set (or one set of cell
+/// grids); named or multiple items are written as a collection with their
+/// /assembly/ tree. An item holds data set or cell_grid partitions, not
+/// both; cell-grid items of one collection share the (unprefixed) ADIOS2
+/// attributes describing their structure, so items with the same cell
+/// attribute on the same cell type must define it identically. Fusion
+/// partitions, composite coordinates, SOA fields and constant cell types
+/// are not supported by the writer yet and throw.
+///
+/// What can be written is stated by the write rules of the writer engine
+/// ("Write rules" in fides/internal/FidesWriter.h), summarized in the
+/// "Writer constraints" section of docs/dev/ir.md. In short: the first step
+/// fixes the structure of every data set (types, fields, element types),
+/// which is the same on every partition and MPI rank; partitions without
+/// points are dropped; partitions with points but no cells, without a field
+/// that others have, or without cells of a polydata kind or a cell-grid
+/// cell type are written with empty blocks (BP5 and SST only; other engines
+/// refuse them) and read back without what they lacked. An array of zero
+/// tuples is a typed zero-length leaf of the IR (see fides::Buffer): it
+/// keeps its element type, and an empty field defines its field. A write
+/// that breaks the rules throws on every MPI rank and leaves nothing in the
+/// file.
+class FIDES_EXPORT DataSetWriter
 {
 public:
-  DataSetWriter(const std::string& outputFile);
+  DataSetWriter(const std::string& outputFile, const std::string& outputMode = "BP5");
 #if FIDES_USE_MPI
-  DataSetWriter(const std::string& outputFile, MPI_Comm comm);
+  DataSetWriter(const std::string& outputFile,
+                MPI_Comm comm,
+                const std::string& outputMode = "BP5");
 #endif
-  ~DataSetWriter() = default;
+  ~DataSetWriter();
 
-  /// Sets the ADIOS configuration file for the writer. Note: If you use an ADIOS config file,
-  /// outputMode will be ignored in the Write() method if used. When using the config file, it is
-  /// expected that the IO object will be named "fides-write-io" in the config file.
-  /// \param adiosConfig The path to the ADIOS configuration file.
-  void SetAdiosConfigFile(const std::string& adiosConfig) { this->AdiosConfigFile = adiosConfig; }
+  // --- configuration (before the first BeginStep) ---
 
-  /// Writes the given partitioned dataset to the output file.
-  /// \param dataSets The partitioned dataset to write.
-  /// \param outputMode The mode in which to write the dataset (e.g., synchronous, asynchronous).
-  void Write(const viskores::cont::PartitionedDataSet& dataSets, const std::string& outputMode);
+  /// ADIOS2 XML config file; its IO object must be named "fides-write-io".
+  void SetAdiosConfigFile(const std::string& adiosConfigPath);
 
-  /// Writes the given partitioned dataset to the output file using default output mode.
-  /// \param dataSets The partitioned dataset to write.
-  void Write(const viskores::cont::PartitionedDataSet& dataSets);
+  void SetEngineParameters(const std::unordered_map<std::string, std::string>& params);
 
-  /// Specifies which fields to write in the dataset.
-  /// \param writeFields A vector of field names to be included in the write operation.
-  void SetWriteFields(const std::vector<std::string>& writeFields)
-  {
-    this->FieldsToWrite.clear();
+  /// Restrict the written fields to \c fieldNames (default: all fields).
+  void SetWriteFields(const std::set<std::string>& fieldNames);
 
-    for (const auto& v : writeFields)
-      this->FieldsToWrite.insert(v);
-    this->WriteFieldSet = true;
-  }
+  void SetWriteAllFields(bool writeAll);
 
-  // Enumeration of dataset types supported by the writer.
-  const unsigned char DATASET_TYPE_NONE = 0x00;
-  const unsigned char DATASET_TYPE_UNIFORM = 0x01;
-  const unsigned char DATASET_TYPE_RECTILINEAR = 0x02;
-  const unsigned char DATASET_TYPE_UNSTRUCTURED_SINGLE = 0x08;
-  const unsigned char DATASET_TYPE_UNSTRUCTURED = 0x10;
-  const unsigned char DATASET_TYPE_ERROR = 0xFF;
+  /// Mark cell-grid attributes (e.g. "shape") as static: the reader reads
+  /// them once and reuses them for every later step. Only use this when
+  /// the attributes and the partitions do not change between steps; the
+  /// writer checks that the number of partitions stays the same, and that
+  /// each partition keeps the cell types it had cells of in the first
+  /// step. By default no attribute is static.
+  /// Must be called before the first BeginStep().
+  void SetStaticCellAttributes(const std::set<std::string>& attributeNames);
 
-protected:
-  class GenericWriter;
-  class UniformDataSetWriter;
-  class RectilinearDataSetWriter;
-  class UnstructuredSingleTypeDataSetWriter;
-  class UnstructuredExplicitDataSetWriter;
+  // --- write ---
 
-  /// Determines the type of dataset based on the provided partitioned dataset.
-  /// \param dataSets The partitioned dataset to analyze.
-  void SetDataSetType(const viskores::cont::PartitionedDataSet& dataSets);
+  void BeginStep();
 
-  /// Retrieves the dataset type for a given dataset.
-  /// \param ds The dataset for which to retrieve the type.
-  /// \return returns one of DATASET_TYPE_*
-  unsigned char GetDataSetType(const viskores::cont::DataSet& ds);
+  void SetCurrentTime(double t);
 
-  /// Implements the actual writing logic for the dataset.
-  /// \param dataSets The partitioned dataset to write.
-  /// \param outputMode The mode in which to write the dataset.
-  void WriteImpl(const viskores::cont::PartitionedDataSet& dataSets, const std::string& outputMode);
+  /// Write \c builder as the current step. Collective with MPI: every rank
+  /// calls it (or FailWrite, below), a rank without partitions with an IR
+  /// that has none. The IR must follow the write rules (see "Write rules" in
+  /// fides/internal/FidesWriter.h and "Writer constraints" in
+  /// docs/dev/ir.md); a write that breaks them throws on every rank and
+  /// leaves nothing in the file.
+  void Write(const OutputBuilder& builder);
 
-  std::string OutputFile;
-  unsigned char DataSetType;
-  std::set<std::string> FieldsToWrite;
-  bool WriteFieldSet;
-#if FIDES_USE_MPI
-  MPI_Comm Comm = MPI_COMM_NULL;
-#endif
-  std::string AdiosConfigFile;
-};
+  /// Take part in the current step's write from a rank that could not
+  /// prepare its IR, and throw: call it instead of Write with the reason.
+  /// Producing an IR (from Viskores, VTK, or anything else) can fail on one
+  /// MPI rank only, and the other ranks would then wait forever in the
+  /// collective calls of Write. FailWrite makes the same first collective
+  /// call as Write, so every rank throws instead: this rank with
+  /// \c localError, the others with "MPI rank <r> failed: " followed by the
+  /// message of the lowest rank that failed. A rank that calls Write and a
+  /// rank that calls FailWrite make one and the same sequence of collective
+  /// calls; a successful write makes no extra one. The step is ended, as by
+  /// any refused write (see FidesWriter's write rules, rule 9), and the
+  /// writer stays usable. Without MPI it throws \c localError.
+  ///
+  /// Every IR producer that writes through DataSetWriter under MPI must
+  /// catch its own failures and report them here (the Viskores writer,
+  /// fides::io::ViskoresDataSetWriter, and VTK's IO/Fides writer do):
+  /// \code
+  ///   fides::OutputBuilder builder;
+  ///   std::string error;
+  ///   try { /* fill builder */ }
+  ///   catch (const std::exception& e) { error = e.what(); }
+  ///   if (!error.empty())
+  ///   {
+  ///     writer.FailWrite(error); // throws on every rank
+  ///   }
+  ///   writer.Write(builder);
+  /// \endcode
+  [[noreturn]] void FailWrite(const std::string& localError);
 
-/// \brief General purpose writer for data described by an Fides data model.
-///
-/// \c fides::io::DataSetAppendWriter writes a viskores dataset to a file using
-/// ADIOS's append mode.
-/// This class provides functionality to configure the writing process,
-/// including setting the ADIOS configuration file and specifying which fields
-/// to write. When MPI is enabled, it also supports passing a communicator, with
-/// the default being MPI_COMM_WORLD.
-///
-/// \deprecated Use FidesDataSetWriter instead.
-FIDES_DEPRECATED_SUPPRESS_BEGIN
-class FIDES_EXPORT FIDES_DEPRECATED(2.1, "Use FidesDataSetWriter instead.") DataSetAppendWriter
-  : public DataSetWriter
-{
-public:
-  DataSetAppendWriter(const std::string& outputFile);
-#if FIDES_USE_MPI
-  DataSetAppendWriter(const std::string& outputFile, MPI_Comm comm);
-#endif
-  ~DataSetAppendWriter() = default;
+  void EndStep();
 
-  /// Writes the given partitioned dataset to the output file.
-  /// \param dataSets The partitioned dataset to write.
-  /// \param outputMode The mode in which to write the dataset (e.g., synchronous, asynchronous).
-  void Write(const viskores::cont::PartitionedDataSet& dataSets, const std::string& outputMode);
-
-  /// Writes the given partitioned dataset to the output file using default output mode.
-  /// \param dataSets The partitioned dataset to write.
-  void Write(const viskores::cont::PartitionedDataSet& dataSets);
-
-  /// Closes the ADIOS engine
   void Close();
 
-private:
-  void Initialize(const viskores::cont::PartitionedDataSet& dataSets,
-                  const std::string& outputMode);
-  bool IsInitialized;
-  std::shared_ptr<DataSetWriter::GenericWriter> Writer;
-};
-FIDES_DEPRECATED_SUPPRESS_END
+  bool IsStepOpen() const;
 
-} // end namespace io
-} // end namespace fides
+  /// The JSON schema the writer would embed for a single-item IR.
+  static std::string GenerateSchema(const OutputBuilder& builder);
+
+private:
+  std::unique_ptr<FidesWriter> Writer;
+};
+
+} // namespace io
+} // namespace fides
 
 #endif // fides_io_DataSetWriter_h

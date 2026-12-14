@@ -8,29 +8,17 @@
 //
 //============================================================================
 
-// Reads the checked-in PartitionedDataSetCollection fixture
-// (tests/data/pdc-collection.bp): two named items (`fluid` carrying a
-// `temperature` field, `vapor` carrying `density`), each a uniform 3x2x2
-// structured grid, plus a two-subtree assembly (`by_role` and
-// `by_phase`). Variables live under per-item ADIOS2 group prefixes
-// (`fluid/dims`, `vapor/density`, etc.) and the schema is in the file's
-// `fides/schema` attribute.
-//
-// Verifies the reader picks up the datasets[] schema, group-prefixed
-// variables, and serialized assembly subtrees end-to-end.
+// Reads the committed pdc-collection.bp fixture (a datasets[] schema
+// embedded as the fides/schema attribute) through the IR and checks the
+// item names, the per-item field values and the schema-declared assembly.
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/FidesTypes.h>
+#include <fides/OutputBuilder.h>
 
-#include <vtkCompositeDataSet.h>
-#include <vtkDataArray.h>
-#include <vtkDataAssembly.h>
-#include <vtkImageData.h>
-#include <vtkInformation.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkPartitionedDataSetCollection.h>
-#include <vtkPointData.h>
+#include "TestUtilities.h"
+
+#include <conduit.hpp>
 
 #if FIDES_USE_MPI
 #include <mpi.h>
@@ -43,83 +31,110 @@
 #include <unordered_map>
 #include <vector>
 
+using fides_test::Check;
+
 namespace
 {
-int retVal = 0;
 
-// NOLINTBEGIN(bugprone-macro-parentheses)
-#define CHECK(cond, msg)                                            \
-  do                                                                \
-  {                                                                 \
-    if (!(cond))                                                    \
-    {                                                               \
-      std::cerr << "FAIL " << __LINE__ << ": " << msg << std::endl; \
-      retVal = 1;                                                   \
-    }                                                               \
-  } while (0)
-// NOLINTEND(bugprone-macro-parentheses)
-
-int FindChild(vtkDataAssembly* a, int parent, const std::string& name)
+const conduit::Node* FindChild(const conduit::Node& node, const std::string& name)
 {
-  for (int c : a->GetChildNodes(parent, /*traverse_subtree=*/false))
+  if (!node.has_child("children"))
   {
-    if (name == a->GetNodeName(c))
+    return nullptr;
+  }
+  const conduit::Node& children = node["children"];
+  for (conduit::index_t i = 0; i < children.number_of_children(); ++i)
+  {
+    if (children[i].has_child("name") && children[i]["name"].as_string() == name)
     {
-      return c;
+      return &children[i];
     }
   }
-  return -1;
+  return nullptr;
 }
 
-bool LeafHasDataset(vtkDataAssembly* a, int node, const std::string& dsName)
+bool LeafReferences(const conduit::Node* leaf, const std::string& dataset)
 {
-  for (unsigned int idx : a->GetDataSetIndices(node, /*traverse_subtree=*/false))
+  if (!leaf || !leaf->has_child("datasets"))
   {
-    const char* nm = a->GetAttributeOrDefault(idx, "label", "");
-    (void)nm;        // index resolution is via the auto "names" subtree
-    return idx < 64; // any present index means the leaf points somewhere
+    return false;
   }
-  (void)dsName;
+  const conduit::Node& ds = (*leaf)["datasets"];
+  for (conduit::index_t i = 0; i < ds.number_of_children(); ++i)
+  {
+    if (ds[i].as_string() == dataset)
+    {
+      return true;
+    }
+  }
   return false;
 }
+
+// Schema declares root -> by_role -> carrier|tracer and root -> by_phase ->
+// liquid|gas, with carrier/liquid -> fluid and tracer/gas -> vapor.
+bool CheckAssembly(const conduit::Node& tree, const std::string& label)
+{
+  bool ok = Check(tree.has_child("name") && tree["name"].as_string() == "root",
+                  label + ": root named 'root'");
+  const conduit::Node* byRole = FindChild(tree, "by_role");
+  ok &= Check(byRole != nullptr, label + ": has 'by_role'");
+  if (byRole)
+  {
+    ok &= Check(LeafReferences(FindChild(*byRole, "carrier"), "fluid"),
+                label + ": by_role/carrier -> fluid");
+    ok &= Check(LeafReferences(FindChild(*byRole, "tracer"), "vapor"),
+                label + ": by_role/tracer -> vapor");
+  }
+  const conduit::Node* byPhase = FindChild(tree, "by_phase");
+  ok &= Check(byPhase != nullptr, label + ": has 'by_phase'");
+  if (byPhase)
+  {
+    ok &= Check(FindChild(*byPhase, "liquid") != nullptr, label + ": by_phase/liquid");
+    ok &= Check(FindChild(*byPhase, "gas") != nullptr, label + ": by_phase/gas");
+  }
+  return ok;
 }
 
-int main(int argc, char** argv)
+// The IR field values may come back as float32 or float64; compare as double.
+double ValueAt(const fides::Buffer& b, size_t i)
 {
-#if FIDES_USE_MPI
-  MPI_Init(&argc, &argv);
-#endif
-
-  if (argc < 2)
+  switch (b.Type)
   {
-    std::cerr << "usage: test-pdc-collection-read <data-dir>" << std::endl;
-    return 1;
+    case fides::DataType::Float32:
+      return static_cast<double>(b.GetValue<float>(i));
+    case fides::DataType::Float64:
+      return b.GetValue<double>(i);
+    default:
+      return std::nan("");
   }
-  const std::string fileName = std::string(argv[1]) + "/pdc-collection.bp";
+}
+
+bool Run(const std::string& dataDir)
+{
+  bool ok = true;
+  const std::string fileName = dataDir + "/pdc-collection.bp";
 
   fides::io::DataSetReader reader(fileName, fides::io::DataSetReader::DataModelInput::BPFile);
 
-  // datasets[] schema → reader exposes per-item names.
+  // datasets[] schema -> reader exposes per-item names.
   auto names = reader.GetDataSetNames();
-  CHECK(names.size() == 2, "expected 2 dataset names, got " << names.size());
-  CHECK(std::find(names.begin(), names.end(), "fluid") != names.end(), "missing 'fluid'");
-  CHECK(std::find(names.begin(), names.end(), "vapor") != names.end(), "missing 'vapor'");
+  ok &= Check(names.size() == 2, "expected 2 dataset names, got " + std::to_string(names.size()));
+  ok &= Check(std::find(names.begin(), names.end(), "fluid") != names.end(), "missing 'fluid'");
+  ok &= Check(std::find(names.begin(), names.end(), "vapor") != names.end(), "missing 'vapor'");
+
+  ok &= CheckAssembly(reader.GetSchemaAssembly(), "schema assembly");
 
   std::unordered_map<std::string, std::string> paths{ { "source", fileName } };
   fides::metadata::MetaData selections;
-  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
-  auto pdc = fides::GetAsVTKPDC(*container);
-  CHECK(pdc != nullptr, "expected a vtkPartitionedDataSetCollection");
-  if (!pdc)
+  auto ir = reader.ReadDataSet(paths, selections);
+  const conduit::Node& root = ir->GetOutputNode();
+  ok &=
+    Check(root.has_child("items") && root["items"].number_of_children() == 2, "expected 2 items");
+  if (!root.has_child("items") || root["items"].number_of_children() != 2)
   {
-#if FIDES_USE_MPI
-    MPI_Finalize();
-#endif
-    return retVal;
+    return false;
   }
-
-  CHECK(pdc->GetNumberOfPartitionedDataSets() == 2,
-        "expected 2 datasets, got " << pdc->GetNumberOfPartitionedDataSets());
+  const conduit::Node& items = root["items"];
 
   // Each item is a single uniform 3x2x2 partition with one point field.
   // The fixture holds: fluid/temperature = 1..12, vapor/density = 100..111.
@@ -127,94 +142,115 @@ int main(int argc, char** argv)
   {
     std::string name;
     std::string field;
-    float first;
-    float last;
+    double first;
+    double last;
   };
-  const std::vector<Expected> expected = { { "fluid", "temperature", 1.f, 12.f },
-                                           { "vapor", "density", 100.f, 111.f } };
+  const std::vector<Expected> expected = { { "fluid", "temperature", 1.0, 12.0 },
+                                           { "vapor", "density", 100.0, 111.0 } };
 
   for (const auto& e : expected)
   {
-    int slot = -1;
-    for (unsigned int i = 0; i < pdc->GetNumberOfPartitionedDataSets(); ++i)
+    const conduit::Node* item = nullptr;
+    for (conduit::index_t i = 0; i < items.number_of_children(); ++i)
     {
-      const char* nm = pdc->GetMetaData(i)->Get(vtkCompositeDataSet::NAME());
-      if (nm && e.name == nm)
+      if (items[i].has_child("name") && items[i]["name"].as_string() == e.name)
       {
-        slot = static_cast<int>(i);
+        item = &items[i];
         break;
       }
     }
-    CHECK(slot >= 0, "no item named '" << e.name << "'");
-    if (slot < 0)
+    ok &= Check(item != nullptr, "no item named '" + e.name + "'");
+    if (!item)
     {
       continue;
     }
-    auto* pds = pdc->GetPartitionedDataSet(slot);
-    CHECK(pds && pds->GetNumberOfPartitions() == 1, e.name << ": expected exactly 1 partition");
-    if (!pds || pds->GetNumberOfPartitions() != 1)
+    ok &= Check(item->has_child("partitions") && (*item)["partitions"].number_of_children() == 1,
+                e.name + ": expected exactly 1 partition");
+    if (!item->has_child("partitions") || (*item)["partitions"].number_of_children() != 1)
     {
       continue;
     }
-    auto* img = vtkImageData::SafeDownCast(pds->GetPartition(0));
-    CHECK(img != nullptr, e.name << ": not a vtkImageData");
-    if (!img)
+    const conduit::Node& p = (*item)["partitions"][0];
+    ok &= Check(p["coordinate_system/type"].as_string() == "uniform", e.name + ": uniform coords");
+    const int64_t* dims = p["coordinate_system/dims"].as_int64_ptr();
+    ok &= Check(dims[0] == 3 && dims[1] == 2 && dims[2] == 2,
+                e.name + ": dims " + std::to_string(dims[0]) + "x" + std::to_string(dims[1]) + "x" +
+                  std::to_string(dims[2]) + " != 3x2x2");
+    ok &= Check(p["cell_set/type"].as_string() == "structured", e.name + ": structured cells");
+
+    const conduit::Node* field = nullptr;
+    if (p.has_child("fields"))
+    {
+      const conduit::Node& fields = p["fields"];
+      for (conduit::index_t k = 0; k < fields.number_of_children(); ++k)
+      {
+        if (fields[k]["name"].as_string() == e.field)
+        {
+          field = &fields[k];
+          break;
+        }
+      }
+    }
+    ok &= Check(field != nullptr, e.name + ": missing field '" + e.field + "'");
+    if (!field)
     {
       continue;
     }
-    int dims[3];
-    img->GetDimensions(dims);
-    CHECK(dims[0] == 3 && dims[1] == 2 && dims[2] == 2,
-          e.name << ": dims " << dims[0] << "x" << dims[1] << "x" << dims[2] << " != 3x2x2");
-    auto* fld = img->GetPointData()->GetArray(e.field.c_str());
-    CHECK(fld != nullptr, e.name << ": missing field '" << e.field << "'");
-    if (!fld)
+    ok &= Check((*field)["association"].as_string() == "points",
+                e.name + "/" + e.field + ": point association");
+    fides::Buffer buf = fides::BufferFromNode(*ir, *field, "values");
+    ok &=
+      Check(buf.IsValid() && buf.NumValues == 12 && buf.NumComponents == 1,
+            e.name + "/" + e.field + ": " + std::to_string(buf.NumValues) + " tuples, expected 12");
+    if (!buf.IsValid() || buf.NumValues != 12)
     {
       continue;
     }
-    CHECK(fld->GetNumberOfTuples() == 12,
-          e.name << "/" << e.field << ": " << fld->GetNumberOfTuples() << " tuples, expected 12");
-    CHECK(std::abs(fld->GetComponent(0, 0) - e.first) < 1e-4,
-          e.name << "/" << e.field << "[0] = " << fld->GetComponent(0, 0) << ", expected "
-                 << e.first);
-    CHECK(std::abs(fld->GetComponent(11, 0) - e.last) < 1e-4,
-          e.name << "/" << e.field << "[11] = " << fld->GetComponent(11, 0) << ", expected "
-                 << e.last);
+    ok &= Check(std::abs(ValueAt(buf, 0) - e.first) < 1e-4,
+                e.name + "/" + e.field + "[0] = " + std::to_string(ValueAt(buf, 0)) +
+                  ", expected " + std::to_string(e.first));
+    ok &= Check(std::abs(ValueAt(buf, 11) - e.last) < 1e-4,
+                e.name + "/" + e.field + "[11] = " + std::to_string(ValueAt(buf, 11)) +
+                  ", expected " + std::to_string(e.last));
   }
 
-  // Assembly: schema declares root → by_role → carrier|tracer and root →
-  // by_phase → liquid|gas. The reader also synthesizes a "names" subtree.
-  auto* a = pdc->GetDataAssembly();
-  CHECK(a != nullptr, "expected a vtkDataAssembly");
-  if (a)
+  ok &= Check(root.has_child("assembly"), "IR carries /assembly/");
+  if (root.has_child("assembly"))
   {
-    int root = vtkDataAssembly::GetRootNode();
-    CHECK(FindChild(a, root, fides::kAutoNamesAssemblySubtree) >= 0,
-          "missing synthesized auto-names subtree");
-    int byRole = FindChild(a, root, "by_role");
-    CHECK(byRole >= 0, "missing schema 'by_role' subtree");
-    if (byRole >= 0)
+    ok &= CheckAssembly(root["assembly"], "IR assembly");
+  }
+  return ok;
+}
+
+} // anonymous namespace
+
+int main(int argc, char** argv)
+{
+#if FIDES_USE_MPI
+  MPI_Init(&argc, &argv);
+#endif
+
+  int rc = 0;
+  if (argc < 2)
+  {
+    std::cerr << "usage: test-pdc-collection-read <data-dir>" << std::endl;
+    rc = 1;
+  }
+  else
+  {
+    try
     {
-      int carrier = FindChild(a, byRole, "carrier");
-      int tracer = FindChild(a, byRole, "tracer");
-      CHECK(carrier >= 0, "missing by_role/carrier");
-      CHECK(tracer >= 0, "missing by_role/tracer");
-      CHECK(carrier < 0 || LeafHasDataset(a, carrier, "fluid"),
-            "by_role/carrier has no dataset linkage");
-      CHECK(tracer < 0 || LeafHasDataset(a, tracer, "vapor"),
-            "by_role/tracer has no dataset linkage");
+      rc = Run(argv[1]) ? 0 : 1;
     }
-    int byPhase = FindChild(a, root, "by_phase");
-    CHECK(byPhase >= 0, "missing schema 'by_phase' subtree");
-    if (byPhase >= 0)
+    catch (const std::exception& e)
     {
-      CHECK(FindChild(a, byPhase, "liquid") >= 0, "missing by_phase/liquid");
-      CHECK(FindChild(a, byPhase, "gas") >= 0, "missing by_phase/gas");
+      std::cerr << "Exception: " << e.what() << std::endl;
+      rc = 1;
     }
   }
 
 #if FIDES_USE_MPI
   MPI_Finalize();
 #endif
-  return retVal;
+  return rc;
 }

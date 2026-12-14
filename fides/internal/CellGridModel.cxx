@@ -12,7 +12,6 @@
 
 #include <fides/DataSource.h>
 #include <fides/internal/CellGridAttribute.h>
-#include <fides/internal/OutputBuilder.h>
 #include <fides/internal/ReadPlan.h>
 
 #include <algorithm>
@@ -106,7 +105,7 @@ struct RoleInfo
 };
 
 /// Per-(attribute, cell-type) info collected during the read pass before
-/// per-block tokens are emitted to the OutputBuilder.
+/// the per-block cell_grid nodes are emitted.
 struct PerCellTypeInfo
 {
   std::string FunctionSpace;
@@ -285,7 +284,8 @@ ReadRequest MakeCellGridRequest(const std::string& dataSourceName,
 void CellGridModel::Read(const std::unordered_map<std::string, std::string>& paths,
                          DataSourcesType& sources,
                          const fides::metadata::MetaData& selections,
-                         fides::OutputBuilder& builder)
+                         fides::OutputBuilder& builder,
+                         conduit::Node& item)
 {
   if (this->Attributes.empty())
   {
@@ -354,7 +354,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
   // connectivity) that isn't satisfied by the static cache. The
   // PerCellTypeInfo records its variable name strings even when cached
   // so the emit pass can still split them into (group, arrayName) pairs
-  // for the OutputBuilder.
+  // for the IR.
   //
   // Attributes marked "static": true in the schema cache their values
   // and connectivity RawArray vectors on first call and reuse them on
@@ -465,7 +465,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
 
   // The user may have disabled every cellgrid attribute via the FIELDS
   // selection. There's nothing to read, define, or emit; return without
-  // adding any cellgrid to the builder. Treating this as an error would
+  // adding any partition to the item. Treating this as an error would
   // break the perfectly reasonable workflow of unchecking all attributes
   // in the GUI to inspect just the geometry of a non-cellgrid partition
   // in the same dataset.
@@ -582,7 +582,7 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
     }
   }
 
-  // Pass 2: emit one cellgrid token per block.
+  // Pass 2: emit one cell_grid partition per block (docs/dev/ir.md).
   for (size_t blockIndex = 0; blockIndex < nBlocks; ++blockIndex)
   {
     // A partition without cells of a cell type has empty blocks for that
@@ -607,19 +607,25 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
       }
     }
 
-    size_t cgToken = builder.CreateCellGrid();
+    conduit::Node& cg = builder.AddPartition(item)["cell_grid"];
     for (const auto& cellTypeName : cellTypes)
     {
-      if (absentCellTypes.count(cellTypeName) == 0)
+      if (absentCellTypes.count(cellTypeName) > 0)
       {
-        builder.AddCellTypeToCellGrid(cgToken, cellTypeName, shapeByCellType[cellTypeName]);
+        continue;
       }
+      conduit::Node& n = cg["cell_types"].append();
+      n["cell_type_name"] = cellTypeName;
+      n["shape_name"] = shapeByCellType[cellTypeName];
     }
 
     for (const auto& info : attrData)
     {
-      size_t attrToken =
-        builder.CreateCellAttribute(info.Name, info.Space, info.Components, info.IsShape);
+      conduit::Node& an = cg["attributes"].append();
+      an["name"] = info.Name;
+      an["space"] = info.Space;
+      an["components"] = static_cast<conduit::int32>(info.Components);
+      an["is_shape"] = static_cast<conduit::uint8>(info.IsShape ? 1 : 0);
 
       for (const auto& [cellTypeName, perType] : info.PerCellType)
       {
@@ -627,35 +633,30 @@ void CellGridModel::Read(const std::unordered_map<std::string, std::string>& pat
         {
           continue;
         }
-        builder.SetCellAttributeForType(attrToken,
-                                        cellTypeName,
-                                        perType.FunctionSpace,
-                                        perType.Basis,
-                                        perType.Order,
-                                        perType.DOFSharing,
-                                        perType.Offset,
-                                        perType.Blanked);
+        conduit::Node& pn = an["per_cell_type"].append();
+        pn["cell_type_name"] = cellTypeName;
+        pn["function_space"] = perType.FunctionSpace;
+        pn["basis"] = perType.Basis;
+        pn["order"] = static_cast<conduit::int32>(perType.Order);
+        pn["dof_sharing"] = perType.DOFSharing;
+        pn["offset"] = static_cast<conduit::int64>(perType.Offset);
+        pn["blanked"] = static_cast<conduit::uint8>(perType.Blanked ? 1 : 0);
 
         for (const auto& [role, roleInfo] : perType.Roles)
         {
-          size_t arrayToken = OutputBuilder::InvalidToken;
+          // A role named in the metadata but without data in this block
+          // keeps its group / array_name and simply has no data buffer.
+          conduit::Node& rn = pn["roles"][role];
+          rn["group"] = roleInfo.Group;
+          rn["array_name"] = roleInfo.ArrayName;
           if (blockIndex < roleInfo.Blocks.size())
           {
-            arrayToken = builder.CreateArray(roleInfo.Blocks[blockIndex]);
+            builder.BindBuffer(rn, "data", roleInfo.Blocks[blockIndex]);
           }
-          builder.AddCellAttributeArrayForType(
-            attrToken, cellTypeName, role, roleInfo.Group, roleInfo.ArrayName, arrayToken);
         }
       }
-
-      builder.AddCellAttributeToCellGrid(cgToken, attrToken);
     }
-
-    builder.AddPartition(cgToken);
   }
 }
-
-void CellGridModel::PostRead(fides::DataContainer&, const fides::metadata::MetaData&) {}
-
 }
 }

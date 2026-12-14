@@ -151,21 +151,26 @@ add_test(NAME test-structured-grids
 )
 fides_test_workdir(test-structured-grids)
 
-add_executable(test-coordinate-range-selection test-coordinate-range-selection.cxx)
-viskores_add_target_information(test-coordinate-range-selection
+# Materialize the fixtures through the public adapter (ReadDataSet + ToViskores).
+add_executable(test-viskores-ir-adapter test-viskores-ir-adapter.cxx)
+viskores_add_target_information(test-viskores-ir-adapter
                             DROP_UNUSED_SYMBOLS
                             MODIFY_CUDA_FLAGS
-                            DEVICE_SOURCES test-coordinate-range-selection.cxx)
-target_compile_definitions(test-coordinate-range-selection PRIVATE ${MPI_DEFS})
-target_link_libraries(test-coordinate-range-selection PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
-add_test(NAME test-coordinate-range-selection
-  COMMAND test-coordinate-range-selection
-    ${CMAKE_CURRENT_SOURCE_DIR}/uniform-8-blocks.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/uniform-8-blocks-array-dimensions.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-8-blocks.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/rectilinear-8-blocks-no-minmax.json
-    ${CMAKE_CURRENT_SOURCE_DIR}/explicit-8-blocks.json
-)
+                            DEVICE_SOURCES test-viskores-ir-adapter.cxx)
+target_compile_definitions(test-viskores-ir-adapter PRIVATE ${MPI_DEFS})
+target_link_libraries(test-viskores-ir-adapter PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
+add_test(NAME test-viskores-ir-adapter
+  COMMAND test-viskores-ir-adapter ${CMAKE_CURRENT_SOURCE_DIR})
+
+# Viskores -> IR extraction (fides::FromViskores) on hand-built datasets.
+add_executable(test-from-viskores test-from-viskores.cxx)
+viskores_add_target_information(test-from-viskores
+                            DROP_UNUSED_SYMBOLS
+                            MODIFY_CUDA_FLAGS
+                            DEVICE_SOURCES test-from-viskores.cxx)
+target_compile_definitions(test-from-viskores PRIVATE ${MPI_DEFS})
+target_link_libraries(test-from-viskores PRIVATE fides adios2::adios2 ${MPI_LIBS} ${TEST_DEP_LIBS})
+add_test(NAME test-from-viskores COMMAND test-from-viskores)
 
 add_executable(test-inline test-inline.cxx)
 viskores_add_target_information(test-inline
@@ -189,6 +194,13 @@ target_link_libraries(test-xgc PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${M
 add_test(NAME test-xgc
   COMMAND test-xgc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc-multiblock.json
+)
+# Same checks with PSI declared as a per-plane point field ("xgc_field")
+# instead of field data: the derived Psi field must still be computed.
+add_test(NAME test-xgc-psi-point-field
+  COMMAND test-xgc
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc-psi-points.json
     ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc-multiblock.json
 )
 
@@ -239,6 +251,13 @@ target_link_libraries(test-gx PRIVATE fides adios2::adios2 ${VISKORES_LIBS} ${MP
 add_test(NAME test-gx
   COMMAND test-gx
     ${CMAKE_CURRENT_SOURCE_DIR}/test-gx.json
+    ${CMAKE_CURRENT_SOURCE_DIR}/data
+)
+# surface_min_index without surface_max_index: the range runs to the last
+# surface in the file, which for this fixture is the same [190, 200).
+add_test(NAME test-gx-min-only
+  COMMAND test-gx
+    ${CMAKE_CURRENT_SOURCE_DIR}/test-gx-min-only.json
     ${CMAKE_CURRENT_SOURCE_DIR}/data
 )
 

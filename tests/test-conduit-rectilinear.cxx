@@ -10,14 +10,10 @@
 
 #include <fides/FidesOptions.h>
 
-#if !FIDES_USE_CONDUIT
-#error ConfigError: Please, reconfigure with -DFIDES_USE_CONDUIT=ON (and possibly -DConduit_ROOT=<path/to/conduit>)
-#endif
-
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/ExternalDataRegistry.h>
 #include <fides/FidesTypes.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/cont/Algorithm.h>
 #include <viskores/cont/ArrayRangeCompute.h>
@@ -64,8 +60,7 @@ int main(int argc, char** argv)
 
   node.parse(yamlContents);
 
-  auto wrappedNode = fides::WrapExternal(&node);
-  std::string token = fides::io::ExternalDataRegistry::Instance().Register(wrappedNode);
+  std::string token = fides::io::ExternalDataRegistry::Instance().Register(&node);
 
   std::cout << "Got a token: " << token << std::endl;
 
@@ -73,8 +68,8 @@ int main(int argc, char** argv)
 
   auto metaData = reader.ReadMetaData(tokens);
 
-  auto container = reader.ReadDataSet(tokens, metaData);
-  viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(tokens, metaData);
+  viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, metaData);
   if (output.GetNumberOfPartitions() != 1)
   {
     std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()

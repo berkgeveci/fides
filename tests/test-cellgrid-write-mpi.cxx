@@ -8,44 +8,43 @@
 //
 //============================================================================
 
-// MPI tests (3 ranks) for vtkCellGrid writes, for the BP4 and BP5 engines:
-// partitioned datasets with empty ranks (including rank 0), several
-// partitions per rank and ranks that only get data in a later step;
-// partitions and ranks without cells of some cell type (BP5 only);
+// MPI tests (3 ranks) for cell_grid writes through fides::io::DataSetWriter,
+// for the BP4 and BP5 engines: single items with empty ranks (including rank
+// 0), several partitions per rank and ranks that only get data in a later
+// step; partitions and ranks without cells of some cell type (BP5 only);
 // collections of cell-grid and data-set items spread over the ranks, also of
-// grids made by vtkUnstructuredGridToCellGrid; and
-// mismatches that must fail on every rank rather than leave some waiting.
-// Files are read back on rank 0 without MPI.
+// the partitions VTK gives for grids made by vtkUnstructuredGridToCellGrid;
+// static attributes in collections (rule 8, and the ranks agreeing on their
+// names); and mismatches, also ones only one rank can see, that must fail on
+// every rank rather than leave some waiting. Files are read back on rank 0
+// without MPI.
 
-#include "CellGridTestUtils.h"
-
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
-#include <fides/FidesDataSetWriter.h>
+#include <fides/DataSetWriter.h>
+#include <fides/FidesTypes.h>
+#include <fides/OutputBuilder.h>
 
-#include <vtkCompositeDataSet.h>
-#include <vtkDoubleArray.h>
-#include <vtkImageData.h>
-#include <vtkInformation.h>
-#include <vtkNew.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkPartitionedDataSetCollection.h>
-#include <vtkPointData.h>
-#include <vtkPoints.h>
-#include <vtkPolyData.h>
+#include "CellGridIRTestUtils.h"
+#include "IRTestUtils.h"
+#include "TestUtilities.h"
+
+#include <conduit.hpp>
 
 #include <mpi.h>
 
 #include <cmath>
+#include <functional>
 #include <iostream>
-#include <map>
+#include <memory>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
 {
 
-using cgtest::Check;
+using cgir::Check;
 
 int Rank()
 {
@@ -79,72 +78,91 @@ void RemoveOnRankZero(const std::string& filename)
 {
   if (Rank() == 0)
   {
-    cgtest::RemoveBP(filename);
+    cgir::RemoveBP(filename);
   }
   MPI_Barrier(MPI_COMM_WORLD);
 }
 
-cgtest::CellGridOptions Options(double offset)
+cgir::CellGridOptions Options(double offset)
 {
-  cgtest::CellGridOptions o;
+  cgir::CellGridOptions o;
   o.CellTypes = { "vtkDGHex", "vtkDGTet" };
   o.Scalars = { "scalar0", "scalar1" };
   o.Offset = offset;
   return o;
 }
 
-/// Per step, the options of this rank's partitions.
-using RankSteps = std::vector<std::vector<cgtest::CellGridOptions>>;
-
-void WritePDS(const std::string& filename,
-              const std::string& engine,
-              const RankSteps& steps,
-              const std::vector<std::string>& staticAttributes = {})
+/// One uniform partition with a point field density = base + point.
+void AddUniformPartition(fides::OutputBuilder& b, conduit::Node& item, double base)
 {
-  fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+  conduit::Node& part = b.AddPartition(item);
+  const int64_t dims[3] = { 3, 3, 3 };
+  const double origin[3] = { 0.0, 0.0, 0.0 };
+  const double spacing[3] = { 0.1, 0.1, 0.1 };
+  part["coordinate_system/type"] = "uniform";
+  part["coordinate_system/dims"].set(dims, 3);
+  part["coordinate_system/origin"].set(origin, 3);
+  part["coordinate_system/spacing"].set(spacing, 3);
+  part["cell_set/type"] = "structured";
+  part["cell_set/dims"].set(dims, 3);
+  std::vector<double> density(27);
+  for (int i = 0; i < 27; ++i)
+  {
+    density[static_cast<size_t>(i)] = base + i;
+  }
+  conduit::Node& field = part["fields"].append();
+  field["name"] = "density";
+  field["association"] = fides::FieldAssociationToString(fides::FieldAssociation::Points);
+  b.BindBuffer(field, "values", cgir::WrapVec(std::move(density)));
+}
+
+/// Per step, the options of this rank's partitions.
+using RankSteps = std::vector<std::vector<cgir::CellGridOptions>>;
+
+void WriteSingle(const std::string& filename,
+                 const std::string& engine,
+                 const RankSteps& steps,
+                 const std::set<std::string>& staticAttributes = {})
+{
+  fides::io::DataSetWriter writer(filename, MPI_COMM_WORLD, engine);
   writer.SetStaticCellAttributes(staticAttributes);
   for (const auto& step : steps)
   {
-    std::vector<vtkSmartPointer<vtkCellGrid>> grids;
-    grids.reserve(step.size());
-    for (const auto& o : step)
-    {
-      grids.push_back(cgtest::BuildCellGrid(o));
-    }
+    fides::OutputBuilder b;
+    cgir::AddCellGridItem(b, "", step);
     writer.BeginStep();
-    writer.Write(cgtest::MakePDS(grids));
+    writer.Write(b);
     writer.EndStep();
   }
   writer.Close();
 }
 
-/// Write a partitioned dataset where rank r holds \c perRank[r][step], then
-/// check on rank 0 that each step reads back as the partitions of all ranks
-/// in rank order.
-bool RoundTripPDS(const std::string& label,
-                  const std::string& engine,
-                  const std::vector<RankSteps>& perRank)
+/// Write a single item where rank r holds \c perRank[r][step], then check
+/// on rank 0 that each step reads back as the partitions of all ranks in
+/// rank order.
+bool RoundTrip(const std::string& label,
+               const std::string& engine,
+               const std::vector<RankSteps>& perRank)
 {
   const std::string filename = "test-cellgrid-write-mpi-" + label + "-" + engine + ".bp";
   RemoveOnRankZero(filename);
-  WritePDS(filename, engine, perRank[static_cast<size_t>(Rank())]);
+  WriteSingle(filename, engine, perRank[static_cast<size_t>(Rank())]);
   MPI_Barrier(MPI_COMM_WORLD);
 
   return OnRankZero([&]() {
-    const size_t numSteps = perRank[0].size();
     fides::io::DataSetReader reader(
       filename, fides::io::DataSetReader::DataModelInput::BPFile, /*streamSteps=*/true);
     fides::metadata::MetaData selections;
     bool ok = true;
-    for (size_t step = 0; step < numSteps; ++step)
+    for (size_t step = 0; step < perRank[0].size(); ++step)
     {
-      std::vector<cgtest::CellGridOptions> expected;
+      std::vector<cgir::CellGridOptions> expected;
       for (const auto& rankSteps : perRank)
       {
         expected.insert(expected.end(), rankSteps[step].begin(), rankSteps[step].end());
       }
       const std::string where = label + " (" + engine + ") step " + std::to_string(step);
-      if (!Check(reader.PrepareNextStep(cgtest::Paths(filename)) == fides::StepStatus::OK,
+      if (!Check(reader.PrepareNextStep(cgir::Paths(filename)) == fides::StepStatus::OK,
                  where + ": PrepareNextStep failed"))
       {
         return false;
@@ -153,21 +171,22 @@ bool RoundTripPDS(const std::string& label,
       {
         continue;
       }
-      auto container =
-        reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
-      auto pds = fides::GetAsVTKPDS(*container);
-      if (!Check(pds->GetNumberOfPartitions() == expected.size(),
-                 where + ": expected " + std::to_string(expected.size()) + " partitions, got " +
-                   std::to_string(pds->GetNumberOfPartitions())))
+      auto ir = reader.ReadDataSet(cgir::Paths(filename), selections);
+      const conduit::Node& items = cgir::Items(*ir);
+      if (!Check(items.number_of_children() == 1 &&
+                   cgir::NumberOfPartitions(items[0]) ==
+                     static_cast<conduit::index_t>(expected.size()),
+                 where + ": expected " + std::to_string(expected.size()) + " partitions"))
       {
         ok = false;
         continue;
       }
-      for (unsigned int p = 0; p < expected.size(); ++p)
+      for (size_t p = 0; p < expected.size(); ++p)
       {
-        ok = cgtest::CheckCellGrid(pds->GetPartitionAsDataObject(p),
-                                   expected[p],
-                                   where + " partition " + std::to_string(p)) &&
+        ok = cgir::CheckCellGrid(*ir,
+                                 items[0]["partitions"][static_cast<conduit::index_t>(p)],
+                                 expected[p],
+                                 where + " partition " + std::to_string(p)) &&
           ok;
       }
     }
@@ -175,36 +194,35 @@ bool RoundTripPDS(const std::string& label,
   });
 }
 
-bool TestPDS(const std::string& engine)
+bool TestSingle(const std::string& engine)
 {
   bool ok = true;
   // All ranks have data; rank 1 has two partitions.
   ok =
-    RoundTripPDS(
+    RoundTrip(
       "all",
       engine,
       { { { Options(0.0) } }, { { Options(100.0), Options(110.0) } }, { { Options(200.0) } } }) &&
     ok;
   // Rank 0 has nothing: the structure and attributes come from rank 1.
-  ok = RoundTripPDS("rank0-empty",
-                    engine,
-                    { { {} }, { { Options(100.0) } }, { { Options(200.0), Options(210.0) } } }) &&
+  ok = RoundTrip("rank0-empty",
+                 engine,
+                 { { {} }, { { Options(100.0) } }, { { Options(200.0), Options(210.0) } } }) &&
     ok;
   // The last rank has nothing.
   ok =
-    RoundTripPDS("last-empty", engine, { { { Options(0.0) } }, { { Options(100.0) } }, { {} } }) &&
-    ok;
+    RoundTrip("last-empty", engine, { { { Options(0.0) } }, { { Options(100.0) } }, { {} } }) && ok;
   // Rank 0 and rank 2 get data only in the second step; they must still
   // have the variables defined from the first.
-  ok = RoundTripPDS("late",
-                    engine,
-                    { { {}, { Options(10.0) } },
-                      { { Options(100.0) }, { Options(110.0) } },
-                      { {}, { Options(210.0) } } }) &&
+  ok = RoundTrip("late",
+                 engine,
+                 { { {}, { Options(10.0) } },
+                   { { Options(100.0) }, { Options(110.0) } },
+                   { {}, { Options(210.0) } } }) &&
     ok;
   if (Rank() == 0 && ok)
   {
-    std::cout << "TestPDS (" << engine << ") passed" << std::endl;
+    std::cout << "TestSingle (" << engine << ") passed" << std::endl;
   }
   return ok;
 }
@@ -217,9 +235,9 @@ bool AllRanksThrow(const std::function<void()>& write,
                    const std::string& othersMessage,
                    const std::string& label)
 {
-  const bool ok = cgtest::Throws(write,
-                                 Rank() == culprit ? culpritMessage : othersMessage,
-                                 label + " on rank " + std::to_string(Rank()));
+  const bool ok = cgir::Throws(write,
+                               Rank() == culprit ? culpritMessage : othersMessage,
+                               label + " on rank " + std::to_string(Rank()));
   return AllRanks(ok);
 }
 
@@ -249,14 +267,14 @@ bool TestErrors(const std::string& engine)
   const std::string filename = "test-cellgrid-write-mpi-errors-" + engine + ".bp";
   bool ok = true;
 
-  auto writeWith = [&](const cgtest::CellGridOptions& mine) {
+  auto writeWith = [&](const cgir::CellGridOptions& mine) {
     return [&, mine]() {
       RemoveOnRankZero(filename);
-      WritePDS(filename, engine, { { mine } });
+      WriteSingle(filename, engine, { { mine } });
     };
   };
 
-  cgtest::CellGridOptions order2 = Options(0.0);
+  cgir::CellGridOptions order2 = Options(0.0);
   order2.ShapeOrder = 2;
   // The ranks find a structure that differs together, and name the ranks.
   ok = AllRanksThrowSame(writeWith(Rank() == 1 ? order2 : Options(0.0)),
@@ -265,7 +283,7 @@ bool TestErrors(const std::string& engine)
                          "errors: structure differs on rank 1") &&
     ok;
 
-  cgtest::CellGridOptions floats = Options(0.0);
+  cgir::CellGridOptions floats = Options(0.0);
   floats.FloatScalars = true;
   ok = AllRanksThrowSame(writeWith(Rank() == 2 ? floats : Options(0.0)),
                          "Cell grid differs between MPI rank 0 and rank 2: variable "
@@ -273,12 +291,15 @@ bool TestErrors(const std::string& engine)
                          "errors: element type differs on rank 2") &&
     ok;
 
-  // Only BP5 reads back the empty blocks of a cell type without cells, and
-  // only rank 1 sees that it needs them.
+  // A partition on rank 1 has a cell type registered without cells. It
+  // puts empty blocks of that type's variables (rule 3 of the write rules),
+  // which only BP5 and SST read back, and only rank 1 sees that it needs
+  // them: BP4 refuses the write on every rank, BP5 writes it, and the
+  // partition reads back without the cell type.
+  cgir::CellGridOptions noTets = Options(0.0);
+  noTets.CellCounts = { 2, 0 };
   if (engine == "BP4")
   {
-    cgtest::CellGridOptions noTets = Options(0.0);
-    noTets.CellCounts = { 2, 0 };
     ok = AllRanksThrow(writeWith(Rank() == 1 ? noTets : Options(0.0)),
                        1,
                        "Cell grid, partition 0: has no cells of cell type 'vtkDGTet'",
@@ -286,17 +307,54 @@ bool TestErrors(const std::string& engine)
                        "errors: BP4, cell type without cells on rank 1") &&
       ok;
   }
+  else
+  {
+    const std::string label = "errors: cell type without cells on rank 1 (" + engine + ")";
+    std::string error;
+    try
+    {
+      writeWith(Rank() == 1 ? noTets : Options(0.0))();
+    }
+    catch (const std::exception& e)
+    {
+      error = e.what();
+    }
+    ok = AllRanks(Check(error.empty(),
+                        label + ": written on rank " + std::to_string(Rank()) + ": " + error)) &&
+      ok;
+    MPI_Barrier(MPI_COMM_WORLD);
+    ok = OnRankZero([&]() {
+           auto ir = cgir::ReadIR(filename);
+           const conduit::Node& items = cgir::Items(*ir);
+           if (!Check(items.number_of_children() == 1 && cgir::NumberOfPartitions(items[0]) == 3,
+                      label + ": expected 1 item of 3 partitions"))
+           {
+             return false;
+           }
+           bool good = true;
+           for (conduit::index_t r : { 0, 1, 2 })
+           {
+             good = cgir::CheckCellGrid(*ir,
+                                        items[0]["partitions"][r],
+                                        r == 1 ? noTets : Options(0.0),
+                                        label + " partition " + std::to_string(r)) &&
+               good;
+           }
+           return good;
+         }) &&
+      ok;
+  }
 
   // A static shape cannot be combined with ranks that only get data later.
   ok = AllRanksThrow(
          [&]() {
            RemoveOnRankZero(filename);
-           WritePDS(filename,
-                    engine,
-                    { Rank() == 1 ? std::vector<cgtest::CellGridOptions>{ Options(0.0) }
-                                  : std::vector<cgtest::CellGridOptions>{},
-                      { Options(0.0) } },
-                    { "shape" });
+           WriteSingle(filename,
+                       engine,
+                       { Rank() == 1 ? std::vector<cgir::CellGridOptions>{ Options(0.0) }
+                                     : std::vector<cgir::CellGridOptions>{},
+                         { Options(0.0) } },
+                       { "shape" });
          },
          -1,
          "",
@@ -311,13 +369,13 @@ bool TestErrors(const std::string& engine)
   ok = AllRanksThrow(
          [&]() {
            RemoveOnRankZero(filename);
-           WritePDS(filename,
-                    engine,
-                    { Rank() == 0 ? std::vector<cgtest::CellGridOptions>{ Options(0.0) }
-                                  : std::vector<cgtest::CellGridOptions>{},
-                      Rank() == 1 ? std::vector<cgtest::CellGridOptions>{ Options(0.0) }
-                                  : std::vector<cgtest::CellGridOptions>{} },
-                    { "shape" });
+           WriteSingle(filename,
+                       engine,
+                       { Rank() == 0 ? std::vector<cgir::CellGridOptions>{ Options(0.0) }
+                                     : std::vector<cgir::CellGridOptions>{},
+                         Rank() == 1 ? std::vector<cgir::CellGridOptions>{ Options(0.0) }
+                                     : std::vector<cgir::CellGridOptions>{} },
+                       { "shape" });
          },
          -1,
          "",
@@ -326,24 +384,23 @@ bool TestErrors(const std::string& engine)
          "errors: static shape with a partition that moves to another rank") &&
     ok;
 
-  // Rank 2 writes a vtkImageData where the others write cell grids.
+  // Rank 2 writes a data set where the others write cell grids.
   ok = AllRanksThrow(
          [&]() {
            RemoveOnRankZero(filename);
-           fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
-           vtkNew<vtkPartitionedDataSet> pds;
+           fides::io::DataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+           fides::OutputBuilder b;
+           conduit::Node& item = cgir::AddItem(b);
            if (Rank() == 2)
            {
-             vtkNew<vtkImageData> image;
-             image->SetDimensions(2, 2, 2);
-             pds->SetPartition(0, image);
+             AddUniformPartition(b, item, 0.0);
            }
            else
            {
-             pds->SetPartition(0, cgtest::BuildCellGrid(Options(0.0)));
+             cgir::AddCellGridPartition(b, item, Options(0.0));
            }
            writer.BeginStep();
-           writer.Write(pds);
+           writer.Write(b);
            writer.EndStep();
          },
          -1,
@@ -359,109 +416,99 @@ bool TestErrors(const std::string& engine)
   return ok;
 }
 
-vtkSmartPointer<vtkPartitionedDataSet> ImagePDS(double base)
-{
-  vtkNew<vtkImageData> image;
-  image->SetDimensions(3, 3, 3);
-  vtkNew<vtkDoubleArray> density;
-  density->SetName("density");
-  density->SetNumberOfTuples(27);
-  for (vtkIdType i = 0; i < 27; ++i)
-  {
-    density->SetValue(i, base + i);
-  }
-  image->GetPointData()->AddArray(density);
-  auto pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
-  pds->SetPartition(0, image);
-  return pds;
-}
-
-vtkSmartPointer<vtkPartitionedDataSet> GridPDS(const std::vector<cgtest::CellGridOptions>& opts)
-{
-  std::vector<vtkSmartPointer<vtkCellGrid>> grids;
-  grids.reserve(opts.size());
-  for (const auto& o : opts)
-  {
-    grids.push_back(cgtest::BuildCellGrid(o));
-  }
-  return cgtest::MakePDS(grids);
-}
-
-vtkSmartPointer<vtkPartitionedDataSetCollection> MakePDC(
-  const std::vector<std::pair<std::string, vtkSmartPointer<vtkPartitionedDataSet>>>& items)
-{
-  auto pdc = vtkSmartPointer<vtkPartitionedDataSetCollection>::New();
-  for (unsigned int i = 0; i < items.size(); ++i)
-  {
-    pdc->SetPartitionedDataSet(i, items[i].second);
-    pdc->GetMetaData(i)->Set(vtkCompositeDataSet::NAME(), items[i].first.c_str());
-  }
-  return pdc;
-}
-
-/// One item of TestCollection: per step and rank, the offsets of the rank's
-/// partitions (cell grids of the item's options, or images whose density
-/// starts at the offset).
+/// One item of a collection test: per step and rank, the offsets of the
+/// rank's partitions (cell grids of the item's options, or uniform grids
+/// whose density starts at the offset).
 struct CollectionItemSpec
 {
   std::string Name;
   bool Grid;
-  cgtest::CellGridOptions Options;
+  cgir::CellGridOptions Options;
   std::vector<std::vector<std::vector<double>>> Offsets; // [step][rank][partition]
 };
 
-cgtest::CellGridOptions WithOffset(cgtest::CellGridOptions o, double offset)
+cgir::CellGridOptions WithOffset(cgir::CellGridOptions o, double offset)
 {
   o.Offset = offset;
   return o;
 }
 
-/// Check the items of \c container against step \c step of \c items: the
+/// Add the items of \c items, with this rank's partitions of step \c step;
+/// the cell-grid items only with \c withGrids.
+void AddCollectionStep(fides::OutputBuilder& b,
+                       const std::vector<CollectionItemSpec>& items,
+                       size_t step,
+                       bool withGrids = true)
+{
+  for (const auto& item : items)
+  {
+    if (item.Grid && !withGrids)
+    {
+      continue;
+    }
+    conduit::Node& node = cgir::AddItem(b, item.Name);
+    node["partitions"].set(conduit::DataType::list());
+    for (const double offset : item.Offsets[step][static_cast<size_t>(Rank())])
+    {
+      if (item.Grid)
+      {
+        cgir::AddCellGridPartition(b, node, WithOffset(item.Options, offset));
+      }
+      else
+      {
+        AddUniformPartition(b, node, offset);
+      }
+    }
+  }
+}
+
+/// Check the items of \c ir against step \c step of \c items: the
 /// partitions of all ranks, in rank order.
-bool CheckCollectionStep(fides::DataContainer& container,
+bool CheckCollectionStep(const fides::OutputBuilder& ir,
                          const std::vector<CollectionItemSpec>& items,
                          size_t step,
                          const std::string& where)
 {
-  auto pdc = fides::GetAsVTKPDC(container);
-  if (!Check(pdc && pdc->GetNumberOfPartitionedDataSets() == items.size(),
+  const conduit::Node& readItems = cgir::Items(ir);
+  if (!Check(readItems.number_of_children() == static_cast<conduit::index_t>(items.size()),
              where + ": expected " + std::to_string(items.size()) + " items"))
   {
     return false;
   }
   bool ok = true;
-  for (unsigned int i = 0; i < items.size(); ++i)
+  for (size_t i = 0; i < items.size(); ++i)
   {
     const auto& item = items[i];
+    const conduit::Node& node = readItems[static_cast<conduit::index_t>(i)];
     const std::string label = where + " item '" + item.Name + "'";
-    const char* name = pdc->GetMetaData(i)->Get(vtkCompositeDataSet::NAME());
-    ok = Check(name && item.Name == name, label + ": wrong name") && ok;
+    ok = Check(node.has_child("name") && node["name"].as_string() == item.Name,
+               label + ": wrong name") &&
+      ok;
     std::vector<double> offsets;
     for (const auto& rank : item.Offsets[step])
     {
       offsets.insert(offsets.end(), rank.begin(), rank.end());
     }
-    auto* pds = pdc->GetPartitionedDataSet(i);
-    if (!Check(pds && pds->GetNumberOfPartitions() == offsets.size(),
+    if (!Check(cgir::NumberOfPartitions(node) == static_cast<conduit::index_t>(offsets.size()),
                label + ": expected " + std::to_string(offsets.size()) + " partitions, got " +
-                 std::to_string(pds ? pds->GetNumberOfPartitions() : 0)))
+                 std::to_string(cgir::NumberOfPartitions(node))))
     {
       ok = false;
       continue;
     }
-    for (unsigned int p = 0; p < offsets.size(); ++p)
+    for (size_t p = 0; p < offsets.size(); ++p)
     {
+      const conduit::Node& part = node["partitions"][static_cast<conduit::index_t>(p)];
       const std::string at = label + " partition " + std::to_string(p);
       if (item.Grid)
       {
-        ok = cgtest::CheckCellGrid(
-               pds->GetPartitionAsDataObject(p), WithOffset(item.Options, offsets[p]), at) &&
-          ok;
+        ok = cgir::CheckCellGrid(ir, part, WithOffset(item.Options, offsets[p]), at) && ok;
         continue;
       }
-      auto* image = vtkImageData::SafeDownCast(pds->GetPartition(p));
-      auto* d = image ? image->GetPointData()->GetArray("density") : nullptr;
-      ok = Check(d && std::abs(d->GetComponent(0, 0) - offsets[p]) < 1e-12,
+      const conduit::Node* density =
+        part.has_child("fields") ? cgir::FindNamed(part["fields"], "name", "density") : nullptr;
+      const auto values = density ? cgir::Values(ir, *density, "values") : std::vector<double>{};
+      ok = Check(!values.empty() && std::abs(values[0] - offsets[p]) < 1e-12,
                  at + ": density mismatch") &&
         ok;
     }
@@ -469,27 +516,29 @@ bool CheckCollectionStep(fides::DataContainer& container,
   return ok;
 }
 
-/// A collection of cell-grid items and a data-set item, with the items'
+/// Collections of cell-grid items and a data-set item, with the items'
 /// data on different ranks, ranks without anything for an item, a rank
 /// with nothing at all (rank 0 included), a rank without data for an item
-/// in the first step that writes it later, and an item without data on
-/// any rank in a step (rule 1). Each step reads back by streaming and by
-/// random access, with its time.
+/// in the first step that writes it later, items whose data is on one rank
+/// each (never the same one), and an item without data on any rank in a
+/// step (rule 1). Each step reads back by streaming and by random access,
+/// with its time.
 bool TestCollection(const std::string& engine)
 {
   const int rank = Rank();
   // "both" has the cell types of "tets" and more, and shares the shape
   // attribute with it.
   const auto both = Options(0.0);
-  cgtest::CellGridOptions tets;
+  cgir::CellGridOptions tets;
   tets.CellTypes = { "vtkDGTet" };
   tets.Scalars = { "temperature" };
-  // Per layout, [step][rank][partition] for "tets", "grid" and "both".
+  const cgir::CellGridOptions hexes;
   struct Layout
   {
     std::string Label;
     std::vector<CollectionItemSpec> Items;
   };
+  // Per layout, [step][rank][partition] for each item.
   const std::vector<Layout> layouts{
     { "spread",
       { { "tets",
@@ -511,6 +560,13 @@ bool TestCollection(const std::string& engine)
       { { "tets", true, tets, { { {}, { 50.0 }, {} }, { {}, {}, { 60.0 } } } },
         { "grid", false, {}, { { {}, { 100.0 }, {} }, { {}, { 110.0 }, { 210.0 } } } },
         { "both", true, both, { { {}, { 5.0 }, { 6.0 } }, { {}, {}, {} } } } } },
+    // "tets" has data only on rank 2 and "hexes" only on rank 0, so the
+    // rank defining an item's schema entry is never the same; the data-set
+    // item "grid" is empty on rank 0.
+    { "one-rank-each",
+      { { "tets", true, tets, { { {}, {}, { 50.0, 50.0 } } } },
+        { "grid", false, {}, { { {}, { 100.0 }, { 200.0 } } } },
+        { "hexes", true, hexes, { { { 5.0 }, {}, {} } } } } },
   };
 
   bool ok = true;
@@ -523,35 +579,14 @@ bool TestCollection(const std::string& engine)
     const size_t steps = layout.Items[0].Offsets.size();
     try
     {
-      fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+      fides::io::DataSetWriter writer(filename, MPI_COMM_WORLD, engine);
       for (size_t step = 0; step < steps; ++step)
       {
-        std::vector<std::pair<std::string, vtkSmartPointer<vtkPartitionedDataSet>>> items;
-        for (const auto& item : layout.Items)
-        {
-          const auto& mine = item.Offsets[step][static_cast<size_t>(rank)];
-          if (item.Grid)
-          {
-            std::vector<cgtest::CellGridOptions> opts;
-            for (double offset : mine)
-            {
-              opts.push_back(WithOffset(item.Options, offset));
-            }
-            items.emplace_back(item.Name, GridPDS(opts));
-          }
-          else
-          {
-            auto pds = vtkSmartPointer<vtkPartitionedDataSet>::New();
-            for (unsigned int p = 0; p < mine.size(); ++p)
-            {
-              pds->SetPartition(p, ImagePDS(mine[p])->GetPartition(0));
-            }
-            items.emplace_back(item.Name, pds);
-          }
-        }
+        fides::OutputBuilder b;
+        AddCollectionStep(b, layout.Items, step);
         writer.BeginStep();
         writer.SetCurrentTime(static_cast<double>(step));
-        writer.WriteCollection(MakePDC(items));
+        writer.Write(b);
         writer.EndStep();
       }
       writer.Close();
@@ -580,7 +615,7 @@ bool TestCollection(const std::string& engine)
         // random access is checked for BP4.
         for (size_t step = 0; engine != "BP4" && step <= steps; ++step)
         {
-          const auto status = reader.PrepareNextStep(cgtest::Paths(filename));
+          const auto status = reader.PrepareNextStep(cgir::Paths(filename));
           if (step == steps)
           {
             result = Check(status == fides::StepStatus::EndOfStream,
@@ -593,19 +628,19 @@ bool TestCollection(const std::string& engine)
           {
             return false;
           }
-          auto md = reader.ReadMetaData(cgtest::Paths(filename));
+          auto md = reader.ReadMetaData(cgir::Paths(filename));
           result = Check(md.Has(fides::keys::TIME_VALUE()) &&
                            md.Get<fides::metadata::Time>(fides::keys::TIME_VALUE()).Data ==
                              static_cast<double>(step),
                          at + ": wrong or no time") &&
             result;
-          auto c = reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
-          result = CheckCollectionStep(*c, layout.Items, step, at) && result;
+          auto ir = reader.ReadDataSet(cgir::Paths(filename), selections);
+          result = CheckCollectionStep(*ir, layout.Items, step, at) && result;
         }
         for (size_t step = 0; step < steps; ++step)
         {
           fides::io::DataSetReader r(filename, fides::io::DataSetReader::DataModelInput::BPFile);
-          auto m = r.ReadMetaData(cgtest::Paths(filename));
+          auto m = r.ReadMetaData(cgir::Paths(filename));
           if (step == 0)
           {
             result =
@@ -616,9 +651,9 @@ bool TestCollection(const std::string& engine)
               result;
           }
           m.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
-          auto c = r.ReadDataSet(cgtest::Paths(filename), m, fides::DataSetType::VTK);
+          auto ir = r.ReadDataSet(cgir::Paths(filename), m);
           result = CheckCollectionStep(
-                     *c, layout.Items, step, where + ": random step " + std::to_string(step)) &&
+                     *ir, layout.Items, step, where + ": random step " + std::to_string(step)) &&
             result;
         }
       }
@@ -652,26 +687,22 @@ bool TestStaticItem(const std::string& engine)
   RemoveOnRankZero(filename);
   // [step][rank][partition], for the steps written.
   const CollectionItemSpec item{ "x", true, Options(0.0), { { { 0.0 }, { 10.0 }, {} } } };
-  const std::vector<std::vector<double>> moved{ { 0.0, 10.0 }, {}, {} };
-  auto write = [&](fides::io::FidesDataSetWriter& writer, const std::vector<double>& mine) {
-    std::vector<cgtest::CellGridOptions> opts;
-    opts.reserve(mine.size());
-    for (double offset : mine)
-    {
-      opts.push_back(WithOffset(item.Options, offset));
-    }
+  const CollectionItemSpec moved{ "x", true, Options(0.0), { { { 0.0, 10.0 }, {}, {} } } };
+  auto write = [&](fides::io::DataSetWriter& writer, const CollectionItemSpec& spec) {
+    fides::OutputBuilder b;
+    AddCollectionStep(b, { spec }, 0);
     writer.BeginStep();
-    writer.WriteCollection(MakePDC({ { item.Name, GridPDS(opts) } }));
+    writer.Write(b);
     writer.EndStep();
   };
 
   bool ok = true;
   try
   {
-    fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+    fides::io::DataSetWriter writer(filename, MPI_COMM_WORLD, engine);
     writer.SetStaticCellAttributes({ "scalar0" });
-    write(writer, item.Offsets[0][static_cast<size_t>(rank)]);
-    ok = AllRanksThrow([&]() { write(writer, moved[static_cast<size_t>(rank)]); },
+    write(writer, item);
+    ok = AllRanksThrow([&]() { write(writer, moved); },
                        0,
                        "Collection item 'x' has static cell attributes, so its partitions cannot "
                        "change or disappear between steps, but this MPI rank has 2 partitions in "
@@ -679,7 +710,7 @@ bool TestStaticItem(const std::string& engine)
                        "MPI rank 0 failed: Collection item 'x' has static cell attributes",
                        where + ": partitions moved between ranks") &&
       ok;
-    write(writer, item.Offsets[0][static_cast<size_t>(rank)]);
+    write(writer, item);
     writer.Close();
   }
   catch (const std::exception& e)
@@ -696,7 +727,7 @@ bool TestStaticItem(const std::string& engine)
       for (size_t step = 0; step < 2; ++step)
       {
         fides::io::DataSetReader r(filename, fides::io::DataSetReader::DataModelInput::BPFile);
-        auto m = r.ReadMetaData(cgtest::Paths(filename));
+        auto m = r.ReadMetaData(cgir::Paths(filename));
         if (step == 0)
         {
           result =
@@ -706,9 +737,9 @@ bool TestStaticItem(const std::string& engine)
             result;
         }
         m.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
-        auto c = r.ReadDataSet(cgtest::Paths(filename), m, fides::DataSetType::VTK);
+        auto ir = r.ReadDataSet(cgir::Paths(filename), m);
         result =
-          CheckCollectionStep(*c, { item }, 0, where + ": random step " + std::to_string(step)) &&
+          CheckCollectionStep(*ir, { item }, 0, where + ": random step " + std::to_string(step)) &&
           result;
       }
     }
@@ -744,42 +775,23 @@ bool TestStaticNamesDiffer(const std::string& engine)
     { "x", true, Options(0.0), { { {}, { 10.0 }, { 20.0 } } } },
     { "img", false, {}, { { { 0.0 }, { 1.0 }, { 2.0 } } } },
   };
-  auto pdc = [&](bool withGrid) {
-    std::vector<std::pair<std::string, vtkSmartPointer<vtkPartitionedDataSet>>> pdsItems;
-    for (const auto& item : items)
-    {
-      if (item.Grid && !withGrid)
-      {
-        continue;
-      }
-      const auto& mine = item.Offsets[0][static_cast<size_t>(rank)];
-      if (item.Grid)
-      {
-        std::vector<cgtest::CellGridOptions> opts;
-        for (double offset : mine)
-        {
-          opts.push_back(WithOffset(item.Options, offset));
-        }
-        pdsItems.emplace_back(item.Name, GridPDS(opts));
-      }
-      else
-      {
-        pdsItems.emplace_back(item.Name, ImagePDS(mine[0]));
-      }
-    }
-    return MakePDC(pdsItems);
+  auto step = [&](bool withGrid) {
+    auto b = std::make_shared<fides::OutputBuilder>();
+    AddCollectionStep(*b, items, 0, withGrid);
+    return b;
   };
-  const std::vector<std::string> names{ "scalar0" };
-  const std::vector<std::string> otherNames{ "scalar0", "scalar1" };
+  const std::set<std::string> names{ "scalar0" };
+  const std::set<std::string> otherNames{ "scalar0", "scalar1" };
 
   bool ok = true;
   RemoveOnRankZero(filename);
   try
   {
-    fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+    fides::io::DataSetWriter writer(filename, MPI_COMM_WORLD, engine);
     writer.SetStaticCellAttributes(rank == 2 ? otherNames : names);
     writer.BeginStep();
-    ok = AllRanksThrowSame([&]() { writer.WriteCollection(pdc(true)); },
+    auto b = step(true);
+    ok = AllRanksThrowSame([&]() { writer.Write(*b); },
                            "FidesWriter: SetStaticCellAttributes() was given different attribute "
                            "names on MPI rank 0 and rank 2",
                            where + ": cell-grid item") &&
@@ -797,10 +809,10 @@ bool TestStaticNamesDiffer(const std::string& engine)
   RemoveOnRankZero(filename);
   try
   {
-    fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+    fides::io::DataSetWriter writer(filename, MPI_COMM_WORLD, engine);
     writer.SetStaticCellAttributes(rank == 2 ? otherNames : names);
     writer.BeginStep();
-    writer.WriteCollection(pdc(false));
+    writer.Write(*step(false));
     writer.EndStep();
     writer.Close();
   }
@@ -815,10 +827,10 @@ bool TestStaticNamesDiffer(const std::string& engine)
   RemoveOnRankZero(filename);
   try
   {
-    fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+    fides::io::DataSetWriter writer(filename, MPI_COMM_WORLD, engine);
     writer.SetStaticCellAttributes(names);
     writer.BeginStep();
-    writer.WriteCollection(pdc(true));
+    writer.Write(*step(true));
     writer.EndStep();
     writer.Close();
   }
@@ -833,10 +845,10 @@ bool TestStaticNamesDiffer(const std::string& engine)
          try
          {
            fides::io::DataSetReader r(filename, fides::io::DataSetReader::DataModelInput::BPFile);
-           auto m = r.ReadMetaData(cgtest::Paths(filename));
+           auto m = r.ReadMetaData(cgir::Paths(filename));
            m.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(0));
-           auto c = r.ReadDataSet(cgtest::Paths(filename), m, fides::DataSetType::VTK);
-           return CheckCollectionStep(*c, items, 0, where + ": same names");
+           auto ir = r.ReadDataSet(cgir::Paths(filename), m);
+           return CheckCollectionStep(*ir, items, 0, where + ": same names");
          }
          catch (const std::exception& e)
          {
@@ -852,22 +864,23 @@ bool TestStaticNamesDiffer(const std::string& engine)
   return ok;
 }
 
-/// One partition made by cgtest::ConvertedGrid: its cubes and x offset.
+/// One partition made by cgir::AddConvertedPartition: its cubes and x
+/// offset.
 struct Converted
 {
   std::string Kinds;
   double X0;
 };
 
-/// Grids made by vtkUnstructuredGridToCellGrid in a collection spread over
-/// the ranks: an item of hexes, an item of tets, and an item with both, in
-/// which the two cell types share each field's array. The writer names such
-/// an array after each cell type using it, so the three items define the
-/// attributes they share alike, and the partitions of the item with both,
-/// on any rank, agree on their variable names whichever cell type's group
-/// VTK places the shared array in. Every partition of an item has the same
-/// cell types. Each step is read back on rank 0 by random access and
-/// compared with the same grids built there.
+/// The partitions VTK gives for grids made by vtkUnstructuredGridToCellGrid
+/// (cgir::AddConvertedPartition) in a collection spread over the ranks: an
+/// item of hexes, an item of tets, and an item with both, in which the two
+/// cell types share each field's array. The array is named after each cell
+/// type using it, so the three items define the attributes they share
+/// alike, and the partitions of the item with both, on any rank, agree on
+/// their variable names. Every partition of an item has the same cell
+/// types. Each step is read back on rank 0 by random access and compared
+/// with the same partitions built there.
 bool TestConvertedCollection(const std::string& engine)
 {
   const int rank = Rank();
@@ -886,32 +899,26 @@ bool TestConvertedCollection(const std::string& engine)
       { { { { "ht", 100.0 } }, { { "th", 110.0 }, { "hht", 120.0 } }, {} },
         { {}, { { "tth", 130.0 } }, { { "htt", 140.0 }, { "th", 150.0 } } } } },
   };
-  auto build = [](const std::vector<Converted>& parts) {
-    std::vector<vtkSmartPointer<vtkCellGrid>> grids;
-    grids.reserve(parts.size());
-    for (const auto& c : parts)
-    {
-      grids.push_back(cgtest::ConvertedGrid(c.Kinds, c.X0));
-    }
-    return grids;
-  };
   const size_t steps = items[0].Parts.size();
 
   bool ok = true;
   try
   {
-    fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+    fides::io::DataSetWriter writer(filename, MPI_COMM_WORLD, engine);
     for (size_t step = 0; step < steps; ++step)
     {
-      std::vector<std::pair<std::string, vtkSmartPointer<vtkPartitionedDataSet>>> pdcItems;
-      pdcItems.reserve(items.size());
+      fides::OutputBuilder b;
       for (const auto& item : items)
       {
-        pdcItems.emplace_back(item.Name,
-                              cgtest::MakePDS(build(item.Parts[step][static_cast<size_t>(rank)])));
+        conduit::Node& node = cgir::AddItem(b, item.Name);
+        node["partitions"].set(conduit::DataType::list());
+        for (const auto& c : item.Parts[step][static_cast<size_t>(rank)])
+        {
+          cgir::AddConvertedPartition(b, node, c.Kinds, c.X0);
+        }
       }
       writer.BeginStep();
-      writer.WriteCollection(MakePDC(pdcItems));
+      writer.Write(b);
       writer.EndStep();
     }
     writer.Close();
@@ -935,36 +942,42 @@ bool TestConvertedCollection(const std::string& engine)
       {
         const std::string at = where + ": step " + std::to_string(step);
         fides::io::DataSetReader reader(filename, fides::io::DataSetReader::DataModelInput::BPFile);
-        auto md = reader.ReadMetaData(cgtest::Paths(filename));
+        auto md = reader.ReadMetaData(cgir::Paths(filename));
         md.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
-        auto c = reader.ReadDataSet(cgtest::Paths(filename), md, fides::DataSetType::VTK);
-        auto pdc = fides::GetAsVTKPDC(*c);
-        if (!Check(pdc && pdc->GetNumberOfPartitionedDataSets() == items.size(),
+        auto ir = reader.ReadDataSet(cgir::Paths(filename), md);
+        const conduit::Node& readItems = cgir::Items(*ir);
+        if (!Check(readItems.number_of_children() == static_cast<conduit::index_t>(items.size()),
                    at + ": expected " + std::to_string(items.size()) + " items"))
         {
           return false;
         }
-        for (unsigned int i = 0; i < items.size(); ++i)
+        for (size_t i = 0; i < items.size(); ++i)
         {
           const std::string label = at + " item '" + items[i].Name + "'";
-          std::vector<vtkSmartPointer<vtkCellGrid>> expected;
+          fides::OutputBuilder expected;
+          conduit::Node& expectedItem = cgir::AddItem(expected, items[i].Name);
           for (const auto& parts : items[i].Parts[step])
           {
-            const auto grids = build(parts);
-            expected.insert(expected.end(), grids.begin(), grids.end());
+            for (const auto& c : parts)
+            {
+              cgir::AddConvertedPartition(expected, expectedItem, c.Kinds, c.X0);
+            }
           }
-          auto* pds = pdc->GetPartitionedDataSet(i);
-          if (!Check(pds && pds->GetNumberOfPartitions() == expected.size(),
-                     label + ": expected " + std::to_string(expected.size()) + " partitions"))
+          const conduit::Node& readItem = readItems[static_cast<conduit::index_t>(i)];
+          const conduit::index_t count = cgir::NumberOfPartitions(expectedItem);
+          if (!Check(cgir::NumberOfPartitions(readItem) == count,
+                     label + ": expected " + std::to_string(count) + " partitions"))
           {
             result = false;
             continue;
           }
-          for (unsigned int p = 0; p < expected.size(); ++p)
+          for (conduit::index_t p = 0; p < count; ++p)
           {
-            result = cgtest::SameCellGrid(expected[p],
-                                          pds->GetPartitionAsDataObject(p),
-                                          label + " partition " + std::to_string(p)) &&
+            result = cgir::SameCellGrid(expected,
+                                        expectedItem["partitions"][p],
+                                        *ir,
+                                        readItem["partitions"][p],
+                                        label + " partition " + std::to_string(p)) &&
               result;
           }
         }
@@ -984,17 +997,17 @@ bool TestConvertedCollection(const std::string& engine)
   return ok;
 }
 
-cgtest::CellGridOptions Only(const std::string& cellType, double offset)
+cgir::CellGridOptions Only(const std::string& cellType, double offset)
 {
-  cgtest::CellGridOptions o = Options(offset);
+  cgir::CellGridOptions o = Options(offset);
   o.CellTypes = { cellType };
   return o;
 }
 
 /// vtkDGTet registered, with its attributes, but without cells.
-cgtest::CellGridOptions ZeroTets(double offset)
+cgir::CellGridOptions ZeroTets(double offset)
 {
-  cgtest::CellGridOptions o = Options(offset);
+  cgir::CellGridOptions o = Options(offset);
   o.CellCounts = { 2, 0 };
   return o;
 }
@@ -1008,7 +1021,7 @@ bool TestMissingCellTypes(const std::string& engine)
   const int rank = Rank();
   const auto hex = [](double offset) { return Only("vtkDGHex", offset); };
   const auto tet = [](double offset) { return Only("vtkDGTet", offset); };
-  const std::vector<cgtest::CellGridOptions> empty;
+  const std::vector<cgir::CellGridOptions> empty;
   bool ok = true;
 
   if (engine != "BP5")
@@ -1019,7 +1032,7 @@ bool TestMissingCellTypes(const std::string& engine)
     ok = AllRanksThrow(
            [&]() {
              RemoveOnRankZero(filename);
-             WritePDS(filename, engine, { { rank == 2 ? hex(0.0) : Options(0.0) } });
+             WriteSingle(filename, engine, { { rank == 2 ? hex(0.0) : Options(0.0) } });
            },
            2,
            "Cell grid, partition 0: has no cells of cell type 'vtkDGTet'",
@@ -1029,10 +1042,11 @@ bool TestMissingCellTypes(const std::string& engine)
     ok = AllRanksThrow(
            [&]() {
              RemoveOnRankZero(filename);
-             fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+             fides::io::DataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+             fides::OutputBuilder b;
+             cgir::AddCellGridItem(b, "x", { rank == 2 ? hex(0.0) : Options(0.0) });
              writer.BeginStep();
-             writer.WriteCollection(
-               MakePDC({ { "x", GridPDS({ rank == 2 ? hex(0.0) : Options(0.0) }) } }));
+             writer.Write(b);
              writer.EndStep();
              writer.Close();
            },
@@ -1046,14 +1060,14 @@ bool TestMissingCellTypes(const std::string& engine)
   {
     // In the first step, rank 0 has only hexes, rank 1 nothing and rank 2
     // only tets: the ranks with data share no cell type.
-    ok = RoundTripPDS("missing",
-                      engine,
-                      { { { hex(0.0) }, { Options(10.0) } },
-                        { {}, { tet(110.0), ZeroTets(120.0) } },
-                        { { tet(200.0) }, { hex(210.0) } } }) &&
+    ok = RoundTrip("missing",
+                   engine,
+                   { { { hex(0.0) }, { Options(10.0) } },
+                     { {}, { tet(110.0), ZeroTets(120.0) } },
+                     { { tet(200.0) }, { hex(210.0) } } }) &&
       ok;
     ok =
-      RoundTripPDS(
+      RoundTrip(
         "zero",
         engine,
         { { { ZeroTets(0.0) } }, { { Options(100.0) } }, { { ZeroTets(200.0), hex(210.0) } } }) &&
@@ -1062,18 +1076,20 @@ bool TestMissingCellTypes(const std::string& engine)
     // An item whose partitions lack cell types, next to one whose do not.
     const std::string filename = "test-cellgrid-write-mpi-missing-pdc.bp";
     RemoveOnRankZero(filename);
-    const std::vector<std::vector<std::vector<cgtest::CellGridOptions>>> mixed{
+    const std::vector<std::vector<std::vector<cgir::CellGridOptions>>> mixed{
       { { hex(0.0) }, empty, { tet(200.0) } },
       { { tet(10.0) }, { ZeroTets(110.0) }, empty },
     };
-    const std::vector<cgtest::CellGridOptions> full{ Options(300.0) };
+    const std::vector<cgir::CellGridOptions> full{ Options(300.0) };
     {
-      fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+      fides::io::DataSetWriter writer(filename, MPI_COMM_WORLD, engine);
       for (const auto& step : mixed)
       {
+        fides::OutputBuilder b;
+        cgir::AddCellGridItem(b, "mixed", step[static_cast<size_t>(rank)]);
+        cgir::AddCellGridItem(b, "full", rank == 1 ? full : empty);
         writer.BeginStep();
-        writer.WriteCollection(MakePDC({ { "mixed", GridPDS(step[static_cast<size_t>(rank)]) },
-                                         { "full", GridPDS(rank == 1 ? full : empty) } }));
+        writer.Write(b);
         writer.EndStep();
       }
       writer.Close();
@@ -1087,40 +1103,41 @@ bool TestMissingCellTypes(const std::string& engine)
       for (size_t step = 0; step < mixed.size(); ++step)
       {
         const std::string where = "missing types collection step " + std::to_string(step);
-        if (!Check(reader.PrepareNextStep(cgtest::Paths(filename)) == fides::StepStatus::OK,
+        if (!Check(reader.PrepareNextStep(cgir::Paths(filename)) == fides::StepStatus::OK,
                    where + ": PrepareNextStep failed"))
         {
           return false;
         }
-        auto container =
-          reader.ReadDataSet(cgtest::Paths(filename), selections, fides::DataSetType::VTK);
-        auto pdc = fides::GetAsVTKPDC(*container);
-        if (!Check(pdc && pdc->GetNumberOfPartitionedDataSets() == 2, where + ": expected 2 items"))
+        auto ir = reader.ReadDataSet(cgir::Paths(filename), selections);
+        const conduit::Node& readItems = cgir::Items(*ir);
+        if (!Check(readItems.number_of_children() == 2, where + ": expected 2 items"))
         {
           result = false;
           continue;
         }
-        std::vector<cgtest::CellGridOptions> expected;
+        std::vector<cgir::CellGridOptions> expected;
         for (const auto& perRank : mixed[step])
         {
           expected.insert(expected.end(), perRank.begin(), perRank.end());
         }
-        const std::vector<std::vector<cgtest::CellGridOptions>> items{ expected, full };
-        for (unsigned int i = 0; i < items.size(); ++i)
+        const std::vector<std::vector<cgir::CellGridOptions>> items{ expected, full };
+        for (size_t i = 0; i < items.size(); ++i)
         {
-          auto* pds = pdc->GetPartitionedDataSet(i);
-          const std::string item = where + " item " + std::to_string(i);
-          if (!Check(pds->GetNumberOfPartitions() == items[i].size(),
-                     item + ": wrong partition count"))
+          const conduit::Node& item = readItems[static_cast<conduit::index_t>(i)];
+          const std::string label = where + " item " + std::to_string(i);
+          if (!Check(cgir::NumberOfPartitions(item) ==
+                       static_cast<conduit::index_t>(items[i].size()),
+                     label + ": wrong partition count"))
           {
             result = false;
             continue;
           }
-          for (unsigned int p = 0; p < items[i].size(); ++p)
+          for (size_t p = 0; p < items[i].size(); ++p)
           {
-            result = cgtest::CheckCellGrid(pds->GetPartitionAsDataObject(p),
-                                           items[i][p],
-                                           item + " partition " + std::to_string(p)) &&
+            result = cgir::CheckCellGrid(*ir,
+                                         item["partitions"][static_cast<conduit::index_t>(p)],
+                                         items[i][p],
+                                         label + " partition " + std::to_string(p)) &&
               result;
           }
         }
@@ -1134,13 +1151,13 @@ bool TestMissingCellTypes(const std::string& engine)
   // rank 0: rank 1's tets differ from rank 2's.
   {
     const std::string filename = "test-cellgrid-write-mpi-missing-errors-" + engine + ".bp";
-    cgtest::CellGridOptions tetOrder2 = tet(0.0);
+    cgir::CellGridOptions tetOrder2 = tet(0.0);
     tetOrder2.ShapeOrder = 2;
-    const cgtest::CellGridOptions notRankZero = rank == 1 ? tet(0.0) : tetOrder2;
+    const cgir::CellGridOptions notRankZero = rank == 1 ? tet(0.0) : tetOrder2;
     ok = AllRanksThrowSame(
            [&]() {
              RemoveOnRankZero(filename);
-             WritePDS(filename, engine, { { rank == 0 ? hex(0.0) : notRankZero } });
+             WriteSingle(filename, engine, { { rank == 0 ? hex(0.0) : notRankZero } });
            },
            "Cell grid differs between MPI rank 1 and rank 2: 'shape/vtkDGTet/order' is 1 vs 2",
            "missing types: ranks disagree on a cell type") &&
@@ -1156,96 +1173,129 @@ bool TestMissingCellTypes(const std::string& engine)
 
 /// Failures that only one rank can see, found before the writer's first
 /// collective call, must still reach every rank. Rank 1 mixes a data set
-/// and a cell grid, which the VTK extraction rejects; rank 2 mixes two
-/// data set types, which the writer rejects; rank 1 puts a cell grid in a
-/// collection, which is not supported yet.
+/// and a cell grid in an item, which DataSetWriter rejects when it
+/// translates the IR; rank 2 mixes two data-set types, which the writer
+/// rejects. Item kinds and item structures that differ between ranks are
+/// refused from the agreed rows, with the same message on every rank.
 bool TestLocalErrors(const std::string& engine)
 {
   const std::string filename = "test-cellgrid-write-mpi-local-" + engine + ".bp";
   const int rank = Rank();
   bool ok = true;
 
-  auto mixedKinds = []() {
-    auto pds = GridPDS({ Options(0.0) });
-    pds->SetPartition(1, ImagePDS(0.0)->GetPartition(0));
-    return pds;
+  // What an item holds on this rank.
+  enum class Holds
+  {
+    Nothing,
+    Grid,
+    Image,
+    MixedKinds,
+    MixedTypes,
+    GridOrder2,
   };
-  auto mixedTypes = []() {
-    vtkNew<vtkPoints> points;
-    points->InsertNextPoint(0.0, 0.0, 0.0);
-    vtkNew<vtkPolyData> poly;
-    poly->SetPoints(points);
-    auto pds = ImagePDS(0.0);
-    pds->SetPartition(1, poly);
-    return pds;
+  auto fill = [](fides::OutputBuilder& b, conduit::Node& item, Holds holds) {
+    item["partitions"].set(conduit::DataType::list());
+    cgir::CellGridOptions order2 = Options(0.0);
+    order2.ShapeOrder = 2;
+    switch (holds)
+    {
+      case Holds::Nothing:
+        break;
+      case Holds::Grid:
+        cgir::AddCellGridPartition(b, item, Options(0.0));
+        break;
+      case Holds::GridOrder2:
+        cgir::AddCellGridPartition(b, item, order2);
+        break;
+      case Holds::Image:
+        AddUniformPartition(b, item, 0.0);
+        break;
+      case Holds::MixedKinds:
+        cgir::AddCellGridPartition(b, item, Options(0.0));
+        AddUniformPartition(b, item, 0.0);
+        break;
+      case Holds::MixedTypes:
+      {
+        // A uniform grid next to polydata of one point and no cells.
+        AddUniformPartition(b, item, 0.0);
+        conduit::Node& poly = b.AddPartition(item);
+        irtest::SetExplicitPoints(b, poly, std::vector<double>{ 0.0, 0.0, 0.0 });
+        irtest::SetPolyDataCells(b, poly, {});
+        break;
+      }
+    }
   };
-  auto writePDS = [&](vtkSmartPointer<vtkPartitionedDataSet> pds) {
-    return [&, pds]() {
+  // Write one unnamed item (Write of a single data set or cell grid), or
+  // one item "x" (a collection).
+  // What this rank holds: \c zero on rank 0, \c one on rank 1, \c other on
+  // the remaining ranks.
+  const auto byRank = [rank](Holds zero, Holds one, Holds other) {
+    if (rank == 0)
+    {
+      return zero;
+    }
+    return rank == 1 ? one : other;
+  };
+  auto writeItem = [&](Holds holds, bool collection) {
+    return [&, holds, collection]() {
       RemoveOnRankZero(filename);
-      fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+      fides::io::DataSetWriter writer(filename, MPI_COMM_WORLD, engine);
+      fides::OutputBuilder b;
+      fill(b, cgir::AddItem(b, collection ? "x" : ""), holds);
       writer.BeginStep();
-      writer.Write(pds);
-      writer.EndStep();
-    };
-  };
-  auto writePDC = [&](vtkSmartPointer<vtkPartitionedDataSet> pds) {
-    return [&, pds]() {
-      RemoveOnRankZero(filename);
-      fides::io::FidesDataSetWriter writer(filename, MPI_COMM_WORLD, engine);
-      writer.BeginStep();
-      writer.WriteCollection(MakePDC({ { "x", pds } }));
+      writer.Write(b);
       writer.EndStep();
     };
   };
 
-  const std::string mixesKinds = "input vtkPartitionedDataSet mixes vtkDataSet and vtkCellGrid";
-  ok = AllRanksThrow(writePDS(rank == 1 ? mixedKinds() : GridPDS({ Options(0.0) })),
+  ok = AllRanksThrow(writeItem(rank == 1 ? Holds::MixedKinds : Holds::Grid, false),
                      1,
-                     mixesKinds,
-                     "MPI rank 1 failed: FidesDataSetWriter: " + mixesKinds,
-                     "local errors: Write, extraction fails on rank 1") &&
+                     "DataSetWriter: item '' mixes data set and cell grid partitions",
+                     "MPI rank 1 failed: DataSetWriter: item '' mixes data set and cell grid "
+                     "partitions",
+                     "local errors: Write, kinds mixed on rank 1") &&
     ok;
-  ok = AllRanksThrow(writePDC(rank == 1 ? mixedKinds() : ImagePDS(0.0)),
+  ok = AllRanksThrow(writeItem(rank == 1 ? Holds::MixedKinds : Holds::Image, true),
                      1,
-                     mixesKinds,
-                     "MPI rank 1 failed: FidesDataSetWriter: " + mixesKinds,
-                     "local errors: WriteCollection, extraction fails on rank 1") &&
+                     "DataSetWriter: item 'x' mixes data set and cell grid partitions",
+                     "MPI rank 1 failed: DataSetWriter: item 'x' mixes data set and cell grid "
+                     "partitions",
+                     "local errors: collection, kinds mixed on rank 1") &&
     ok;
-  ok = AllRanksThrow(writePDS(rank == 2 ? mixedTypes() : ImagePDS(0.0)),
+  ok = AllRanksThrow(writeItem(rank == 2 ? Holds::MixedTypes : Holds::Image, false),
                      2,
                      "All partitions must have the same CoordType and CellType",
                      "MPI rank 2 failed: All partitions must have the same CoordType",
                      "local errors: Write, data set types differ on rank 2") &&
     ok;
-  ok = AllRanksThrow(writePDC(rank == 2 ? mixedTypes() : ImagePDS(0.0)),
+  ok = AllRanksThrow(writeItem(rank == 2 ? Holds::MixedTypes : Holds::Image, true),
                      2,
                      "All partitions of dataset 'x' must share CoordType and CellType",
                      "MPI rank 2 failed: All partitions of dataset 'x'",
-                     "local errors: WriteCollection, data set types differ on rank 2") &&
+                     "local errors: collection, data set types differ on rank 2") &&
     ok;
   // An item holding data sets on some ranks and cell grids on others is
   // refused from the agreed rows, with the same message on every rank.
-  ok = AllRanksThrowSame(writePDC(rank == 1 ? GridPDS({ Options(0.0) }) : ImagePDS(0.0)),
+  ok = AllRanksThrowSame(writeItem(rank == 1 ? Holds::Grid : Holds::Image, true),
                          "Collection item 'x' holds data-set partitions on MPI rank 0 and "
                          "cell-grid partitions on rank 1",
-                         "errors: WriteCollection, item kinds differ across ranks") &&
+                         "errors: collection, item kinds differ across ranks") &&
+    ok;
+  // Also when a rank (rank 2) has no partitions for it and the lowest rank
+  // with data has cell grids.
+  ok = AllRanksThrow(writeItem(byRank(Holds::Grid, Holds::Image, Holds::Nothing), true),
+                     -1,
+                     "",
+                     "holds data-set partitions on MPI rank 1 and cell-grid partitions on rank 0",
+                     "errors: collection, item kinds disagree across ranks, rank 2 empty") &&
     ok;
   // So is a cell-grid item whose structure differs between the ranks with
   // data in its first step (rank 0 has none): the message names the lowest
   // rank with data and the lowest rank that differs from it.
-  cgtest::CellGridOptions order2 = Options(0.0);
-  order2.ShapeOrder = 2;
-  auto structures = [&]() {
-    if (rank == 0)
-    {
-      return GridPDS({});
-    }
-    return GridPDS({ rank == 1 ? Options(0.0) : order2 });
-  };
-  ok = AllRanksThrowSame(writePDC(structures()),
+  ok = AllRanksThrowSame(writeItem(byRank(Holds::Nothing, Holds::Grid, Holds::GridOrder2), true),
                          "Collection item 'x' differs between MPI rank 1 and rank 2: "
                          "'shape/vtkDGHex/order' is 1 vs 2",
-                         "errors: WriteCollection, item structure differs on rank 2") &&
+                         "errors: collection, item structure differs on rank 2") &&
     ok;
 
   if (rank == 0 && ok)
@@ -1275,7 +1325,7 @@ int main(int argc, char** argv)
   bool ok = true;
   for (const std::string engine : { "BP4", "BP5" })
   {
-    ok = TestPDS(engine) && ok;
+    ok = TestSingle(engine) && ok;
     ok = TestErrors(engine) && ok;
     ok = TestLocalErrors(engine) && ok;
     ok = TestCollection(engine) && ok;

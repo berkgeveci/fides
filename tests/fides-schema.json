@@ -142,6 +142,9 @@
         },
         "dimensions": {
           "$ref": "#/definitions/value_alltype"
+        },
+        "start": {
+          "$ref": "#/definitions/value_alltype"
         }
       },
       "additionalProperties": false,

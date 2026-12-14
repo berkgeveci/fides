@@ -13,8 +13,8 @@
 // fixture; this companion test is BP5-specific because BP4 is permissive
 // enough to mask the StreamingMode propagation bug fixed in commit f2cb6b2.
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/cont/ArrayHandle.h>
 #include <viskores/cont/PartitionedDataSet.h>
@@ -78,8 +78,8 @@ int main(int argc, char** argv)
       break;
     }
 
-    auto container = reader.ReadDataSet(paths, selections);
-    auto output = fides::GetAsViskoresPDS(*container);
+    auto ir = reader.ReadDataSet(paths, selections);
+    viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
     if (output.GetNumberOfPartitions() != 1)
     {
       FAIL("step " << step << ": expected 1 partition, got " << output.GetNumberOfPartitions());

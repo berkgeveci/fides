@@ -2,11 +2,11 @@
 
 ## Fides: Adaptable Data Interfaces and Services
 
-Fides is a library for adding metadata to ADIOS2 files so they can be more easily read and understood by Viskores.
+Fides is a library for adding metadata to ADIOS2 files (or in-memory Conduit nodes) so they can be read into visualization data structures such as Viskores and VTK. Fides reads the data into a backend-agnostic intermediate representation (a Conduit node tree, see `docs/dev/ir.md`) that backends materialize; a Viskores adapter ships with Fides and VTK consumes the representation in its `IO/Fides` module.
 
 The metadata required to visualize a dataset is often different than the metadata required in other contexts, so despite the fact we want our simulation data to be "self-describing", this statement has different meanings in different contexts, and hence it is almost impossible to realize in practice.
 
-To use Fides, you must first create a `.json` file which has information relevant for processing the file in Viskores.
+To use Fides, you must first create a `.json` file which describes how the variables in the file map to coordinate systems, cell sets and fields.
 
 ## Documentation
 
@@ -14,10 +14,11 @@ Documentation is hosted at [Read The Docs](https://fides.readthedocs.io/en/lates
 
 ## Dependencies
 
-Fides depends of Viskores and ADIOS2:
+Fides depends on ADIOS2 and Conduit, and optionally on Viskores:
 
-- For Viskores, we require any version equal or higher than 1.0.
-- For ADIOS2, we require v2.10.2 or later.
+- ADIOS2 v2.10.2 or later is required.
+- Conduit 0.9.6 or later is required.
+- The Viskores adapter (`-DFIDES_USE_VISKORES=ON`, the default; library `fides::fides_viskores`) requires Viskores 1.0 or later. The core library `fides::fides_core` never depends on it.
 
 ## Testing
 

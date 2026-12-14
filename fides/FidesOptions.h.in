@@ -12,8 +12,10 @@
 #define fides_FidesOptions_h
 
 #cmakedefine01 FIDES_USE_VISKORES
-#cmakedefine01 FIDES_USE_VTK
 #cmakedefine01 FIDES_USE_MPI
-#cmakedefine01 FIDES_USE_CONDUIT
+
+// Conduit is a required dependency. The macro is kept (always 1) so that
+// downstream code written against the optional-Conduit era keeps compiling.
+#define FIDES_USE_CONDUIT 1
 
 #endif

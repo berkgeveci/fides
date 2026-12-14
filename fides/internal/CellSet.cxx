@@ -9,162 +9,11 @@
 //============================================================================
 
 #include <fides/internal/CellSet.h>
-#include <fides/internal/DataWrapHelper.h>
-
-#if FIDES_USE_VISKORES
-#include <viskores/CellShape.h>
-#include <viskores/VectorAnalysis.h>
-#include <viskores/cont/Algorithm.h>
-#include <viskores/cont/ArrayCopy.h>
-#include <viskores/cont/ArrayHandleCast.h>
-#include <viskores/cont/ArrayHandleXGCCoordinates.h>
-#include <viskores/cont/CellSetExtrude.h>
-#include <viskores/cont/CellSetSingleType.h>
-#include <viskores/cont/UnknownArrayHandle.h>
-#include <viskores/filter/clean_grid/CleanGrid.h>
-
-#include <viskores/cont/Invoker.h>
-#include <viskores/worklet/WorkletMapField.h>
-#include <viskores/worklet/WorkletMapTopology.h>
-#endif // FIDES_USE_VISKORES
-
-#if FIDES_USE_VTK
-#include <vtkPartitionedDataSet.h>
-#include <vtkSmartPointer.h>
-#endif
 
 namespace fides
 {
 namespace datamodel
 {
-
-#if FIDES_USE_VISKORES
-namespace fusionutil
-{
-
-//Calculate the radius for each point coordinate.
-class CalcRadius : public viskores::worklet::WorkletMapField
-{
-public:
-  using ControlSignature = void(FieldIn in, FieldOut out);
-  using ExecutionSignature = void(_1 inArray, _2 outVal);
-  using InputDomain = _1;
-
-  template <typename T, typename S>
-  VISKORES_EXEC void operator()(const T& pt, S& out) const
-  {
-    out = viskores::Sqrt(pt[0] * pt[0] + pt[1] * pt[1]);
-  }
-};
-
-class CalcPhi : public viskores::worklet::WorkletMapField
-{
-public:
-  CalcPhi(viskores::Id nPlanes,
-          viskores::Id ptsPerPlane,
-          viskores::Id planeStartId = 0,
-          viskores::Float64 planeOffset = 0)
-    : NumPlanes(nPlanes)
-    , NumPtsPerPlane(ptsPerPlane)
-    , PlaneStartId(planeStartId)
-    , PlaneOffset(planeOffset)
-  {
-    this->Phi0 = 0;
-    this->DeltaPhi = viskores::TwoPi() / static_cast<viskores::Float64>(this->NumPlanes);
-  }
-
-  using ControlSignature = void(FieldIn in, FieldOut out);
-  using ExecutionSignature = void(InputIndex idx, _2 outVal);
-  using InputDomain = _1;
-
-  template <typename T>
-  VISKORES_EXEC void operator()(const viskores::Id& idx, T& out) const
-  {
-    viskores::Id plane = idx / this->NumPtsPerPlane + this->PlaneStartId;
-    viskores::Float64 planePhi =
-      static_cast<viskores::Float64>((plane + this->PlaneOffset) * this->DeltaPhi);
-    out = static_cast<T>(this->Phi0 + planePhi);
-
-    if (out < 0)
-    {
-      out += 360;
-    }
-  }
-
-private:
-  viskores::Id NumPlanes;
-  viskores::Id NumPtsPerPlane;
-  viskores::Id PlaneStartId;
-  viskores::Float64 PlaneOffset;
-  viskores::Float64 DeltaPhi;
-  viskores::Float64 Phi0;
-};
-
-//Calculate the cell set connection IDs for GX Cellset
-class CalcGXCellSetConnIds : public viskores::worklet::WorkletVisitCellsWithPoints
-{
-public:
-  CalcGXCellSetConnIds(const viskores::Id& numPlanes,
-                       const viskores::Id& numTheta,
-                       const viskores::Id& srfMinIdx)
-    : NumPlanes(numPlanes)
-    , NumTheta(numTheta)
-    , SurfaceMinIdx(srfMinIdx)
-  {
-    this->NumCellsPerSrf = (this->NumTheta - 1) * this->NumPlanes;
-    this->NumPointsPerSrf = this->NumTheta * this->NumPlanes;
-  }
-
-  using ControlSignature = void(CellSetIn cellSet,
-                                WholeArrayOut connectionIds,
-                                FieldOutCell srfIndexField);
-  using ExecutionSignature = void(InputIndex, _2, _3);
-  using InputDomain = _1;
-
-  template <typename ConnectionArrayType, typename SrfIndexType>
-  VISKORES_EXEC void operator()(const viskores::Id& cellId,
-                                ConnectionArrayType& resultIds,
-                                SrfIndexType& srfIndexField) const
-  {
-    viskores::Id srfIdx = cellId / this->NumCellsPerSrf;
-    viskores::Id plnIdx = cellId / (this->NumTheta - 1) % this->NumPlanes;
-    viskores::Id cellIdx = cellId % (this->NumTheta - 1);
-    viskores::Id srfOffset = srfIdx * this->NumPointsPerSrf;
-
-    // Offset for points on the first and second plane.
-    viskores::Id offset0 = srfOffset + plnIdx * this->NumTheta;
-    viskores::Id offset1 = srfOffset + (plnIdx + 1) * this->NumTheta;
-
-    // if last plane, wrap around to first plane.
-    if (plnIdx == this->NumPlanes - 1)
-      offset1 = srfOffset;
-
-    //connection ids for the 4 points of the quad.
-    // note: quad connection order is: p0, p1, p3, p4
-    auto p0 = offset0 + cellIdx + 0;
-    auto p1 = p0 + 1;
-    auto p2 = offset1 + cellIdx + 0;
-    auto p3 = p2 + 1;
-
-    viskores::Id index = cellId * 4;
-    resultIds.Set(index + 0, p0);
-    resultIds.Set(index + 1, p1);
-    resultIds.Set(index + 2, p3);
-    resultIds.Set(index + 3, p2);
-
-    srfIndexField = this->SurfaceMinIdx + srfIdx;
-  }
-
-private:
-  viskores::Id NumCellsPerSrf;
-  viskores::Id NumPlanes;
-  viskores::Id NumPointsPerSrf;
-  viskores::Id NumTheta;
-  viskores::Id SurfaceMinIdx;
-};
-} //namespace fides::datamodel::fusionutil
-
-#endif // FIDES_USE_VISKORES
 
 void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -189,7 +38,6 @@ void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources
   {
     this->CellSetImpl.reset(new CellSetPolyData());
   }
-#if FIDES_USE_VISKORES
   else if (cellSetType == "xgc")
   {
     this->CellSetImpl.reset(new CellSetXGC());
@@ -202,7 +50,6 @@ void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources
   {
     this->CellSetImpl.reset(new CellSetGX());
   }
-#endif // FIDES_USE_VISKORES
   else
   {
     throw std::runtime_error(cellSetType + " is not a valid cell_set type.");
@@ -210,12 +57,13 @@ void CellSet::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources
   this->CellSetImpl->ProcessJSON(json, sources);
 }
 
-std::vector<size_t> CellSet::Read(const std::unordered_map<std::string, std::string>& paths,
-                                  DataSourcesType& sources,
-                                  const fides::metadata::MetaData& selections,
-                                  OutputBuilder& builder)
+void CellSet::Read(const std::unordered_map<std::string, std::string>& paths,
+                   DataSourcesType& sources,
+                   const fides::metadata::MetaData& selections,
+                   OutputBuilder& builder,
+                   conduit::Node& blocks)
 {
-  return this->CellSetImpl->Read(paths, sources, selections, builder);
+  this->CellSetImpl->Read(paths, sources, selections, builder, blocks);
 }
 
 void CellSet::CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
@@ -226,48 +74,19 @@ void CellSet::CollectReadRequests(const std::unordered_map<std::string, std::str
   this->CellSetImpl->CollectReadRequests(paths, sources, selections, out);
 }
 
-std::vector<size_t> CellSet::EmitTokens(const std::unordered_map<std::string, std::string>& paths,
-                                        DataSourcesType& sources,
-                                        const fides::metadata::MetaData& selections,
-                                        const ReadResultMap& results,
-                                        OutputBuilder& builder)
+void CellSet::Emit(const std::unordered_map<std::string, std::string>& paths,
+                   DataSourcesType& sources,
+                   const fides::metadata::MetaData& selections,
+                   const ReadResultMap& results,
+                   OutputBuilder& builder,
+                   conduit::Node& blocks)
 {
-  return this->CellSetImpl->EmitTokens(paths, sources, selections, results, builder);
+  this->CellSetImpl->Emit(paths, sources, selections, results, builder, blocks);
 }
 
-size_t CellSet::CreateCellSetWithoutCells(OutputBuilder& builder)
+void CellSet::CreateCellSetWithoutCells(conduit::Node& partition)
 {
-  return this->CellSetImpl->CreateCellSetWithoutCells(builder);
-}
-
-void CellSet::PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections)
-{
-  this->CellSetImpl->PostRead(container, selections);
-}
-
-void CellSetBase::PostRead(fides::DataContainer& container,
-                           const fides::metadata::MetaData& selections)
-{
-#if FIDES_USE_VISKORES
-  // Try unwrapping Viskores
-  if (auto* vec = fides::GetDataAs<std::vector<viskores::cont::DataSet>>(container))
-  {
-    this->ProcessViskores(*vec, selections);
-    return;
-  }
-#endif
-
-#if FIDES_USE_VTK
-  // Try unwrapping VTK
-  if (auto* vtkPtr = fides::GetDataAs<fides::VTKCollection>(container))
-  {
-    this->ProcessVTK(*vtkPtr, selections);
-    return;
-  }
-#endif
-
-  // If we get here, the container held something we don't understand
-  throw std::runtime_error("ArrayBase::PostRead - Unknown backend in DataContainer.");
+  this->CellSetImpl->CreateCellSetWithoutCells(partition);
 }
 
 void CellSetBase::CollectReadRequests(const std::unordered_map<std::string, std::string>&,
@@ -276,18 +95,18 @@ void CellSetBase::CollectReadRequests(const std::unordered_map<std::string, std:
                                       std::vector<ReadRequest>&)
 {
   // Default: subclasses that haven't been converted to the two-pass
-  // flow contribute no requests. The default EmitTokens then falls back
+  // flow contribute no requests. The default Emit then falls back
   // to the legacy Read.
 }
 
-std::vector<size_t> CellSetBase::EmitTokens(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections,
-  const ReadResultMap& /*results*/,
-  OutputBuilder& builder)
+void CellSetBase::Emit(const std::unordered_map<std::string, std::string>& paths,
+                       DataSourcesType& sources,
+                       const fides::metadata::MetaData& selections,
+                       const ReadResultMap& /*results*/,
+                       OutputBuilder& builder,
+                       conduit::Node& blocks)
 {
-  return this->Read(paths, sources, selections, builder);
+  this->Read(paths, sources, selections, builder, blocks);
 }
 
 void CellSetSingleType::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
@@ -323,20 +142,16 @@ ReadRequest MakeCellSetSingleTypeRequest(const std::string& dataSourceName,
 }
 }
 
-std::vector<size_t> CellSetSingleType::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections,
-  OutputBuilder& builder)
+void CellSetSingleType::Read(const std::unordered_map<std::string, std::string>& paths,
+                             DataSourcesType& sources,
+                             const fides::metadata::MetaData& selections,
+                             OutputBuilder& builder,
+                             conduit::Node& blocks)
 {
-  // Default DataObjectModel::Read drives CRR + Execute + Emit; this
-  // override is no longer reached when the orchestrator uses the
-  // two-phase API. Kept temporarily for any direct-Read call sites
-  // (none in DataSetModel after step 7).
   std::vector<ReadRequest> reqs;
   this->CollectReadRequests(paths, sources, selections, reqs);
   ReadResultMap results = ReadPlan::Execute(reqs, paths, sources, selections);
-  return this->EmitTokens(paths, sources, selections, results, builder);
+  this->Emit(paths, sources, selections, results, builder, blocks);
 }
 
 void CellSetSingleType::CollectReadRequests(
@@ -346,8 +161,8 @@ void CellSetSingleType::CollectReadRequests(
   std::vector<ReadRequest>& out)
 {
   const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, fides::io::IsVector::No);
-  // Static-cache hit: nothing to read this pass; EmitTokens will reissue
-  // builder tokens from this->ConnectivityArrays.
+  // Static-cache hit: nothing to read this pass; Emit re-binds
+  // this->ConnectivityArrays.
   if (this->IsStatic && !this->ConnectivityArrays.empty() && (this->CacheKey == cacheKey))
   {
     return;
@@ -356,16 +171,16 @@ void CellSetSingleType::CollectReadRequests(
     this->DataSourceName, this->VariableName, selections, this->IsStatic));
 }
 
-std::vector<size_t> CellSetSingleType::EmitTokens(
-  const std::unordered_map<std::string, std::string>& /*paths*/,
-  DataSourcesType& /*sources*/,
-  const fides::metadata::MetaData& selections,
-  const ReadResultMap& results,
-  OutputBuilder& builder)
+void CellSetSingleType::Emit(const std::unordered_map<std::string, std::string>& /*paths*/,
+                             DataSourcesType& /*sources*/,
+                             const fides::metadata::MetaData& selections,
+                             const ReadResultMap& results,
+                             OutputBuilder& builder,
+                             conduit::Node& blocks)
 {
   const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, fides::io::IsVector::No);
-  // Builder tokens are scoped to one builder instance, so reissue them every
-  // step. For static cell sets, the raw connectivity arrays are reused from
+  // Every step gets its own IR, so the cell set is emitted every step. For
+  // static cell sets the raw connectivity arrays are reused from
   // this->ConnectivityArrays; otherwise pull fresh ones from `results`.
   if (!(this->IsStatic && !this->ConnectivityArrays.empty() && (this->CacheKey == cacheKey)))
   {
@@ -374,62 +189,27 @@ std::vector<size_t> CellSetSingleType::EmitTokens(
     auto it = results.find(req);
     if (it == results.end())
     {
-      throw std::runtime_error("CellSetSingleType::EmitTokens: missing read result for variable '" +
+      throw std::runtime_error("CellSetSingleType::Emit: missing read result for variable '" +
                                this->VariableName + "'.");
     }
     this->ConnectivityArrays = it->second;
     this->CacheKey = cacheKey;
   }
 
-  size_t nArrays = this->ConnectivityArrays.size();
-  std::vector<size_t> cellSets(nArrays);
-
   fides::CellShape shape = static_cast<fides::CellShape>(this->CellInformation.first);
-  int vertsPerCell = this->CellInformation.second;
+  const std::string shapeName = fides::ConvertCellShapeToString(shape);
+  const conduit::int32 vertsPerCell = static_cast<conduit::int32>(this->CellInformation.second);
 
-  for (size_t i = 0; i < nArrays; i++)
+  for (const auto& conn : this->ConnectivityArrays)
   {
-    size_t connToken = builder.CreateArray(this->ConnectivityArrays[i]);
-    cellSets[i] = builder.CreateSingleTypeCellSet(shape, vertsPerCell, connToken);
-  }
-
-  return cellSets;
-}
-
-#if FIDES_USE_VISKORES
-void CellSetSingleType::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
-                                        const fides::metadata::MetaData& fidesNotUsed(selections))
-{
-  size_t nParts = partitions.size();
-  for (size_t i = 0; i < nParts; i++)
-  {
-    auto& pds = partitions[i];
-    // Shallow share if the source is already viskores::Id; deep-copy cast otherwise.
-    viskores::cont::UnknownArrayHandle connUnknown = viskores::cont::ArrayHandle<viskores::Id>{};
-    connUnknown.CopyShallowIfPossible(
-      fides::internal::RawArrayToUnknownArrayHandle(this->ConnectivityArrays[i]));
-    auto connCasted = connUnknown.AsArrayHandle<viskores::cont::ArrayHandle<viskores::Id>>();
-
-    viskores::UInt8 cellShapeViskores = fides::internal::ConvertCellShapeToViskores(
-      static_cast<fides::CellShape>(this->CellInformation.first));
-
-    viskores::cont::CellSetSingleType<> cellSet;
-    if (pds.GetCellSet().IsValid())
-    {
-      cellSet = pds.GetCellSet().AsCellSet<viskores::cont::CellSetSingleType<>>();
-    }
-
-    cellSet.Fill(
-      pds.GetNumberOfPoints(), cellShapeViskores, this->CellInformation.second, connCasted);
-    pds.SetCellSet(cellSet);
-  }
-  if (!this->IsStatic)
-  {
-    this->ConnectivityArrays.clear();
-    this->CacheKey.reset();
+    conduit::Node& cells = blocks.append();
+    cells["type"] = "single_type";
+    cells["shape"] = shapeName;
+    cells["verts_per_cell"] = vertsPerCell;
+    builder.BindBuffer(cells, "connectivity", conn);
   }
 }
-#endif // FIDES_USE_VISKORES
+
 
 void CellSetExplicit::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -500,15 +280,16 @@ ReadRequest MakeCellSetExplicitRequest(const std::string& dataSourceName,
 }
 }
 
-std::vector<size_t> CellSetExplicit::Read(const std::unordered_map<std::string, std::string>& paths,
-                                          DataSourcesType& sources,
-                                          const fides::metadata::MetaData& selections,
-                                          OutputBuilder& builder)
+void CellSetExplicit::Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder,
+                           conduit::Node& blocks)
 {
   std::vector<ReadRequest> reqs;
   this->CollectReadRequests(paths, sources, selections, reqs);
   ReadResultMap results = ReadPlan::Execute(reqs, paths, sources, selections);
-  return this->EmitTokens(paths, sources, selections, results, builder);
+  this->Emit(paths, sources, selections, results, builder, blocks);
 }
 
 void CellSetExplicit::CollectReadRequests(
@@ -518,8 +299,8 @@ void CellSetExplicit::CollectReadRequests(
   std::vector<ReadRequest>& out)
 {
   const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, fides::io::IsVector::No);
-  // Static-cache hit: nothing to read this pass; EmitTokens will reissue
-  // builder tokens from the per-role raw-array members.
+  // Static-cache hit: nothing to read this pass; Emit re-binds the
+  // per-role raw-array members.
   if (this->IsStatic && !this->ConnectivityArrays.empty() && (this->CacheKey == cacheKey))
   {
     return;
@@ -536,17 +317,17 @@ void CellSetExplicit::CollectReadRequests(
     this->CellTypes->DataSourceName, this->CellTypes->VariableName, selections, this->IsStatic));
 }
 
-std::vector<size_t> CellSetExplicit::EmitTokens(
-  const std::unordered_map<std::string, std::string>& /*paths*/,
-  DataSourcesType& /*sources*/,
-  const fides::metadata::MetaData& selections,
-  const ReadResultMap& results,
-  OutputBuilder& builder)
+void CellSetExplicit::Emit(const std::unordered_map<std::string, std::string>& /*paths*/,
+                           DataSourcesType& /*sources*/,
+                           const fides::metadata::MetaData& selections,
+                           const ReadResultMap& results,
+                           OutputBuilder& builder,
+                           conduit::Node& blocks)
 {
   const DataModelBase::ReadCacheKey cacheKey(selections, this->IsStatic, fides::io::IsVector::No);
-  // Builder tokens are scoped to one builder instance, so reissue them every
-  // step. For static cell sets, the raw arrays are reused from the per-role
-  // members; otherwise pull fresh ones from `results`.
+  // Every step gets its own IR, so the cell set is emitted every step. For
+  // static cell sets the raw arrays are reused from the per-role members;
+  // otherwise pull fresh ones from `results`.
   if (!(this->IsStatic && !this->ConnectivityArrays.empty() && (this->CacheKey == cacheKey)))
   {
     auto lookup = [&](const std::string& src, const std::string& var) {
@@ -554,8 +335,8 @@ std::vector<size_t> CellSetExplicit::EmitTokens(
       auto it = results.find(req);
       if (it == results.end())
       {
-        throw std::runtime_error("CellSetExplicit::EmitTokens: missing read result for variable '" +
-                                 var + "'.");
+        throw std::runtime_error("CellSetExplicit::Emit: missing read result for variable '" + var +
+                                 "'.");
       }
       return it->second;
     };
@@ -569,79 +350,24 @@ std::vector<size_t> CellSetExplicit::EmitTokens(
   }
 
   size_t nArrays = this->ConnectivityArrays.size();
-  std::vector<size_t> cellSets(nArrays);
-
   for (size_t i = 0; i < nArrays; i++)
   {
-    size_t connToken = builder.CreateArray(this->ConnectivityArrays[i]);
-    size_t numVertsToken = builder.CreateArray(this->NumberOfVerticesArrays[i]);
-    size_t cellTypesToken = builder.CreateArray(this->CellTypesArrays[i]);
-    cellSets[i] = builder.CreateExplicitCellSet(cellTypesToken, numVertsToken, connToken);
-  }
-
-  return cellSets;
-}
-
-#if FIDES_USE_VISKORES
-void CellSetExplicit::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
-                                      const fides::metadata::MetaData& fidesNotUsed(selections))
-{
-  size_t nParts = partitions.size();
-  for (size_t i = 0; i < nParts; i++)
-  {
-    auto& pds = partitions[i];
-
-    // Shallow share if the source is already the expected viskores type; deep-copy cast otherwise.
-    viskores::cont::UnknownArrayHandle nVertsUnknown =
-      viskores::cont::ArrayHandle<viskores::IdComponent>{};
-    nVertsUnknown.CopyShallowIfPossible(
-      fides::internal::RawArrayToUnknownArrayHandle(this->NumberOfVerticesArrays[i]));
-    viskores::cont::ArrayHandle<viskores::IdComponent> nVertsCasted =
-      nVertsUnknown.AsArrayHandle<viskores::cont::ArrayHandle<viskores::IdComponent>>();
-    viskores::cont::ArrayHandle<viskores::Id> offsets;
-    viskores::cont::Algorithm::ScanExtended(
-      viskores::cont::make_ArrayHandleCast<viskores::Id,
-                                           viskores::cont::ArrayHandle<viskores::IdComponent>>(
-        nVertsCasted),
-      offsets);
-
-    viskores::cont::UnknownArrayHandle connUnknown = viskores::cont::ArrayHandle<viskores::Id>{};
-    connUnknown.CopyShallowIfPossible(
-      fides::internal::RawArrayToUnknownArrayHandle(this->ConnectivityArrays[i]));
-    auto connCasted = connUnknown.AsArrayHandle<viskores::cont::ArrayHandle<viskores::Id>>();
-
-    viskores::cont::UnknownArrayHandle typesUnknown =
-      viskores::cont::ArrayHandle<viskores::UInt8>{};
-    typesUnknown.CopyShallowIfPossible(
-      fides::internal::RawArrayToUnknownArrayHandle(this->CellTypesArrays[i]));
-    auto typesCasted = typesUnknown.AsArrayHandle<viskores::cont::ArrayHandle<viskores::UInt8>>();
-
-    viskores::cont::CellSetExplicit<> cellSet;
-    if (pds.GetCellSet().IsValid())
-    {
-      cellSet = pds.GetCellSet().AsCellSet<viskores::cont::CellSetExplicit<>>();
-    }
-
-    cellSet.Fill(pds.GetNumberOfPoints(), typesCasted, connCasted, offsets);
-    pds.SetCellSet(cellSet);
-  }
-  if (!this->IsStatic)
-  {
-    this->ConnectivityArrays.clear();
-    this->NumberOfVerticesArrays.clear();
-    this->CellTypesArrays.clear();
-    this->CacheKey.reset();
+    conduit::Node& cells = blocks.append();
+    cells["type"] = "explicit";
+    builder.BindBuffer(cells, "cell_types", this->CellTypesArrays[i]);
+    builder.BindBuffer(cells, "number_of_vertices", this->NumberOfVerticesArrays[i]);
+    builder.BindBuffer(cells, "connectivity", this->ConnectivityArrays[i]);
   }
 }
-#endif // FIDES_USE_VISKORES
+
 
 namespace
 {
 // Parse one optional polydata role (e.g. "polys": {"offsets": {...},
 // "connectivity": {...}}). When the role key is absent, leave the role
-// empty; the writer reads no requests and emits InvalidToken pairs for
-// it. When the role key is present, both "offsets" and "connectivity"
-// must be provided.
+// empty; no requests are read and the role is absent from the IR. When
+// the role key is present, both "offsets" and "connectivity" must be
+// provided.
 void ProcessPolyDataRole(CellSetPolyData::Role& role,
                          const rapidjson::Value& parent,
                          const char* roleName,
@@ -703,15 +429,16 @@ void CellSetPolyData::ProcessJSON(const rapidjson::Value& json, DataSourcesType&
   ProcessPolyDataRole(this->Strips, json, "strips", sources);
 }
 
-std::vector<size_t> CellSetPolyData::Read(const std::unordered_map<std::string, std::string>& paths,
-                                          DataSourcesType& sources,
-                                          const fides::metadata::MetaData& selections,
-                                          OutputBuilder& builder)
+void CellSetPolyData::Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           OutputBuilder& builder,
+                           conduit::Node& blocks)
 {
   std::vector<ReadRequest> reqs;
   this->CollectReadRequests(paths, sources, selections, reqs);
   ReadResultMap results = ReadPlan::Execute(reqs, paths, sources, selections);
-  return this->EmitTokens(paths, sources, selections, results, builder);
+  this->Emit(paths, sources, selections, results, builder, blocks);
 }
 
 void CellSetPolyData::CollectReadRequests(
@@ -736,12 +463,12 @@ void CellSetPolyData::CollectReadRequests(
   addRole(this->Strips);
 }
 
-std::vector<size_t> CellSetPolyData::EmitTokens(
-  const std::unordered_map<std::string, std::string>& /*paths*/,
-  DataSourcesType& /*sources*/,
-  const fides::metadata::MetaData& selections,
-  const ReadResultMap& results,
-  OutputBuilder& builder)
+void CellSetPolyData::Emit(const std::unordered_map<std::string, std::string>& /*paths*/,
+                           DataSourcesType& /*sources*/,
+                           const fides::metadata::MetaData& selections,
+                           const ReadResultMap& results,
+                           OutputBuilder& builder,
+                           conduit::Node& blocks)
 {
   auto lookup = [&](const std::string& src,
                     const std::string& var) -> std::vector<fides::RawArray> {
@@ -749,8 +476,8 @@ std::vector<size_t> CellSetPolyData::EmitTokens(
     auto it = results.find(req);
     if (it == results.end())
     {
-      throw std::runtime_error("CellSetPolyData::EmitTokens: missing read result for variable '" +
-                               var + "'.");
+      throw std::runtime_error("CellSetPolyData::Emit: missing read result for variable '" + var +
+                               "'.");
     }
     return it->second;
   };
@@ -785,51 +512,42 @@ std::vector<size_t> CellSetPolyData::EmitTokens(
     }
   }
 
-  std::vector<size_t> cellSets(nParts);
   for (size_t i = 0; i < nParts; i++)
   {
-    auto roleTokens = [&](const Role& role) -> std::pair<size_t, size_t> {
-      if (!role.Present() || i >= role.OffsetsArrays.size() || i >= role.ConnArrays.size())
+    conduit::Node& cells = blocks.append();
+    cells["type"] = "polydata";
+    // A role is present only when both of its arrays have values. An empty
+    // block of a kind's connectivity is how the writer puts a kind that the
+    // partition has no cells of (offsets [0]), so such a kind is absent from
+    // the partition (rule 3 of the write rules, fides/internal/FidesWriter.h);
+    // cells without vertices therefore do not read back.
+    auto emitRole = [&](const Role& role, const char* name) {
+      if (!role.Present() || i >= role.OffsetsArrays.size() || i >= role.ConnArrays.size() ||
+          !role.OffsetsArrays[i].IsValid() || !role.ConnArrays[i].IsValid())
       {
-        return { OutputBuilder::InvalidToken, OutputBuilder::InvalidToken };
+        return;
       }
-      return { builder.CreateArray(role.OffsetsArrays[i]),
-               builder.CreateArray(role.ConnArrays[i]) };
+      conduit::Node& r = cells[name];
+      builder.BindBuffer(r, "offsets", role.OffsetsArrays[i]);
+      builder.BindBuffer(r, "connectivity", role.ConnArrays[i]);
     };
-    auto vOC = roleTokens(this->Verts);
-    auto lOC = roleTokens(this->Lines);
-    auto pOC = roleTokens(this->Polys);
-    auto sOC = roleTokens(this->Strips);
-    cellSets[i] = builder.CreatePolyDataCellSet(
-      vOC.first, vOC.second, lOC.first, lOC.second, pOC.first, pOC.second, sOC.first, sOC.second);
+    emitRole(this->Verts, "verts");
+    emitRole(this->Lines, "lines");
+    emitRole(this->Polys, "polys");
+    emitRole(this->Strips, "strips");
   }
-  return cellSets;
 }
 
-size_t CellSetPolyData::CreateCellSetWithoutCells(OutputBuilder& builder)
+void CellSetPolyData::CreateCellSetWithoutCells(conduit::Node& partition)
 {
-  const size_t none = OutputBuilder::InvalidToken;
   if (this->Verts.Present() || this->Lines.Present() || this->Polys.Present() ||
       this->Strips.Present())
   {
-    // The blocks of the kinds listed make the cell sets (see EmitTokens).
-    return none;
+    // The blocks of the kinds listed make the cell sets (see Emit).
+    return;
   }
-  return builder.CreatePolyDataCellSet(none, none, none, none, none, none, none, none);
+  partition["cell_set/type"] = "polydata";
 }
-
-#if FIDES_USE_VISKORES
-void CellSetPolyData::ProcessViskores(std::vector<viskores::cont::DataSet>& /*partitions*/,
-                                      const fides::metadata::MetaData& /*selections*/)
-{
-  // Viskores has no native polydata; flattening the four roles into a
-  // single CellSetExplicit (with strip expansion) is left as a follow-up
-  // until a Viskores polydata consumer materializes. Polydata reads via
-  // the VTK backend work; the Viskores backend currently throws.
-  throw std::runtime_error("CellSetPolyData::ProcessViskores: polydata is not yet supported "
-                           "by the Viskores backend; use the VTK backend.");
-}
-#endif // FIDES_USE_VISKORES
 
 void CellSetStructured::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -840,102 +558,60 @@ void CellSetStructured::ProcessJSON(const rapidjson::Value& json, DataSourcesTyp
   this->Dimensions.reset(new Value());
   const auto& dimensions = json["dimensions"];
   this->Dimensions->ProcessJSON(dimensions, sources);
+
+  if (json.HasMember("start") && json["start"].IsObject())
+  {
+    this->Start.reset(new Value());
+    this->Start->ProcessJSON(json["start"], sources);
+  }
 }
 
-std::vector<size_t> CellSetStructured::Read(
-  const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources,
-  const fides::metadata::MetaData& selections,
-  OutputBuilder& builder)
+void CellSetStructured::Read(const std::unordered_map<std::string, std::string>& paths,
+                             DataSourcesType& sources,
+                             const fides::metadata::MetaData& selections,
+                             OutputBuilder& /*builder*/,
+                             conduit::Node& blocks)
 {
   // Sync: dims are dereferenced inline below via GetRawArrayValueAs<>,
   // before the next EndStep() / PerformGets() flush.
-  this->DimensionArrays =
+  std::vector<fides::RawArray> dimensionArrays =
     this->Dimensions->Read(paths, sources, selections, fides::io::ReadMode::Sync);
-
-  std::size_t nArrays = this->DimensionArrays.size();
-  std::vector<size_t> ret(nArrays);
-
-  for (std::size_t i = 0; i < nArrays; i++)
+  // Optional per-block extent start recorded by the writer (Sync: consumed
+  // inline below).
+  std::vector<fides::RawArray> startArrays;
+  if (this->Start)
   {
-    const auto& raw = this->DimensionArrays[i];
+    startArrays = this->Start->Read(paths, sources, selections, fides::io::ReadMode::Sync);
+  }
+
+  for (size_t block = 0; block < dimensionArrays.size(); ++block)
+  {
+    const auto& raw = dimensionArrays[block];
     int64_t dims[3] = { static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(raw, 0)),
                         static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(raw, 1)),
                         static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(raw, 2)) };
-    ret[i] = builder.CreateStructuredCellSet(dims);
-  }
-
-  return ret;
-}
-
-#if FIDES_USE_VISKORES
-void CellSetStructured::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
-                                        const fides::metadata::MetaData& fidesNotUsed(selections))
-{
-  std::size_t nParts = partitions.size();
-
-  for (std::size_t i = 0; i < nParts; i++)
-  {
-    auto& ds = partitions[i];
-
-    const auto& raw = this->DimensionArrays[i];
-    viskores::Id dims[3] = { static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 0)),
-                             static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 1)),
-                             static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 2)) };
-    viskores::Id start[3] = { 0, 0, 0 };
-    bool hasStart = raw.NumValues > 3;
-    if (hasStart)
+    conduit::Node& cells = blocks.append();
+    cells["type"] = "structured";
+    SetInt64Triple(cells["dims"], dims);
+    // A variable_dimensions source carries the block's global start in
+    // elements 3..5.
+    if (raw.NumValues > 3)
     {
-      start[0] = static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 3));
-      start[1] = static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 4));
-      start[2] = static_cast<viskores::Id>(GetRawArrayValueAs<std::size_t>(raw, 5));
+      int64_t start[3] = { static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(raw, 3)),
+                           static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(raw, 4)),
+                           static_cast<int64_t>(GetRawArrayValueAs<std::size_t>(raw, 5)) };
+      SetInt64Triple(cells["start"], start);
     }
-
-    if (dims[2] > 1)
+    else if (block < startArrays.size() && startArrays[block].NumValues >= 3)
     {
-      viskores::cont::CellSetStructured<3> cellSet;
-      if (ds.GetCellSet().IsValid() &&
-          ds.GetCellSet().IsType<viskores::cont::CellSetStructured<3>>())
-      {
-        cellSet = ds.GetCellSet().AsCellSet<viskores::cont::CellSetStructured<3>>();
-      }
-      cellSet.SetPointDimensions(viskores::Id3(dims[0], dims[1], dims[2]));
-      if (hasStart)
-        cellSet.SetGlobalPointIndexStart(viskores::Id3(start[0], start[1], start[2]));
-      ds.SetCellSet(cellSet);
-    }
-    else if (dims[1] > 1)
-    {
-      viskores::cont::CellSetStructured<2> cellSet;
-      if (ds.GetCellSet().IsValid() &&
-          ds.GetCellSet().IsType<viskores::cont::CellSetStructured<2>>())
-      {
-        cellSet = ds.GetCellSet().AsCellSet<viskores::cont::CellSetStructured<2>>();
-      }
-      cellSet.SetPointDimensions(viskores::Id2(dims[0], dims[1]));
-      if (hasStart)
-        cellSet.SetGlobalPointIndexStart(viskores::Id2(start[0], start[1]));
-      ds.SetCellSet(cellSet);
-    }
-    else
-    {
-      viskores::cont::CellSetStructured<1> cellSet;
-      if (ds.GetCellSet().IsValid() &&
-          ds.GetCellSet().IsType<viskores::cont::CellSetStructured<1>>())
-      {
-        cellSet = ds.GetCellSet().AsCellSet<viskores::cont::CellSetStructured<1>>();
-      }
-      cellSet.SetPointDimensions(dims[0]);
-      if (hasStart)
-        cellSet.SetGlobalPointIndexStart(start[0]);
-      ds.SetCellSet(cellSet);
+      const auto& startRaw = startArrays[block];
+      int64_t start[3] = { GetRawArrayValueAs<int64_t>(startRaw, 0),
+                           GetRawArrayValueAs<int64_t>(startRaw, 1),
+                           GetRawArrayValueAs<int64_t>(startRaw, 2) };
+      SetInt64Triple(cells["start"], start);
     }
   }
 }
-#endif // FIDES_USE_VISKORES
-
-
-#if FIDES_USE_VISKORES
 
 void CellSetXGC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
@@ -960,35 +636,24 @@ void CellSetXGC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
   this->CommonImpl->SetIsPeriodic(isPeriodic);
 }
 
-std::vector<size_t> CellSetXGC::Read(const std::unordered_map<std::string, std::string>& paths,
-                                     DataSourcesType& sources,
-                                     const fides::metadata::MetaData& selections,
-                                     OutputBuilder& fidesNotUsed(builder))
+void CellSetXGC::Read(const std::unordered_map<std::string, std::string>& paths,
+                      DataSourcesType& sources,
+                      const fides::metadata::MetaData& selections,
+                      OutputBuilder& builder,
+                      conduit::Node& blocks)
 {
   if (this->NumberOfPlanes < 0)
   {
     this->NumberOfPlanes = this->CommonImpl->GetNumberOfPlanes(paths, sources);
   }
 
-  if (selections.Has(fides::keys::fusion::PLANE_INSERTION()))
-  {
-    const size_t numInsertPlanes =
-      selections.Get<fides::metadata::Size>(fides::keys::fusion::PLANE_INSERTION()).NumberOfItems;
-    if (numInsertPlanes > 0)
-    {
-      throw std::runtime_error(
-        "XGC PLANE_INSERTION requires field-following interpolation and is not supported yet.");
-    }
-  }
-
   fides::metadata::MetaData newSelections = selections;
   newSelections.Remove(fides::keys::BLOCK_SELECTION());
 
-  // Connectivity is static for normal XGC meshes. Keep the RawArray-backed
-  // handle alive across the deferred read and reuse it on later steps.
+  // The per-plane triangle connectivity is static: read once, re-bound
+  // into every step's IR.
   if (!this->ConnectivityRead)
   {
-    using intType = viskores::cont::ArrayHandle<viskores::Int32>;
     const auto& ds = sources[this->CellConnectivity->DataSourceName];
     ds->OpenSource(paths, this->CellConnectivity->DataSourceName);
     auto connectivityRaw = ds->ReadVariable(
@@ -997,188 +662,42 @@ std::vector<size_t> CellSetXGC::Read(const std::unordered_map<std::string, std::
     {
       throw std::runtime_error("XGC CellConnectivity should have one Array");
     }
-    auto connUnknown = fides::internal::RawArrayToUnknownArrayHandle(connectivityRaw[0]);
-    if (!connUnknown.IsType<intType>())
+    if (connectivityRaw[0].Type != fides::DataType::Int32)
     {
       throw std::runtime_error("Only int arrays are supported for XGC cell connectivity.");
     }
-    this->StoredCellConnectivity = connUnknown.AsArrayHandle<intType>();
+    this->CellConnectivityArray = connectivityRaw[0];
     this->ConnectivityRead = true;
   }
 
-  this->StoredIsPeriodic = this->CommonImpl->GetIsPeriodic(selections);
+  std::vector<XGCBlockInfo> blocksInfo;
   if (selections.Has(fides::keys::BLOCK_SELECTION()))
   {
-    this->StoredBlocksInfo = this->CommonImpl->GetXGCBlockInfo(
-      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data,
-      this->StoredIsPeriodic);
+    blocksInfo = this->CommonImpl->GetXGCBlockInfo(
+      selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data);
   }
   else
   {
-    this->StoredBlocksInfo =
-      this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>(), this->StoredIsPeriodic);
+    blocksInfo = this->CommonImpl->GetXGCBlockInfo(std::vector<size_t>());
   }
-  if (this->StoredBlocksInfo.empty())
+  if (blocksInfo.empty())
   {
     throw std::runtime_error(
       "No XGC block info returned. May want to double check block selection.");
   }
 
-  // Return placeholder tokens. CellSetExtrude is built in ProcessViskores,
-  // after deferred connectivity reads and coordinate construction complete.
-  return std::vector<size_t>(this->StoredBlocksInfo.size(), 0);
-}
-
-class CellSetXGC::CalcPsi : public viskores::worklet::WorkletMapField
-{
-public:
-  CalcPsi(double psix, viskores::Id ptsPerPlane)
-    : PsiX(psix)
-    , PointsPerPlane(ptsPerPlane)
+  // The periodicity the data model declares, recorded as is: the Viskores
+  // importer decides whether the cells wrap around the torus.
+  for (const auto& block : blocksInfo)
   {
-  }
-
-  using ControlSignature = void(WholeArrayIn in, FieldOut out);
-  using ExecutionSignature = void(_1 inArray, OutputIndex idx, _2 outVal);
-  using InputDomain = _2;
-
-  template <typename T, typename S>
-  VISKORES_EXEC void operator()(const T& in, const viskores::Id& idx, S& out) const
-  {
-    out = in.Get(idx % this->PointsPerPlane) / this->PsiX;
-  }
-
-private:
-  double PsiX;
-  viskores::Id PointsPerPlane;
-};
-
-struct AddXGCDerivedFields
-{
-  template <typename T, typename S>
-  VISKORES_CONT void operator()(const viskores::cont::ArrayHandle<T, S>& coordinates,
-                                viskores::cont::DataSet& dataSet,
-                                bool addR,
-                                bool addPhi,
-                                bool addPsi,
-                                viskores::Id numberOfCoordinatePlanes,
-                                viskores::Id numberOfPointsPerPlane,
-                                viskores::Id planeStartId,
-                                viskores::Float64 planeOffset) const
-  {
-    viskores::cont::Invoker invoke;
-    if (addR)
-    {
-      viskores::cont::ArrayHandle<viskores::Float64> var;
-      invoke(fusionutil::CalcRadius{}, coordinates, var);
-      dataSet.AddPointField("R", var);
-    }
-    if (addPhi)
-    {
-      fusionutil::CalcPhi calcPhi(
-        numberOfCoordinatePlanes, numberOfPointsPerPlane, planeStartId, planeOffset);
-      viskores::cont::ArrayHandle<viskores::Float64> var;
-      invoke(calcPhi, coordinates, var);
-      dataSet.AddPointField("Phi", var);
-    }
-    if (addPsi)
-    {
-      viskores::Float64 psiX = dataSet.GetField("psi_x")
-                                 .GetData()
-                                 .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
-                                 .ReadPortal()
-                                 .Get(0);
-      auto psi = dataSet.GetField("PSI")
-                   .GetData()
-                   .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>();
-
-      viskores::cont::ArrayHandle<viskores::Float64> var;
-      var.Allocate(coordinates.GetNumberOfValues());
-      CellSetXGC::CalcPsi calcPsi(psiX, numberOfPointsPerPlane);
-      invoke(calcPsi, psi, var);
-      dataSet.AddPointField("Psi", var);
-    }
-  }
-};
-
-void CellSetXGC::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
-                                 const fides::metadata::MetaData& selections)
-{
-  if (partitions.size() != this->StoredBlocksInfo.size())
-  {
-    throw std::runtime_error("Wrong number of partitions for XGC cell sets.");
-  }
-
-  viskores::cont::ArrayHandle<viskores::Int32> nextNode;
-  for (size_t i = 0; i < partitions.size(); ++i)
-  {
-    auto& ds = partitions[i];
-    const auto& block = this->StoredBlocksInfo[i];
-    const viskores::Id numberOfPlanes = block.NumberOfPlanesOwned;
-    const viskores::Id numberOfCoordinates = ds.GetCoordinateSystem().GetNumberOfPoints();
-    if (numberOfPlanes <= 0 || numberOfCoordinates % numberOfPlanes != 0)
-    {
-      throw std::runtime_error("XGC coordinates do not contain a whole number of planes.");
-    }
-
-    const viskores::Id numberOfPointsPerPlane = numberOfCoordinates / numberOfPlanes;
-    if (nextNode.GetNumberOfValues() != 0 && nextNode.GetNumberOfValues() != numberOfPointsPerPlane)
-    {
-      throw std::runtime_error("XGC partitions have inconsistent numbers of points per plane.");
-    }
-    if (nextNode.GetNumberOfValues() == 0)
-    {
-      nextNode.Allocate(numberOfPointsPerPlane);
-      auto portal = nextNode.WritePortal();
-      for (viskores::Id pointId = 0; pointId < numberOfPointsPerPlane; ++pointId)
-        portal.Set(pointId, static_cast<viskores::Int32>(pointId));
-    }
-
-    // Partitioned XGC blocks include the first plane of the following block,
-    // so their local cell sets must not wrap. A single global block uses the
-    // requested global periodicity.
-    const bool localPeriodic = this->StoredIsPeriodic && this->CommonImpl->GetNumberOfBlocks() == 1;
-    ds.SetCellSet(
-      viskores::cont::CellSetExtrude(this->StoredCellConnectivity,
-                                     static_cast<viskores::Int32>(numberOfPointsPerPlane),
-                                     static_cast<viskores::Int32>(numberOfPlanes),
-                                     nextNode,
-                                     localPeriodic));
-  }
-
-  bool addR = false, addPhi = false, addPsi = false;
-
-  if (selections.Has(fides::keys::fusion::ADD_R_FIELD()))
-    addR = selections.Get<fides::metadata::Bool>(fides::keys::fusion::ADD_R_FIELD()).Value;
-  if (selections.Has(fides::keys::fusion::ADD_PHI_FIELD()))
-    addPhi = selections.Get<fides::metadata::Bool>(fides::keys::fusion::ADD_PHI_FIELD()).Value;
-  if (selections.Has(fides::keys::fusion::ADD_PSI_FIELD()))
-    addPsi = selections.Get<fides::metadata::Bool>(fides::keys::fusion::ADD_PSI_FIELD()).Value;
-
-  if (addR || addPhi || addPsi)
-  {
-    using CoordinateTypes = viskores::List<viskores::Vec3f_32, viskores::Vec3f_64>;
-    using CoordinateStorage =
-      viskores::List<viskores::cont::StorageTagBasic, viskores::cont::StorageTagXGCCoordinates>;
-    for (size_t i = 0; i < partitions.size(); ++i)
-    {
-      auto& dataSet = partitions[i];
-      const auto& block = this->StoredBlocksInfo[i];
-      const viskores::Id numberOfPointsPerPlane =
-        dataSet.GetNumberOfPoints() / block.NumberOfPlanesOwned;
-      dataSet.GetCoordinateSystem()
-        .GetData()
-        .CastAndCallForTypes<CoordinateTypes, CoordinateStorage>(
-          AddXGCDerivedFields{},
-          dataSet,
-          addR,
-          addPhi,
-          addPsi,
-          this->CommonImpl->GetNumberOfCoordinatePlanes(),
-          numberOfPointsPerPlane,
-          block.PlaneStartId,
-          this->CommonImpl->GetPlaneOffset());
-    }
+    conduit::Node scalars;
+    scalars["num_planes"] = static_cast<conduit::int64>(block.NumberOfPlanesOwned);
+    scalars["periodic"] = static_cast<conduit::uint8>(this->CommonImpl->GetIsPeriodic() ? 1 : 0);
+    EmitCustom(builder,
+               blocks.append(),
+               "fides/xgc",
+               scalars,
+               { { "connectivity", this->CellConnectivityArray } });
   }
 }
 
@@ -1208,429 +727,51 @@ void CellSetGTC::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
     this->IndexShift->VariableName = json["index_shift"]["variable"].GetString();
 }
 
-std::vector<size_t> CellSetGTC::Read(const std::unordered_map<std::string, std::string>& paths,
-                                     DataSourcesType& sources,
-                                     const fides::metadata::MetaData& selections,
-                                     OutputBuilder& fidesNotUsed(builder))
+void CellSetGTC::Read(const std::unordered_map<std::string, std::string>& paths,
+                      DataSourcesType& sources,
+                      const fides::metadata::MetaData& selections,
+                      OutputBuilder& builder,
+                      conduit::Node& blocks)
 {
-  // The size of the cellSetsGTC is always one
-  std::vector<size_t> cellSets(1, 0);
-
   if (!this->IsCached)
   {
-    // Issue deferred reads for igrid and index_shift, then wrap each into an
-    // UnknownArrayHandle that shares ownership of the deferred-read buffer.
-    // The buffers are not filled until the flush (EndStep / DoAllReads); we
-    // consume the now-filled handles in ProcessViskores().
-    using intType = viskores::cont::ArrayHandle<int>;
-    {
-      const auto& ds = sources[this->IGrid->DataSourceName];
-      ds->OpenSource(paths, this->IGrid->DataSourceName);
-    }
-    auto igridRaw =
-      sources[this->IGrid->DataSourceName]->ReadVariable(this->IGrid->VariableName, selections);
-    if (igridRaw.size() != 1)
-    {
-      throw std::runtime_error("igrid object not found for GTC CellSet.");
-    }
-    auto igridUnknown = fides::internal::RawArrayToUnknownArrayHandle(igridRaw[0]);
-    if (!igridUnknown.IsType<intType>())
-    {
-      throw std::runtime_error("Only int arrays are supported for GTC igrid.");
-    }
-    this->IGridArrays.clear();
-    this->IGridArrays.push_back(igridUnknown);
-
-    {
-      const auto& ds = sources[this->IndexShift->DataSourceName];
-      ds->OpenSource(paths, this->IndexShift->DataSourceName);
-    }
-    auto indexShiftRaw = sources[this->IndexShift->DataSourceName]->ReadVariable(
-      this->IndexShift->VariableName, selections);
-    if (indexShiftRaw.size() != 1)
-    {
-      throw std::runtime_error("index_shift object not found for GTC CellSet.");
-    }
-    auto indexShiftUnknown = fides::internal::RawArrayToUnknownArrayHandle(indexShiftRaw[0]);
-    if (!indexShiftUnknown.IsType<intType>())
-    {
-      throw std::runtime_error("Only int arrays are supported for GTC index_shift.");
-    }
-    this->IndexShiftArrays.clear();
-    this->IndexShiftArrays.push_back(indexShiftUnknown);
-
-    //Create the cell sets. We will fill them in ProcessViskores.
-    viskores::cont::CellSetSingleType<> cellSet;
-    this->CachedCellSet = cellSet;
-  }
-
-  return cellSets;
-}
-
-void CellSetGTC::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
-                                 const fides::metadata::MetaData& selections)
-{
-  if (partitions.size() != 1)
-  {
-    throw std::runtime_error("Wrong type for partitions for GTC DataSets.");
-  }
-
-  //Add additional fields if requested.
-  bool addR = false, addPhi = false;
-  if (selections.Has(fides::keys::fusion::ADD_R_FIELD()))
-    addR = selections.Get<fides::metadata::Bool>(fides::keys::fusion::ADD_R_FIELD()).Value;
-  if (selections.Has(fides::keys::fusion::ADD_PHI_FIELD()))
-    addPhi = selections.Get<fides::metadata::Bool>(fides::keys::fusion::ADD_PHI_FIELD()).Value;
-  if (selections.Has(fides::keys::fusion::FUSION_PERIODIC_CELLSET()))
-    this->PeriodicCellSet =
-      selections.Get<fides::metadata::Bool>(fides::keys::fusion::FUSION_PERIODIC_CELLSET()).Value;
-
-  auto& dataSet = partitions[0];
-  if (this->IsCached)
-  {
-    dataSet.SetCellSet(this->CachedCellSet);
-
-    if (addR)
-    {
-      if (!this->RArrayCached)
+    auto readOne = [&](const std::unique_ptr<Array>& var, const char* what) {
+      const auto& ds = sources[var->DataSourceName];
+      ds->OpenSource(paths, var->DataSourceName);
+      auto raw = ds->ReadVariable(var->VariableName, selections);
+      if (raw.size() != 1)
       {
-        throw std::runtime_error("R Array not cached.");
+        throw std::runtime_error(std::string(what) + " object not found for GTC CellSet.");
       }
-      dataSet.AddPointField("R", this->RArray);
-    }
-    if (addPhi)
-    {
-      if (!this->PhiArrayCached)
+      if (raw[0].Type != fides::DataType::Int32)
       {
-        throw std::runtime_error("Phi Array not cached.");
+        throw std::runtime_error(std::string("Only int arrays are supported for GTC ") + what +
+                                 ".");
       }
-      dataSet.AddPointField("Phi", this->PhiArray);
-    }
-    return;
+      return raw[0];
+    };
+    this->IGridArray = readOne(this->IGrid, "igrid");
+    this->IndexShiftArray = readOne(this->IndexShift, "index_shift");
+    this->IsCached = true;
   }
 
-  // IGridArrays / IndexShiftArrays now hold ArrayHandles wrapping the
-  // deferred-read buffers (filled by the flush before this runs). Note:
-  // ComputeCellSet mutates the igrid buffer in place (Fortran indices
-  // -> 0-based), which is safe because this CellSetGTC is the sole owner.
-  if (!dataSet.HasField("num_planes") || !dataSet.HasField("num_pts_per_plane"))
-  {
-    throw std::runtime_error("num_planes and/or num_pts_per_plane not found.");
-  }
-
-  using intType = viskores::cont::ArrayHandle<int>;
-  auto numPlanes = dataSet.GetField("num_planes").GetData().AsArrayHandle<intType>();
-  auto numPtsPerPlane = dataSet.GetField("num_pts_per_plane").GetData().AsArrayHandle<intType>();
-
-  this->NumberOfPointsPerPlane = static_cast<viskores::Id>(numPtsPerPlane.ReadPortal().Get(0));
-  this->NumberOfPlanes = static_cast<viskores::Id>(numPlanes.ReadPortal().Get(0));
-
-  if (selections.Has(fides::keys::fusion::PLANE_INSERTION()))
-  {
-    auto numInsertPlanes =
-      selections.Get<fides::metadata::Size>(fides::keys::fusion::PLANE_INSERTION()).NumberOfItems;
-    this->NumberOfPlanes = this->NumberOfPlanes * (1 + numInsertPlanes);
-  }
-
-  //Calculate the cellset.
-  this->ComputeCellSet(dataSet);
-
-  if (addR)
-  {
-    viskores::cont::Invoker invoke;
-
-    const auto& coords = dataSet.GetCoordinateSystem().GetData();
-    invoke(fusionutil::CalcRadius{}, coords, this->RArray);
-    this->RArrayCached = true;
-    dataSet.AddPointField("R", this->RArray);
-  }
-  if (addPhi)
-  {
-    viskores::cont::Invoker invoke;
-    const auto& coords = dataSet.GetCoordinateSystem().GetData();
-    fusionutil::CalcPhi calcPhi(this->NumberOfPlanes, this->NumberOfPointsPerPlane);
-    invoke(calcPhi, coords, this->PhiArray);
-    this->PhiArrayCached = true;
-    dataSet.AddPointField("Phi", this->PhiArray);
-  }
+  // The Viskores importer computes the wedge connectivity from igrid /
+  // index_shift and the coordinates, periodic unless its
+  // FUSION_PERIODIC_CELLSET option says otherwise (see ViskoresBuilder).
+  std::map<std::string, fides::Buffer> arrays = { { "igrid", this->IGridArray },
+                                                  { "index_shift", this->IndexShiftArray } };
+  EmitCustom(builder, blocks.append(), "fides/gtc", conduit::Node(), arrays);
 }
 
-template <typename T, typename C>
-std::vector<viskores::Id> CellSetGTC::ComputeConnectivity(
-  const viskores::cont::ArrayHandle<viskores::Vec<T, 3>, C>& coords,
-  const viskores::cont::ArrayHandle<int>& igrid,
-  const viskores::cont::ArrayHandle<int>& indexShift)
+void CellSetGX::Read(const std::unordered_map<std::string, std::string>&,
+                     DataSourcesType&,
+                     const fides::metadata::MetaData&,
+                     OutputBuilder& builder,
+                     conduit::Node& blocks)
 {
-  std::vector<viskores::Id> nPoloidalNodes; // Number of nodes in each poloidal contour
-  std::vector<viskores::Id> poloidalIndex;  // Starting node index of each poloidal contour
-  viskores::Id nNodes = this->NumberOfPointsPerPlane;
-
-  auto igridPortal = igrid.ReadPortal();
-  auto coordsPortal = coords.ReadPortal();
-
-  for (viskores::Id i = 0; i < igrid.GetNumberOfValues() - 1; i++)
-  {
-    poloidalIndex.push_back(igridPortal.Get(i));
-    viskores::Id nPts = static_cast<viskores::Id>(igridPortal.Get(i + 1) - igridPortal.Get(i));
-    nPoloidalNodes.push_back(nPts);
-  }
-
-  // For each point get the nearest neighbor on the flux surface.
-  // Work from the outside to the inside because there are more nodes
-  // on the outside. As such, neighbors will get used multiple times
-  // thus allowing for degenerate connections to be found.
-  std::vector<viskores::Id> neighborIndex(nNodes);
-  for (size_t k = nPoloidalNodes.size() - 1; k > 0; --k)
-  {
-    for (size_t j = 0; j < static_cast<size_t>(nPoloidalNodes[k] - 1); ++j)
-    {
-      // Index of the working node.
-      int l = poloidalIndex[k] + j;
-      auto basePt = coordsPortal.Get(l);
-
-      // Find the node on the adjacent contour that is the closest to
-      // the working node. Brute force search.
-      // Never search the last node because it is the same as the
-      // first node.
-      T minDist = viskores::Infinity<T>();
-      for (size_t i = 0; i < static_cast<size_t>(nPoloidalNodes[k - 1] - 1); i++)
-      {
-        // Index of the test node.
-        viskores::Id m = poloidalIndex[k - 1] + i;
-        auto tmpPt = coordsPortal.Get(m);
-
-        auto dist = viskores::MagnitudeSquared(basePt - tmpPt);
-        if (dist < minDist)
-        {
-          neighborIndex[l] = m;
-          minDist = dist;
-        }
-      }
-    }
-  }
-
-  std::vector<viskores::Id> vtxList;
-  viskores::Id nElements = 0;
-
-  // Work from the outside to the inside because there are more nodes
-  // on the outside. As such, neighbors will get used multiple times
-  // thus allowing for degenerate connections to be found.
-  for (size_t k = nPoloidalNodes.size() - 1; k > 0; k--)
-  {
-    for (size_t j = 0; j < static_cast<size_t>(nPoloidalNodes[k] - 1); j++)
-    {
-      viskores::Id l = poloidalIndex[k] + static_cast<viskores::Id>(j);
-      viskores::Id l1 = (l + 1);
-
-      // Never use the last node cause it is the same as the first node.
-      if (l1 == poloidalIndex[k] + nPoloidalNodes[k] - 1)
-        l1 = poloidalIndex[k];
-
-      // Check for a degenerate triangle
-      if (neighborIndex[l] == neighborIndex[l1])
-      {
-        vtxList.push_back(l);
-        vtxList.push_back(l1);
-        vtxList.push_back(neighborIndex[l]);
-        nElements++;
-      }
-      else
-      {
-        vtxList.push_back(l);
-        vtxList.push_back(l1);
-        vtxList.push_back(neighborIndex[l]);
-        nElements++;
-
-        vtxList.push_back(l1);
-        vtxList.push_back(neighborIndex[l1]);
-        vtxList.push_back(neighborIndex[l]);
-        nElements++;
-      }
-    }
-  }
-
-  std::vector<viskores::Id> connIds;
-  connIds.reserve(nElements * 6 * (this->NumberOfPlanes - 1));
-  for (viskores::Id i = 0; i < this->NumberOfPlanes - 1; i++)
-  {
-    viskores::Id off = i * this->NumberOfPointsPerPlane;
-    viskores::Id off2 = (i + 1) * this->NumberOfPointsPerPlane;
-    for (viskores::Id j = 0; j < nElements; j++)
-    {
-      connIds.push_back(vtxList[j * 3 + 0] + off);
-      connIds.push_back(vtxList[j * 3 + 1] + off);
-      connIds.push_back(vtxList[j * 3 + 2] + off);
-
-      connIds.push_back(vtxList[j * 3 + 0] + off2);
-      connIds.push_back(vtxList[j * 3 + 1] + off2);
-      connIds.push_back(vtxList[j * 3 + 2] + off2);
-    }
-  }
-
-  if (this->PeriodicCellSet)
-  {
-    //Connect the first/last plane.
-    //Uses index-shift to map between flux surfaces.
-    auto indexShiftPortal = indexShift.ReadPortal();
-    std::vector<viskores::Id> pn(this->NumberOfPointsPerPlane, -1);
-    viskores::Id n = igridPortal.GetNumberOfValues();
-    for (viskores::Id gi = 0; gi < n - 1; gi++)
-    {
-      viskores::Id n0 = igridPortal.Get(gi);
-      viskores::Id nn = igridPortal.Get(gi + 1) - 1;
-      viskores::Id shift = static_cast<viskores::Id>(indexShiftPortal.Get(gi));
-
-      for (viskores::Id i = 0; i < (nn - n0); i++)
-      {
-        viskores::Id i0 = i;
-        viskores::Id i1 = i - shift;
-        if (i1 < 0)
-          i1 = i1 + (nn - n0);
-        pn[n0 + i0] = n0 + i1;
-      }
-    }
-
-    viskores::Id offset = nNodes * (this->NumberOfPlanes - 1);
-    for (viskores::Id i = 0; i < nElements; i++)
-    {
-      viskores::Id ids[3] = { connIds[i * 6 + 0], connIds[i * 6 + 1], connIds[i * 6 + 2] };
-      if (!(ids[0] < nNodes && ids[1] < nNodes && ids[2] < nNodes))
-        throw std::runtime_error("Invalid connectivity for GTC Cellset.");
-
-      //plane N-1
-      connIds.push_back(pn[ids[0]] + offset);
-      connIds.push_back(pn[ids[1]] + offset);
-      connIds.push_back(pn[ids[2]] + offset);
-
-      //plane 0
-      connIds.push_back(ids[0]);
-      connIds.push_back(ids[1]);
-      connIds.push_back(ids[2]);
-    }
-  }
-
-  return connIds;
+  // Everything GX needs lives on the "fides/gx" coordinate system; the
+  // Viskores backend synthesizes the quad cells (see ViskoresBuilder).
+  EmitCustom(builder, blocks.append(), "fides/gx", conduit::Node(), {});
 }
-
-void CellSetGTC::ComputeCellSet(viskores::cont::DataSet& dataSet)
-{
-  viskores::cont::ArrayHandle<int> igrid =
-    this->IGridArrays[0].AsArrayHandle<viskores::cont::ArrayHandle<int>>();
-  viskores::cont::ArrayHandle<int> indexShift =
-    this->IndexShiftArrays[0].AsArrayHandle<viskores::cont::ArrayHandle<int>>();
-
-  //These are fortran indices, so need to make it 0 based.
-  //Use Viskores to do this.
-  auto portal = igrid.WritePortal();
-  for (int i = 0; i < portal.GetNumberOfValues(); i++)
-    portal.Set(i, portal.Get(i) - 1);
-
-  auto cs = dataSet.GetCoordinateSystem().GetData();
-  std::vector<viskores::Id> connIds;
-  viskores::Id numCoords = 0;
-  if (cs.IsType<GTCCoordsType32>())
-  {
-    auto coords = cs.AsArrayHandle<GTCCoordsType32>();
-    connIds = this->ComputeConnectivity(coords, igrid, indexShift);
-    numCoords = coords.GetNumberOfValues();
-  }
-  else if (cs.IsType<GTCCoordsType64>())
-  {
-    auto coords = cs.AsArrayHandle<GTCCoordsType64>();
-    connIds = this->ComputeConnectivity(coords, igrid, indexShift);
-    numCoords = coords.GetNumberOfValues();
-  }
-  else
-  {
-    throw std::runtime_error("Unsupported type for GTC coordinates system.");
-  }
-
-  viskores::cont::CellSetSingleType<> cellSet;
-  if (dataSet.GetCellSet().IsValid())
-  {
-    cellSet = dataSet.GetCellSet().AsCellSet<viskores::cont::CellSetSingleType<>>();
-  }
-
-  auto connIdsAH = viskores::cont::make_ArrayHandleMove(std::move(connIds));
-  cellSet.Fill(numCoords, viskores::CELL_SHAPE_WEDGE, 6, connIdsAH);
-  dataSet.SetCellSet(cellSet);
-
-  this->CachedCellSet = cellSet;
-  this->IsCached = true;
-}
-
-std::vector<size_t> CellSetGX::Read(
-  const std::unordered_map<std::string, std::string>& fidesNotUsed(paths),
-  DataSourcesType& fidesNotUsed(sources),
-  const fides::metadata::MetaData& fidesNotUsed(selections),
-  OutputBuilder& fidesNotUsed(builder))
-{
-  // Return a single placeholder token. The real cell set
-  // is constructed in PostRead.
-  std::vector<size_t> cellSets(1, 0);
-  return cellSets;
-}
-
-viskores::Id CellSetGX::GetMetaDataValue(const viskores::cont::DataSet& ds,
-                                         const std::string& fieldNm) const
-{
-  if (!ds.HasField(fieldNm, viskores::cont::Field::Association::WholeDataSet))
-    throw std::runtime_error("Error: CellSetGX missing field " + fieldNm);
-
-  const auto& field =
-    ds.GetField(fieldNm, viskores::cont::Field::Association::WholeDataSet).GetData();
-  if (field.GetNumberOfValues() != 1)
-    throw std::runtime_error("Error: Wrong number of values in field " + fieldNm);
-  if (!field.IsType<viskores::cont::ArrayHandle<viskores::Id>>())
-    throw std::runtime_error("Error: Wrong type in field " + fieldNm);
-
-  return field.AsArrayHandle<viskores::cont::ArrayHandle<viskores::Id>>().ReadPortal().Get(0);
-}
-
-void CellSetGX::ProcessViskores(std::vector<viskores::cont::DataSet>& partitions,
-                                const fides::metadata::MetaData& fidesNotUsed(selections))
-{
-  if (partitions.size() != 1)
-    throw std::runtime_error("Wrong number of datasets.");
-
-  auto& ds = partitions[0];
-
-  viskores::Id numTheta = this->GetMetaDataValue(ds, "num_theta");
-  viskores::Id numZeta = this->GetMetaDataValue(ds, "num_zeta");
-  viskores::Id nfp = this->GetMetaDataValue(ds, "nfp");
-  viskores::Id numSurfaces = this->GetMetaDataValue(ds, "num_surfaces");
-  viskores::Id srfIdxMin = this->GetMetaDataValue(ds, "surface_min_index");
-
-  viskores::Id ptsPerPlane = numTheta;
-  viskores::Id numPlanes = numZeta * nfp;
-  viskores::Id numCellsPerSurface = (ptsPerPlane - 1) * (numPlanes - 1);
-  viskores::Id totNumCells = numSurfaces * numCellsPerSurface;
-
-  //create cell with with empty connection ids.
-  auto cellSet = viskores::cont::CellSetSingleType<>();
-  viskores::cont::ArrayHandle<viskores::Id> connIds, surfaceIndices;
-  connIds.Allocate(totNumCells * 4);
-  cellSet.Fill(ds.GetNumberOfPoints(), viskores::CELL_SHAPE_QUAD, 4, connIds);
-
-  //call worklet to set the point ids for the cellset.
-  // create a cell centered variable with the surface index.
-  viskores::cont::Invoker invoke;
-  fides::datamodel::fusionutil::CalcGXCellSetConnIds worklet(numPlanes, numTheta, srfIdxMin);
-  invoke(worklet, cellSet, connIds, surfaceIndices);
-
-  ds.SetCellSet(cellSet);
-  ds.AddCellField("SurfaceIndex", surfaceIndices);
-
-  //Call CleanGrid filter to remove duplicates and merge points.
-  viskores::filter::clean_grid::CleanGrid cleaner;
-  cleaner.SetMergePoints(true);
-  cleaner.SetCompactPointFields(false);
-  cleaner.SetRemoveDegenerateCells(true);
-  cleaner.SetTolerance(1e-6);
-  ds = cleaner.Execute(ds);
-}
-
-#endif // FIDES_USE_VISKORES
-
 }
 }

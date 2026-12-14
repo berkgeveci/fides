@@ -88,7 +88,10 @@ FIDES_EXPORT KeyType PLANE_SELECTION();
 
 FIDES_EXPORT KeyType READ_AS_MULTIBLOCK();
 
-//Special namespace for fusion related keys.
+/// Options of the Viskores importer for the fusion models (XGC, GTC, GX).
+/// They are passed to fides::ToViskores (fides/viskores/Adapter.h), which
+/// does every fusion transformation; DataSetReader::ReadDataSet ignores
+/// them, and the IR it produces does not depend on them.
 namespace fusion
 {
 /// Key used for specifying planes to be inserted
@@ -102,7 +105,8 @@ FIDES_EXPORT KeyType PLANE_INSERTION();
 FIDES_EXPORT KeyType ADD_R_FIELD();
 
 /// Key used for specifying that the mesh should be periodic
-/// for GTC and XGC data.
+/// for GTC and XGC data. Without it, GTC data is periodic and XGC data is
+/// when the data model says so and its planes cover the whole torus.
 /// Uses fides::metadata::Bool
 FIDES_EXPORT KeyType FUSION_PERIODIC_CELLSET();
 

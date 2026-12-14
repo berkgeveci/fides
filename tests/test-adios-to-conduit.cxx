@@ -10,10 +10,6 @@
 
 #include <fides/FidesOptions.h>
 
-#if !FIDES_USE_CONDUIT
-#error ConfigError: Please, reconfigure with -DFIDES_USE_CONDUIT=ON (and possibly -DConduit_ROOT=<path/to/conduit>)
-#endif
-
 #include <adios2.h>
 #include <conduit.hpp>
 

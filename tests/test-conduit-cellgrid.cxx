@@ -14,27 +14,14 @@
 // fixtures -- every ADIOS attribute name becomes a Conduit Node path
 // verbatim. The cellgrid reader is supposed to discover the same
 // structural metadata it would from a BP file and produce an
-// equivalent vtkCellGrid output.
+// equivalent cell_grid IR.
 
 #include <fides/FidesOptions.h>
 
-#if !FIDES_USE_CONDUIT
-#error ConfigError: Please, reconfigure with -DFIDES_USE_CONDUIT=ON
-#endif
-
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
 #include <fides/ExternalDataRegistry.h>
 #include <fides/FidesTypes.h>
-
-#include <vtkCellAttribute.h>
-#include <vtkCellGrid.h>
-#include <vtkDataArray.h>
-#include <vtkFiltersCellGrid.h>
-#include <vtkIOCellGrid.h>
-#include <vtkPartitionedDataSet.h>
-#include <vtkStringToken.h>
-#include <vtkType.h>
+#include <fides/OutputBuilder.h>
 
 #include "conduit.hpp"
 
@@ -46,7 +33,6 @@
 #include <cstdint>
 #include <iostream>
 #include <memory>
-#include <mutex>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -64,27 +50,9 @@ bool Check(bool ok, const std::string& msg)
   return ok;
 }
 
-/// vtkCellMetadata::NewInstance only returns a usable pointer after
-/// the cellgrid responder registries have been populated. fides
-/// itself does this lazily inside VTKBuilder, but the read path we're
-/// testing exercises the same code, so the call is harmless.
-void EnsureCellGridRegistration()
-{
-  static std::once_flag once;
-  std::call_once(once, []() {
-    vtkFiltersCellGrid::RegisterCellsAndResponders();
-    vtkIOCellGrid::RegisterCellsAndResponders();
-  });
-}
-
-/// Build a Conduit Node carrying the cellgrid layout fides expects:
-/// metadata at top-level paths matching ADIOS attribute names
-/// verbatim, plus variables under "variables/<name>/{data,shape}"
-/// (the default Conduit-side variable layout).
-///
-/// Geometry: one vtkDGHex on the unit cube; eight corner DOFs.
-/// Attributes: shape (HGRAD/C/order 1, DOF-shared on "coordinates")
-/// and a discontinuous scalar0 with eight per-corner values.
+/// Build the one-cell vtkDGHex fixture. \c connDtype selects the requested
+/// connectivity dtype ("" = none, use the buffer's own type); \c lossy
+/// plants an index above the int32 range.
 void BuildCellGridNode(conduit::Node& node, const std::string& connDtype, bool lossy)
 {
   // ---- cellgrid metadata (verbatim ADIOS attribute names) ----
@@ -173,19 +141,50 @@ void BuildCellGridNode(conduit::Node& node, const std::string& connDtype, bool l
   }
 }
 
+const conduit::Node* FindAttribute(const conduit::Node& cg, const std::string& name)
+{
+  if (!cg.has_child("attributes"))
+  {
+    return nullptr;
+  }
+  const conduit::Node& attrs = cg["attributes"];
+  for (conduit::index_t j = 0; j < attrs.number_of_children(); ++j)
+  {
+    if (attrs[j]["name"].as_string() == name)
+    {
+      return &attrs[j];
+    }
+  }
+  return nullptr;
+}
+
+const conduit::Node* FindPerCellType(const conduit::Node& attr, const std::string& cellType)
+{
+  if (!attr.has_child("per_cell_type"))
+  {
+    return nullptr;
+  }
+  const conduit::Node& pct = attr["per_cell_type"];
+  for (conduit::index_t k = 0; k < pct.number_of_children(); ++k)
+  {
+    if (pct[k]["cell_type_name"].as_string() == cellType)
+    {
+      return &pct[k];
+    }
+  }
+  return nullptr;
+}
+
 bool TestConduitCellGridRoundTrip(const std::string& schemaPath,
                                   const std::string& connDtype,
-                                  int expectedConnType,
+                                  fides::DataType expectedConnType,
                                   bool lossy)
 {
-  EnsureCellGridRegistration();
-
   conduit::Node node;
   BuildCellGridNode(node, connDtype, lossy);
 
   // Register the in-memory node with the external data registry.
-  auto wrapped = fides::WrapExternal(&node);
-  std::string token = fides::io::ExternalDataRegistry::Instance().Register(wrapped);
+  std::string token = fides::io::ExternalDataRegistry::Instance().Register(&node);
 
   fides::io::DataSetReader reader(schemaPath);
   const std::unordered_map<std::string, std::string> paths{ { "source", token } };
@@ -196,93 +195,134 @@ bool TestConduitCellGridRoundTrip(const std::string& schemaPath,
   // narrowing does NOT emit the integer-truncation warning (no false positives).
   std::stringstream capturedErr;
   std::streambuf* prevErr = std::cerr.rdbuf(capturedErr.rdbuf());
-  auto container = reader.ReadDataSet(paths, selections, fides::DataSetType::VTK);
+  auto ir = reader.ReadDataSet(paths, selections);
   std::cerr.rdbuf(prevErr);
 
-  auto output = fides::GetAsVTKPDS(*container);
-
-  bool ok = Check(output->GetNumberOfPartitions() == 1,
-                  "expected 1 partition, got " + std::to_string(output->GetNumberOfPartitions()));
-
-  auto* cg = vtkCellGrid::SafeDownCast(output->GetPartitionAsDataObject(0));
-  ok = ok && Check(cg != nullptr, "expected vtkCellGrid partition");
-  if (!cg)
+  const conduit::Node& root = ir->GetOutputNode();
+  bool ok = Check(root.has_child("items") && root["items"].number_of_children() == 1 &&
+                    root["items"][0].has_child("partitions") &&
+                    root["items"][0]["partitions"].number_of_children() == 1,
+                  "expected 1 partition");
+  if (!ok)
   {
     fides::io::ExternalDataRegistry::Instance().Unregister(token);
     return ok;
   }
+  const conduit::Node& part = root["items"][0]["partitions"][0];
+  ok = ok && Check(part.has_child("cell_grid"), "expected a cell_grid partition");
+  if (!part.has_child("cell_grid"))
+  {
+    fides::io::ExternalDataRegistry::Instance().Unregister(token);
+    return ok;
+  }
+  const conduit::Node& cg = part["cell_grid"];
 
   ok = ok &&
-    Check(cg->GetCellAttributeIds().size() == 2,
-          "expected 2 cell attributes, got " + std::to_string(cg->GetCellAttributeIds().size()));
+    Check(cg.has_child("cell_types") && cg["cell_types"].number_of_children() == 1 &&
+            cg["cell_types"][0]["cell_type_name"].as_string() == "vtkDGHex" &&
+            cg["cell_types"][0]["shape_name"].as_string() == "hexahedron",
+          "expected the single cell type vtkDGHex / hexahedron");
 
-  auto* shapeAttr = cg->GetShapeAttribute();
+  ok = ok &&
+    Check(cg.has_child("attributes") && cg["attributes"].number_of_children() == 2,
+          "expected 2 cell attributes, got " +
+            std::to_string(cg.has_child("attributes") ? cg["attributes"].number_of_children() : 0));
+
+  const conduit::Node* shapeAttr = FindAttribute(cg, "shape");
   ok = ok && Check(shapeAttr != nullptr, "missing shape attribute");
+  const conduit::Node* shapeHex = nullptr;
   if (shapeAttr)
   {
-    ok = ok &&
-      Check(shapeAttr->GetName().Data() == std::string("shape"), "shape attribute name mismatch");
-    ok = ok && Check(shapeAttr->GetNumberOfComponents() == 3, "shape components != 3");
-    auto info = shapeAttr->GetCellTypeInfo(vtkStringToken("vtkDGHex"));
-    ok = ok &&
-      Check(info.FunctionSpace.Data() == std::string("HGRAD"),
-            "shape function_space mismatch (" + info.FunctionSpace.Data() + ")");
-    ok = ok && Check(info.Order == 1, "shape order mismatch");
+    ok = ok && Check((*shapeAttr)["is_shape"].to_uint8() == 1, "shape attribute is_shape");
+    ok = ok && Check((*shapeAttr)["components"].to_int32() == 3, "shape components != 3");
+    shapeHex = FindPerCellType(*shapeAttr, "vtkDGHex");
+    ok = ok && Check(shapeHex != nullptr, "shape has no vtkDGHex entry");
+    if (shapeHex)
+    {
+      ok = ok &&
+        Check((*shapeHex)["function_space"].as_string() == "HGRAD",
+              "shape function_space mismatch (" + (*shapeHex)["function_space"].as_string() + ")");
+      ok = ok && Check((*shapeHex)["order"].to_int32() == 1, "shape order mismatch");
+      ok =
+        ok && Check((*shapeHex)["dof_sharing"].as_string() == "coordinates", "shape dof_sharing");
+    }
   }
 
-  auto* scalar0Attr = cg->GetCellAttributeByName("scalar0");
+  const conduit::Node* scalar0Attr = FindAttribute(cg, "scalar0");
   ok = ok && Check(scalar0Attr != nullptr, "missing scalar0 attribute");
   if (scalar0Attr)
   {
-    ok = ok && Check(scalar0Attr->GetNumberOfComponents() == 1, "scalar0 components != 1");
-    auto info = scalar0Attr->GetCellTypeInfo(vtkStringToken("vtkDGHex"));
-    auto* values = info.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("values"));
-    ok = ok && Check(values != nullptr, "scalar0 values array missing");
-    if (values)
+    ok = ok && Check((*scalar0Attr)["is_shape"].to_uint8() == 0, "scalar0 is not the shape");
+    ok = ok && Check((*scalar0Attr)["components"].to_int32() == 1, "scalar0 components != 1");
+    const conduit::Node* hex = FindPerCellType(*scalar0Attr, "vtkDGHex");
+    ok = ok && Check(hex != nullptr, "scalar0 has no vtkDGHex entry");
+    if (hex && hex->has_child("roles") && (*hex)["roles"].has_child("values"))
     {
+      const conduit::Node& role = (*hex)["roles/values"];
       ok = ok &&
-        Check(values->GetNumberOfTuples() == 8,
-              "scalar0 wrong tuple count " + std::to_string(values->GetNumberOfTuples()));
-      bool match = true;
-      for (vtkIdType i = 0; i < 8 && i < values->GetNumberOfTuples(); i++)
+        Check(role["group"].as_string() == "scalar0" &&
+                role["array_name"].as_string() == "dg scalar0",
+              "scalar0 values role group / array_name");
+      fides::Buffer values = fides::BufferFromNode(*ir, role, "data");
+      ok = ok && Check(values.IsValid(), "scalar0 values array missing");
+      if (values.IsValid())
       {
-        if (std::abs(values->GetComponent(i, 0) - (42.0 + i)) > 1e-12)
+        const size_t n = values.NumValues * static_cast<size_t>(values.NumComponents);
+        ok = ok && Check(n == 8, "scalar0 wrong value count " + std::to_string(n));
+        ok = ok && Check(values.Type == fides::DataType::Float64, "scalar0 values are float64");
+        bool match = n == 8 && values.Type == fides::DataType::Float64;
+        for (size_t i = 0; match && i < 8; i++)
         {
-          match = false;
-          break;
+          match =
+            std::abs(values.GetPointer<double>()[i] - (42.0 + static_cast<double>(i))) < 1e-12;
         }
+        ok = ok && Check(match, "scalar0 values mismatch");
       }
-      ok = ok && Check(match, "scalar0 values mismatch");
+    }
+    else
+    {
+      ok = ok && Check(false, "scalar0 values role missing");
     }
   }
 
-  // Here we expecte the VTKBuilder to return VTK-specific fixed-width array types,
-  // not the platform C++ types. A 64-bit integer connectivity must be VTK_TYPE_INT64
-  // (VTK_LONG_LONG); on LP64 the non-canonical VTK_LONG (plain `long`) has no GL
-  // texture format and crashes cell-grid rendering, so it must never appear here.
-  if (shapeAttr)
+  // The IR carries the buffers with the dtype the Conduit source produced:
+  // the requested integer width for connectivity (or the buffer's own
+  // int64 when no dtype was requested) and float64 for the coordinates.
+  if (shapeHex && shapeHex->has_child("roles"))
   {
-    auto shapeInfo = shapeAttr->GetCellTypeInfo(vtkStringToken("vtkDGHex"));
-
-    auto* conn = shapeInfo.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("connectivity"));
-    ok = ok && Check(conn != nullptr, "shape connectivity array missing");
-    if (conn)
+    const conduit::Node& roles = (*shapeHex)["roles"];
+    ok = ok && Check(roles.has_child("connectivity"), "shape connectivity role missing");
+    if (roles.has_child("connectivity"))
     {
-      ok = ok &&
-        Check(conn->GetDataType() == expectedConnType,
-              "connectivity (dtype=" + connDtype + ") is not the expected canonical VTK type " +
-                std::to_string(expectedConnType) + " (got " +
-                std::string(conn->GetDataTypeAsString()) + ")");
+      fides::Buffer conn = fides::BufferFromNode(*ir, roles["connectivity"], "data");
+      ok = ok && Check(conn.IsValid(), "shape connectivity array missing");
+      if (conn.IsValid())
+      {
+        ok = ok &&
+          Check(conn.Type == expectedConnType,
+                "connectivity (dtype=" + connDtype + ") is not the expected type " +
+                  fides::ConvertDataTypeToString(expectedConnType) + " (got " +
+                  fides::ConvertDataTypeToString(conn.Type) + ")");
+        ok = ok &&
+          Check(conn.NumValues * static_cast<size_t>(conn.NumComponents) == 8,
+                "connectivity has 8 corner ids");
+      }
     }
-
-    auto* coords = shapeInfo.GetArrayForRoleAs<vtkDataArray>(vtkStringToken("values"));
-    ok = ok && Check(coords != nullptr, "shape coordinate array missing");
-    if (coords)
+    ok = ok && Check(roles.has_child("values"), "shape values role missing");
+    if (roles.has_child("values"))
     {
-      ok = ok &&
-        Check(coords->GetDataType() == VTK_TYPE_FLOAT64,
-              "coordinates are not canonical VTK_TYPE_FLOAT64 (got " +
-                std::string(coords->GetDataTypeAsString()) + ")");
+      fides::Buffer coords = fides::BufferFromNode(*ir, roles["values"], "data");
+      ok = ok && Check(coords.IsValid(), "shape coordinate array missing");
+      if (coords.IsValid())
+      {
+        ok = ok &&
+          Check(coords.Type == fides::DataType::Float64,
+                "coordinates are not float64 (got " + fides::ConvertDataTypeToString(coords.Type) +
+                  ")");
+        ok = ok &&
+          Check(coords.NumValues * static_cast<size_t>(coords.NumComponents) == 24,
+                "coordinates have 8 x 3 entries");
+      }
     }
   }
 
@@ -324,14 +364,14 @@ int main(int argc, char** argv)
   }
 
   // Run the round-trip for both the common 32-bit connectivity and the 64-bit
-  // case, asserting each comes back as VTK's canonical fixed-width type.
-  bool ok = TestConduitCellGridRoundTrip(argv[1], "int32", VTK_TYPE_INT32, false);
-  ok = ok && TestConduitCellGridRoundTrip(argv[1], "int64", VTK_TYPE_INT64, false);
+  // case, asserting each comes back with the requested width.
+  bool ok = TestConduitCellGridRoundTrip(argv[1], "int32", fides::DataType::Int32, false);
+  ok = ok && TestConduitCellGridRoundTrip(argv[1], "int64", fides::DataType::Int64, false);
   // No dtype node at all: the reader falls back to the buffer's own type (int64).
-  ok = ok && TestConduitCellGridRoundTrip(argv[1], "", VTK_TYPE_INT64, false);
-  // A 64-bit value that exceeds int32 range, read as int32: the array type is
-  // still canonical VTK_TYPE_INT32, but the read must warn that it truncated.
-  ok = ok && TestConduitCellGridRoundTrip(argv[1], "int32", VTK_TYPE_INT32, true);
+  ok = ok && TestConduitCellGridRoundTrip(argv[1], "", fides::DataType::Int64, false);
+  // A 64-bit value that exceeds int32 range, read as int32: the buffer type is
+  // still int32, but the read must warn that it truncated.
+  ok = ok && TestConduitCellGridRoundTrip(argv[1], "int32", fides::DataType::Int32, true);
 
 #if FIDES_USE_MPI
   MPI_Finalize();

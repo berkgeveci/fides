@@ -333,11 +333,13 @@ void ADIOSDataSource::Refresh()
       }
       const auto lastPiece = pieces.back();
       pieces.pop_back();
-      // FidesWriter puts the fields of a single data set in "points/<name>"
-      // and "cells/<name>", next to its own variables, which have no prefix.
-      // A field named like one of those ("points/coordinates" next to
-      // "coordinates") is not the data set of a group "points".
-      if ((pieces.front() == "points" || pieces.front() == "cells") &&
+      // FidesWriter puts the fields of a single data set in "points/<name>",
+      // "cells/<name>" and "field_data/<name>", next to its own variables,
+      // which have no prefix. A field named like one of those
+      // ("points/coordinates" next to "coordinates") is not the data set of
+      // a group "points".
+      if ((pieces.front() == "points" || pieces.front() == "cells" ||
+           pieces.front() == "field_data") &&
           this->AvailVars.count(lastPiece) > 0)
       {
         continue;
@@ -549,16 +551,18 @@ fides::RawArray ReadVariableInternal(std::shared_ptr<adios2::Engine> reader,
   auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
   // BP5 stores a block with no elements, e.g. the cell-grid writer's block
   // for a partition without cells of a cell type, or the data-set writer's
-  // cell blocks for a partition with points but no cells. Read it as an
-  // empty array instead of issuing a Get. (BP4 reports an empty 1-D block
-  // as having one element, so this cannot catch those.)
+  // cell blocks for a partition with points but no cells. Read it as a
+  // typed empty array (the variable's element type, and its component count
+  // for a vector) instead of issuing a Get; the IR keeps it as a typed
+  // zero-length leaf. (BP4 reports an empty 1-D block as having one
+  // element, so this cannot catch those.)
   if (blockId < blocksInfo.size())
   {
     const auto& count = blocksInfo[blockId].Count;
     if (std::find(count.begin(), count.end(), size_t{ 0 }) != count.end())
     {
       const bool isVector = isit == IsVector::Auto ? count.size() == 2 : isit == IsVector::Yes;
-      const int numComponents = isVector ? static_cast<int>(count.back()) : 1;
+      const int numComponents = isVector && count.back() > 0 ? static_cast<int>(count.back()) : 1;
       return fides::RawArray(nullptr, 0, numComponents, fides::GetDataType<VariableType>());
     }
   }

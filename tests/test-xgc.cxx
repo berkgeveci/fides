@@ -8,13 +8,16 @@
 //
 //============================================================================
 
-#include <fides/DataContainer.h>
 #include <fides/DataSetReader.h>
+#include <fides/OutputBuilder.h>
+#include <fides/viskores/Adapter.h>
 
 #include <viskores/cont/ArrayHandleStride.h>
 #include <viskores/cont/CellSetExtrude.h>
 #include <viskores/cont/PartitionedDataSet.h>
 #include <viskores/io/VTKDataSetWriter.h>
+
+#include <conduit.hpp>
 
 #if FIDES_USE_MPI
 #include <mpi.h>
@@ -322,8 +325,8 @@ static void CheckPlaneInsertion(const std::string& dataModelFile)
     fides::metadata::MetaData selections;
     selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
     selections.Set(fides::keys::fusion::PLANE_INSERTION(), fides::metadata::Size(0));
-    auto container = reader.ReadDataSet(selections);
-    auto output = fides::GetAsViskoresPDS(*container);
+    auto ir = reader.ReadDataSet(selections);
+    viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
     if (output.GetNumberOfPartitions() != 1)
       throw std::runtime_error("Zero XGC plane insertion changed the partition count.");
     CheckDataSet(output.GetPartition(0), 4, 4, 0, true);
@@ -334,9 +337,12 @@ static void CheckPlaneInsertion(const std::string& dataModelFile)
   fides::metadata::MetaData selections;
   selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
   selections.Set(fides::keys::fusion::PLANE_INSERTION(), fides::metadata::Size(1));
+  // Plane insertion is an option of the Viskores importer: the read
+  // ignores it, ToViskores rejects it.
+  auto ir = reader.ReadDataSet(selections);
   try
   {
-    reader.ReadDataSet(selections);
+    fides::ToViskores(*ir, selections);
   }
   catch (const std::runtime_error& error)
   {
@@ -346,6 +352,55 @@ static void CheckPlaneInsertion(const std::string& dataModelFile)
   }
   throw std::runtime_error(
     "XGC plane insertion should fail until field-following interpolation exists.");
+}
+
+// The fusion options belong to the Viskores importer: the IR does not
+// depend on them, and one IR gives either periodicity.
+static void CheckOptionsOnlyAtImport(const std::string& multiBlockDataModelFile)
+{
+  fides::metadata::MetaData plain;
+  plain.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+  fides::metadata::MetaData withOptions = plain;
+  withOptions.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), fides::metadata::Bool(false));
+  withOptions.Set(fides::keys::fusion::PLANE_INSERTION(), fides::metadata::Size(0));
+
+  fides::io::DataSetReader reader(multiBlockDataModelFile);
+  reader.ReadMetaData();
+  auto ir = reader.ReadDataSet(plain);
+  fides::io::DataSetReader otherReader(multiBlockDataModelFile);
+  otherReader.ReadMetaData();
+  auto irWithOptions = otherReader.ReadDataSet(withOptions);
+  conduit::Node info;
+  if (ir->GetOutputNode().diff(irWithOptions->GetOutputNode(), info))
+  {
+    throw std::runtime_error("The XGC IR depends on the fusion options: " + info.to_yaml());
+  }
+
+  // Both blocks hold three planes in the IR; the last one holds plane 0
+  // again, which a non-periodic import drops.
+  const conduit::Node& partitions = ir->GetOutputNode()["items"][0]["partitions"];
+  for (conduit::index_t p = 0; p < 2; ++p)
+  {
+    const conduit::Node& cs = partitions[p]["coordinate_system"];
+    if (cs["num_planes_owned"].to_int64() != 3 || cs["num_blocks"].to_int64() != 2 ||
+        cs["num_stored_planes"].to_int64() != 4 ||
+        partitions[p]["cell_set"].has_child("is_periodic"))
+    {
+      throw std::runtime_error("Unexpected XGC IR: " + cs.to_yaml());
+    }
+  }
+
+  for (const bool periodic : { true, false })
+  {
+    fides::metadata::MetaData options;
+    options.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), fides::metadata::Bool(periodic));
+    viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, options);
+    if (output.GetNumberOfPartitions() != 2)
+      throw std::runtime_error("Expected two XGC partitions.");
+    CheckDataSet(output.GetPartition(0), 4, 3, 0, false);
+    CheckDataSet(output.GetPartition(1), 4, periodic ? 3 : 2, 2, false);
+    CheckPointFieldSize(output.GetPartition(1), "dpot");
+  }
 }
 
 static void CheckMultiBlock(const std::string& singleBlockDataModelFile,
@@ -364,14 +419,15 @@ static void CheckMultiBlock(const std::string& singleBlockDataModelFile,
                    fides::metadata::Bool(globalPeriodic));
     selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), fides::metadata::Bool(true));
 
-    auto referenceContainer = referenceReader.ReadDataSet(selections);
-    auto referenceOutput = fides::GetAsViskoresPDS(*referenceContainer);
+    auto referenceIr = referenceReader.ReadDataSet(selections);
+    viskores::cont::PartitionedDataSet referenceOutput =
+      fides::ToViskores(*referenceIr, selections);
     if (referenceOutput.GetNumberOfPartitions() != 1)
       throw std::runtime_error("The single-block XGC reader retained another reader's layout.");
     const auto& reference = referenceOutput.GetPartition(0);
 
-    auto container = reader.ReadDataSet(selections);
-    auto output = fides::GetAsViskoresPDS(*container);
+    auto ir = reader.ReadDataSet(selections);
+    viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
     if (output.GetNumberOfPartitions() != 2)
       throw std::runtime_error("Expected two XGC partitions.");
 
@@ -400,8 +456,8 @@ static void CheckMultiBlock(const std::string& singleBlockDataModelFile,
   selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
   selections.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>({ 1 }));
   selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), fides::metadata::Bool(true));
-  auto container = reader.ReadDataSet(selections);
-  auto output = fides::GetAsViskoresPDS(*container);
+  auto ir = reader.ReadDataSet(selections);
+  viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
   if (output.GetNumberOfPartitions() != 1)
     throw std::runtime_error("Expected one selected XGC partition.");
   CheckDataSet(output.GetPartition(0), 4, 3, 2, false);
@@ -411,8 +467,9 @@ static void CheckMultiBlock(const std::string& singleBlockDataModelFile,
   fides::metadata::MetaData referenceSelections;
   referenceSelections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
   referenceSelections.Set(fides::keys::fusion::ADD_PHI_FIELD(), fides::metadata::Bool(true));
-  auto referenceContainer = referenceReader.ReadDataSet(referenceSelections);
-  auto referenceOutput = fides::GetAsViskoresPDS(*referenceContainer);
+  auto referenceIr = referenceReader.ReadDataSet(referenceSelections);
+  viskores::cont::PartitionedDataSet referenceOutput =
+    fides::ToViskores(*referenceIr, referenceSelections);
   if (referenceOutput.GetNumberOfPartitions() != 1)
     throw std::runtime_error("Expected one reference XGC partition.");
   CheckPartitionMatchesReference(output.GetPartition(0), referenceOutput.GetPartition(0), 4, 2);
@@ -462,8 +519,8 @@ static void CheckReaderReuse(const std::string& singleBlockDataModelFile,
       selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
       selections.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(),
                      fides::metadata::Bool(isPeriodic));
-      auto container = reader.ReadDataSet(selections);
-      auto output = fides::GetAsViskoresPDS(*container);
+      auto ir = reader.ReadDataSet(selections);
+      viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
       if (output.GetNumberOfPartitions() != 1)
         throw std::runtime_error("Reused XGC reader returned the wrong partition count.");
       CheckDataSet(output.GetPartition(0), 4, 4, 0, isPeriodic);
@@ -485,8 +542,8 @@ static void CheckReaderReuse(const std::string& singleBlockDataModelFile,
                      fides::metadata::Vector<size_t>({ blockIds[index] }));
       selections.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(),
                      fides::metadata::Bool(periodicity[index]));
-      auto container = reader.ReadDataSet(selections);
-      auto output = fides::GetAsViskoresPDS(*container);
+      auto ir = reader.ReadDataSet(selections);
+      viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
       if (output.GetNumberOfPartitions() != 1)
         throw std::runtime_error("Reused XGC reader retained an earlier block selection.");
       CheckDataSet(output.GetPartition(0), 4, expectedPlanes[index], expectedStarts[index], false);
@@ -495,8 +552,8 @@ static void CheckReaderReuse(const std::string& singleBlockDataModelFile,
     fides::metadata::MetaData selections;
     selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
     selections.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), fides::metadata::Bool(false));
-    auto container = reader.ReadDataSet(selections);
-    auto output = fides::GetAsViskoresPDS(*container);
+    auto ir = reader.ReadDataSet(selections);
+    viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
     if (output.GetNumberOfPartitions() != 2)
       throw std::runtime_error("Reused XGC reader retained an earlier block selection.");
     CheckDataSet(output.GetPartition(0), 4, 3, 0, false);
@@ -543,8 +600,8 @@ int main(int argc, char** argv)
     selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), addPhi);
     selections.Set(fides::keys::fusion::ADD_PSI_FIELD(), addPsi);
 
-    std::unique_ptr<fides::DataContainer> container = reader.ReadDataSet(selections);
-    viskores::cont::PartitionedDataSet output = fides::GetAsViskoresPDS(*container);
+    auto ir = reader.ReadDataSet(selections);
+    viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
     if (output.GetNumberOfPartitions() != 1)
       throw std::runtime_error("Expected one XGC partition.");
 
@@ -605,8 +662,8 @@ int main(int argc, char** argv)
       break;
     }
 
-    auto container = reader.ReadDataSet(metaData);
-    auto output = fides::GetAsViskoresPDS(*container);
+    auto ir = reader.ReadDataSet(metaData);
+    viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, metaData);
     if (output.GetNumberOfPartitions() != 1)
     {
       std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()
@@ -637,6 +694,7 @@ int main(int argc, char** argv)
 
   CheckMultiBlock(argv[1], argv[2]);
   CheckReaderReuse(argv[1], argv[2]);
+  CheckOptionsOnlyAtImport(argv[2]);
 
 #if FIDES_USE_MPI
   MPI_Finalize();

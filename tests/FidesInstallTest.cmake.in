@@ -35,14 +35,10 @@ if(@FIDES_USE_VISKORES@)
     list(APPEND INSTALL_TEST_ARGS "-DViskores_ROOT=@Viskores_ROOT@")
 endif()
 
-# forward vtk dep path if Fides was built with vtk
-if(@FIDES_USE_VTK@)
-    list(APPEND INSTALL_TEST_ARGS "-DVTK_ROOT=@VTK_ROOT@")
-endif()
-
-# forward conduit dep path if Fides was built with conduit
-if(@FIDES_USE_CONDUIT@)
-    list(APPEND INSTALL_TEST_ARGS "-DConduit_ROOT=@Conduit_ROOT@")
+# forward conduit dep path (Conduit is a required dependency)
+list(APPEND INSTALL_TEST_ARGS "-DConduit_ROOT=@Conduit_ROOT@")
+if(NOT "@Conduit_DIR@" STREQUAL "")
+    list(APPEND INSTALL_TEST_ARGS "-DConduit_DIR=@Conduit_DIR@")
 endif()
 
 # forward mpi paths if necessary
@@ -68,12 +64,7 @@ set(TEST_COMPONENTS "")
 if(@FIDES_USE_VISKORES@)
     list(APPEND TEST_COMPONENTS Viskores)
 endif()
-if(@FIDES_USE_VTK@)
-    list(APPEND TEST_COMPONENTS VTK)
-endif()
-if(@FIDES_USE_CONDUIT@)
-    list(APPEND TEST_COMPONENTS Conduit)
-endif()
+list(APPEND TEST_COMPONENTS Conduit)
 
 # Convert list to string and pass to the clean room configure step
 if(TEST_COMPONENTS)

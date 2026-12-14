@@ -11,15 +11,10 @@
 #ifndef fides_datamodel_Field_H_
 #define fides_datamodel_Field_H_
 
-#include <fides/DataContainer.h>
 #include <fides/FidesTypes.h>
 #include <fides/internal/Array.h>
 #include <fides/internal/DataModel.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
-
-#if FIDES_USE_VISKORES
-#include <viskores/cont/Field.h>
-#endif
 
 namespace fides
 {
@@ -46,14 +41,16 @@ struct Field : public DataModelBase
                             const rapidjson::Value& json,
                             DataSourcesType& sources);
 
-  /// Reads and returns array tokens via the OutputBuilder. The heavy-lifting is
+  /// Reads and appends one field node per block (\c values plus any
+  /// model-specific extras; the caller adds \c name / \c association). The heavy-lifting is
   /// handled by the underlying Array object.
   /// The paths are passed to the \c DataSources to create
   /// file paths. \c selections restrict the data that is loaded.
-  std::vector<size_t> Read(const std::unordered_map<std::string, std::string>& paths,
-                           DataSourcesType& sources,
-                           const fides::metadata::MetaData& selections,
-                           OutputBuilder& builder);
+  void Read(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            OutputBuilder& builder,
+            conduit::Node& blocks);
 
   /// Two-pass plan phase: forwards to the underlying Array.
   void CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
@@ -62,13 +59,12 @@ struct Field : public DataModelBase
                            std::vector<ReadRequest>& out);
 
   /// Two-pass emit phase: forwards to the underlying Array.
-  std::vector<size_t> EmitTokens(const std::unordered_map<std::string, std::string>& paths,
-                                 DataSourcesType& sources,
-                                 const fides::metadata::MetaData& selections,
-                                 const ReadResultMap& results,
-                                 OutputBuilder& builder);
-
-  void PostRead(fides::DataContainer& container, const fides::metadata::MetaData& selections);
+  void Emit(const std::unordered_map<std::string, std::string>& paths,
+            DataSourcesType& sources,
+            const fides::metadata::MetaData& selections,
+            const ReadResultMap& results,
+            OutputBuilder& builder,
+            conduit::Node& blocks);
 
   /// Returns true if this is a wildcard field
   bool IsWildcardField() { return this->WildcardField; }

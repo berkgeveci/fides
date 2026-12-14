@@ -9,8 +9,8 @@
 
 // Tests for PartitionInfo across all common dataset types.
 
-#include <fides/FidesWriter.h>
-#include <fides/PartitionInfo.h>
+#include <fides/internal/FidesWriter.h>
+#include <fides/internal/PartitionInfo.h>
 
 #include <adios2.h>
 
@@ -777,6 +777,31 @@ int TestInvalidPartitions()
     p.ExplicitCoords = coords;
     // Dims still all 0
     if (!ExpectWriteThrows("explicit-structured-zero-dims", p))
+    {
+      return 1;
+    }
+  }
+
+  // Explicit+Structured whose Dims call for more points than it has.
+  {
+    auto p = MakeExplicitStructuredPartition();
+    p.Dims[1] = 2;
+    if (!ExpectWriteThrows("explicit-structured-dims-vs-points", p))
+    {
+      return 1;
+    }
+  }
+
+  // SingleType whose connectivity is not a whole number of cells.
+  {
+    auto p = MakeUnstructuredSinglePartition();
+    auto conn = fides::AllocateRawArray<int64_t>(p.SingleTypeConnectivity.NumValues - 1);
+    for (size_t i = 0; i < conn.NumValues; ++i)
+    {
+      conn.GetWritePointer<int64_t>()[i] = p.SingleTypeConnectivity.GetPointer<int64_t>()[i];
+    }
+    p.SingleTypeConnectivity = conn;
+    if (!ExpectWriteThrows("single-type-ragged-connectivity", p))
     {
       return 1;
     }
