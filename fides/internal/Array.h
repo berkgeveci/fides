@@ -205,6 +205,11 @@ struct Array : public DataModelBase
 
   void SetPartitioning(const std::shared_ptr<UnitPartitioning>& partitioning) override;
 
+  /// Whether \c ProcessJSON accepts \c "array_type": "custom". Only the
+  /// array of a coordinate system is custom: a cell set has its own custom
+  /// type and a field its custom block, and custom arrays do not nest.
+  bool AllowCustom = false;
+
 private:
   /// The specialized array, or a clear error for the placeholder of a
   /// wildcard field that was never expanded.

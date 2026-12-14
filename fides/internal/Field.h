@@ -101,6 +101,10 @@ struct Field : public DataModelBase
   fides::FieldAssociation Association;
 
 private:
+  /// Refuses an \c array of \c "array_type": "custom": a field carries
+  /// custom data in its \c custom block.
+  void RefuseCustomArray(const rapidjson::Value& array) const;
+
   /// Parses the optional \c custom block of a field.
   void ProcessCustom(const rapidjson::Value& json, DataSourcesType& sources);
 

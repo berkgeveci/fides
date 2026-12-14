@@ -352,6 +352,13 @@ void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   }
   else if (arrayType == "custom")
   {
+    if (!this->AllowCustom)
+    {
+      throw std::runtime_error(
+        (this->ObjectName.empty() ? std::string() : this->ObjectName + ": ") +
+        "array_type \"custom\" is only for the array of a coordinate_system: a cell_set is "
+        "custom with \"cell_set_type\": \"custom\", a field has a custom block.");
+    }
     this->ArrayImpl.reset(new ArrayCustom());
   }
   else if (arrayType == "xgc_coordinates" || arrayType == "xgc_field" ||

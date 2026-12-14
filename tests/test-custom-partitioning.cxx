@@ -1533,6 +1533,64 @@ bool TestWildcardCustomRefused()
                "a wildcard field with a custom block is refused: " + error);
 }
 
+/// Only the array of a coordinate system is custom: a field's array, an
+/// array of a custom type, of a cartesian product or of a cell set cannot
+/// be "array_type": "custom".
+bool TestCustomArrayRefused()
+{
+  const std::string custom = R"({"array_type": "custom", "name": "test/inner"})";
+  const std::string basic = R"({"array_type": "basic", "data_source": "source", "variable": "f"})";
+  const std::string coordinates =
+    R"({"array_type": "custom", "name": "test/coordinates", "arrays": {"inner": )" + custom + "}}";
+  auto errorOf =
+    [](const std::string& coordinateArray, const std::string& cellSet, const std::string& fields) {
+      return ErrorOf([&] {
+        fides::io::DataSetReader reader(
+          R"({"m": {"data_sources": [{"name": "source", "filename_mode": "input"}],
+                    "coordinate_system": {"array": )" +
+            coordinateArray + R"(}, "cell_set": )" + cellSet + R"(, "fields": [)" + fields + "]}}",
+          fides::io::DataSetReader::DataModelInput::JSONString);
+      });
+    };
+  const std::string singleType = R"({"cell_set_type": "single_type", "cell_type": "triangle",
+                                     "data_source": "source", "variable": "conn"})";
+  bool ok = true;
+
+  const std::string field = errorOf(
+    basic, singleType, R"({"name": "f", "association": "points", "array": )" + custom + "}");
+  ok &= Check(Contains(field, "field 'f'") && Contains(field, "custom block"),
+              "a field's array cannot be custom: " + field);
+
+  const std::string nested = errorOf(coordinates, singleType, "");
+  ok &= Check(Contains(nested, "coordinate_system array 'inner': array_type \"custom\""),
+              "an array of a custom type cannot be custom: " + nested);
+
+  const std::string axis = errorOf(R"({"array_type": "cartesian_product", "x_array": )" + custom +
+                                     ", \"y_array\": " + basic + ", \"z_array\": " + basic + "}",
+                                   singleType,
+                                   "");
+  ok &= Check(Contains(axis, "coordinate_system x_array: array_type \"custom\""),
+              "an axis of a cartesian product cannot be custom: " + axis);
+
+  const std::string cellSetArray =
+    errorOf(basic,
+            R"({"cell_set_type": "explicit", "cell_types": )" + custom +
+              ", \"number_of_vertices\": " + basic + ", \"connectivity\": " + basic + "}",
+            "");
+  ok &= Check(Contains(cellSetArray,
+                       "array_type \"custom\" is only for the array of a "
+                       "coordinate_system"),
+              "an array of a cell set cannot be custom: " + cellSetArray);
+
+  const std::string customCellSet = errorOf(
+    basic,
+    R"({"cell_set_type": "custom", "name": "test/cells", "arrays": {"inner": )" + custom + "}}",
+    "");
+  ok &= Check(Contains(customCellSet, "cell_set array 'inner': array_type \"custom\""),
+              "an array of a custom cell set cannot be custom: " + customCellSet);
+  return ok;
+}
+
 /// The writer refuses a field with a custom block.
 bool TestWriterRefusesCustomField()
 {
@@ -1634,6 +1692,7 @@ int main(int argc, char** argv)
     ok &= TestCollection();
     ok &= TestPredefinedXGCCustomTypes();
     ok &= TestWildcardCustomRefused();
+    ok &= TestCustomArrayRefused();
     ok &= TestWriterRefusesCustomField();
     ok &= TestGXOnIR();
   }

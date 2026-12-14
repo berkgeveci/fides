@@ -95,6 +95,7 @@ void Field::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     throw std::runtime_error(this->ObjectName + " must provide an array object.");
   }
+  this->RefuseCustomArray(json["array"]);
   this->Array = std::make_shared<fides::datamodel::Array>();
   this->Array->ObjectName = "array";
   if (this->WildcardField)
@@ -114,6 +115,17 @@ void Field::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
     this->Array->ProcessJSON(json["array"], sources);
   }
   this->ProcessCustom(json, sources);
+}
+
+void Field::RefuseCustomArray(const rapidjson::Value& array) const
+{
+  if (array.IsObject() && array.HasMember("array_type") && array["array_type"].IsString() &&
+      std::string(array["array_type"].GetString()) == "custom")
+  {
+    throw std::runtime_error("field '" + this->Name +
+                             "': its array cannot be \"array_type\": \"custom\": put the "
+                             "field's custom data in its custom block.");
+  }
 }
 
 void Field::ProcessCustom(const rapidjson::Value& json, DataSourcesType& sources)
@@ -200,6 +212,7 @@ void Field::ProcessExpandedField(const std::string& name,
     throw std::runtime_error(this->ObjectName + " provided unknown association: " + assoc);
   }
   this->Array.reset();
+  this->RefuseCustomArray(json["array"]);
   this->Array = std::make_shared<fides::datamodel::Array>();
   this->Array->ObjectName = "array";
   this->Array->ProcessJSON(json["array"], sources);

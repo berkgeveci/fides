@@ -30,6 +30,7 @@ void CoordinateSystem::ProcessJSON(const rapidjson::Value& json, DataSourcesType
   // The array's messages name the coordinate system: "coordinate_system must
   // provide a data_source", "coordinate_system array 'x' could not be read".
   this->Array->ObjectName = this->ObjectName;
+  this->Array->AllowCustom = true;
   this->Array->ProcessJSON(json["array"], sources);
 }
 

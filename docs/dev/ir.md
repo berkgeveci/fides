@@ -329,7 +329,10 @@ other failure to read them is an error, as it is for the
 other entries. An array or value that is not optional and cannot be
 read is an error, never left out. Names are namespaced (`fides/xgc`);
 built-in types never contain a `/`, which is what `fides::IsCustomType`
-tests.
+tests. Only the array of a coordinate system can be `"array_type":
+"custom"`: the parser refuses it for a field's array (a field's custom data
+goes in its `custom` block) and for the arrays inside a custom type, a
+cartesian product or a cell set.
 
 A consumer that does not know a custom type must refuse it with an error
 naming the type, never ignore it. `DataSetReader::GetCustomTypes()` lists
