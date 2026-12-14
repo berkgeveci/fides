@@ -103,6 +103,12 @@ bool DataModelBase::HasVariable(const std::unordered_map<std::string, std::strin
   {
     return true;
   }
+  // Read step by step, the steps after the one a static variable was read
+  // in need not hold it: they use the cached value.
+  if (this->IsStatic && this->HasCachedRead(paths, sources, selections))
+  {
+    return true;
+  }
   const auto& ds = sources[this->DataSourceName];
   ds->OpenSource(paths, this->DataSourceName);
   try
@@ -138,6 +144,15 @@ bool DataModelBase::HasVariable(const std::unordered_map<std::string, std::strin
     // (a Conduit scalar has data but no shape): the read decides.
     return true;
   }
+}
+
+bool DataModelBase::HasCachedRead(const std::unordered_map<std::string, std::string>&,
+                                  DataSourcesType&,
+                                  const fides::metadata::MetaData& selections)
+{
+  // Values (ValueBase) cache with IsVector::Auto.
+  return this->IsStatic && !this->Cache.empty() &&
+    (this->CacheKey == ReadCacheKey(selections, true, fides::io::IsVector::Auto));
 }
 
 std::vector<fides::RawArray> DataModelBase::ReadSelf(

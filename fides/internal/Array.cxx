@@ -466,6 +466,36 @@ void EmitValues(const std::vector<fides::RawArray>& rawArrays,
     builder.BindBuffer(blocks.append(), "values", raw);
   }
 }
+
+/// The selections of a shared array's read: the whole array, not the
+/// selected unit groups.
+fides::metadata::MetaData WholeSelections(const fides::metadata::MetaData& selections)
+{
+  fides::metadata::MetaData whole = selections;
+  whole.Remove(fides::keys::BLOCK_SELECTION());
+  whole.Remove(fides::keys::READ_AS_MULTIBLOCK());
+  return whole;
+}
+
+/// The selections of a partitioned array's read for one partition: the
+/// blocks of \c units, as one array.
+fides::metadata::MetaData UnitSelections(const fides::metadata::MetaData& selections,
+                                         const std::vector<size_t>& units)
+{
+  fides::metadata::MetaData unitSelections = selections;
+  unitSelections.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>(units));
+  unitSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), fides::metadata::Bool(true));
+  return unitSelections;
+}
+
+std::string GroupOf(const fides::metadata::MetaData& selections)
+{
+  if (selections.Has(fides::keys::GROUP_SELECTION()))
+  {
+    return selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
+  }
+  return std::string();
+}
 } // anonymous namespace
 
 void ArrayBasic::Read(const std::unordered_map<std::string, std::string>& paths,
@@ -508,11 +538,7 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
   if (this->Distribution == DistributionType::Unspecified ||
       this->Distribution == DistributionType::Auto)
   {
-    std::string group;
-    if (selections.Has(fides::keys::GROUP_SELECTION()))
-    {
-      group = selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
-    }
+    const std::string group = GroupOf(selections);
     auto decided = this->StaticIsPartitioned.find(group);
     if (this->IsStatic && decided != this->StaticIsPartitioned.end())
     {
@@ -553,10 +579,7 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
   if (!partitioned)
   {
     // One array, bound in every partition.
-    fides::metadata::MetaData whole = selections;
-    whole.Remove(fides::keys::BLOCK_SELECTION());
-    whole.Remove(fides::keys::READ_AS_MULTIBLOCK());
-    auto raw = this->ReadSelf(paths, sources, whole, this->IsVector);
+    auto raw = this->ReadSelf(paths, sources, WholeSelections(selections), this->IsVector);
     if (raw.empty())
     {
       return;
@@ -591,10 +614,7 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
   {
     const auto units =
       this->Partitioning->UnitsToRead(entry.second, this->ExtraUnits, numberOfUnits);
-    fides::metadata::MetaData unitSelections = selections;
-    unitSelections.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>(units));
-    unitSelections.Set(fides::keys::READ_AS_MULTIBLOCK(), fides::metadata::Bool(true));
-    auto raw = this->ReadUnits(paths, sources, unitSelections);
+    auto raw = this->ReadUnits(paths, sources, UnitSelections(selections, units));
     if (raw.empty())
     {
       // The variable is not in the selected step: no partition gets the
@@ -645,6 +665,58 @@ std::vector<fides::RawArray> ArrayBasic::ReadUnits(
     this->UnitsCache.emplace_back(cacheKey, raw);
   }
   return raw;
+}
+
+bool ArrayBasic::HasCachedRead(const std::unordered_map<std::string, std::string>& paths,
+                               DataSourcesType& sources,
+                               const fides::metadata::MetaData& selections)
+{
+  if (!this->IsStatic)
+  {
+    return false;
+  }
+  if (!this->Partitioning)
+  {
+    return !this->Cache.empty() &&
+      (this->CacheKey == ReadCacheKey(selections, true, this->IsVector));
+  }
+  // Shared or partitioned as ReadDistributed reads it; with "auto", as
+  // decided at the array's first read (before it, nothing is cached).
+  bool partitioned = this->Distribution == DistributionType::Partitioned;
+  if (this->Distribution == DistributionType::Unspecified ||
+      this->Distribution == DistributionType::Auto)
+  {
+    auto decided = this->StaticIsPartitioned.find(GroupOf(selections));
+    if (decided == this->StaticIsPartitioned.end())
+    {
+      return false;
+    }
+    partitioned = decided->second;
+  }
+  if (!partitioned)
+  {
+    return !this->Cache.empty() &&
+      (this->CacheKey == ReadCacheKey(WholeSelections(selections), true, this->IsVector));
+  }
+  const int64_t numberOfUnits = this->Partitioning->NumberOfUnits(paths, sources, selections);
+  const auto selected = this->Partitioning->Selected(paths, sources, selections);
+  if (selected.empty())
+  {
+    return false;
+  }
+  for (const auto& entry : selected)
+  {
+    const auto units =
+      this->Partitioning->UnitsToRead(entry.second, this->ExtraUnits, numberOfUnits);
+    const ReadCacheKey cacheKey(UnitSelections(selections, units), true, fides::io::IsVector::No);
+    if (std::none_of(this->UnitsCache.begin(),
+                     this->UnitsCache.end(),
+                     [&cacheKey](const auto& cached) { return cached.first == cacheKey; }))
+    {
+      return false;
+    }
+  }
+  return true;
 }
 
 ReadRequest ArrayBasic::MakeReadRequest(const fides::metadata::MetaData& selections) const

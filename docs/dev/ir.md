@@ -323,7 +323,9 @@ read and are the same in every partition: with a partitioning,
 are left out when the source does not hold their variable in the step the
 read is for: the selected step by random access (whatever step the engine
 is at), the current step when reading step by step, and any step for a
-static one. Any other failure to read them is an error, as it is for the
+static one. Read step by step, a static one is there from the first step
+that holds it on: the later steps keep the value read in that step. Any
+other failure to read them is an error, as it is for the
 other entries. An array or value that is not optional and cannot be
 read is an error, never left out. Names are namespaced (`fides/xgc`);
 built-in types never contain a `/`, which is what `fides::IsCustomType`

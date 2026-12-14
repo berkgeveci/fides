@@ -39,7 +39,6 @@
 #include <functional>
 #include <iostream>
 #include <map>
-#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -687,7 +686,8 @@ std::int32_t ScalarOf(size_t step)
 /// (one block per unit) and "once_scalar" in step 1, and "late" and
 /// "late_scalar" in step 2. Their values are those of "f" and \c ScalarOf
 /// of the step that holds them. "params" is a single block of two values,
-/// {step, 0.5}, in every step.
+/// {step, 0.5}, in every step, and "once_shared" that of step 1 in step 1
+/// only.
 void WriteSparse(const std::string& engine)
 {
   std::error_code ec;
@@ -697,6 +697,7 @@ void WriteSparse(const std::string& engine)
   io.SetEngine(engine);
   auto nunits = io.DefineVariable<std::int32_t>("nunits");
   auto params = io.DefineVariable<double>("params", {}, {}, { 2 });
+  auto onceShared = io.DefineVariable<double>("once_shared", {}, {}, { 2 });
   const std::vector<std::string> arrays{ "f", "early", "once", "late" };
   const std::vector<std::string> scalars{ "early_scalar", "once_scalar", "late_scalar" };
   for (const auto& name : arrays)
@@ -715,6 +716,10 @@ void WriteSparse(const std::string& engine)
     writer.Put(io.InquireVariable<std::int32_t>(scalars[step]), ScalarOf(step), adios2::Mode::Sync);
     const std::vector<double> paramValues{ static_cast<double>(step), 0.5 };
     writer.Put(params, paramValues.data(), adios2::Mode::Sync);
+    if (step == 1)
+    {
+      writer.Put(onceShared, paramValues.data(), adios2::Mode::Sync);
+    }
     for (size_t unit = 0; unit < NumUnits; ++unit)
     {
       std::vector<double> values(NumPoints);
@@ -730,19 +735,28 @@ void WriteSparse(const std::string& engine)
   writer.Close();
 }
 
-/// A data model over \c SparseFile: the partitioning of \c Body, a custom
-/// coordinate system with "f" and \c extraArrays, and \c extraValues.
-std::string SparseModel(const std::string& extraArrays, const std::string& extraValues)
+/// A data model over \c SparseFile: the partitioning of \c Body (unless
+/// \c partitioned is false: then each of the four blocks of "f" is a
+/// partition), a custom coordinate system with "f" and \c extraArrays, and
+/// \c extraValues.
+std::string SparseModel(const std::string& extraArrays,
+                        const std::string& extraValues,
+                        bool partitioned = true)
 {
-  return R"({"sparse": {
-    "data_sources": [{"name": "source", "filename_mode": "input"}],
+  const std::string partitioning = partitioned ? R"(
     "partitioning": {"type": "unit_groups",
                      "count": {"source": "scalar", "data_source": "source", "variable": "nunits"},
-                     "group_size": 2, "overlap": 1, "wrap": true},
+                     "group_size": 2, "overlap": 1, "wrap": true},)"
+                                               : "";
+  const std::string distribution = partitioned ? R"(,
+                              "distribution": "partitioned")"
+                                               : "";
+  return R"({"sparse": {
+    "data_sources": [{"name": "source", "filename_mode": "input"}],)" +
+    partitioning + R"(
     "coordinate_system": {"array": {"array_type": "custom", "name": "test/units",
-      "arrays": {"f_values": {"array_type": "basic", "data_source": "source", "variable": "f",
-                              "distribution": "partitioned"})" +
-    extraArrays + R"(},
+      "arrays": {"f_values": {"array_type": "basic", "data_source": "source", "variable": "f")" +
+    distribution + "}" + extraArrays + R"(},
       "values": {"count": {"source": "scalar", "data_source": "source", "variable": "nunits"})" +
     extraValues + R"(}}},
     "cell_set": {"cell_set_type": "custom", "name": "test/units"},
@@ -750,30 +764,47 @@ std::string SparseModel(const std::string& extraArrays, const std::string& extra
                 "array": {"array_type": "basic", "data_source": "source", "variable": "f"}}]}})";
 }
 
-/// Checks the optional entries of \c ir, read from step \c step: the arrays
-/// and values of a variable the step holds are read, the others left out.
-/// \c once, when given, is whether the static "once_value" is there.
+/// The units of each partition of \c SparseModel(..., partitioned).
+std::vector<std::vector<size_t>> SparseUnits(bool partitioned)
+{
+  if (partitioned)
+  {
+    return { { 0, 1, 2 }, { 2, 3, 0 } };
+  }
+  return { { 0 }, { 1 }, { 2 }, { 3 } };
+}
+
+/// Checks the optional entries of \c ir, read from step \c step, whose
+/// partitions hold \c units: the arrays and values of a variable the step
+/// holds are read, the others left out. The static entries of a variable
+/// written in step 0 are there in every step, as is the non-optional
+/// static "early_required_*"; \c once is whether those of a variable
+/// written in step 1 are.
 bool CheckOptionalStep(const fides::OutputBuilder& ir,
                        size_t step,
-                       std::optional<bool> once,
+                       bool once,
+                       const std::vector<std::vector<size_t>>& units,
                        const std::string& label)
 {
   const conduit::Node& parts = irtest::Partitions(FirstItem(ir));
-  if (!Check(parts.number_of_children() == 2, label + ": two partitions"))
+  if (!Check(parts.number_of_children() == static_cast<conduit::index_t>(units.size()),
+             label + ": " + std::to_string(units.size()) + " partitions"))
   {
     return false;
   }
   bool ok = true;
-  const std::vector<std::vector<size_t>> units{ { 0, 1, 2 }, { 2, 3, 0 } };
   const auto values = [step](size_t unit, size_t i) { return FValue(step, unit, i); };
-  for (conduit::index_t p = 0; p < 2; ++p)
+  const auto early = [](size_t unit, size_t i) { return FValue(0, unit, i); };
+  const auto onceValues = [](size_t unit, size_t i) { return FValue(1, unit, i); };
+  for (conduit::index_t p = 0; p < parts.number_of_children(); ++p)
   {
     const conduit::Node& cs = parts[p]["coordinate_system"];
     const auto& u = units[static_cast<size_t>(p)];
+    const std::string partition = label + ", partition " + std::to_string(p);
     for (const auto& entry : { std::make_pair(std::string("early"), size_t{ 0 }),
                                std::make_pair(std::string("late"), size_t{ 2 }) })
     {
-      const std::string where = label + ", partition " + std::to_string(p) + ", " + entry.first;
+      const std::string where = partition + ", " + entry.first;
       const std::string array = entry.first + "_values";
       const std::string value = entry.first + "_value";
       if (entry.second == step)
@@ -788,12 +819,27 @@ bool CheckOptionalStep(const fides::OutputBuilder& ir,
                     where + ": left out of a step that does not hold it");
       }
     }
+    for (const std::string& name : { std::string("early_static"), std::string("early_required") })
+    {
+      ok &= Check(cs.has_child(name + "_values") &&
+                    ValuesOf(ir, cs, name + "_values") == Expected(u, early) &&
+                    cs.has_child(name + "_value") && cs[name + "_value"].to_int64() == ScalarOf(0),
+                  partition + ", " + name + ": the static entries of step 0");
+    }
     if (once)
     {
-      ok &= Check(cs.has_child("once_value") == *once &&
-                    (!*once || cs["once_value"].to_int64() == ScalarOf(1)),
-                  label + ", partition " + std::to_string(p) + ": the static once_value " +
-                    (*once ? "read from step 1" : "left out"));
+      ok &= Check(cs.has_child("once_values") &&
+                    ValuesOf(ir, cs, "once_values") == Expected(u, onceValues) &&
+                    cs.has_child("once_shared_values") &&
+                    ValuesOf(ir, cs, "once_shared_values") == std::vector<double>{ 1.0, 0.5 } &&
+                    cs.has_child("once_value") && cs["once_value"].to_int64() == ScalarOf(1),
+                  partition + ": the static entries read from step 1");
+    }
+    else
+    {
+      ok &= Check(!cs.has_child("once_values") && !cs.has_child("once_shared_values") &&
+                    !cs.has_child("once_value"),
+                  partition + ": the static entries of step 1 left out");
     }
   }
   return ok;
@@ -802,63 +848,83 @@ bool CheckOptionalStep(const fides::OutputBuilder& ir,
 /// "optional": true leaves out an entry whose variable is not in the step
 /// the read is for: the selected step by random access, whatever step the
 /// engine is at, and the current step step by step. A static one is left
-/// out only when no step holds it. Both engines are read: counting the
-/// blocks of the engine's current step, BP4 (absolute steps) found none of
-/// a variable missing from step 0, where BP5 (steps relative to the
-/// variable's) found those of its first step.
+/// out only when no step holds it, and step by step, from the steps before
+/// the first that holds it: from there on, it keeps the value read in that
+/// step (partitioned, shared or without a partitioning). Both engines are
+/// read: counting the blocks of the engine's current step, BP4 (absolute
+/// steps) found none of a variable missing from step 0, where BP5 (steps
+/// relative to the variable's) found those of its first step.
 bool TestOptionalAtStep(const std::string& engine)
 {
   bool ok = true;
   WriteSparse(engine);
-  const std::string model = SparseModel(R"(,
+  const std::string arrays = R"(,
         "early_values": {"array_type": "basic", "data_source": "source", "variable": "early",
                          "optional": true},
         "late_values": {"array_type": "basic", "data_source": "source", "variable": "late",
-                        "optional": true})",
-                                        R"(,
+                        "optional": true},
+        "early_static_values": {"array_type": "basic", "data_source": "source",
+                                "variable": "early", "static": true, "optional": true},
+        "early_required_values": {"array_type": "basic", "data_source": "source",
+                                  "variable": "early", "static": true},
+        "once_values": {"array_type": "basic", "data_source": "source", "variable": "once",
+                        "static": true, "optional": true},
+        "once_shared_values": {"array_type": "basic", "data_source": "source",
+                               "variable": "once_shared", "static": true, "optional": true})";
+  const std::string values = R"(,
         "early_value": {"source": "scalar", "data_source": "source", "variable": "early_scalar",
                         "optional": true},
         "late_value": {"source": "scalar", "data_source": "source", "variable": "late_scalar",
                        "optional": true},
+        "early_static_value": {"source": "scalar", "data_source": "source",
+                               "variable": "early_scalar", "static": true, "optional": true},
+        "early_required_value": {"source": "scalar", "data_source": "source",
+                                 "variable": "early_scalar", "static": true},
         "once_value": {"source": "scalar", "data_source": "source", "variable": "once_scalar",
-                       "static": true, "optional": true})");
+                       "static": true, "optional": true})";
   const Paths paths = { { "source", SparseFile } };
 
-  fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
-  reader.ReadMetaData(paths);
-  for (size_t step : { 2, 0, 1, 2 })
+  for (bool partitioned : { true, false })
   {
-    const std::string label = engine + " optional, random access, step " + std::to_string(step);
-    try
-    {
-      auto ir = irtest::ReadStep(reader, paths, step);
-      ok &= CheckOptionalStep(*ir, step, true, label);
-    }
-    catch (const std::exception& e)
-    {
-      ok &= Check(false, label + ": " + e.what());
-    }
-  }
+    const std::string model = SparseModel(arrays, values, partitioned);
+    const auto units = SparseUnits(partitioned);
+    const std::string kind = engine + (partitioned ? " optional" : " optional, no partitioning");
 
-  fides::io::DataSetReader stepper(model, fides::io::DataSetReader::DataModelInput::JSONString);
-  for (size_t step = 0; step < NumSteps; ++step)
-  {
-    const std::string label = engine + " optional, step by step, step " + std::to_string(step);
-    if (!Check(stepper.PrepareNextStep(paths) == fides::StepStatus::OK, label))
+    fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+    reader.ReadMetaData(paths);
+    for (size_t step : { 2, 0, 1, 2 })
     {
-      return false;
+      const std::string label = kind + ", random access, step " + std::to_string(step);
+      try
+      {
+        auto ir = irtest::ReadStep(reader, paths, step);
+        ok &= CheckOptionalStep(*ir, step, true, units, label);
+      }
+      catch (const std::exception& e)
+      {
+        ok &= Check(false, label + ": " + e.what());
+      }
     }
-    try
+
+    // Step by step only the current step is known: the static entries of
+    // step 1 are not in step 0, and are kept from step 1 on.
+    fides::io::DataSetReader stepper(model, fides::io::DataSetReader::DataModelInput::JSONString);
+    for (size_t step = 0; step < NumSteps; ++step)
     {
-      auto ir = stepper.ReadDataSet(paths, fides::metadata::MetaData());
-      // Step by step only the current step is known: once_value is not
-      // in step 0.
-      ok &=
-        CheckOptionalStep(*ir, step, step == 0 ? std::optional<bool>(false) : std::nullopt, label);
-    }
-    catch (const std::exception& e)
-    {
-      return Check(false, label + ": " + e.what());
+      const std::string label = kind + ", step by step, step " + std::to_string(step);
+      if (!Check(stepper.PrepareNextStep(paths) == fides::StepStatus::OK, label))
+      {
+        return false;
+      }
+      try
+      {
+        auto ir = stepper.ReadDataSet(paths, fides::metadata::MetaData());
+        ok &= CheckOptionalStep(*ir, step, step >= 1, units, label);
+      }
+      catch (const std::exception& e)
+      {
+        return Check(false, label + ": " + e.what());
+      }
     }
   }
   return ok;

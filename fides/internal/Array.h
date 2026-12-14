@@ -276,6 +276,12 @@ struct ArrayBasic : public ArrayBase
                       const fides::metadata::MetaData& selections,
                       std::vector<std::pair<double, double>>& ranges) override;
 
+  /// With a partitioning, a shared array is cached whole and a partitioned
+  /// one per list of units: every selected partition's units must be.
+  bool HasCachedRead(const std::unordered_map<std::string, std::string>& paths,
+                     DataSourcesType& sources,
+                     const fides::metadata::MetaData& selections) override;
+
 private:
   /// Build the \c ReadRequest this ArrayBasic would issue for a given
   /// selections snapshot. Shared by \c CollectReadRequests and
