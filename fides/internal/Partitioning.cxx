@@ -189,9 +189,20 @@ std::vector<std::pair<size_t, UnitRange>> UnitPartitioning::Selected(
     {
       if (id >= groups.size())
       {
+        // Name the group read (a collection item's name), if any.
+        std::string of;
+        if (selections.Has(fides::keys::GROUP_SELECTION()))
+        {
+          const auto& group =
+            selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
+          if (!group.empty())
+          {
+            of = " of '" + group + "'";
+          }
+        }
         throw std::runtime_error("BLOCK_SELECTION has block " + std::to_string(id) +
-                                 ", which is not a unit group of the partitioning: there are " +
-                                 std::to_string(groups.size()) + " groups.");
+                                 ", which is not a unit group of the partitioning" + of +
+                                 ": there are " + std::to_string(groups.size()) + " groups.");
       }
       selected.emplace_back(id, groups[id]);
     }

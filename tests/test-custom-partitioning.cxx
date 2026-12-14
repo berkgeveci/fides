@@ -12,7 +12,9 @@
 // partitioning") over several steps, on the IR alone. The test writes a
 // small BP file with one ADIOS block per unit, so that every value read can
 // be checked: a static partitioned array written only in the first step is
-// read in every step, by random access and step by step.
+// read in every step, by random access and step by step. A second file has
+// ADIOS groups with different unit counts, read as the groups of a single
+// data set and as the items of a datasets[] collection.
 //
 // It also checks, on the test data, GetCustomTypes() for the predefined XGC
 // model and the GX data model read on the IR alone, and that the writer
@@ -34,7 +36,10 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <iostream>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -929,6 +934,198 @@ bool TestGroups()
   return ok;
 }
 
+/// A collection of the groups file: items "a" and "b" with a partitioning
+/// and their own custom types, and "plain", an ordinary data set.
+std::string CollectionModel()
+{
+  return R"({"collection": {
+    "data_sources": [{"name": "source", "filename_mode": "input"}],
+    "datasets": [
+      {"name": "a", )" +
+    GroupBody("test/a", "item a") + R"(},
+      {"name": "b", )" +
+    GroupBody("test/b", "item b") + R"(},
+      {"name": "plain",
+       "coordinate_system": {"array": {"array_type": "basic", "data_source": "source",
+                                       "variable": "points", "is_vector": "true",
+                                       "static": true}},
+       "cell_set": {"cell_set_type": "single_type", "cell_type": "triangle",
+                    "data_source": "source", "variable": "conn", "static": true},
+       "fields": [{"name": "f", "association": "points",
+                   "array": {"array_type": "basic", "data_source": "source",
+                             "variable": "f"}}]}
+    ]}})";
+}
+
+/// Checks the items of a collection read from step \c step: \c units are the
+/// units read of each partitioned item (an item left out is not checked),
+/// and "plain", when read, is its one triangle with the step's "f".
+bool CheckCollection(const fides::OutputBuilder& ir,
+                     size_t step,
+                     const std::map<std::string, std::vector<size_t>>& units,
+                     bool plain,
+                     const std::string& where)
+{
+  bool ok = Check(irtest::Items(ir).number_of_children() ==
+                    static_cast<conduit::index_t>(units.size() + (plain ? 1 : 0)),
+                  where + ": the items read");
+  for (const auto& entry : units)
+  {
+    const conduit::Node* item = irtest::FindItem(ir, entry.first);
+    if (!Check(item != nullptr, where + ": item " + entry.first))
+    {
+      ok = false;
+      continue;
+    }
+    ok &= CheckGroupItem(ir,
+                         *item,
+                         GroupNamed(entry.first),
+                         step,
+                         entry.second,
+                         "test/" + entry.first,
+                         "item " + entry.first,
+                         where + ", item " + entry.first);
+  }
+  if (plain)
+  {
+    const conduit::Node* item = irtest::FindItem(ir, "plain");
+    const conduit::Node* part = nullptr;
+    if (item && irtest::Partitions(*item).number_of_children() == 1)
+    {
+      part = &irtest::Partitions(*item)[0];
+    }
+    const conduit::Node* f = part ? irtest::FindField(*part, "f") : nullptr;
+    ok &= Check(part && !part->has_child("units") && irtest::NumberOfPoints(ir, *part) == 3 &&
+                  irtest::NumberOfCells(ir, *part) == 1 && f &&
+                  ValuesOf(ir, *f, "values") ==
+                    Expected({ 0 }, [step](size_t u, size_t i) { return FValue(step, u, i); }),
+                where + ": the ordinary item");
+  }
+  return ok;
+}
+
+/// Custom types and partitionings in the items of a datasets[] collection,
+/// next to an ordinary item: each item reads its own count, custom types and
+/// values under its name, and block selections apply per item.
+bool TestCollection()
+{
+  bool ok = true;
+  const Paths paths = { { "source", GroupsFile } };
+  using BlockMap = fides::metadata::Map<std::string, std::vector<size_t>>;
+  const auto a = AllUnits(GroupNamed("a"));
+  const auto b = AllUnits(GroupNamed("b"));
+  fides::io::DataSetReader reader(CollectionModel(),
+                                  fides::io::DataSetReader::DataModelInput::JSONString);
+  ok &= Check(reader.GetCustomTypes() == std::set<std::string>{ "test/a", "test/b" },
+              "collection: GetCustomTypes lists the types of every item");
+  reader.ReadMetaData(paths);
+  for (const auto& expected :
+       std::vector<std::pair<std::string, size_t>>{ { "a", 4 }, { "b", 2 }, { "plain", 1 } })
+  {
+    const auto metaData = reader.ReadMetaData(paths, expected.first);
+    ok &=
+      Check(metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS()).NumberOfItems ==
+              expected.second,
+            "collection: NUMBER_OF_BLOCKS of item " + expected.first);
+  }
+
+  auto attempt = [&ok](const std::string& where, const std::function<bool()>& check) {
+    try
+    {
+      ok &= check();
+    }
+    catch (const std::exception& e)
+    {
+      ok &= Check(false, where + ": " + e.what());
+    }
+  };
+  // Step 1 first: the static arrays are only in step 0.
+  for (size_t step : { 1, 0, 1 })
+  {
+    const std::string where = "collection, step " + std::to_string(step);
+    attempt(where, [&] {
+      return CheckCollection(
+        *irtest::ReadStep(reader, paths, step), step, { { "a", a }, { "b", b } }, true, where);
+    });
+  }
+
+  attempt("collection, a block selection per item", [&] {
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::DATASET_BLOCK_SELECTION(),
+                   BlockMap({ { "a", { 3, 1 } }, { "b", { 1 } } }));
+    return CheckCollection(*irtest::ReadStep(reader, paths, 1, selections),
+                           1,
+                           { { "a", { 3, 1 } }, { "b", { 1 } } },
+                           true,
+                           "collection, a block selection per item");
+  });
+  attempt("collection, a block selection for one item", [&] {
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::DATASET_BLOCK_SELECTION(), BlockMap({ { "a", { 2 } } }));
+    return CheckCollection(*irtest::ReadStep(reader, paths, 1, selections),
+                           1,
+                           { { "a", { 2 } }, { "b", b } },
+                           true,
+                           "collection, a block selection for one item");
+  });
+  attempt("collection, a shared block selection", [&] {
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>({ 1, 0 }));
+    fides::metadata::Vector<fides::metadata::String> items;
+    items.Data = { fides::metadata::String("a"), fides::metadata::String("b") };
+    selections.Set(fides::keys::DATASET_SELECTION(), items);
+    return CheckCollection(*irtest::ReadStep(reader, paths, 1, selections),
+                           1,
+                           { { "a", { 1, 0 } }, { "b", { 1, 0 } } },
+                           false,
+                           "collection, a shared block selection");
+  });
+
+  // A unit group that item "b" does not have: refused, naming the item.
+  fides::metadata::MetaData outOfRange;
+  outOfRange.Set(fides::keys::DATASET_BLOCK_SELECTION(),
+                 BlockMap({ { "a", { 3 } }, { "b", { 2 } } }));
+  const std::string error = ErrorOf([&] { irtest::ReadStep(reader, paths, 1, outOfRange); });
+  ok &=
+    Check(Contains(error, "BLOCK_SELECTION has block 2") && Contains(error, "'b'") &&
+            Contains(error, "2 groups"),
+          "collection: a unit group an item does not have is refused, naming the item: " + error);
+  // The reader stays usable, and the items read right after the refusal.
+  attempt("collection, after a refused read", [&] {
+    return CheckCollection(*irtest::ReadStep(reader, paths, 0),
+                           0,
+                           { { "a", a }, { "b", b } },
+                           true,
+                           "collection, after a refused read");
+  });
+
+  // Step by step.
+  fides::io::DataSetReader stepper(CollectionModel(),
+                                   fides::io::DataSetReader::DataModelInput::JSONString);
+  for (size_t step = 0; step < NumSteps; ++step)
+  {
+    const std::string where = "collection, step by step, step " + std::to_string(step);
+    if (!Check(stepper.PrepareNextStep(paths) == fides::StepStatus::OK, where))
+    {
+      return false;
+    }
+    try
+    {
+      ok &= CheckCollection(*stepper.ReadDataSet(paths, fides::metadata::MetaData()),
+                            step,
+                            { { "a", a }, { "b", b } },
+                            true,
+                            where);
+    }
+    catch (const std::exception& e)
+    {
+      // The step was left open, so no further step can be read.
+      return Check(false, where + ": " + e.what());
+    }
+  }
+  return ok;
+}
+
 /// GetCustomTypes() for the predefined XGC model, made from the attributes
 /// of a BP file. The field-following type of dpot comes from the wildcard
 /// field's expansion, which ReadMetaData does: before it, only the
@@ -1066,6 +1263,7 @@ int main(int argc, char** argv)
     ok &= TestCountPerStep();
     WriteGroups();
     ok &= TestGroups();
+    ok &= TestCollection();
     ok &= TestPredefinedXGCCustomTypes();
     ok &= TestWildcardCustomRefused();
     ok &= TestWriterRefusesCustomField();

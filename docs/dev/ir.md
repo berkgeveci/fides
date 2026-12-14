@@ -332,7 +332,8 @@ refuse the data model up front: VTK's IO/Fides refuses every custom type.
 The one exception is the predefined XGC model: the field-following type of
 its `dpot` comes from the file's field attributes, and is listed once
 `ReadMetaData` has read them (its `fides/xgc` is listed from the start).
-The writer does not write custom types.
+In a `datasets[]` collection, it lists the custom types of every item. The
+writer does not write custom types.
 
 **Partitioning.** By default a partition is an ADIOS block. A data model
 may instead group units, the ADIOS blocks of its partitioned arrays (one
@@ -363,6 +364,15 @@ units/start, units/count     the partition's units
 units/total                  the number of units
 units/partitions             the number of groups
 ```
+
+The items of a `datasets[]` collection (or the groups of a file read as
+one item each) may have custom types and a partitioning, the same or their
+own. Each item reads its count, like its arrays and values, under its name
+(`GROUP_SELECTION`), so items may have different numbers of units. Block
+selection applies per item: the item's entry in `DATASET_BLOCK_SELECTION`,
+or else `BLOCK_SELECTION`, selects its unit groups; an item without either
+reads all of them, and a group an item does not have is refused, naming the
+item. `ReadMetaData(paths, name)` gives `NUMBER_OF_BLOCKS` of item `name`.
 
 A basic array of such a data model has a `distribution`: `partitioned` (one
 ADIOS block per unit; a partition reads the blocks of its units, plus

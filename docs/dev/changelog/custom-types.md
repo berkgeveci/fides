@@ -71,5 +71,8 @@ Rules of the new features (`docs/dev/ir.md`):
   one item per group), so groups with different unit counts read right.
 - A `BLOCK_SELECTION` id that is not a unit group is refused.
 - The Viskores importer refuses custom types it does not know, naming them.
-- A partitioning or custom type inside a `datasets[]` item, and a custom
-  block on a wildcard field, are refused when the reader is built.
+- Custom types and a partitioning may be used in the items of a
+  `datasets[]` collection: each item reads its count, arrays and values
+  under its name, and `BLOCK_SELECTION` or the item's entry in
+  `DATASET_BLOCK_SELECTION` selects its unit groups.
+- A custom block on a wildcard field is refused when the reader is built.
