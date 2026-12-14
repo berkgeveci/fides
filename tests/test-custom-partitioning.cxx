@@ -393,7 +393,7 @@ bool TestOptionalAndMissing()
                    "variable": "no_such_variable"})"),
               paths);
   });
-  ok &= Check(Contains(notOptional, "could not be read"),
+  ok &= Check(Contains(notOptional, "coordinate_system array 'absent' could not be read"),
               "an array that is not optional and not in the file is an error: " + notOptional);
 
   // "f" has a block per unit: it cannot be shared by every partition. That
@@ -405,8 +405,10 @@ bool TestOptionalAndMissing()
                 "distribution": "shared", "optional": true})"),
               paths);
   });
-  ok &= Check(Contains(optionalError, "must read as one array"),
-              "a failed read of an optional array is not swallowed: " + optionalError);
+  ok &= Check(
+    Contains(optionalError, "coordinate_system array 'bad' ('f') is shared by every partition") &&
+      Contains(optionalError, "must read as one array"),
+    "a failed read of an optional array is not swallowed: " + optionalError);
   return ok;
 }
 

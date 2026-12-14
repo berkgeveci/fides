@@ -267,7 +267,8 @@ bool TestOptionalAndErrors()
     reader.ReadMetaData(paths);
     reader.ReadDataSet(paths, fides::metadata::MetaData());
   });
-  ok &= Check(Contains(noPartitioning, "need a partitioning"),
+  ok &= Check(Contains(noPartitioning, "coordinate_system ('rz'): distribution") &&
+                Contains(noPartitioning, "need a partitioning"),
               "distribution without a partitioning: " + noPartitioning);
 
   for (const char* removed : { R"("array": {"array_type": "xgc_coordinates", "data_source": "mesh",

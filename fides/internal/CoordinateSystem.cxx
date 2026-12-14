@@ -18,12 +18,18 @@ namespace datamodel
 void CoordinateSystem::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
   this->Array.reset();
+  if (this->ObjectName.empty())
+  {
+    this->ObjectName = "coordinate_system";
+  }
   if (!json.HasMember("array") || !json["array"].IsObject())
   {
     throw std::runtime_error(this->ObjectName + " must provide an array object.");
   }
   this->Array = std::make_shared<fides::datamodel::Array>();
-  this->Array->ObjectName = "array";
+  // The array's messages name the coordinate system: "coordinate_system must
+  // provide a data_source", "coordinate_system array 'x' could not be read".
+  this->Array->ObjectName = this->ObjectName;
   this->Array->ProcessJSON(json["array"], sources);
 }
 

@@ -255,7 +255,7 @@ ArrayBase& Array::Impl() const
       this->Placeholder
         ? "The array of a wildcard field was used before the field was expanded from the "
           "file's attributes."
-        : "The array '" + this->ObjectName + "' was used before its JSON was processed.");
+        : "The " + this->ObjectName + " was used before its JSON was processed.");
   }
   return *this->ArrayImpl;
 }
@@ -1264,6 +1264,7 @@ void ArrayCartesianProduct::ProcessJSON(const rapidjson::Value& json, DataSource
     throw std::runtime_error(this->ObjectName + " must provide a x_array object.");
   }
   this->XArray.reset(new Array());
+  this->XArray->ObjectName = this->ObjectName + " x_array";
   const auto& xarray = json["x_array"];
   this->XArray->ProcessJSON(xarray, sources);
 
@@ -1272,6 +1273,7 @@ void ArrayCartesianProduct::ProcessJSON(const rapidjson::Value& json, DataSource
     throw std::runtime_error(this->ObjectName + " must provide a y_array object.");
   }
   this->YArray.reset(new Array());
+  this->YArray->ObjectName = this->ObjectName + " y_array";
   const auto& yarray = json["y_array"];
   this->YArray->ProcessJSON(yarray, sources);
 
@@ -1280,6 +1282,7 @@ void ArrayCartesianProduct::ProcessJSON(const rapidjson::Value& json, DataSource
     throw std::runtime_error(this->ObjectName + " must provide a z_array object.");
   }
   this->ZArray.reset(new Array());
+  this->ZArray->ObjectName = this->ObjectName + " z_array";
   const auto& zarray = json["z_array"];
   this->ZArray->ProcessJSON(zarray, sources);
 }
