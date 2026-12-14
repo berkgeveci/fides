@@ -303,9 +303,9 @@ std::set<std::string> Array::GetGroupNames(
 
 bool Array::HasVariable(const std::unordered_map<std::string, std::string>& paths,
                         DataSourcesType& sources,
-                        const std::string& groupName)
+                        const fides::metadata::MetaData& selections)
 {
-  return this->Impl().HasVariable(paths, sources, groupName);
+  return this->Impl().HasVariable(paths, sources, selections);
 }
 
 bool Array::GetBlockSelectionForSpatialBounds(

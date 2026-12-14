@@ -190,7 +190,7 @@ struct Array : public DataModelBase
   /// Forwards to the internal ArrayBase subclass.
   bool HasVariable(const std::unordered_map<std::string, std::string>& paths,
                    DataSourcesType& sources,
-                   const std::string& groupName) override;
+                   const fides::metadata::MetaData& selections) override;
 
   bool GetBlockSelectionForSpatialBounds(const std::unordered_map<std::string, std::string>& paths,
                                          DataSourcesType& sources,

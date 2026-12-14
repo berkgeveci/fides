@@ -92,7 +92,7 @@ struct Value : public DataModelBase
   /// Forwards to the underlying ValueBase implementation.
   bool HasVariable(const std::unordered_map<std::string, std::string>& paths,
                    DataSourcesType& sources,
-                   const std::string& groupName) override;
+                   const fides::metadata::MetaData& selections) override;
 
 private:
   std::unique_ptr<ValueBase> ValueImpl = nullptr;

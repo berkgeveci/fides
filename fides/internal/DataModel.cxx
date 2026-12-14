@@ -97,7 +97,7 @@ bool DataModelBase::ReadCacheKey::operator==(const ReadCacheKey& other) const
 
 bool DataModelBase::HasVariable(const std::unordered_map<std::string, std::string>& paths,
                                 DataSourcesType& sources,
-                                const std::string& groupName)
+                                const fides::metadata::MetaData& selections)
 {
   if (this->DataSourceName.empty() || this->VariableName.empty())
   {
@@ -107,6 +107,29 @@ bool DataModelBase::HasVariable(const std::unordered_map<std::string, std::strin
   ds->OpenSource(paths, this->DataSourceName);
   try
   {
+    if (ds->GetBackendType() == fides::io::DataSourceBackend::ADIOS)
+    {
+      // The variable's blocks in the step the read is for, chosen as the
+      // read chooses it: GetNumberOfBlocks counts those of the engine's
+      // current step, which in random access is not the selected one. A
+      // static variable is read from the first step that holds it.
+      fides::metadata::MetaData stepSelections = selections;
+      stepSelections.Remove(fides::keys::BLOCK_SELECTION());
+      stepSelections.Remove(fides::keys::READ_AS_MULTIBLOCK());
+      if (this->IsStatic)
+      {
+        stepSelections.Remove(fides::keys::STEP_SELECTION());
+      }
+      return !ds->GetVariableDimensions(
+                  this->VariableName, stepSelections, fides::FieldAssociation::Cells)
+                .empty();
+    }
+    // A Conduit node has no steps.
+    std::string groupName;
+    if (selections.Has(fides::keys::GROUP_SELECTION()))
+    {
+      groupName = selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
+    }
     return ds->GetNumberOfBlocks(this->VariableName, groupName) > 0;
   }
   catch (const std::exception&)

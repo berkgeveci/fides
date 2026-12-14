@@ -91,9 +91,9 @@ std::set<std::string> Value::GetGroupNames(
 
 bool Value::HasVariable(const std::unordered_map<std::string, std::string>& paths,
                         DataSourcesType& sources,
-                        const std::string& groupName)
+                        const fides::metadata::MetaData& selections)
 {
-  return this->ValueImpl->HasVariable(paths, sources, groupName);
+  return this->ValueImpl->HasVariable(paths, sources, selections);
 }
 
 void ValueVariableDimensions::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)

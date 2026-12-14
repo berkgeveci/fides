@@ -61,9 +61,11 @@ refuse the data model. VTK does.
 
 Rules of the new features (`docs/dev/ir.md`):
 
-- `"optional": true` covers only an array or value whose variable is not in
-  the source (or not in the selected step); any other failure to read it is
-  an error, and a non-optional entry that cannot be read is always one.
+- `"optional": true` covers only an array or value whose variable the source
+  does not hold in the step the read is for (the selected step by random
+  access, the current one step by step; any step for a static one); any
+  other failure to read it is an error, and a non-optional entry that cannot
+  be read is always one.
 - A `"static": true` array of a partitioned data model is read from the
   first step that holds it, whatever step is selected.
 - A partitioning's `count` read from the data is read in the selected step

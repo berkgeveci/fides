@@ -53,15 +53,6 @@ bool IsOptional(const rapidjson::Value& json, const std::string& what)
   return json["optional"].GetBool();
 }
 
-std::string GroupOf(const fides::metadata::MetaData& selections)
-{
-  if (selections.Has(fides::keys::GROUP_SELECTION()))
-  {
-    return selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
-  }
-  return std::string();
-}
-
 /// The IR name of a child of an array's block node, for an array bound
 /// under \c key: "values" becomes key, "values_<x>" becomes key_<x>.
 std::string RenameForKey(const std::string& child, const std::string& key)
@@ -233,7 +224,7 @@ void CustomObject::ReadValues(const std::unordered_map<std::string, std::string>
     }
     // An optional value may be absent from the source; any other failure
     // to read it is an error.
-    if (entry->Optional && !entry->FromData->HasVariable(paths, sources, GroupOf(selections)))
+    if (entry->Optional && !entry->FromData->HasVariable(paths, sources, selections))
     {
       continue;
     }
@@ -266,7 +257,7 @@ void CustomObject::Read(const std::unordered_map<std::string, std::string>& path
     // An optional array may be absent from the source; any other failure
     // to read it is an error.
     if (this->Arrays[a]->Optional &&
-        !this->Arrays[a]->Array->HasVariable(paths, sources, GroupOf(selections)))
+        !this->Arrays[a]->Array->HasVariable(paths, sources, selections))
     {
       continue;
     }

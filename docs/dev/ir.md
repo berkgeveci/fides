@@ -318,9 +318,11 @@ constants (a boolean becomes uint8, an integer int64, a number float64, a
 string a string) or value objects read from the data (int64 or float64; an
 array when there are several), read in the selected step, or, marked
 `"static": true`, in the first step that holds them. Arrays and values marked `"optional": true`
-are left out when their variable is not in the source (or not in the
-selected step); any other failure to read them is an error, as it is for
-the other entries. An array or value that is not optional and cannot be
+are left out when the source does not hold their variable in the step the
+read is for: the selected step by random access (whatever step the engine
+is at), the current step when reading step by step, and any step for a
+static one. Any other failure to read them is an error, as it is for the
+other entries. An array or value that is not optional and cannot be
 read is an error, never left out. Names are namespaced (`fides/xgc`);
 built-in types never contain a `/`, which is what `fides::IsCustomType`
 tests.
