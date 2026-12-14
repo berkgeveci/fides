@@ -66,8 +66,8 @@ public:
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources);
 
   /// The number of units (reads \c count when it is a Value, in the step
-  /// that \c selections select, without their block selection; within a
-  /// read, see \c BeginRead, only the first time).
+  /// and group that \c selections select, without their block selection;
+  /// within a read, see \c BeginRead, only the first time).
   int64_t NumberOfUnits(const std::unordered_map<std::string, std::string>& paths,
                         DataSourcesType& sources,
                         const fides::metadata::MetaData& selections);
@@ -95,7 +95,8 @@ public:
                                   int64_t extraUnits,
                                   int64_t numberOfUnits) const;
 
-  /// The number of partitions (groups), for the step \c selections select.
+  /// The number of partitions (groups), for the step and group
+  /// \c selections select.
   size_t NumberOfPartitions(const std::unordered_map<std::string, std::string>& paths,
                             DataSourcesType& sources,
                             const fides::metadata::MetaData& selections);

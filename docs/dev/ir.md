@@ -345,15 +345,18 @@ per plane for XGC), into partitions:
 ```
 
 With `count` units (an integer or a value object, read once per
-`ReadDataSet`, in the selected step) there are `count / group_size` groups,
-at least one; the first `count % groups` hold one more unit. With more than one group, each also holds the first `overlap` units
-of the next, and with `wrap` the last group's overlap continues at unit 0
-(without it, the overlap is cut at the end). A single group holds every
-unit and no overlap. `BLOCK_SELECTION` (or the item's entry in
-`DATASET_BLOCK_SELECTION`) selects groups, and `NUMBER_OF_BLOCKS` counts
-them (`ReadMetaData` has no step: it counts those of the first step that
-holds the count); selecting a group that does not exist is refused, as selecting a
-block a variable does not have is. Every partition records its group:
+`ReadDataSet`, in the selected step and in the group read, see
+`GROUP_SELECTION`) there are `count / group_size` groups, at least one;
+the first `count % groups` hold one more unit. With more than one group,
+each also holds the first `overlap` units of the next, and with `wrap` the
+last group's overlap continues at unit 0 (without it, the overlap is cut
+at the end). A single group holds every unit and no overlap.
+`BLOCK_SELECTION` (or the item's entry in `DATASET_BLOCK_SELECTION`)
+selects groups, and `NUMBER_OF_BLOCKS` counts them (`ReadMetaData` has no
+step: it counts those of the first step that holds the count, in the group
+it is asked for); selecting a group that does not exist is refused, as
+selecting a block a variable does not have is. Every partition records its
+group:
 
 ```
 units/start, units/count     the partition's units

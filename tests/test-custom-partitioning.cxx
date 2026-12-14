@@ -667,6 +667,268 @@ bool TestCountPerStep()
   return ok;
 }
 
+/// An ADIOS group of the groups file: its name and number of units. The
+/// values of its arrays are those of the units file plus \c Offset, so that
+/// a value read from another group shows.
+struct UnitGroup
+{
+  std::string Name;
+  size_t Units;
+  double Offset;
+};
+
+const std::string GroupsFile = "custom-units-groups.bp";
+
+const std::vector<UnitGroup>& UnitGroups()
+{
+  static const std::vector<UnitGroup> groups{ { "a", 4, 0.0 }, { "b", 2, 50000.0 } };
+  return groups;
+}
+
+const UnitGroup& GroupNamed(const std::string& name)
+{
+  for (const auto& group : UnitGroups())
+  {
+    if (group.Name == name)
+    {
+      return group;
+    }
+  }
+  throw std::runtime_error("no unit group " + name);
+}
+
+/// Writes \c NumSteps steps of the groups of UnitGroups(), each with its own
+/// unit count: under "<group>/", "nunits" and "f" (one block per unit) in
+/// every step, and "geom" (one block per unit) and "conn" in the first step
+/// only. Also a group "plain" of an ordinary data set: "points" (three 3D
+/// points) and "conn" in the first step, and "f" (three values) in every
+/// step.
+void WriteGroups()
+{
+  std::error_code ec;
+  std::filesystem::remove_all(GroupsFile, ec);
+  adios2::ADIOS adios;
+  auto io = adios.DeclareIO("write-groups");
+  io.SetEngine("BP5");
+  for (const auto& group : UnitGroups())
+  {
+    io.DefineVariable<std::int32_t>(group.Name + "/nunits");
+    io.DefineVariable<double>(group.Name + "/f", {}, {}, { NumPoints });
+    io.DefineVariable<double>(group.Name + "/geom", {}, {}, { NumPoints });
+    io.DefineVariable<std::int64_t>(group.Name + "/conn", {}, {}, { 3 });
+  }
+  auto points = io.DefineVariable<double>("plain/points", {}, {}, { NumPoints, 3 });
+  auto plainConn = io.DefineVariable<std::int64_t>("plain/conn", {}, {}, { 3 });
+  auto plainF = io.DefineVariable<double>("plain/f", {}, {}, { NumPoints });
+  auto writer = io.Open(GroupsFile, adios2::Mode::Write);
+  const std::vector<std::int64_t> conn{ 0, 1, 2 };
+  for (size_t step = 0; step < NumSteps; ++step)
+  {
+    writer.BeginStep();
+    for (const auto& group : UnitGroups())
+    {
+      writer.Put(io.InquireVariable<std::int32_t>(group.Name + "/nunits"),
+                 static_cast<std::int32_t>(group.Units),
+                 adios2::Mode::Sync);
+      for (size_t unit = 0; unit < group.Units; ++unit)
+      {
+        std::vector<double> f(NumPoints);
+        std::vector<double> geom(NumPoints);
+        for (size_t i = 0; i < NumPoints; ++i)
+        {
+          f[i] = FValue(step, unit, i) + group.Offset;
+          geom[i] = GeomValue(unit, i) + group.Offset;
+        }
+        writer.Put(io.InquireVariable<double>(group.Name + "/f"), f.data(), adios2::Mode::Sync);
+        if (step == 0)
+        {
+          writer.Put(
+            io.InquireVariable<double>(group.Name + "/geom"), geom.data(), adios2::Mode::Sync);
+        }
+      }
+      if (step == 0)
+      {
+        writer.Put(
+          io.InquireVariable<std::int64_t>(group.Name + "/conn"), conn.data(), adios2::Mode::Sync);
+      }
+    }
+    std::vector<double> f(NumPoints);
+    for (size_t i = 0; i < NumPoints; ++i)
+    {
+      f[i] = FValue(step, 0, i);
+    }
+    writer.Put(plainF, f.data(), adios2::Mode::Sync);
+    if (step == 0)
+    {
+      const std::vector<double> xyz{ 0, 0, 0, 1, 0, 0, 0, 1, 0 };
+      writer.Put(points, xyz.data(), adios2::Mode::Sync);
+      writer.Put(plainConn, conn.data(), adios2::Mode::Sync);
+    }
+    writer.EndStep();
+  }
+  writer.Close();
+}
+
+/// A data set body over a group of the groups file: one partition per unit
+/// (wrapped), a custom coordinate system \c name with the static "geom"
+/// (partitioned, auto) and the count and \c label as values, a custom cell
+/// set \c name with the static "conn", and the fields "f" (auto) and "f_next"
+/// (partitioned, with the next unit).
+std::string GroupBody(const std::string& name, const std::string& label)
+{
+  return R"(
+    "partitioning": {"type": "unit_groups",
+                     "count": {"source": "scalar", "data_source": "source", "variable": "nunits"},
+                     "wrap": true},
+    "coordinate_system": {"array": {"array_type": "custom", "name": ")" +
+    name + R"(",
+      "arrays": {"geom_values": {"array_type": "basic", "data_source": "source",
+                                 "variable": "geom", "static": true}},
+      "values": {"count": {"source": "scalar", "data_source": "source", "variable": "nunits"},
+                 "label": ")" +
+    label + R"("}}},
+    "cell_set": {"cell_set_type": "custom", "name": ")" +
+    name + R"(",
+      "arrays": {"connectivity": {"array_type": "basic", "data_source": "source",
+                                  "variable": "conn", "static": true}}},
+    "fields": [
+      {"name": "f", "association": "points",
+       "array": {"array_type": "basic", "data_source": "source", "variable": "f"}},
+      {"name": "f_next", "association": "points",
+       "array": {"array_type": "basic", "data_source": "source", "variable": "f",
+                 "distribution": "partitioned", "extra_units": 1}}
+    ])";
+}
+
+/// Checks an item read from step \c step of group \c group with the custom
+/// type \c name and value \c label: one partition per unit of \c units.
+bool CheckGroupItem(const fides::OutputBuilder& ir,
+                    const conduit::Node& item,
+                    const UnitGroup& group,
+                    size_t step,
+                    const std::vector<size_t>& units,
+                    const std::string& name,
+                    const std::string& label,
+                    const std::string& where)
+{
+  const conduit::Node& parts = irtest::Partitions(item);
+  if (!Check(parts.number_of_children() == static_cast<conduit::index_t>(units.size()),
+             where + ": " + std::to_string(units.size()) + " partitions, not " +
+               std::to_string(parts.number_of_children())))
+  {
+    return false;
+  }
+  const auto total = static_cast<conduit::int64>(group.Units);
+  const double offset = group.Offset;
+  const auto f = [step, offset](size_t u, size_t i) { return FValue(step, u, i) + offset; };
+  const auto geom = [offset](size_t u, size_t i) { return GeomValue(u, i) + offset; };
+  bool ok = true;
+  for (size_t p = 0; p < units.size(); ++p)
+  {
+    const conduit::Node& part = parts[static_cast<conduit::index_t>(p)];
+    const size_t unit = units[p];
+    const size_t next = (unit + 1) % group.Units;
+    const auto start = static_cast<conduit::int64>(unit);
+    const conduit::Node& cs = part["coordinate_system"];
+    const conduit::Node* fField = irtest::FindField(part, "f");
+    const conduit::Node* nextField = irtest::FindField(part, "f_next");
+    const std::string at = where + ", partition " + std::to_string(p);
+    ok &= Check(part["units/start"].to_int64() == start && part["units/count"].to_int64() == 1 &&
+                  part["units/total"].to_int64() == total &&
+                  part["units/partitions"].to_int64() == total,
+                at + ": units");
+    ok &= Check(cs["type"].as_string() == name && cs["count"].to_int64() == total &&
+                  cs["label"].as_string() == label && part["cell_set/type"].as_string() == name,
+                at + ": the custom nodes");
+    ok &= Check(ValuesOf(ir, cs, "geom_values") == Expected({ unit }, geom) &&
+                  cs["geom_values_units/start"].to_int64() == start &&
+                  ValuesOf(ir, part["cell_set"], "connectivity").size() == 3,
+                at + ": the static arrays");
+    ok &= Check(fField && ValuesOf(ir, *fField, "values") == Expected({ unit }, f) &&
+                  (*fField)["values_units/start"].to_int64() == start,
+                at + ": f of the step");
+    ok &= Check(nextField && ValuesOf(ir, *nextField, "values") == Expected({ unit, next }, f) &&
+                  (*nextField)["values_units/start"].to_int64() == start &&
+                  (*nextField)["values_units/count"].to_int64() == 2,
+                at + ": f with the next unit");
+  }
+  return ok;
+}
+
+/// All units 0..n-1 of \c group.
+std::vector<size_t> AllUnits(const UnitGroup& group)
+{
+  std::vector<size_t> units(group.Units);
+  for (size_t u = 0; u < group.Units; ++u)
+  {
+    units[u] = u;
+  }
+  return units;
+}
+
+/// A single-data-set schema with a partitioning over a file whose groups
+/// have different unit counts: the count is read in the group read, whether
+/// the groups are read as items or one is selected with GROUP_SELECTION.
+bool TestGroups()
+{
+  bool ok = true;
+  const Paths paths = { { "source", GroupsFile } };
+  const std::string model = R"({"groups": {
+    "data_sources": [{"name": "source", "filename_mode": "input"}],)" +
+    GroupBody("test/units", "group") + "}}";
+  fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+  for (const auto& group : UnitGroups())
+  {
+    const auto metaData = reader.ReadMetaData(paths, group.Name);
+    ok &=
+      Check(metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS()).NumberOfItems ==
+              group.Units,
+            "groups: NUMBER_OF_BLOCKS of group " + group.Name);
+  }
+  for (size_t step : { 1, 0 })
+  {
+    const std::string where = "groups, step " + std::to_string(step);
+    try
+    {
+      // Every group, as an item each.
+      auto ir = irtest::ReadStep(reader, paths, step);
+      for (const auto& group : UnitGroups())
+      {
+        const conduit::Node* item = irtest::FindItem(*ir, group.Name);
+        ok &= Check(item != nullptr, where + ": an item for group " + group.Name) &&
+          CheckGroupItem(*ir,
+                         *item,
+                         group,
+                         step,
+                         AllUnits(group),
+                         "test/units",
+                         "group",
+                         where + ", item " + group.Name);
+      }
+      // One group, selected.
+      for (const auto& group : UnitGroups())
+      {
+        fides::metadata::MetaData selections;
+        selections.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(group.Name));
+        auto one = irtest::ReadStep(reader, paths, step, selections);
+        ok &= CheckGroupItem(*one,
+                             FirstItem(*one),
+                             group,
+                             step,
+                             AllUnits(group),
+                             "test/units",
+                             "group",
+                             where + ", GROUP_SELECTION " + group.Name);
+      }
+    }
+    catch (const std::exception& e)
+    {
+      ok &= Check(false, where + ": " + e.what());
+    }
+  }
+  return ok;
+}
+
 /// GetCustomTypes() for the predefined XGC model, made from the attributes
 /// of a BP file. The field-following type of dpot comes from the wildcard
 /// field's expansion, which ReadMetaData does: before it, only the
@@ -802,6 +1064,8 @@ int main(int argc, char** argv)
     ok &= TestEmptyUnits();
     ok &= TestConduitSource();
     ok &= TestCountPerStep();
+    WriteGroups();
+    ok &= TestGroups();
     ok &= TestPredefinedXGCCustomTypes();
     ok &= TestWildcardCustomRefused();
     ok &= TestWriterRefusesCustomField();

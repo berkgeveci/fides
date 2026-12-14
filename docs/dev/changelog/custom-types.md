@@ -66,6 +66,9 @@ Rules of the new features (`docs/dev/ir.md`):
   an error, and a non-optional entry that cannot be read is always one.
 - A `"static": true` array of a partitioned data model is read from the
   first step that holds it, whatever step is selected.
+- A partitioning's `count` read from the data is read in the selected step
+  and in the group read (`GROUP_SELECTION`, or each group of a file read as
+  one item per group), so groups with different unit counts read right.
 - A `BLOCK_SELECTION` id that is not a unit group is refused.
 - The Viskores importer refuses custom types it does not know, naming them.
 - A partitioning or custom type inside a `datasets[]` item, and a custom

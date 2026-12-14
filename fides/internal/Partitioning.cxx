@@ -94,13 +94,19 @@ int64_t UnitPartitioning::NumberOfUnits(const std::unordered_map<std::string, st
   {
     return this->ConstantCount;
   }
-  // The count is one value for the whole step: it is read in the step of
-  // the read it belongs to, without its block selection.
+  // The count is one value for the whole step: it is read in the step and
+  // the group (a collection item's name) of the read it belongs to, without
+  // its block selection.
   fides::metadata::MetaData countSelections;
   if (selections.Has(fides::keys::STEP_SELECTION()))
   {
     countSelections.Set(fides::keys::STEP_SELECTION(),
                         selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()));
+  }
+  if (selections.Has(fides::keys::GROUP_SELECTION()))
+  {
+    countSelections.Set(fides::keys::GROUP_SELECTION(),
+                        selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()));
   }
   const DataModelBase::ReadCacheKey key(countSelections, false, fides::io::IsVector::Auto);
   if (this->Reading && this->CountOfRead && this->CountOfReadKey == key)
