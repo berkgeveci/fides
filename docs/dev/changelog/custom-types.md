@@ -72,7 +72,9 @@ Rules of the new features (`docs/dev/ir.md`):
 - A partitioning's `count` read from the data is read in the selected step
   and in the group read (`GROUP_SELECTION`, or each group of a file read as
   one item per group), so groups with different unit counts read right.
-- A `BLOCK_SELECTION` id that is not a unit group is refused.
+- A `BLOCK_SELECTION` id that is not a unit group is refused. A custom
+  type's values are the same in every partition, and with a partitioning
+  `BLOCK_SELECTION` does not apply to them.
 - The Viskores importer refuses custom types it does not know, naming them.
 - Custom types and a partitioning may be used in the items of a
   `datasets[]` collection: each item reads its count, arrays and values

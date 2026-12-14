@@ -215,6 +215,15 @@ void CustomObject::ReadValues(const std::unordered_map<std::string, std::string>
                               const fides::metadata::MetaData& selections,
                               conduit::Node& values)
 {
+  // The values are one set for the whole read, bound in every partition.
+  // With a partitioning, BLOCK_SELECTION selects unit groups, which are not
+  // the blocks of a value's variable.
+  fides::metadata::MetaData valueSelections = selections;
+  if (this->Partitioning)
+  {
+    valueSelections.Remove(fides::keys::BLOCK_SELECTION());
+    valueSelections.Remove(fides::keys::READ_AS_MULTIBLOCK());
+  }
   for (auto& entry : this->Values)
   {
     if (!entry->FromData)
@@ -224,13 +233,13 @@ void CustomObject::ReadValues(const std::unordered_map<std::string, std::string>
     }
     // An optional value may be absent from the source; any other failure
     // to read it is an error.
-    if (entry->Optional && !entry->FromData->HasVariable(paths, sources, selections))
+    if (entry->Optional && !entry->FromData->HasVariable(paths, sources, valueSelections))
     {
       continue;
     }
     // Values are small and used right away: read them synchronously.
     std::vector<fides::RawArray> raw =
-      entry->FromData->Read(paths, sources, selections, fides::io::ReadMode::Sync);
+      entry->FromData->Read(paths, sources, valueSelections, fides::io::ReadMode::Sync);
     if (raw.empty() || !raw[0].IsValid())
     {
       if (entry->Optional)

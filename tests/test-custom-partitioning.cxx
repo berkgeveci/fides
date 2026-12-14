@@ -686,7 +686,8 @@ std::int32_t ScalarOf(size_t step)
 /// only: "early" (one block per unit) and "early_scalar" in step 0, "once"
 /// (one block per unit) and "once_scalar" in step 1, and "late" and
 /// "late_scalar" in step 2. Their values are those of "f" and \c ScalarOf
-/// of the step that holds them.
+/// of the step that holds them. "params" is a single block of two values,
+/// {step, 0.5}, in every step.
 void WriteSparse(const std::string& engine)
 {
   std::error_code ec;
@@ -695,6 +696,7 @@ void WriteSparse(const std::string& engine)
   auto io = adios.DeclareIO("write-sparse");
   io.SetEngine(engine);
   auto nunits = io.DefineVariable<std::int32_t>("nunits");
+  auto params = io.DefineVariable<double>("params", {}, {}, { 2 });
   const std::vector<std::string> arrays{ "f", "early", "once", "late" };
   const std::vector<std::string> scalars{ "early_scalar", "once_scalar", "late_scalar" };
   for (const auto& name : arrays)
@@ -711,6 +713,8 @@ void WriteSparse(const std::string& engine)
     writer.BeginStep();
     writer.Put(nunits, static_cast<std::int32_t>(NumUnits), adios2::Mode::Sync);
     writer.Put(io.InquireVariable<std::int32_t>(scalars[step]), ScalarOf(step), adios2::Mode::Sync);
+    const std::vector<double> paramValues{ static_cast<double>(step), 0.5 };
+    writer.Put(params, paramValues.data(), adios2::Mode::Sync);
     for (size_t unit = 0; unit < NumUnits; ++unit)
     {
       std::vector<double> values(NumPoints);
@@ -908,6 +912,52 @@ bool TestStaticAutoAtStep(const std::string& engine)
     try
     {
       ok &= CheckStaticAuto(*irtest::ReadStep(reader, paths, step), label);
+    }
+    catch (const std::exception& e)
+    {
+      ok &= Check(false, label + ": " + e.what());
+    }
+  }
+  return ok;
+}
+
+/// A custom type's values are one set for the whole read, bound in every
+/// partition: with a partitioning, BLOCK_SELECTION selects unit groups, and
+/// a value read from an array does not take them for ADIOS blocks.
+bool TestValuesIgnoreBlockSelection()
+{
+  bool ok = true;
+  WriteSparse("BP5");
+  const std::string model = SparseModel("", R"(,
+        "params": {"source": "array_variable", "data_source": "source", "variable": "params"},
+        "params_dims": {"source": "variable_dimensions", "data_source": "source",
+                        "variable": "params"})");
+  const Paths paths = { { "source", SparseFile } };
+  fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+  reader.ReadMetaData(paths);
+  // Group 1 is the second partition; "params" has a single ADIOS block.
+  fides::metadata::MetaData second;
+  second.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>({ 1 }));
+  for (size_t step : { 2, 1 })
+  {
+    const std::string label = "values and BLOCK_SELECTION, step " + std::to_string(step);
+    try
+    {
+      auto ir = irtest::ReadStep(reader, paths, step, second);
+      const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
+      if (!Check(parts.number_of_children() == 1, label + ": one partition"))
+      {
+        ok = false;
+        continue;
+      }
+      const conduit::Node& cs = parts[0]["coordinate_system"];
+      const conduit::Node& values = cs["params"];
+      const conduit::Node& dims = cs["params_dims"];
+      ok &= Check(parts[0]["units/start"].to_int64() == 2 && values.dtype().is_float64() &&
+                    values.dtype().number_of_elements() == 2 &&
+                    values.as_float64_ptr()[0] == static_cast<double>(step) &&
+                    values.as_float64_ptr()[1] == 0.5 && dims.to_int64() == 2,
+                  label + ": the values of the step's only block");
     }
     catch (const std::exception& e)
     {
@@ -1510,6 +1560,7 @@ int main(int argc, char** argv)
     ok &= TestOptionalAtStep("BP5");
     ok &= TestStaticAutoAtStep("BP4");
     ok &= TestStaticAutoAtStep("BP5");
+    ok &= TestValuesIgnoreBlockSelection();
     WriteGroups();
     ok &= TestGroups();
     ok &= TestCollection();

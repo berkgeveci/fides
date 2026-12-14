@@ -317,7 +317,9 @@ array with one block is bound in every partition. Values are JSON
 constants (a boolean becomes uint8, an integer int64, a number float64, a
 string a string) or value objects read from the data (int64 or float64; an
 array when there are several), read in the selected step, or, marked
-`"static": true`, in the first step that holds them. Arrays and values marked `"optional": true`
+`"static": true`, in the first step that holds them. They are read once per
+read and are the same in every partition: with a partitioning,
+`BLOCK_SELECTION` selects unit groups and does not apply to them. Arrays and values marked `"optional": true`
 are left out when the source does not hold their variable in the step the
 read is for: the selected step by random access (whatever step the engine
 is at), the current step when reading step by step, and any step for a
