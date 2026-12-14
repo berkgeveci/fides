@@ -385,7 +385,7 @@ selected step as there are units). Partitioned arrays need block selection, whic
 engine does not offer. A `"static": true` array, partitioned or shared, is
 read from the first step that holds it, whatever step is selected, as
 without a partitioning (with `auto`, whether it is partitioned is decided
-at its first read). A partitioned or shared array whose variable is not in
+at its first read, from the blocks of that first step). A partitioned or shared array whose variable is not in
 the selected step is absent from every partition, as an array of a data
 model without a partitioning is.
 

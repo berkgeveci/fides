@@ -683,9 +683,10 @@ std::int32_t ScalarOf(size_t step)
 
 /// Writes \c SparseFile with ADIOS2 engine \c engine: "nunits" and "f" (one
 /// block per unit) in every step, and variables written in a single step
-/// only: "early" (one block per unit) and "early_scalar" in step 0,
-/// "once_scalar" in step 1, and "late" and "late_scalar" in step 2. Their
-/// values are those of "f" and \c ScalarOf of the step that holds them.
+/// only: "early" (one block per unit) and "early_scalar" in step 0, "once"
+/// (one block per unit) and "once_scalar" in step 1, and "late" and
+/// "late_scalar" in step 2. Their values are those of "f" and \c ScalarOf
+/// of the step that holds them.
 void WriteSparse(const std::string& engine)
 {
   std::error_code ec;
@@ -694,7 +695,7 @@ void WriteSparse(const std::string& engine)
   auto io = adios.DeclareIO("write-sparse");
   io.SetEngine(engine);
   auto nunits = io.DefineVariable<std::int32_t>("nunits");
-  const std::vector<std::string> arrays{ "f", "early", "late" };
+  const std::vector<std::string> arrays{ "f", "early", "once", "late" };
   const std::vector<std::string> scalars{ "early_scalar", "once_scalar", "late_scalar" };
   for (const auto& name : arrays)
   {
@@ -718,12 +719,7 @@ void WriteSparse(const std::string& engine)
         values[i] = FValue(step, unit, i);
       }
       writer.Put(io.InquireVariable<double>("f"), values.data(), adios2::Mode::Sync);
-      if (step == 0 || step == 2)
-      {
-        writer.Put(io.InquireVariable<double>(step == 0 ? "early" : "late"),
-                   values.data(),
-                   adios2::Mode::Sync);
-      }
+      writer.Put(io.InquireVariable<double>(arrays[step + 1]), values.data(), adios2::Mode::Sync);
     }
     writer.EndStep();
   }
@@ -859,6 +855,63 @@ bool TestOptionalAtStep(const std::string& engine)
     catch (const std::exception& e)
     {
       return Check(false, label + ": " + e.what());
+    }
+  }
+  return ok;
+}
+
+/// Checks the static auto array "once_values" of \c ir: partitioned, with
+/// the values of step 1, the only step that holds it.
+bool CheckStaticAuto(const fides::OutputBuilder& ir, const std::string& label)
+{
+  const conduit::Node& parts = irtest::Partitions(FirstItem(ir));
+  if (!Check(parts.number_of_children() == 2, label + ": two partitions"))
+  {
+    return false;
+  }
+  bool ok = true;
+  const std::vector<std::vector<size_t>> units{ { 0, 1, 2 }, { 2, 3, 0 } };
+  const auto values = [](size_t unit, size_t i) { return FValue(1, unit, i); };
+  for (conduit::index_t p = 0; p < 2; ++p)
+  {
+    const conduit::Node& cs = parts[p]["coordinate_system"];
+    ok &=
+      Check(ValuesOf(ir, cs, "once_values") == Expected(units[static_cast<size_t>(p)], values) &&
+              cs["once_values_units/start"].to_int64() == 2 * p &&
+              cs["once_values_units/count"].to_int64() == 3,
+            label + ", partition " + std::to_string(p) +
+              ": the static array is partitioned, with the values of step 1");
+  }
+  return ok;
+}
+
+/// A static "auto" array is partitioned when the first step that holds it,
+/// which it is read from, has a block per unit: by random access, whatever
+/// step is selected or the engine is at. Both engines are read, as in
+/// \c TestOptionalAtStep. Step by step, the step a static array is first
+/// read in is the first that holds it (TestStaticPartitionedSteps).
+bool TestStaticAutoAtStep(const std::string& engine)
+{
+  bool ok = true;
+  WriteSparse(engine);
+  const std::string model = SparseModel(R"(,
+        "once_values": {"array_type": "basic", "data_source": "source", "variable": "once",
+                        "static": true})",
+                                        "");
+  const Paths paths = { { "source", SparseFile } };
+
+  fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+  reader.ReadMetaData(paths);
+  for (size_t step : { 0, 2, 1, 0 })
+  {
+    const std::string label = engine + " static auto, random access, step " + std::to_string(step);
+    try
+    {
+      ok &= CheckStaticAuto(*irtest::ReadStep(reader, paths, step), label);
+    }
+    catch (const std::exception& e)
+    {
+      ok &= Check(false, label + ": " + e.what());
     }
   }
   return ok;
@@ -1455,6 +1508,8 @@ int main(int argc, char** argv)
     ok &= TestCountPerStep();
     ok &= TestOptionalAtStep("BP4");
     ok &= TestOptionalAtStep("BP5");
+    ok &= TestStaticAutoAtStep("BP4");
+    ok &= TestStaticAutoAtStep("BP5");
     WriteGroups();
     ok &= TestGroups();
     ok &= TestCollection();

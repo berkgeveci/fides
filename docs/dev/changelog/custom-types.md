@@ -67,7 +67,8 @@ Rules of the new features (`docs/dev/ir.md`):
   other failure to read it is an error, and a non-optional entry that cannot
   be read is always one.
 - A `"static": true` array of a partitioned data model is read from the
-  first step that holds it, whatever step is selected.
+  first step that holds it, whatever step is selected; with `"auto"`, it is
+  partitioned when that step has a block per unit.
 - A partitioning's `count` read from the data is read in the selected step
   and in the group read (`GROUP_SELECTION`, or each group of a file read as
   one item per group), so groups with different unit counts read right.

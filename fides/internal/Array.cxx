@@ -525,11 +525,15 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
       // in random access is not the selected one. A static array is read
       // from the first step that holds it, which is what it counts.
       size_t numberOfBlocks = 0;
-      if (!this->IsStatic && selections.Has(fides::keys::STEP_SELECTION()))
+      if (this->IsStatic || selections.Has(fides::keys::STEP_SELECTION()))
       {
         fides::metadata::MetaData stepSelections = selections;
         stepSelections.Remove(fides::keys::BLOCK_SELECTION());
         stepSelections.Remove(fides::keys::READ_AS_MULTIBLOCK());
+        if (this->IsStatic)
+        {
+          stepSelections.Remove(fides::keys::STEP_SELECTION());
+        }
         numberOfBlocks = ds->GetVariableDimensions(
                              this->VariableName, stepSelections, fides::FieldAssociation::Cells)
                            .size();
