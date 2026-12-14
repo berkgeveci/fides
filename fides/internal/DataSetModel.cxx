@@ -217,7 +217,8 @@ size_t DataSetModel::GetNumberOfBlocks(const std::unordered_map<std::string, std
   }
   if (this->Partitioning)
   {
-    return this->Partitioning->NumberOfPartitions(paths, sources);
+    // Outside a read: the count of the first step that holds it.
+    return this->Partitioning->NumberOfPartitions(paths, sources, fides::metadata::MetaData());
   }
   return this->Coordinates->GetNumberOfBlocks(paths, sources, groupName);
 }
@@ -412,7 +413,7 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
   size_t numberOfGroups = 0;
   if (this->Partitioning)
   {
-    numberOfUnits = this->Partitioning->NumberOfUnits(paths, sources);
+    numberOfUnits = this->Partitioning->NumberOfUnits(paths, sources, readSelections);
     numberOfGroups = this->Partitioning->Groups(numberOfUnits).size();
     units = this->Partitioning->Selected(paths, sources, readSelections);
     if (units.size() != static_cast<size_t>(nPartitions))

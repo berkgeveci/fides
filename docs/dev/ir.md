@@ -316,7 +316,8 @@ key. A field's custom node is `fields/[k]/custom/`, with its `type`. An
 array with one block is bound in every partition. Values are JSON
 constants (a boolean becomes uint8, an integer int64, a number float64, a
 string a string) or value objects read from the data (int64 or float64; an
-array when there are several). Arrays and values marked `"optional": true`
+array when there are several), read in the selected step, or, marked
+`"static": true`, in the first step that holds them. Arrays and values marked `"optional": true`
 are left out when their variable is not in the source (or not in the
 selected step); any other failure to read them is an error, as it is for
 the other entries. An array or value that is not optional and cannot be
@@ -344,13 +345,14 @@ per plane for XGC), into partitions:
 ```
 
 With `count` units (an integer or a value object, read once per
-`ReadDataSet`) there are `count / group_size` groups, at least one; the first `count % groups` hold one more
-unit. With more than one group, each also holds the first `overlap` units
+`ReadDataSet`, in the selected step) there are `count / group_size` groups,
+at least one; the first `count % groups` hold one more unit. With more than one group, each also holds the first `overlap` units
 of the next, and with `wrap` the last group's overlap continues at unit 0
 (without it, the overlap is cut at the end). A single group holds every
 unit and no overlap. `BLOCK_SELECTION` (or the item's entry in
 `DATASET_BLOCK_SELECTION`) selects groups, and `NUMBER_OF_BLOCKS` counts
-them; selecting a group that does not exist is refused, as selecting a
+them (`ReadMetaData` has no step: it counts those of the first step that
+holds the count); selecting a group that does not exist is refused, as selecting a
 block a variable does not have is. Every partition records its group:
 
 ```
@@ -363,8 +365,8 @@ A basic array of such a data model has a `distribution`: `partitioned` (one
 ADIOS block per unit; a partition reads the blocks of its units, plus
 `extra_units` more, as one buffer, and records `values_units: {start,
 count}`), `shared` (read whole once and bound in every partition) or `auto`
-(the default: partitioned when the array has as many blocks as there are
-units). Partitioned arrays need block selection, which the ADIOS2 inline
+(the default: partitioned when the array has as many blocks in the
+selected step as there are units). Partitioned arrays need block selection, which the ADIOS2 inline
 engine does not offer. A `"static": true` array, partitioned or shared, is
 read from the first step that holds it, whatever step is selected, as
 without a partitioning (with `auto`, whether it is partitioned is decided

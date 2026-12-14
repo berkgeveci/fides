@@ -540,8 +540,38 @@ bool TestConduitSource()
   return ok;
 }
 
+/// The value of the scalar "first", written in the first step only.
+constexpr std::int32_t FirstValue = 7;
+
+/// Checks one item of the count-per-step file read from step \c step: one
+/// partition per unit of the step, holding the step's "f", with the step's
+/// count as a value and the static "first".
+bool CheckCountStep(const fides::OutputBuilder& ir,
+                    size_t step,
+                    size_t count,
+                    const std::string& label)
+{
+  const conduit::Node& parts = irtest::Partitions(FirstItem(ir));
+  bool ok = parts.number_of_children() == static_cast<conduit::index_t>(count);
+  for (conduit::index_t p = 0; ok && p < parts.number_of_children(); ++p)
+  {
+    const auto unit = static_cast<size_t>(p);
+    const auto expected =
+      Expected({ unit }, [step](size_t u, size_t i) { return FValue(step, u, i); });
+    const conduit::Node& cs = parts[p]["coordinate_system"];
+    const conduit::Node* field = irtest::FindField(parts[p], "f");
+    ok = parts[p]["units/total"].to_int64() == static_cast<conduit::int64>(count) &&
+      cs["count"].to_int64() == static_cast<conduit::int64>(count) &&
+      cs["first"].to_int64() == FirstValue && ValuesOf(ir, cs, "f_values") == expected && field &&
+      ValuesOf(ir, *field, "values") == expected;
+  }
+  return Check(ok, label + ": one partition per unit of the step");
+}
+
 /// A unit count that changes between steps: within a read the count is
-/// read once, and every read reads it again.
+/// read once, and every read reads it again, for the selected step when
+/// reading by random access. A scalar value read from the data is the
+/// selected step's; a static one is read from the first step that holds it.
 bool TestCountPerStep()
 {
   bool ok = true;
@@ -554,12 +584,17 @@ bool TestCountPerStep()
     auto io = adios.DeclareIO("write-count");
     io.SetEngine("BP5");
     auto nunits = io.DefineVariable<std::int32_t>("nunits");
+    auto first = io.DefineVariable<std::int32_t>("first");
     auto f = io.DefineVariable<double>("f", {}, {}, { NumPoints });
     auto writer = io.Open(filename, adios2::Mode::Write);
     for (size_t step = 0; step < counts.size(); ++step)
     {
       writer.BeginStep();
       writer.Put(nunits, static_cast<std::int32_t>(counts[step]), adios2::Mode::Sync);
+      if (step == 0)
+      {
+        writer.Put(first, FirstValue, adios2::Mode::Sync);
+      }
       for (size_t unit = 0; unit < counts[step]; ++unit)
       {
         std::vector<double> values(NumPoints);
@@ -579,33 +614,55 @@ bool TestCountPerStep()
                      "count": {"source": "scalar", "data_source": "source", "variable": "nunits"}},
     "coordinate_system": {"array": {"array_type": "custom", "name": "test/units",
       "arrays": {"f_values": {"array_type": "basic", "data_source": "source", "variable": "f",
-                              "distribution": "partitioned"}}}},
+                              "distribution": "partitioned"}},
+      "values": {"count": {"source": "scalar", "data_source": "source", "variable": "nunits"},
+                 "first": {"source": "scalar", "data_source": "source", "variable": "first",
+                           "static": true}}}},
     "cell_set": {"cell_set_type": "custom", "name": "test/units"},
     "fields": [{"name": "f", "association": "points",
                 "array": {"array_type": "basic", "data_source": "source", "variable": "f"}}]}})";
   const Paths paths = { { "source", filename } };
-  fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
-  for (size_t step = 0; step < counts.size(); ++step)
   {
-    const std::string label = "count per step, step " + std::to_string(step);
-    if (!Check(reader.PrepareNextStep(paths) == fides::StepStatus::OK, label))
+    fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+    for (size_t step = 0; step < counts.size(); ++step)
     {
-      return false;
+      const std::string label = "count per step, step " + std::to_string(step);
+      if (!Check(reader.PrepareNextStep(paths) == fides::StepStatus::OK, label))
+      {
+        return false;
+      }
+      try
+      {
+        auto ir = reader.ReadDataSet(paths, fides::metadata::MetaData());
+        ok &= CheckCountStep(*ir, step, counts[step], label);
+      }
+      catch (const std::exception& e)
+      {
+        // The step was left open, so no further step can be read.
+        return Check(false, label + ": " + e.what());
+      }
     }
-    auto ir = reader.ReadDataSet(paths, fides::metadata::MetaData());
-    const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
-    bool stepOk = parts.number_of_children() == static_cast<conduit::index_t>(counts[step]);
-    for (conduit::index_t p = 0; stepOk && p < parts.number_of_children(); ++p)
+  }
+
+  // Random access, out of order. NUMBER_OF_BLOCKS, asked outside a read,
+  // counts the groups of the first step.
+  fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+  const auto metaData = reader.ReadMetaData(paths);
+  ok &= Check(metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS()).NumberOfItems ==
+                counts[0],
+              "count per step, random access: NUMBER_OF_BLOCKS of the first step");
+  for (size_t step : { 2, 1, 0, 2, 1 })
+  {
+    const std::string label = "count per step, random access, step " + std::to_string(step);
+    try
     {
-      const auto unit = static_cast<size_t>(p);
-      const auto expected =
-        Expected({ unit }, [step](size_t u, size_t i) { return FValue(step, u, i); });
-      const conduit::Node* field = irtest::FindField(parts[p], "f");
-      stepOk = parts[p]["units/total"].to_int64() == static_cast<conduit::int64>(counts[step]) &&
-        ValuesOf(*ir, parts[p]["coordinate_system"], "f_values") == expected && field &&
-        ValuesOf(*ir, *field, "values") == expected;
+      auto ir = irtest::ReadStep(reader, paths, step);
+      ok &= CheckCountStep(*ir, step, counts[step], label);
     }
-    ok &= Check(stepOk, label + ": one partition per unit of the step");
+    catch (const std::exception& e)
+    {
+      ok &= Check(false, label + ": " + e.what());
+    }
   }
   return ok;
 }

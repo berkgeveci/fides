@@ -337,7 +337,8 @@ size_t CustomObject::GetNumberOfBlocks(const std::unordered_map<std::string, std
 {
   if (this->Partitioning)
   {
-    return this->Partitioning->NumberOfPartitions(paths, sources);
+    // Outside a read: the count of the first step that holds it.
+    return this->Partitioning->NumberOfPartitions(paths, sources, fides::metadata::MetaData());
   }
   size_t result = 1;
   for (auto& entry : this->Arrays)

@@ -499,7 +499,7 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
                                  OutputBuilder& builder,
                                  conduit::Node& blocks)
 {
-  const int64_t numberOfUnits = this->Partitioning->NumberOfUnits(paths, sources);
+  const int64_t numberOfUnits = this->Partitioning->NumberOfUnits(paths, sources, selections);
   const auto selected = this->Partitioning->Selected(paths, sources, selections);
   const auto& ds = sources[this->DataSourceName];
   ds->OpenSource(paths, this->DataSourceName);
@@ -520,7 +520,24 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
     }
     else
     {
-      const size_t numberOfBlocks = ds->GetNumberOfBlocks(this->VariableName, group);
+      // The blocks of the selected step, which the count is read in too:
+      // GetNumberOfBlocks counts those of the engine's current step, which
+      // in random access is not the selected one. A static array is read
+      // from the first step that holds it, which is what it counts.
+      size_t numberOfBlocks = 0;
+      if (!this->IsStatic && selections.Has(fides::keys::STEP_SELECTION()))
+      {
+        fides::metadata::MetaData stepSelections = selections;
+        stepSelections.Remove(fides::keys::BLOCK_SELECTION());
+        stepSelections.Remove(fides::keys::READ_AS_MULTIBLOCK());
+        numberOfBlocks = ds->GetVariableDimensions(
+                             this->VariableName, stepSelections, fides::FieldAssociation::Cells)
+                           .size();
+      }
+      else
+      {
+        numberOfBlocks = ds->GetNumberOfBlocks(this->VariableName, group);
+      }
       partitioned = numberOfBlocks == static_cast<size_t>(numberOfUnits);
       if (this->IsStatic && numberOfBlocks > 0)
       {

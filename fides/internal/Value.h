@@ -13,6 +13,8 @@
 
 #include <fides/internal/DataModel.h>
 
+#include <functional>
+
 namespace fides
 {
 namespace datamodel
@@ -45,6 +47,14 @@ struct ValueBase : public DataModelBase
     DataSourcesType& sources) = 0;
 
   virtual ~ValueBase(){};
+
+protected:
+  /// Calls \c read with \c selections, or for a static value, with no step
+  /// selection (the first step that holds the value), keeping what it reads
+  /// for later reads with the same other selections.
+  std::vector<fides::RawArray> ReadStepOrStatic(
+    const fides::metadata::MetaData& selections,
+    const std::function<std::vector<fides::RawArray>(const fides::metadata::MetaData&)>& read);
 };
 
 /// \brief Class to handle values needed at dataset creation time.

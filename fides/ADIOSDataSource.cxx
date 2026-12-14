@@ -957,15 +957,26 @@ bool GetVariableBlockMinMaxInternal(adios2::IO& adiosIO,
 }
 
 // Since this is grabbing a scalar variable, ADIOS should always be
-// able to return the actual value immediately
+// able to return the actual value immediately. The value is that of the
+// selected step, chosen as for arrays (see SelectVariableStep): none when
+// the variable is not in that step.
 template <typename VariableType>
-std::vector<fides::RawArray> GetScalarVariableInternal(
-  adios2::IO& adiosIO,
-  std::shared_ptr<adios2::Engine> reader,
-  const std::string& varName,
-  const fides::metadata::MetaData& fidesNotUsed(selections))
+std::vector<fides::RawArray> GetScalarVariableInternal(adios2::IO& adiosIO,
+                                                       std::shared_ptr<adios2::Engine> reader,
+                                                       const std::string& varName,
+                                                       const fides::metadata::MetaData& selections,
+                                                       bool streaming)
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
+  if (!varADIOS2)
+  {
+    throw std::runtime_error("adiosIO.InquireVariable() failed on variable " + varName);
+  }
+  size_t step = 0;
+  if (!SelectVariableStep(*reader, varADIOS2, selections, streaming, step))
+  {
+    return {};
+  }
 
   auto raw = fides::AllocateRawArray<VariableType>(1);
   VariableType* buffer = raw.template GetWritePointer<VariableType>();
@@ -1205,8 +1216,8 @@ std::vector<fides::RawArray> ADIOSDataSource::GetScalarVariable(
     throw std::runtime_error("Variable type unavailable.");
   }
 
-  fidesTemplateMacro(
-    GetScalarVariableInternal<fides_TT>(this->AdiosIO, this->Reader, itr->first, selections));
+  fidesTemplateMacro(GetScalarVariableInternal<fides_TT>(
+    this->AdiosIO, this->Reader, itr->first, selections, this->StreamingMode));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }

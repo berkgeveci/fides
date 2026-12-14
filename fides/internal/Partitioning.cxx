@@ -87,20 +87,29 @@ void UnitPartitioning::ProcessJSON(const rapidjson::Value& json, DataSourcesType
 }
 
 int64_t UnitPartitioning::NumberOfUnits(const std::unordered_map<std::string, std::string>& paths,
-                                        DataSourcesType& sources)
+                                        DataSourcesType& sources,
+                                        const fides::metadata::MetaData& selections)
 {
   if (!this->Count)
   {
     return this->ConstantCount;
   }
-  if (this->Reading && this->CountOfRead)
+  // The count is one value for the whole step: it is read in the step of
+  // the read it belongs to, without its block selection.
+  fides::metadata::MetaData countSelections;
+  if (selections.Has(fides::keys::STEP_SELECTION()))
+  {
+    countSelections.Set(fides::keys::STEP_SELECTION(),
+                        selections.Get<fides::metadata::Index>(fides::keys::STEP_SELECTION()));
+  }
+  const DataModelBase::ReadCacheKey key(countSelections, false, fides::io::IsVector::Auto);
+  if (this->Reading && this->CountOfRead && this->CountOfReadKey == key)
   {
     return *this->CountOfRead;
   }
   // The count is needed right away (it decides what is read), so it is read
-  // synchronously, with no selection: it is one value for the whole step.
-  auto raw =
-    this->Count->Read(paths, sources, fides::metadata::MetaData(), fides::io::ReadMode::Sync);
+  // synchronously.
+  auto raw = this->Count->Read(paths, sources, countSelections, fides::io::ReadMode::Sync);
   if (raw.empty() || raw[0].NumValues < 1)
   {
     throw std::runtime_error("partitioning: the count value is empty.");
@@ -114,6 +123,7 @@ int64_t UnitPartitioning::NumberOfUnits(const std::unordered_map<std::string, st
   if (this->Reading)
   {
     this->CountOfRead = count;
+    this->CountOfReadKey = key;
   }
   return count;
 }
@@ -122,12 +132,14 @@ void UnitPartitioning::BeginRead()
 {
   this->Reading = true;
   this->CountOfRead.reset();
+  this->CountOfReadKey.reset();
 }
 
 void UnitPartitioning::EndRead()
 {
   this->Reading = false;
   this->CountOfRead.reset();
+  this->CountOfReadKey.reset();
 }
 
 std::vector<UnitRange> UnitPartitioning::Groups(int64_t numberOfUnits) const
@@ -161,7 +173,7 @@ std::vector<std::pair<size_t, UnitRange>> UnitPartitioning::Selected(
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
 {
-  const auto groups = this->Groups(this->NumberOfUnits(paths, sources));
+  const auto groups = this->Groups(this->NumberOfUnits(paths, sources, selections));
   std::vector<std::pair<size_t, UnitRange>> selected;
   if (selections.Has(fides::keys::BLOCK_SELECTION()))
   {
@@ -206,9 +218,10 @@ std::vector<size_t> UnitPartitioning::UnitsToRead(const UnitRange& group,
 
 size_t UnitPartitioning::NumberOfPartitions(
   const std::unordered_map<std::string, std::string>& paths,
-  DataSourcesType& sources)
+  DataSourcesType& sources,
+  const fides::metadata::MetaData& selections)
 {
-  return this->Groups(this->NumberOfUnits(paths, sources)).size();
+  return this->Groups(this->NumberOfUnits(paths, sources, selections)).size();
 }
 
 void UnitPartitioning::RecordUnits(conduit::Node& node,

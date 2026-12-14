@@ -65,14 +65,17 @@ public:
 
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources);
 
-  /// The number of units (reads \c count when it is a Value; within a
+  /// The number of units (reads \c count when it is a Value, in the step
+  /// that \c selections select, without their block selection; within a
   /// read, see \c BeginRead, only the first time).
   int64_t NumberOfUnits(const std::unordered_map<std::string, std::string>& paths,
-                        DataSourcesType& sources);
+                        DataSourcesType& sources,
+                        const fides::metadata::MetaData& selections);
 
   /// Between \c BeginRead and \c EndRead (one read of the data model, in
   /// which every component asks for the number of units), the count read
-  /// from the data is read once and kept. Outside, it is read every time.
+  /// from the data is read once and kept, for the selections it was read
+  /// with. Outside, it is read every time.
   void BeginRead();
   void EndRead();
 
@@ -92,9 +95,10 @@ public:
                                   int64_t extraUnits,
                                   int64_t numberOfUnits) const;
 
-  /// The number of partitions (groups).
+  /// The number of partitions (groups), for the step \c selections select.
   size_t NumberOfPartitions(const std::unordered_map<std::string, std::string>& paths,
-                            DataSourcesType& sources);
+                            DataSourcesType& sources,
+                            const fides::metadata::MetaData& selections);
 
   /// Write \c units ({start, count, total, partitions}) for \c group.
   static void RecordUnits(conduit::Node& node,
@@ -110,6 +114,7 @@ private:
   bool Wrap = false;
   bool Reading = false;
   std::optional<int64_t> CountOfRead;
+  std::optional<DataModelBase::ReadCacheKey> CountOfReadKey;
 };
 
 }
