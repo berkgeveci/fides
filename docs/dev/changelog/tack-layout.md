@@ -40,6 +40,12 @@ space may check. A pointer may name the data source its attributes are in
 An `L2` field's values and an `H1` dof table's rows are checked against the
 cells' shapes and orders.
 
+Block-structured AMR: a cell entry of `boxes` (cell indices, `hi` inclusive, a
+level each, `ghost_layers`) and a `hierarchy` with the refinement ratios. A
+field's values are every box's end to end, one array a block, with offsets the
+IR computes from the boxes; components may be blocked a box at a time
+(AMReX's). The item's `hierarchy` has every block's boxes.
+
 The IR of such a body has `geometry`, `cells` and `fields` with `space`
 instead of `coordinate_system`, `cell_set` and `association`. VTK's reader,
 `fides::ToViskores` and the writer do not read it yet.

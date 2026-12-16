@@ -618,6 +618,118 @@ def test_units_kept_as_attributes():
     check(p["geometry/units"] == "mm" and p["fields"].child(0)["units"] == "K", "units")
 
 
+def amr_data():
+    """A hierarchy of two levels over two blocks (two writing ranks): block 0
+    has a level-0 box and the level-1 box refining part of it, block 1 a second
+    level-0 box. Level 0's domain is 4 x 4 x 4 cells."""
+    d = Data()
+    d.variable("domain_dims", np.array([5, 5, 5]))
+    d.variable("origin", np.zeros(3))
+    d.variable("dx0", np.ones(3))
+    d.variable("ratios", np.array([2]))
+    d.variable("box_lo", np.array([[0, 0, 0], [0, 0, 0]]), np.array([[0, 0, 2]]))
+    d.variable("box_hi", np.array([[3, 3, 1], [3, 3, 3]]), np.array([[3, 3, 3]]))
+    d.variable("box_level", np.array([0, 1]), np.array([0]))
+    d.variable("density", np.arange(32 + 64.0), np.arange(32.0) + 1000)     # cells
+    d.variable("phi", np.arange(75 + 125.0), np.arange(75.0))               # points
+    d.variable("velocity", np.arange(3 * 96.0), np.arange(3 * 32.0))        # blocked
+    return d
+
+
+AMR = {
+    "geometry": {"space": H1, "values": {"kind": "uniform", "dims": "domain_dims",
+                                         "origin": "origin", "spacing": "dx0"}},
+    "cells": [{"shape": "hexahedron",
+               "boxes": {"lo": "box_lo", "hi": "box_hi", "level": "box_level"}}],
+    "hierarchy": {"kind": "amr", "ratios": "ratios"},
+    "fields": [
+        {"name": "density", "space": L2_0, "values": "density"},
+        {"name": "phi", "space": H1, "values": "phi"},
+        {"name": "velocity", "space": L2_0, "components": 3, "component_layout": "blocked",
+         "values": "velocity"},
+    ],
+}
+
+
+def test_amr_hierarchy():
+    """Boxes are cell indices, hi inclusive, a level each; a field's values are
+    every box's end to end, one array a block, with offsets computed from the
+    boxes (cells or points by the field's space). The item's hierarchy has
+    every block's boxes, whatever blocks are selected."""
+    d = amr_data()
+    result = read(AMR, d)
+    hierarchy = result.node["items"].child(0)["hierarchy"]
+    check(hierarchy["kind"] == "amr", "kind")
+    np.testing.assert_array_equal(hierarchy["ratios"], [2])
+    np.testing.assert_array_equal(hierarchy["boxes/level"], [0, 1, 0])
+    np.testing.assert_array_equal(hierarchy["boxes/block"], [0, 0, 1])
+    np.testing.assert_array_equal(np.asarray(hierarchy["boxes/hi"]).reshape(-1, 3),
+                                  [[3, 3, 1], [3, 3, 3], [3, 3, 3]])
+    parts = partitions(result)
+    check(parts.number_of_children() == 2, "a partition a block")
+    p0 = parts.child(0)
+    check(p0["cells"].child(0)["ghost_layers"] == 0, "no ghost layers")
+    lo = result.array("items/0/partitions/0/cells/0/boxes/lo")
+    check(lo.shape == (2, 3), "block 0's two boxes")
+    density = field_named(p0, "density")["cell_blocks"].child(0)
+    np.testing.assert_array_equal(density["offsets"], [0, 32, 96])
+    values = result.array("items/0/partitions/0/fields/0/cell_blocks/0/values")
+    check(np.shares_memory(values, d.arrays["density"][0]), "one buffer, the producer's")
+    np.testing.assert_array_equal(field_named(p0, "phi")["offsets"], [0, 75, 200])
+    velocity = field_named(p0, "velocity")["cell_blocks"].child(0)
+    check(velocity["component_layout"] == "blocked" and velocity["components"] == 3, "blocked")
+    np.testing.assert_array_equal(velocity["offsets"], [0, 32, 96])
+
+    # One block selected: its partition, and still the whole hierarchy.
+    one = read(AMR, d, {"block_selection": [1]})
+    check(partitions(one).number_of_children() == 1, "one partition")
+    np.testing.assert_array_equal(
+        one.array("items/0/partitions/0/cells/0/boxes/lo"), [[0, 0, 2]])
+    np.testing.assert_array_equal(
+        field_named(partitions(one).child(0), "density")["cell_blocks"].child(0)["offsets"],
+        [0, 32])
+    np.testing.assert_array_equal(one.node["items"].child(0)["hierarchy/boxes/level"], [0, 1, 0])
+
+
+def test_amr_ghost_layers_2d_and_errors():
+    """Ghost layers grow every box; a 2D box's missing axis is lo 0, hi -1."""
+    d = Data()
+    d.variable("domain_dims", np.array([5, 5, 1]))
+    d.variable("box_lo", np.array([[0, 0, 0]]))
+    d.variable("box_hi", np.array([[3, 3, -1]]))
+    d.variable("rho", np.arange(6 * 6.0))              # (4 + 2) x (4 + 2) cells, 1 layer
+    d.variable("phi", np.arange(7 * 7.0))
+    body = {"geometry": {"space": H1, "values": {"kind": "uniform", "dims": "domain_dims"}},
+            "cells": [{"shape": "quad", "boxes": {"lo": "box_lo", "hi": "box_hi"},
+                       "ghost_layers": 1}],
+            "hierarchy": {"kind": "amr"},
+            "fields": [{"name": "rho", "space": L2_0, "values": "rho"},
+                       {"name": "phi", "space": H1, "values": "phi"}]}
+    result = read(body, d)
+    p = partitions(result).child(0)
+    check(p["cells"].child(0)["ghost_layers"] == 1, "one ghost layer")
+    np.testing.assert_array_equal(field_named(p, "rho")["cell_blocks"].child(0)["offsets"],
+                                  [0, 36])
+    np.testing.assert_array_equal(field_named(p, "phi")["offsets"], [0, 49])
+    np.testing.assert_array_equal(result.node["items"].child(0)["hierarchy/boxes/level"], [0])
+
+    d = amr_data()
+    raises(lambda: read({k: v for k, v in AMR.items() if k != "hierarchy"}, d),
+           "has boxes; give the 'hierarchy'")
+    raises(lambda: read(dict(AMR, hierarchy={"kind": "amr"}), d),
+           "has level 1, but the hierarchy has 1 level(s)")
+    d.variable("short", np.arange(95.0), np.arange(32.0))
+    raises(lambda: read(dict(AMR, fields=[{"name": "x", "space": L2_0, "values": "short"}]), d),
+           "has 95 tuples, expected 96")
+    raises(lambda: read(dict(AMR, fields=[{"name": "x", "space": {"family": "L2", "order": 1},
+                                           "values": "density"}]), d), "is an AMR field")
+    raises(lambda: read(dict(AMR, sets=[{"name": "s", "on": "points", "ids": "box_level"}]), d),
+           "not read for an AMR hierarchy yet")
+    raises(lambda: read(dict(AMR, fields=[{"name": "x", "space": L2_0, "components": 3,
+                                           "component_layout": "blocked", "values": "density"}]),
+                        d), "blocked components")
+
+
 def blocks_in_the_data(d, blocks):
     """This run's blocks, listed in the data (flattened, as ADIOS2 attributes)."""
     for i, (name, shape) in enumerate(blocks):
@@ -972,6 +1084,43 @@ def test_named_bases_from_a_bases_file():
               == "solver 1.0, Gauss-Legendre", "the identity, from the bases file")
         np.testing.assert_array_equal(
             r.array("items/0/partitions/0/fields/0/cell_blocks/0/values"), float(step))
+
+
+def test_amr_in_an_adios2_file():
+    """The hierarchy of amr_data as a BP file streamed step by step: each
+    variable one local block a writing rank (written here as two blocks of one
+    step), the boxes read whole for the hierarchy."""
+    try:
+        import adios2
+    except ImportError:
+        print("skip: no adios2 Python module")
+        return
+    import os
+    import tempfile
+    d = amr_data()
+    path = os.path.join(tempfile.mkdtemp(), "amr.bp")
+    with adios2.Stream(path, "w") as out:
+        for _ in out.steps(2):
+            for name, blocks in d.arrays.items():
+                for a in blocks:
+                    a = np.ascontiguousarray(a)
+                    if len(blocks) == 1:                      # one block for all
+                        out.write(name, a, list(a.shape), [0] * a.ndim, list(a.shape))
+                    else:                                     # a local block a rank
+                        out.write(name, a, [], [], list(a.shape))
+    schema = {"amr": dict({"data_sources": [{"name": "source", "filename_mode": "input"}],
+                           "step_information": {"data_source": "source"}}, **AMR)}
+    reader = fides.Reader(json.dumps(schema), fides.InputType.JSONString, stream_steps=True)
+    reader.set_data_source_path("source", path)
+    for step in range(2):
+        check(reader.prepare_next_step() == fides.StepStatus.OK, f"step {step}")
+        r = Result(reader.read())
+        np.testing.assert_array_equal(r.node["items"].child(0)["hierarchy/boxes/level"],
+                                      [0, 1, 0])
+        p1 = partitions(r).child(1)
+        np.testing.assert_array_equal(
+            r.array("items/0/partitions/1/fields/0/cell_blocks/0/values"), np.arange(32.0) + 1000)
+        np.testing.assert_array_equal(field_named(p1, "phi")["offsets"], [0, 75])
 
 
 # -- errors ----------------------------------------------------------------------------------

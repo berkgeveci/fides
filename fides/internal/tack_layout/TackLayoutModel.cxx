@@ -22,6 +22,7 @@
 #include <cstring>
 #include <functional>
 #include <map>
+#include <numeric>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -552,9 +553,10 @@ SpaceInfo ParseSpace(const conduit::Node& node, const std::string& where)
 
 enum class CellKind
 {
-  Fixed,     // one shape, connectivity (cells, corners)
-  Mixed,     // VTK's cell types, offsets and connectivity
-  Structured // a grid's cells, implicit
+  Fixed,      // one shape, connectivity (cells, corners)
+  Mixed,      // VTK's cell types, offsets and connectivity
+  Structured, // a grid's cells, implicit
+  Boxes       // an AMR hierarchy's boxes, by cell index (hi inclusive) and level
 };
 
 struct Cells
@@ -572,6 +574,10 @@ struct Cells
   ArraySpec GlobalIds;
   Param Dims;
   Param Start;
+  ArraySpec BoxLo;
+  ArraySpec BoxHi;
+  ArraySpec BoxLevel;
+  Param GhostLayers;
   bool Static = false;
 };
 
@@ -591,6 +597,10 @@ struct Part
   ArraySpec Ghosts;
   ArraySpec GlobalIds;
   bool Static = false;
+  /// An AMR field's components: "blocked" (a box's components one after
+  /// another, as AMReX's) with their count, or interleaved (the default).
+  bool Blocked = false;
+  int Components = 0;
 };
 
 /// What the schema and the data say, resolved for one read.
@@ -611,6 +621,10 @@ struct NamedSet
 
 struct Description
 {
+  /// A block-structured AMR hierarchy (`hierarchy: {kind: amr, ratios}`):
+  /// its one cell entry holds boxes.
+  bool Amr = false;
+  Param Ratios;
   std::vector<Cells> CellEntries;
   Part Geometry;
   std::vector<Part> Fields;
@@ -639,7 +653,9 @@ Cells ParseCells(const conduit::Node& entry,
              "ghosts",
              "global_ids",
              "data_source",
-             "static" },
+             "static",
+             "boxes",
+             "ghost_layers" },
            where);
   Cells cells;
   cells.Where = where;
@@ -670,6 +686,53 @@ Cells ParseCells(const conduit::Node& entry,
   };
   cells.Ghosts = slot("ghosts");
   cells.GlobalIds = slot("global_ids");
+  if (entry.has_child("boxes"))
+  {
+    // An AMR hierarchy's boxes: cell indices, hi inclusive (AMReX's and VTK's
+    // convention), a level each; a 2D box's missing axis is lo 0, hi -1.
+    const conduit::Node& boxes = entry["boxes"];
+    const std::string at = Join(where, "boxes");
+    if (!boxes.dtype().is_object() || !boxes.has_child("lo") || !boxes.has_child("hi"))
+    {
+      Fail(at, "must be an object with 'lo' and 'hi' (and 'level').");
+    }
+    OnlyKeys(boxes, { "lo", "hi", "level" }, at);
+    if (cells.Shape != "hexahedron" && cells.Shape != "quad")
+    {
+      Fail(Join(where, "shape"), "is '" + cells.Shape + "'; boxes hold hexahedra or quads.");
+    }
+    cells.Kind = CellKind::Boxes;
+    cells.BoxLo = arrays::ParseArraySpec(boxes["lo"], Join(at, "lo"));
+    cells.BoxHi = arrays::ParseArraySpec(boxes["hi"], Join(at, "hi"));
+    if (boxes.has_child("level"))
+    {
+      cells.BoxLevel = arrays::ParseArraySpec(boxes["level"], Join(at, "level"));
+    }
+    for (const auto* spec : { &cells.BoxLo, &cells.BoxHi, &cells.BoxLevel })
+    {
+      if (!spec->Empty() && !spec->IsStored())
+      {
+        Fail(spec->Path, "must be a variable: a box list is read whole.");
+      }
+    }
+    if (entry.has_child("ghost_layers"))
+    {
+      cells.GhostLayers = ParamOf(entry["ghost_layers"], Join(where, "ghost_layers"));
+    }
+    for (const char* key :
+         { "connectivity", "cell_types", "offsets", "structured", "ghosts", "global_ids" })
+    {
+      if (entry.has_child(key))
+      {
+        Fail(where, std::string("has boxes; they have no '") + key + "'.");
+      }
+    }
+    return cells;
+  }
+  if (entry.has_child("ghost_layers"))
+  {
+    Fail(Join(where, "ghost_layers"), "is for boxes.");
+  }
   if (entry.has_child("structured"))
   {
     const conduit::Node& grid = entry["structured"];
@@ -804,7 +867,7 @@ Part ParsePart(const conduit::Node& node,
   }
   else
   {
-    known.insert("name");
+    known.insert({ "name", "components", "component_layout" });
   }
   OnlyKeys(node, known, where);
   Part part;
@@ -816,6 +879,25 @@ Part ParsePart(const conduit::Node& node,
   }
   part.Units = OptionalString(node, "units", where);
   part.Static = OptionalFlag(node, "static", where);
+  const std::string layout = OptionalString(node, "component_layout", where);
+  if (!layout.empty() && layout != "blocked" && layout != "interleaved")
+  {
+    Fail(Join(where, "component_layout"), "is '" + layout + "'; it is blocked or interleaved.");
+  }
+  part.Blocked = layout == "blocked";
+  if (node.has_child("components"))
+  {
+    const conduit::Node& c = node["components"];
+    if (!c.dtype().is_number() || c.to_int64() < 1)
+    {
+      Fail(Join(where, "components"), "must be a positive integer.");
+    }
+    part.Components = static_cast<int>(c.to_int64());
+  }
+  if (part.Blocked && part.Components == 0)
+  {
+    Fail(where, "has blocked components; give 'components', how many.");
+  }
   if (node.has_child("space"))
   {
     part.Space = ParseSpace(node["space"], Join(where, "space"));
@@ -1340,6 +1422,136 @@ std::pair<size_t, size_t> ValuesIn(const conduit::Node& parent, const std::strin
   return { values, components };
 }
 
+/// A block's AMR boxes: cell indices, hi inclusive, three a box; a level each.
+struct BoxList
+{
+  std::vector<conduit::int64> Lo;
+  std::vector<conduit::int64> Hi;
+  std::vector<conduit::int64> Level;
+};
+
+/// Whole numbers from \c array, or an error at \c where.
+std::vector<conduit::int64> Integers(const fides::RawArray& array, const std::string& where)
+{
+  std::vector<conduit::int64> result;
+  for (double v : arrays::ToDoubles(array))
+  {
+    if (std::floor(v) != v)
+    {
+      Fail(where, "must hold integers.");
+    }
+    result.push_back(static_cast<conduit::int64>(v));
+  }
+  return result;
+}
+
+/// Every block's boxes, whatever blocks are selected (the hierarchy is all of
+/// them, and small), read and completed now; kept for a static entry.
+std::vector<BoxList> ReadBoxes(const Cells& entry,
+                               const std::unordered_map<std::string, std::string>& paths,
+                               DataSourcesType& sources,
+                               const fides::metadata::MetaData& selections,
+                               TackLayoutStatic& kept)
+{
+  std::vector<const ArraySpec*> specs{ &entry.BoxLo, &entry.BoxHi };
+  if (!entry.BoxLevel.Empty())
+  {
+    specs.push_back(&entry.BoxLevel);
+  }
+  std::vector<ReadRequest> requests;
+  std::vector<ReadRequest> toRead;
+  for (const auto* spec : specs)
+  {
+    ReadRequest req;
+    req.DataSourceName = entry.Source;
+    req.VariableName = spec->Variable;
+    req.IsVector = fides::io::IsVector::Auto;
+    req.MultiBlock = false;
+    req.Selection = SelectionKey::From(selections, entry.Static);
+    req.Selection.HasBlockSelection = false;
+    req.Selection.BlockSelection.clear();
+    requests.push_back(req);
+    if (!entry.Static || kept.Arrays.count(req) == 0)
+    {
+      toRead.push_back(req);
+    }
+  }
+  ReadResultMap got;
+  if (!toRead.empty())
+  {
+    got = ReadPlan::Execute(toRead, paths, sources, selections);
+    sources.at(entry.Source)->DoAllReads();
+    if (entry.Static)
+    {
+      for (const auto& req : toRead)
+      {
+        std::vector<fides::RawArray> copies;
+        for (const auto& block : got.at(req))
+        {
+          copies.push_back(OwnCopy(block));
+        }
+        kept.Arrays.emplace(req, std::move(copies));
+      }
+    }
+  }
+  for (const auto& req : requests)
+  {
+    if (got.count(req) == 0)
+    {
+      got[req] = kept.Arrays.at(req);
+    }
+  }
+  const std::string at = Join(entry.Where, "boxes");
+  const auto& lo = got.at(requests[0]);
+  const auto& hi = got.at(requests[1]);
+  const auto* level = requests.size() > 2 ? &got.at(requests[2]) : nullptr;
+  if (lo.size() != hi.size() || (level && level->size() != lo.size()))
+  {
+    Fail(at, "lo, hi and level have different numbers of blocks.");
+  }
+  std::vector<BoxList> result;
+  for (size_t b = 0; b < lo.size(); ++b)
+  {
+    BoxList list;
+    list.Lo = Integers(lo[b], Join(at, "lo"));
+    list.Hi = Integers(hi[b], Join(at, "hi"));
+    if (list.Lo.size() % 3 != 0 || list.Lo.size() != list.Hi.size())
+    {
+      Fail(at,
+           "lo and hi have three numbers a box, for as many boxes (block " + std::to_string(b) +
+             ").");
+    }
+    const size_t n = list.Lo.size() / 3;
+    list.Level =
+      level ? Integers((*level)[b], Join(at, "level")) : std::vector<conduit::int64>(n, 0);
+    if (list.Level.size() != n)
+    {
+      Fail(Join(at, "level"),
+           "has " + std::to_string(list.Level.size()) + " levels for " + std::to_string(n) +
+             " boxes (block " + std::to_string(b) + ").");
+    }
+    for (size_t k = 0; k < 3 * n; ++k)
+    {
+      const bool missing = list.Lo[k] == 0 && list.Hi[k] == -1; // a 2D box's third axis
+      if (list.Hi[k] < list.Lo[k] && !missing)
+      {
+        Fail(at,
+             "box " + std::to_string(k / 3) + " of block " + std::to_string(b) +
+               " has hi below lo (hi is inclusive; a missing axis is lo 0, hi -1).");
+      }
+    }
+    for (auto l : list.Level)
+    {
+      if (l < 0)
+      {
+        Fail(Join(at, "level"), "has a negative level.");
+      }
+    }
+    result.push_back(std::move(list));
+  }
+  return result;
+}
+
 // --- The model ---------------------------------------------------------------
 
 /// Everything one read needs: the description resolved from the schema and
@@ -1411,6 +1623,51 @@ void Resolve(const TackLayoutModel& model,
   const std::string geometrySource = partSource(geometry, "geometry", model.DefaultSource);
   ResolvePointers(geometry, loaderFor(geometrySource), "geometry", 0);
   what.Geometry = ParsePart(geometry, "geometry", geometrySource, blockNames, true, optional);
+
+  // A hierarchy: block-structured AMR, its one cell entry the boxes.
+  const bool boxes = std::any_of(what.CellEntries.begin(),
+                                 what.CellEntries.end(),
+                                 [](const Cells& c) { return c.Kind == CellKind::Boxes; });
+  if (model.Schema.has_child("hierarchy"))
+  {
+    conduit::Node hierarchy;
+    hierarchy.set(model.Schema["hierarchy"]);
+    ResolvePointers(hierarchy, loaderFor(model.DefaultSource), "hierarchy", 0);
+    if (!hierarchy.dtype().is_object())
+    {
+      Fail("hierarchy", "must be an object: {kind: amr, ratios}.");
+    }
+    OnlyKeys(hierarchy, { "kind", "ratios" }, "hierarchy");
+    const std::string kind = RequiredString(hierarchy, "kind", "hierarchy");
+    if (kind != "amr")
+    {
+      Fail("hierarchy/kind", "is '" + kind + "'; it is amr.");
+    }
+    if (what.CellEntries.size() != 1 || !boxes)
+    {
+      Fail("hierarchy", "is AMR: 'cells' is one entry with 'boxes'.");
+    }
+    what.Amr = true;
+    if (hierarchy.has_child("ratios"))
+    {
+      what.Ratios = ParamOf(hierarchy["ratios"], "hierarchy/ratios");
+    }
+  }
+  else if (boxes)
+  {
+    Fail("cells", "has boxes; give the 'hierarchy' ({kind: amr, ratios}).");
+  }
+  if (what.Geometry.Space.Order > 1 || !what.Geometry.DofTable.Absent())
+  {
+    if (what.Amr)
+    {
+      Fail("geometry", "is level 0's lattice under AMR: H1 of order 1, a uniform descriptor.");
+    }
+  }
+  if (what.Amr && (!what.Geometry.Ghosts.Empty() || !what.Geometry.GlobalIds.Empty()))
+  {
+    Fail("geometry", "is level 0's lattice under AMR: it has no ghosts or global ids.");
+  }
 
   // A pointer to a list (fields, sets, bases) is read from the data source it
   // names, else the first; each entry's own pointers from the entry's data
@@ -1536,6 +1793,30 @@ void Resolve(const TackLayoutModel& model,
     space.NodesIdentity = basis.Identity;
   }
 
+  // AMR fields: values on every box's cells or points, end to end in box
+  // order (a box's grown by its ghost layers), one array a partition.
+  for (const auto& field : what.Fields)
+  {
+    const SpaceInfo& space = field.Space;
+    if (!what.Amr)
+    {
+      if (field.Blocked)
+      {
+        Fail(Join(field.Where, "component_layout"), "is for AMR fields, a box's at a time.");
+      }
+      continue;
+    }
+    const bool simple = space.Family == "points" || space.Family == "cells" ||
+      (space.Family == "H1" && space.Order <= 1 && !space.PerCell) ||
+      (space.Family == "L2" && space.Order <= 0 && !space.PerCell);
+    if (!simple || !field.Orders.Absent() || !field.DofTable.Absent() || field.Values.PerBlock)
+    {
+      Fail(field.Where,
+           "is an AMR field: point data (H1 of order 1, points) or cell data (L2 of order 0, "
+           "cells), one array a partition.");
+    }
+  }
+
   // Sets: a list, an object keyed by name, or a pointer to either.
   if (model.Schema.has_child("sets"))
   {
@@ -1579,6 +1860,10 @@ void Resolve(const TackLayoutModel& model,
     {
       what.Sets.push_back(
         ParseSet(entry, where, partSource(entry, where, setsSource), blockNames, optional));
+    }
+    if (what.Amr && !what.Sets.empty())
+    {
+      Fail("sets", "are not read for an AMR hierarchy yet.");
     }
   }
 
@@ -1649,7 +1934,10 @@ void Resolve(const TackLayoutModel& model,
                         &cellsEntry.CellTypes,
                         &cellsEntry.Offsets,
                         &cellsEntry.Ghosts,
-                        &cellsEntry.GlobalIds })
+                        &cellsEntry.GlobalIds,
+                        &cellsEntry.BoxLo,
+                        &cellsEntry.BoxHi,
+                        &cellsEntry.BoxLevel })
     {
       use(cellsEntry.Source, *spec, cellsEntry.Where, cellsEntry.Static);
     }
@@ -1661,12 +1949,17 @@ void Resolve(const TackLayoutModel& model,
              cellsEntry.Start,
              Join(cellsEntry.Where, "structured/start"),
              cellsEntry.Static);
+    useParam(cellsEntry.Source,
+             cellsEntry.GhostLayers,
+             Join(cellsEntry.Where, "ghost_layers"),
+             cellsEntry.Static);
   }
   usePart(what.Geometry);
   for (auto& field : what.Fields)
   {
     usePart(field);
   }
+  useParam(model.DefaultSource, what.Ratios, "hierarchy/ratios", true);
   for (auto& set : what.Sets)
   {
     use(set.Source, set.Ids, Join(set.Where, "ids"), set.Static);
@@ -1750,7 +2043,7 @@ void TackLayoutModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType&
   {
     FromJson(root[key], this->Schema[key]);
   }
-  for (const char* key : { "sets", "bases" })
+  for (const char* key : { "sets", "bases", "hierarchy" })
   {
     if (root.HasMember(key))
     {
@@ -1862,6 +2155,104 @@ void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& p
   const Description& what = read.What;
   const Reads& reads = read.Variables;
 
+  // AMR: every block's boxes make the item's hierarchy; a partition is the
+  // file block BLOCK_SELECTION names (or the next one).
+  std::vector<BoxList> blockBoxes;
+  std::vector<size_t> blockIds;
+  if (what.Amr)
+  {
+    const Cells& entry = what.CellEntries.front();
+    blockBoxes = ReadBoxes(entry, paths, sources, selections, *this->Static);
+    if (selections.Has(fides::keys::BLOCK_SELECTION()))
+    {
+      blockIds =
+        selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION()).Data;
+    }
+    else
+    {
+      blockIds.resize(blockBoxes.size());
+      std::iota(blockIds.begin(), blockIds.end(), size_t(0));
+    }
+    if (blockIds.size() != reads.Partitions)
+    {
+      Fail(Join(entry.Where, "boxes"),
+           "has " + std::to_string(blockBoxes.size()) + " blocks, but the fields give " +
+             std::to_string(reads.Partitions) + " partitions.");
+    }
+    for (size_t id : blockIds)
+    {
+      if (id >= blockBoxes.size())
+      {
+        Fail(Join(entry.Where, "boxes"), "has no block " + std::to_string(id) + ".");
+      }
+    }
+    conduit::Node& hierarchy = item["hierarchy"];
+    hierarchy["kind"] = "amr";
+    size_t levels = 0;
+    if (what.Ratios.Present())
+    {
+      // One ratio a pair of levels, or three (one an axis: a variable of
+      // three components).
+      std::vector<conduit::int64> values;
+      int width = 1;
+      if (what.Ratios.Variable.empty())
+      {
+        for (double v : what.Ratios.Literal)
+        {
+          values.push_back(static_cast<conduit::int64>(v));
+          if (std::floor(v) != v)
+          {
+            Fail("hierarchy/ratios", "must hold integers.");
+          }
+        }
+      }
+      else
+      {
+        const fides::RawArray& raw = reads.Get(this->DefaultSource, what.Ratios.Variable, 0);
+        values = Integers(raw, "hierarchy/ratios");
+        width = raw.NumComponents;
+      }
+      for (auto r : values)
+      {
+        if (r < 1)
+        {
+          Fail("hierarchy/ratios", "must be whole numbers of at least 1.");
+        }
+      }
+      hierarchy["ratios"].set(values);
+      if (width > 1)
+      {
+        hierarchy["ratios_num_components"] = static_cast<conduit::int64>(width);
+      }
+      levels = values.size() / static_cast<size_t>(width) + 1;
+    }
+    std::vector<conduit::int64> lo, hi, level, block;
+    for (size_t b = 0; b < blockBoxes.size(); ++b)
+    {
+      const BoxList& list = blockBoxes[b];
+      lo.insert(lo.end(), list.Lo.begin(), list.Lo.end());
+      hi.insert(hi.end(), list.Hi.begin(), list.Hi.end());
+      level.insert(level.end(), list.Level.begin(), list.Level.end());
+      block.insert(block.end(), list.Level.size(), static_cast<conduit::int64>(b));
+    }
+    for (auto l : level)
+    {
+      if (static_cast<size_t>(l) >= std::max<size_t>(levels, 1))
+      {
+        Fail(Join(entry.Where, "boxes/level"),
+             "has level " + std::to_string(l) + ", but the hierarchy has " +
+               std::to_string(std::max<size_t>(levels, 1)) +
+               " level(s): a ratio refines each level into the next.");
+      }
+    }
+    hierarchy["boxes/lo"].set(lo);
+    hierarchy["boxes/lo_num_components"] = static_cast<conduit::int64>(3);
+    hierarchy["boxes/hi"].set(hi);
+    hierarchy["boxes/hi_num_components"] = static_cast<conduit::int64>(3);
+    hierarchy["boxes/level"].set(level);
+    hierarchy["boxes/block"].set(block);
+  }
+
   for (size_t j = 0; j < reads.Partitions; ++j)
   {
     conduit::Node& partition = builder.AddPartition(item);
@@ -1881,6 +2272,9 @@ void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& p
 
     // Cells.
     std::vector<size_t> cellCounts;
+    // AMR: each box's cells and points, grown by its ghost layers.
+    std::vector<size_t> boxCells;
+    std::vector<size_t> boxPoints;
     for (const auto& cells : what.CellEntries)
     {
       const auto block = blockOf(cells.Source);
@@ -1904,6 +2298,54 @@ void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& p
           {
             count *= static_cast<size_t>(d - 1);
           }
+        }
+      }
+      else if (cells.Kind == CellKind::Boxes)
+      {
+        // The partition's boxes, as the file has them; their counts from the
+        // values read whole.
+        const BoxList& list = blockBoxes[blockIds[j]];
+        conduit::Node& boxes = node["boxes"];
+        arrays::Emit(builder, boxes, "lo", cells.BoxLo, block, std::nullopt, 3);
+        arrays::Emit(builder, boxes, "hi", cells.BoxHi, block, std::nullopt, 3);
+        if (!cells.BoxLevel.Empty())
+        {
+          arrays::Emit(builder, boxes, "level", cells.BoxLevel, block, std::nullopt, 0);
+        }
+        else
+        {
+          boxes["level"].set(list.Level);
+        }
+        conduit::int64 ghosts = 0;
+        if (cells.GhostLayers.Present())
+        {
+          const auto g = ParamValues(cells.GhostLayers, block);
+          if (g.size() != 1 || g[0] < 0 || std::floor(g[0]) != g[0])
+          {
+            Fail(Join(cells.Where, "ghost_layers"), "must be one whole number.");
+          }
+          ghosts = static_cast<conduit::int64>(g[0]);
+        }
+        node["ghost_layers"] = ghosts;
+        for (size_t k = 0; k < list.Level.size(); ++k)
+        {
+          size_t c = 1;
+          size_t p = 1;
+          for (size_t a = 0; a < 3; ++a)
+          {
+            const conduit::int64 lo = list.Lo[3 * k + a];
+            const conduit::int64 hi = list.Hi[3 * k + a];
+            if (lo == 0 && hi == -1)
+            {
+              continue; // a 2D box's missing axis
+            }
+            const auto n = static_cast<size_t>(hi - lo + 1 + 2 * ghosts);
+            c *= n;
+            p *= n + 1;
+          }
+          boxCells.push_back(c);
+          boxPoints.push_back(p);
+          count += c;
         }
       }
       else if (cells.Kind == CellKind::Mixed)
@@ -1973,6 +2415,50 @@ void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& p
               builder, spaceNode["nodes"][shape], order, spec, nodesBlock, std::nullopt, 0);
           }
         }
+      }
+      if (what.Amr && !isGeometry)
+      {
+        // Every box's values end to end, in box order: one array, and the
+        // offsets of each box's first tuple (and the end), from its extent.
+        const bool cellHeld = !space.PointHeld();
+        const auto& perBox = cellHeld ? boxCells : boxPoints;
+        std::vector<conduit::int64> offsets{ 0 };
+        for (size_t n : perBox)
+        {
+          offsets.push_back(offsets.back() + static_cast<conduit::int64>(n));
+        }
+        const auto total = static_cast<size_t>(offsets.back());
+        conduit::Node* at = &node;
+        if (cellHeld)
+        {
+          node["cell_blocks"].set(conduit::DataType::list());
+          at = &node["cell_blocks"].append();
+          at->set(conduit::DataType::object());
+        }
+        const std::string where = Join(part.Where, "values");
+        if (part.Blocked)
+        {
+          // A box's components one after another (AMReX's): a flat array.
+          const auto shape =
+            arrays::Emit(builder, *at, "values", part.Values.Whole, block, std::nullopt, 0);
+          const size_t values = shape.Tuples * static_cast<size_t>(shape.Components);
+          if (values != total * static_cast<size_t>(part.Components))
+          {
+            Fail(where,
+                 "has " + std::to_string(values) + " values; the boxes need " +
+                   std::to_string(total) + " tuples of " + std::to_string(part.Components) +
+                   " blocked components.");
+          }
+          (*at)["components"] = static_cast<conduit::int64>(part.Components);
+          (*at)["component_layout"] = "blocked";
+        }
+        else
+        {
+          requireTuples(
+            arrays::Emit(builder, *at, "values", part.Values.Whole, block, total, 0), total, where);
+        }
+        (*at)["offsets"].set(offsets);
+        return;
       }
       if (space.PointHeld())
       {
@@ -2186,6 +2672,11 @@ void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& p
     };
 
     emitPart(what.Geometry, partition["geometry"], true);
+    if (what.Amr)
+    {
+      // The fields' point data are the boxes' points, not the lattice's.
+      points = std::accumulate(boxPoints.begin(), boxPoints.end(), size_t(0));
+    }
     for (const auto& field : what.Fields)
     {
       emitPart(field, partition["fields"].append(), false);

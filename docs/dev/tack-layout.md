@@ -138,6 +138,43 @@ How much the schema says comes in three levels:
 3. **The entries in the data**: `"cells": {"attribute": "fides/cells"}`, each
    entry with its own name, shape and variable names.
 
+### Block-structured AMR
+
+```json
+"geometry": {"values": {"kind": "uniform", "dims": "domain_dims", "origin": "origin",
+                        "spacing": "dx0"}},
+"cells": [{"shape": "hexahedron", "ghost_layers": 0,
+           "boxes": {"lo": "box_lo", "hi": "box_hi", "level": "box_level"}}],
+"hierarchy": {"kind": "amr", "ratios": "ratios"},
+"fields": [{"name": "density", "space": {"family": "L2", "order": 0}, "values": "density"},
+           {"name": "velocity", "space": {"family": "L2", "order": 0}, "components": 3,
+            "component_layout": "blocked", "values": "velocity"}]
+```
+
+Each writing rank writes each variable as one block holding all its boxes (AMReX's
+`MultiFab` on a rank, Tack's box set): a partition is a block, many boxes.
+
+- The geometry is level 0's domain, a uniform lattice; a box's position follows
+  from it, its level and its `lo`.
+- `cells` is one entry with `boxes`: `lo` and `hi` are cell indices, `hi`
+  inclusive (AMReX's and VTK's convention), three a box (a 2D box's missing axis
+  is `lo 0, hi -1`), and `level` one a box (0 when not given). The shape is
+  `hexahedron` or `quad`. `ghost_layers` (a number or a variable) grows every box.
+- `hierarchy: {kind: amr, ratios}`: a ratio refines each level into the next, one
+  a pair of levels (or three, a variable of three components).
+- A field is point data (`H1` of order 1, `points`) or cell data (`L2` of order 0,
+  `cells`): every box's values end to end in box order, one array a block. Its
+  `offsets` (each box's first tuple, and the end) are computed from the boxes, by
+  the field's space, the ghost layers and nothing else. Components are
+  interleaved, or `component_layout: blocked` with `components`: a box's
+  components one after another, AMReX's layout.
+- The item has `hierarchy`: `kind`, `ratios`, and every block's boxes
+  (`boxes/lo`, `hi`, `level`, `block`), whatever blocks are selected; the box
+  lists are small, and read whole.
+
+Not yet: a variable a level, ghost layers a box, face-centred fields, a box's own
+geometry, sets.
+
 ### Fields and spaces
 
 ```json
@@ -340,6 +377,8 @@ cells/[b]/cell_types, offsets            mixed
 cells/[b]/structured/dims                int64[3], points per axis
 cells/[b]/structured/start               int64[3]
 cells/[b]/ghosts, global_ids             optional, one per cell
+cells/0/boxes/lo, hi, level              AMR: the partition's boxes, (boxes, 3) and (boxes)
+cells/0/ghost_layers                     AMR
 fields/[k]/name
 fields/[k]/units                         optional
 fields/[k]/space/family                  H1 | L2 | points | cells
@@ -349,12 +388,23 @@ fields/[k]/space/nodes/<shape>/<order>   when given
 fields/[k]/space/nodes_name, nodes_identity  a named basis's
 fields/[k]/values                        H1 and points
 fields/[k]/cell_blocks/[b]/values        L2 and cells; a block without values has none
+fields/[k](/cell_blocks/0)/offsets       AMR: each box's first tuple, and the end
+fields/[k](/cell_blocks/0)/components, component_layout  AMR, blocked components
 fields/[k]/cell_blocks/[b]/orders        an order per cell
 fields/[k]/cell_blocks/[b]/dof_table     H1
 sets/[k]/name, on                         points | cells | faces
 sets/[k]/side_order                       when given
 sets/[k]/ids                              a point set's
 sets/[k]/cell_blocks/[b]/cells, sides     a cell or face set's, per cells entry
+```
+
+and on the item, for AMR:
+
+```
+hierarchy/kind                           "amr"
+hierarchy/ratios                         int64, one a pair of levels (or 3: ratios_num_components)
+hierarchy/boxes/lo, hi                   int64 (boxes, 3), every block's
+hierarchy/boxes/level, block             int64, a box's level and the block it is in
 ```
 
 `cell_blocks` has one entry per `cells` entry, in order. Arrays are the
@@ -369,6 +419,6 @@ where its values are.
   and `fides::ToViskores` read only the regular IR.
 - The writer, and a front end rewriting the prototype's `finite_element`
   schema and the regular schema into this layout.
-- AMR and octrees.
+- Octrees; AMR's open points (above).
 - Datasets described in ADIOS2 attributes cannot hold an empty list (an
   attribute has a value): a dataset without cells has no way to say so yet.
