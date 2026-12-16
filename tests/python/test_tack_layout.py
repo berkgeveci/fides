@@ -267,6 +267,56 @@ def test_curved_geometry_with_dof_tables():
     check(table.shape == (2, 27), "a row of 27 per hexahedron")
 
 
+def test_point_ghosts_and_global_ids():
+    """The points' ghost marks and global ids are the geometry's, one per point:
+    at order 1 one per value, above it one per point of the first num_points;
+    either may be a descriptor."""
+    d = two_blocks()
+    n = 14
+    d.variable("point_ghosts", (np.arange(n) % 2).astype(np.uint8))
+    d.variable("point_ids", np.arange(n, dtype=np.int64) + 100)
+    body = {
+        "geometry": {"space": H1, "values": "points", "ghosts": "point_ghosts",
+                     "global_ids": "point_ids"},
+        "cells": [
+            {"name": "hexes", "shape": "hexahedron", "connectivity": "hex_rows"},
+            {"name": "wedges", "shape": "wedge", "connectivity": "wedge_rows"},
+        ],
+        "fields": [],
+    }
+    result = read(body, d)
+    ghosts = result.array("items/0/partitions/0/geometry/ghosts")
+    check(np.shares_memory(ghosts, d.arrays["point_ghosts"][0]), "ghosts are the producer's")
+    np.testing.assert_array_equal(result.array("items/0/partitions/0/geometry/global_ids"),
+                                  np.arange(n) + 100)
+
+    # Above order 1: one per point, counted by num_points; ids by a descriptor.
+    d.variable("nodes", np.zeros((n + 54 + 18, 3)))
+    d.variable("n_points", np.array([n]))
+    d.variable("hex_dofs", np.arange(54, dtype=np.int64) + n)
+    d.variable("wedge_dofs", np.arange(18, dtype=np.int64) + n + 54)
+    curved = dict(body, geometry={
+        "space": {"family": "H1", "order": 2}, "values": "nodes", "num_points": "n_points",
+        "dof_table": ["hex_dofs", "wedge_dofs"], "ghosts": "point_ghosts",
+        "global_ids": {"kind": "counting", "start": 100, "dtype": "int64"}})
+    result = read(curved, d)
+    ids = result.materialize("items/0/partitions/0/geometry/global_ids")
+    np.testing.assert_array_equal(ids, np.arange(n) + 100)
+    check(result.array("items/0/partitions/0/geometry/ghosts").shape == (n,), "one per point")
+
+    no_count = dict(curved, geometry={k: v for k, v in curved["geometry"].items()
+                                      if k != "num_points"})
+    raises(lambda: read(no_count, d), "give 'num_points'")
+    d.variable("short_ids", np.arange(3, dtype=np.int64))
+    raises(lambda: read(dict(body, geometry=dict(body["geometry"], global_ids="short_ids")), d),
+           "has 3 tuples, expected 14")
+    raises(lambda: read(dict(body, geometry=dict(body["geometry"], ghosts="{block}/g")), d),
+           "one array over the points")
+    raises(lambda: read(dict(body, fields=[{"name": "x", "space": H1, "values": "points",
+                                            "ghosts": "point_ghosts"}]), d),
+           "ghosts")
+
+
 def blocks_in_the_data(d, blocks):
     """This run's blocks, listed in the data (flattened, as ADIOS2 attributes)."""
     for i, (name, shape) in enumerate(blocks):

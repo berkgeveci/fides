@@ -26,6 +26,9 @@ Named sets (`sets`) give points by id, or cells and faces per cell entry by the
 cell's index in its entry, a face by its cell and local face, in VTK's or CGNS's
 face numbering, as boundary conditions are kept.
 
+Cells and points may carry ghost marks and global ids: a cell entry's
+`ghosts` and `global_ids` are its cells', the geometry's its points'.
+
 The IR of such a body has `geometry`, `cells` and `fields` with `space`
 instead of `coordinate_system`, `cell_set` and `association`. VTK's reader,
 `fides::ToViskores` and the writer do not read it yet.

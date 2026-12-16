@@ -500,6 +500,9 @@ struct Part
   Slot Orders;
   Slot DofTable;
   Param NumPoints; // the geometry's, optional
+  /// The geometry's: one per point (its first num_points values above order 1).
+  ArraySpec Ghosts;
+  ArraySpec GlobalIds;
 };
 
 /// What the schema and the data say, resolved for one read.
@@ -697,7 +700,14 @@ Part ParsePart(const conduit::Node& node,
   std::set<std::string> known = {
     "space", "units", "values", "orders", "dof_table", "data_source"
   };
-  known.insert(isGeometry ? "num_points" : "name");
+  if (isGeometry)
+  {
+    known.insert({ "num_points", "ghosts", "global_ids" });
+  }
+  else
+  {
+    known.insert("name");
+  }
   OnlyKeys(node, known, where);
   Part part;
   part.Where = where;
@@ -727,6 +737,19 @@ Part ParsePart(const conduit::Node& node,
   if (isGeometry && node.has_child("num_points"))
   {
     part.NumPoints = ParamOf(node["num_points"], Join(where, "num_points"));
+  }
+  // The points' ghost marks and global ids: one array over the points.
+  for (auto [key, spec] :
+       { std::make_pair("ghosts", &part.Ghosts), std::make_pair("global_ids", &part.GlobalIds) })
+  {
+    if (isGeometry && node.has_child(key))
+    {
+      if (IsList(node[key]) || (node[key].dtype().is_string() && IsTemplate(node[key].as_string())))
+      {
+        Fail(Join(where, key), "is one array over the points, not one per cell entry.");
+      }
+      *spec = arrays::ParseArraySpec(node[key], Join(where, key));
+    }
   }
   auto slot = [&](const std::string& key) {
     return ParseSlot(
@@ -852,7 +875,8 @@ NamedSet ParseSet(const conduit::Node& node,
   }
   if (node.has_child("ids"))
   {
-    Fail(where, "is a " + set.On.substr(0, set.On.size() - 1) +
+    Fail(where,
+         "is a " + set.On.substr(0, set.On.size() - 1) +
            " set: its members are 'cells' per cell entry, not 'ids'.");
   }
   set.Cells = slot("cells");
@@ -1180,8 +1204,7 @@ void Resolve(const TackLayoutModel& model,
     }
     for (auto& [where, entry] : entries)
     {
-      what.Sets.push_back(
-        ParseSet(entry, where, partSource(entry, where), blockNames, optional));
+      what.Sets.push_back(ParseSet(entry, where, partSource(entry, where), blockNames, optional));
     }
   }
 
@@ -1228,6 +1251,8 @@ void Resolve(const TackLayoutModel& model,
     useSlot(part.Source, part.Orders, Join(part.Where, "orders"));
     useSlot(part.Source, part.DofTable, Join(part.Where, "dof_table"));
     useParam(part.Source, part.NumPoints, Join(part.Where, "num_points"));
+    use(part.Source, part.Ghosts, Join(part.Where, "ghosts"));
+    use(part.Source, part.GlobalIds, Join(part.Where, "global_ids"));
     for (auto& perShape : part.Space.Nodes)
     {
       for (auto& perOrder : perShape.second)
@@ -1578,6 +1603,23 @@ void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& p
           else if (space.OnePerPoint())
           {
             points = values.Tuples;
+          }
+          for (auto [key, spec] : { std::make_pair("ghosts", &part.Ghosts),
+                                    std::make_pair("global_ids", &part.GlobalIds) })
+          {
+            if (spec->Empty())
+            {
+              continue;
+            }
+            if (!points)
+            {
+              Fail(Join(part.Where, key),
+                   "is one per point, but the geometry's points are not known: above order 1 "
+                   "give 'num_points'.");
+            }
+            requireTuples(arrays::Emit(builder, node, key, *spec, block, points, 0),
+                          *points,
+                          Join(part.Where, key));
           }
         }
       }

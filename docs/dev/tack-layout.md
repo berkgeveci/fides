@@ -92,6 +92,11 @@ values are the points. Above order 1 its first `num_points` values are the
 points (a number or a variable), and a dof table per cell entry (a row per
 cell; a flat array is regrouped) numbers each cell's values.
 
+The points' `ghosts` (VTK's `vtkGhostType` marks) and `global_ids` are the
+geometry's, one per point: one array over the points, or a descriptor. Above
+order 1 they need `num_points`. A cell entry's `ghosts` and `global_ids` are
+its cells'.
+
 ### Cells
 
 `cells` is a list of entries, each one kind of cells:
@@ -233,6 +238,7 @@ geometry/space/order                     int32 (absent when not given)
 geometry/units                           optional
 geometry/values                          an array or a descriptor
 geometry/num_points                      int64, above order 1 when given
+geometry/ghosts, global_ids              optional, one per point
 geometry/cell_blocks/[b]/dof_table       optional, (cells, n)
 cells/[b]/name                           optional
 cells/[b]/shape                          a cell shape name, or "mixed"
