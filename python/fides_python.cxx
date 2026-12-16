@@ -449,8 +449,7 @@ py::sequence SequenceFromPython(const py::handle& obj, const std::string& key)
 void AppendFieldInfoFromPython(const py::handle& obj,
                                std::vector<fides::metadata::FieldInformation>& out)
 {
-  auto anyAssociation = [&out](const std::string& name)
-  {
+  auto anyAssociation = [&out](const std::string& name) {
     for (auto assoc : { fides::FieldAssociation::Points,
                         fides::FieldAssociation::Cells,
                         fides::FieldAssociation::WholeDataSet })
@@ -579,8 +578,7 @@ py::dict MetaDataToPython(const fides::metadata::MetaData& md)
       continue;
     }
     py::object value = py::none();
-    auto tryGet = [&](auto tag) -> bool
-    {
+    auto tryGet = [&](auto tag) -> bool {
       using T = decltype(tag);
       try
       {
@@ -649,13 +647,10 @@ constexpr const char* BuilderCapsuleName = "fides.OutputBuilder";
 py::capsule BuilderToCapsule(std::shared_ptr<fides::OutputBuilder> builder)
 {
   auto* holder = new std::shared_ptr<fides::OutputBuilder>(std::move(builder));
-  return py::capsule(holder,
-                     BuilderCapsuleName,
-                     [](PyObject* capsule)
-                     {
-                       delete static_cast<std::shared_ptr<fides::OutputBuilder>*>(
-                         PyCapsule_GetPointer(capsule, BuilderCapsuleName));
-                     });
+  return py::capsule(holder, BuilderCapsuleName, [](PyObject* capsule) {
+    delete static_cast<std::shared_ptr<fides::OutputBuilder>*>(
+      PyCapsule_GetPointer(capsule, BuilderCapsuleName));
+  });
 }
 
 std::shared_ptr<fides::OutputBuilder> BuilderFromCapsule(const py::capsule& capsule)
@@ -1122,16 +1117,14 @@ PYBIND11_MODULE(_fides, m)
   if (!initialized)
   {
     MPI_Init(nullptr, nullptr);
-    py::module_::import("atexit").attr("register")(py::cpp_function(
-      []()
+    py::module_::import("atexit").attr("register")(py::cpp_function([]() {
+      int finalized = 0;
+      MPI_Finalized(&finalized);
+      if (!finalized)
       {
-        int finalized = 0;
-        MPI_Finalized(&finalized);
-        if (!finalized)
-        {
-          MPI_Finalize();
-        }
-      }));
+        MPI_Finalize();
+      }
+    }));
   }
 #endif
 
@@ -1169,20 +1162,22 @@ PYBIND11_MODULE(_fides, m)
          "(stored in the Conduit node itself, such as dims).")
     .def_property_readonly("number_of_items", &Data::NumberOfItems)
     .def("to_yaml", &Data::ToYaml)
-    .def_static("from_capsule",
-                [](const py::capsule& capsule) { return Data(BuilderFromCapsule(capsule)); },
-                py::arg("capsule"),
-                "Wrap an IR another extension module produced in C++, handed over as a "
-                "'fides.OutputBuilder' capsule (see capsule()). Zero-copy: the Data shares "
-                "ownership of the builder.")
-    .def("capsule",
-         [](const Data& d) { return BuilderToCapsule(d.GetBuilder()); },
-         "This IR as a 'fides.OutputBuilder' capsule: a heap-allocated "
-         "std::shared_ptr<fides::OutputBuilder> that the capsule deletes. For handing the IR "
-         "to another extension module that links the same libfides_core.")
-    .def("__repr__",
-         [](const Data& d)
-         { return "<fides.Data with " + std::to_string(d.NumberOfItems()) + " item(s)>"; });
+    .def_static(
+      "from_capsule",
+      [](const py::capsule& capsule) { return Data(BuilderFromCapsule(capsule)); },
+      py::arg("capsule"),
+      "Wrap an IR another extension module produced in C++, handed over as a "
+      "'fides.OutputBuilder' capsule (see capsule()). Zero-copy: the Data shares "
+      "ownership of the builder.")
+    .def(
+      "capsule",
+      [](const Data& d) { return BuilderToCapsule(d.GetBuilder()); },
+      "This IR as a 'fides.OutputBuilder' capsule: a heap-allocated "
+      "std::shared_ptr<fides::OutputBuilder> that the capsule deletes. For handing the IR "
+      "to another extension module that links the same libfides_core.")
+    .def("__repr__", [](const Data& d) {
+      return "<fides.Data with " + std::to_string(d.NumberOfItems()) + " item(s)>";
+    });
 
   py::class_<IR>(m,
                  "IR",
@@ -1220,14 +1215,15 @@ PYBIND11_MODULE(_fides, m)
          py::arg("tree"),
          "Copy an assembly tree ({name, children[], datasets[]}) into the IR's /assembly.")
     .def("array", &IR::Array, py::arg("path"), "The array at `path` as Data.array returns it.")
-    .def("capsule",
-         [](const IR& ir) { return BuilderToCapsule(ir.GetBuilder()); },
-         "This IR as a 'fides.OutputBuilder' capsule, as Data.capsule().")
+    .def(
+      "capsule",
+      [](const IR& ir) { return BuilderToCapsule(ir.GetBuilder()); },
+      "This IR as a 'fides.OutputBuilder' capsule, as Data.capsule().")
     .def_property_readonly("number_of_items", &IR::NumberOfItems)
     .def("to_yaml", &IR::ToYaml)
-    .def("__repr__",
-         [](const IR& ir)
-         { return "<fides.IR with " + std::to_string(ir.NumberOfItems()) + " item(s)>"; });
+    .def("__repr__", [](const IR& ir) {
+      return "<fides.IR with " + std::to_string(ir.NumberOfItems()) + " item(s)>";
+    });
 
   py::class_<Reader>(m, "Reader", "Reads a Fides data model into the intermediate representation")
     .def(py::init<const std::string&,
