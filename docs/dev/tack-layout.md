@@ -444,8 +444,8 @@ where its values are.
 
 - Consumers: Tack's reader (`tack.interop.fides`) reads this IR; VTK's reader
   and `fides::ToViskores` read only the regular IR.
-- The writer, and a front end rewriting the prototype's `finite_element`
-  schema and the regular schema into this layout.
+- The writer, and a front end rewriting the regular schema into this layout
+  (after VTK's reader reads this IR).
 - AMR's and octrees' open points (above).
 - Datasets described in ADIOS2 attributes cannot hold an empty list (an
   attribute has a value): a dataset without cells has no way to say so yet.
