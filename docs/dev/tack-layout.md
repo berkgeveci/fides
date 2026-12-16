@@ -80,6 +80,12 @@ they hold may point further into the data.
 
 `fides/...` is a convention for the paths, not a rule.
 
+A pointer may name the data source its attributes are in:
+`{"attribute": "path", "data_source": "name"}`. As the whole `geometry`,
+`cells`, `fields`, `sets` or `bases`, that data source is also where what it
+loads is read from, unless an entry names its own (a bases list in a bases
+file reads its nodes from that file).
+
 ### Geometry
 
 ```json
@@ -147,7 +153,8 @@ How much the schema says comes in three levels:
 - `space/order`: a number, `"per_cell"` (then `orders`, an order per cell,
   as a slot), or a pointer.
 - `space/basis`, `space/node_order`, and `space/nodes/<shape>/<order>` (a
-  nodal basis's reference coordinates) are passed on as they are.
+  nodal basis's reference coordinates) are passed on as they are. `nodes`
+  may instead name a basis (below).
 - `H1` and `points` values are one array on the points (`values`); `L2` and
   `cells` values are per cell entry. `H1` may have a `dof_table` per entry.
 - `fields` may be a pointer to the fields in the data: a list of entries, or
@@ -155,6 +162,32 @@ How much the schema says comes in three levels:
 
 A FIELDS selection chooses fields by name; `ReadMetaData` reports `H1` and
 `points` fields as point fields and the others as cell fields.
+
+### Named bases
+
+A solver's nodes do not change during a run, nor between runs of one build:
+they can be defined once, apart from the fields, often in a small file the
+solver ships, and named.
+
+```json
+"bases": [{"name": "gl", "data_source": "bases", "identity": "solver 1.0, Gauss-Legendre",
+           "nodes": {"hexahedron": {"2": "hex_gl_2"}, "wedge": {"2": "wedge_gl_2"}}}],
+"fields": [{"name": "u", "values": "{block}/u",
+            "space": {"family": "L2", "order": 2, "basis": "nodal", "nodes": "gl",
+                      "nodes_identity": "solver 1.0, Gauss-Legendre"}}]
+```
+
+`bases` is a list of bases (or an object of them by name, or a pointer: with
+ADIOS2, `bases/0/name`, `bases/0/nodes/hexahedron/2`, ... as attributes of
+the bases file, `{"attribute": "bases", "data_source": "bases"}` in the
+schema). Each has a `name`, `nodes` (`{shape: {order: array}}`), an optional
+`identity` (a string, often a pointer) and its own `data_source`. A space
+names one with `nodes: "<name>"`, and may check its `nodes_identity`.
+
+Bases are static: resolved on the first read whose spaces name one, their
+nodes read then and kept, so later reads touch neither (a one-step bases file
+beside a stream of many steps). The IR has the nodes as if the space gave them
+itself, plus `space/nodes_name` and `space/nodes_identity`.
 
 ### Sets
 
@@ -266,6 +299,7 @@ fields/[k]/space/family                  H1 | L2 | points | cells
 fields/[k]/space/order                   int32, or "per_cell"; absent when not given
 fields/[k]/space/basis, node_order       when given
 fields/[k]/space/nodes/<shape>/<order>   when given
+fields/[k]/space/nodes_name, nodes_identity  a named basis's
 fields/[k]/values                        H1 and points
 fields/[k]/cell_blocks/[b]/values        L2 and cells; a block without values has none
 fields/[k]/cell_blocks/[b]/orders        an order per cell
@@ -288,7 +322,7 @@ where its values are.
   and `fides::ToViskores` read only the regular IR.
 - The writer, and a front end rewriting the prototype's `finite_element`
   schema and the regular schema into this layout.
-- Named bases, `{names, each}` collections, AMR and octrees, and the units of
-  a field kept as an attribute.
+- `{names, each}` collections, AMR and octrees, and the units of a field kept
+  as an attribute.
 - Value counts of `L2` fields of an order above 0 are not checked against
   their orders.

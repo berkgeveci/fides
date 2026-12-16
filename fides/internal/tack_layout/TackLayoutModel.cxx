@@ -31,12 +31,26 @@ namespace fides
 namespace datamodel
 {
 
+/// A named basis: a solver's nodes, per shape and order, in a data source of
+/// its own (`bases`). Read once.
+struct TackLayoutBasis
+{
+  std::string Name;
+  std::string Source;
+  std::string Identity;
+  std::string Where;
+  std::map<std::string, std::map<std::string, arrays::ArraySpec>> Nodes;
+};
+
 struct TackLayoutStatic
 {
   /// A static variable's blocks (copies), by its read without the step.
   ReadResultMap Arrays;
   /// Its block count, (data source, variable).
   std::map<std::pair<std::string, std::string>, size_t> Counts;
+  /// The named bases, by name, resolved on the first read that names one.
+  std::map<std::string, TackLayoutBasis> Bases;
+  bool BasesResolved = false;
 };
 
 namespace
@@ -130,10 +144,24 @@ void FromJson(const rapidjson::Value& value, conduit::Node& out)
 }
 
 /// Whether \c node is a pointer into the data: `{"attribute": "path"}`.
+/// A pointer may name the data source its attributes are in:
+/// `{"attribute": "path", "data_source": "name"}`.
 bool IsPointer(const conduit::Node& node)
 {
-  return node.dtype().is_object() && node.number_of_children() == 1 &&
-    node.has_child("attribute") && node["attribute"].dtype().is_string();
+  if (!node.dtype().is_object() || !node.has_child("attribute") ||
+      !node["attribute"].dtype().is_string())
+  {
+    return false;
+  }
+  return node.number_of_children() == 1 ||
+    (node.number_of_children() == 2 && node.has_child("data_source") &&
+     node["data_source"].dtype().is_string());
+}
+
+/// The data source a pointer names, or "" (the reader's choice).
+std::string PointerSource(const conduit::Node& pointer)
+{
+  return pointer.has_child("data_source") ? pointer["data_source"].as_string() : std::string();
 }
 
 /// Whether \c node is a list: a Conduit list, or an object whose children are
@@ -169,8 +197,10 @@ std::vector<const conduit::Node*> Items(const conduit::Node& node)
   return result;
 }
 
-/// Loads the attributes at a path into a tree; throws when there are none.
-using Loader = std::function<void(const std::string& path, conduit::Node& out)>;
+/// Loads the attributes at a path into a tree, from a data source ("" for the
+/// loader's own); throws when there are none.
+using Loader =
+  std::function<void(const std::string& source, const std::string& path, conduit::Node& out)>;
 
 /// Replaces every pointer under \c node with what it points to, which may
 /// point further into the data.
@@ -183,7 +213,7 @@ void ResolvePointers(conduit::Node& node, const Loader& load, const std::string&
   if (IsPointer(node))
   {
     conduit::Node loaded;
-    load(node["attribute"].as_string(), loaded);
+    load(PointerSource(node), node["attribute"].as_string(), loaded);
     node.set(loaded);
     ResolvePointers(node, load, where, depth + 1);
     return;
@@ -214,7 +244,7 @@ void ResolveEntries(conduit::Node& node,
       Fail(where, "pointers into the data nest too deep (a cycle?).");
     }
     conduit::Node loaded;
-    top(node["attribute"].as_string(), loaded);
+    top(PointerSource(node), node["attribute"].as_string(), loaded);
     node.set(loaded);
   }
   if (!node.dtype().is_object() && !node.dtype().is_list())
@@ -414,6 +444,12 @@ struct SpaceInfo
   /// A nodal basis's nodes: shape -> order -> slot (one array, or one per
   /// partition).
   std::map<std::string, std::map<std::string, ArraySpec>> Nodes;
+  /// A named basis (`nodes` a name), and the identity the space expects of it
+  /// (or, once resolved, the basis's own).
+  std::string NodesName;
+  std::string NodesIdentity;
+  /// Where a named basis's nodes are read from (static); "" for the part's own.
+  std::string NodesSource;
 
   /// Its values are on the points (or the geometry's nodes), not per cell.
   bool PointHeld() const { return this->Family == "H1" || this->Family == "points"; }
@@ -429,13 +465,39 @@ struct SpaceInfo
   }
 };
 
+/// A nodal basis's nodes: {shape: {order: array}}.
+std::map<std::string, std::map<std::string, ArraySpec>> ParseNodes(const conduit::Node& nodes,
+                                                                   const std::string& where)
+{
+  std::map<std::string, std::map<std::string, ArraySpec>> result;
+  if (!nodes.dtype().is_object())
+  {
+    Fail(where, "must be an object, {shape: {order: array}}, or a basis's name.");
+  }
+  for (const auto& shape : nodes.child_names())
+  {
+    ConvertStringToCellShape(shape); // throws for an unknown shape
+    const conduit::Node& perOrder = nodes[shape];
+    if (!perOrder.dtype().is_object())
+    {
+      Fail(Join(where, shape), "must be an object: {order: array}.");
+    }
+    for (const auto& order : perOrder.child_names())
+    {
+      result[shape][order] =
+        arrays::ParseArraySpec(perOrder[order], Join(Join(where, shape), order));
+    }
+  }
+  return result;
+}
+
 SpaceInfo ParseSpace(const conduit::Node& node, const std::string& where)
 {
   if (!node.dtype().is_object())
   {
     Fail(where, "must be an object with a 'family'.");
   }
-  OnlyKeys(node, { "family", "order", "basis", "node_order", "nodes" }, where);
+  OnlyKeys(node, { "family", "order", "basis", "node_order", "nodes", "nodes_identity" }, where);
   SpaceInfo space;
   space.Family = RequiredString(node, "family", where);
   if (space.Family == "constant")
@@ -468,27 +530,21 @@ SpaceInfo ParseSpace(const conduit::Node& node, const std::string& where)
   }
   space.Basis = OptionalString(node, "basis", where);
   space.NodeOrder = OptionalString(node, "node_order", where);
+  space.NodesIdentity = OptionalString(node, "nodes_identity", where);
   if (node.has_child("nodes"))
   {
-    const conduit::Node& nodes = node["nodes"];
-    if (!nodes.dtype().is_object())
+    if (node["nodes"].dtype().is_string())
     {
-      Fail(Join(where, "nodes"), "must be an object: {shape: {order: array}}.");
+      space.NodesName = node["nodes"].as_string(); // a named basis
     }
-    for (const auto& shape : nodes.child_names())
+    else
     {
-      ConvertStringToCellShape(shape); // throws for an unknown shape
-      const conduit::Node& perOrder = nodes[shape];
-      if (!perOrder.dtype().is_object())
-      {
-        Fail(Join(Join(where, "nodes"), shape), "must be an object: {order: array}.");
-      }
-      for (const auto& order : perOrder.child_names())
-      {
-        space.Nodes[shape][order] =
-          arrays::ParseArraySpec(perOrder[order], Join(Join(Join(where, "nodes"), shape), order));
-      }
+      space.Nodes = ParseNodes(node["nodes"], Join(where, "nodes"));
     }
+  }
+  if (!space.NodesIdentity.empty() && space.NodesName.empty())
+  {
+    Fail(Join(where, "nodes_identity"), "is given, but 'nodes' names no basis.");
   }
   return space;
 }
@@ -1246,27 +1302,32 @@ void Resolve(const TackLayoutModel& model,
     return *it->second;
   };
   auto loaderFor = [&](const std::string& sourceName) -> Loader {
-    return [&, sourceName](const std::string& path, conduit::Node& node) {
-      if (!sourceNamed(sourceName).ReadAttributeTree(path, node))
+    return [&, sourceName](const std::string& named, const std::string& path, conduit::Node& node) {
+      const std::string& from = named.empty() ? sourceName : named;
+      if (!sourceNamed(from).ReadAttributeTree(path, node))
       {
-        throw std::runtime_error("the data source '" + sourceName + "' has no attribute '" + path +
+        throw std::runtime_error("the data source '" + from + "' has no attribute '" + path +
                                  "', which the schema points to.");
       }
     };
   };
-  auto partSource = [&](const conduit::Node& node, const std::string& where) {
-    return node.dtype().is_object() && node.has_child("data_source")
-      ? RequiredString(node, "data_source", where)
-      : model.DefaultSource;
-  };
+  // A part's data source: its own, else \c fallback (a list's, else the
+  // first). A pointer naming one counts: what it loads reads from there.
+  auto partSource =
+    [&](const conduit::Node& node, const std::string& where, const std::string& fallback) {
+      return node.dtype().is_object() && node.has_child("data_source")
+        ? RequiredString(node, "data_source", where)
+        : fallback;
+    };
 
   Description& what = out.What;
   Optional& optional = what.OptionalVariables;
+  TackLayoutStatic& kept = *model.Static;
 
   // Cells first: their entries name the blocks every per-block slot follows.
   conduit::Node cells;
   cells.set(model.Schema["cells"]);
-  const std::string cellsSource = partSource(cells, "cells");
+  const std::string cellsSource = partSource(cells, "cells", model.DefaultSource);
   ResolvePointers(cells, loaderFor(cellsSource), "cells", 0);
   what.CellEntries = ParseCellEntries(cells, cellsSource, optional);
   std::vector<std::string> blockNames;
@@ -1278,23 +1339,31 @@ void Resolve(const TackLayoutModel& model,
 
   conduit::Node geometry;
   geometry.set(model.Schema["geometry"]);
-  const std::string geometrySource = partSource(geometry, "geometry");
+  const std::string geometrySource = partSource(geometry, "geometry", model.DefaultSource);
   ResolvePointers(geometry, loaderFor(geometrySource), "geometry", 0);
   what.Geometry = ParsePart(geometry, "geometry", geometrySource, blockNames, true, optional);
 
-  // A pointer to the fields is read from the first data source; each field's own
-  // pointers from its own data source.
-  auto entryLoader = [&](const conduit::Node& entry, const std::string& where) {
-    return loaderFor(partSource(entry, where));
+  // A pointer to a list (fields, sets, bases) is read from the data source it
+  // names, else the first; each entry's own pointers from the entry's data
+  // source, which defaults to the list's.
+  auto entryLoaderFrom = [&](const std::string& listSource) {
+    return [&, listSource](const conduit::Node& entry, const std::string& where) {
+      return loaderFor(partSource(entry, where, listSource));
+    };
   };
   conduit::Node fields;
   fields.set(model.Schema["fields"]);
-  ResolveEntries(fields, loaderFor(model.DefaultSource), entryLoader, "fields");
+  const std::string fieldsSource = partSource(fields, "fields", model.DefaultSource);
+  if (IsPointer(fields) && fields.has_child("data_source"))
+  {
+    fields.remove("data_source");
+  }
+  ResolveEntries(fields, loaderFor(fieldsSource), entryLoaderFrom(fieldsSource), "fields");
   what.Fields = ParseFields(
     fields,
-    model.DefaultSource,
+    fieldsSource,
     blockNames,
-    [&](const conduit::Node& entry) { return partSource(entry, "fields"); },
+    [&](const conduit::Node& entry) { return partSource(entry, "fields", fieldsSource); },
     optional);
   if (selectedFields)
   {
@@ -1305,12 +1374,110 @@ void Resolve(const TackLayoutModel& model,
       what.Fields.end());
   }
 
+  // Named bases: resolved on the first read that names one, then kept.
+  std::vector<Part*> parts{ &what.Geometry };
+  for (auto& field : what.Fields)
+  {
+    parts.push_back(&field);
+  }
+  const bool named = std::any_of(
+    parts.begin(), parts.end(), [](const Part* p) { return !p->Space.NodesName.empty(); });
+  if (named && !kept.BasesResolved)
+  {
+    if (!model.Schema.has_child("bases"))
+    {
+      Fail("bases", "is not given, but a space names a basis.");
+    }
+    conduit::Node bases;
+    bases.set(model.Schema["bases"]);
+    const std::string basesSource = partSource(bases, "bases", model.DefaultSource);
+    if (IsPointer(bases) && bases.has_child("data_source"))
+    {
+      bases.remove("data_source");
+    }
+    ResolveEntries(bases, loaderFor(basesSource), entryLoaderFrom(basesSource), "bases");
+    std::vector<std::pair<std::string, const conduit::Node*>> entries;
+    if (IsList(bases))
+    {
+      const auto items = Items(bases);
+      for (size_t i = 0; i < items.size(); ++i)
+      {
+        entries.emplace_back("bases/" + std::to_string(i), items[i]);
+      }
+    }
+    else if (bases.dtype().is_object())
+    {
+      for (const auto& name : bases.child_names())
+      {
+        entries.emplace_back("bases/" + name, &bases[name]);
+      }
+    }
+    else
+    {
+      Fail("bases", "must be a list of bases, an object of them by name, or a pointer.");
+    }
+    for (const auto& [where, entry] : entries)
+    {
+      if (!entry->dtype().is_object())
+      {
+        Fail(where, "must be an object with a 'name' and 'nodes'.");
+      }
+      OnlyKeys(*entry, { "name", "data_source", "identity", "nodes" }, where);
+      TackLayoutBasis basis;
+      basis.Where = where;
+      basis.Name = entry->has_child("name") ? RequiredString(*entry, "name", where)
+                                            : where.substr(std::string("bases/").size());
+      basis.Source = partSource(*entry, where, basesSource);
+      sourceNamed(basis.Source); // an unknown source is an error here
+      basis.Identity = OptionalString(*entry, "identity", where);
+      if (!entry->has_child("nodes"))
+      {
+        Fail(where, "needs 'nodes': {shape: {order: array}}.");
+      }
+      basis.Nodes = ParseNodes((*entry)["nodes"], Join(where, "nodes"));
+      if (!kept.Bases.emplace(basis.Name, basis).second)
+      {
+        Fail(where, "names basis '" + basis.Name + "' again.");
+      }
+    }
+    kept.BasesResolved = true;
+  }
+  for (Part* part : parts)
+  {
+    SpaceInfo& space = part->Space;
+    if (space.NodesName.empty())
+    {
+      continue;
+    }
+    const std::string at = Join(Join(part->Where, "space"), "nodes");
+    auto found = kept.Bases.find(space.NodesName);
+    if (found == kept.Bases.end())
+    {
+      Fail(at, "names basis '" + space.NodesName + "', which 'bases' does not define.");
+    }
+    const TackLayoutBasis& basis = found->second;
+    if (!space.NodesIdentity.empty() && space.NodesIdentity != basis.Identity)
+    {
+      Fail(Join(Join(part->Where, "space"), "nodes_identity"),
+           "expects basis '" + basis.Name + "' to be '" + space.NodesIdentity + "', but " +
+             basis.Where + " defines it as '" + basis.Identity + "'.");
+    }
+    space.Nodes = basis.Nodes;
+    space.NodesSource = basis.Source;
+    space.NodesIdentity = basis.Identity;
+  }
+
   // Sets: a list, an object keyed by name, or a pointer to either.
   if (model.Schema.has_child("sets"))
   {
     conduit::Node sets;
     sets.set(model.Schema["sets"]);
-    ResolveEntries(sets, loaderFor(model.DefaultSource), entryLoader, "sets");
+    const std::string setsSource = partSource(sets, "sets", model.DefaultSource);
+    if (IsPointer(sets) && sets.has_child("data_source"))
+    {
+      sets.remove("data_source");
+    }
+    ResolveEntries(sets, loaderFor(setsSource), entryLoaderFrom(setsSource), "sets");
     std::vector<std::pair<std::string, conduit::Node>> entries;
     if (IsList(sets))
     {
@@ -1341,7 +1508,8 @@ void Resolve(const TackLayoutModel& model,
     }
     for (auto& [where, entry] : entries)
     {
-      what.Sets.push_back(ParseSet(entry, where, partSource(entry, where), blockNames, optional));
+      what.Sets.push_back(
+        ParseSet(entry, where, partSource(entry, where, setsSource), blockNames, optional));
     }
   }
 
@@ -1394,11 +1562,15 @@ void Resolve(const TackLayoutModel& model,
     useParam(part.Source, part.NumPoints, Join(part.Where, "num_points"), s);
     use(part.Source, part.Ghosts, Join(part.Where, "ghosts"), s);
     use(part.Source, part.GlobalIds, Join(part.Where, "global_ids"), s);
+    const bool named = !part.Space.NodesSource.empty();
     for (auto& perShape : part.Space.Nodes)
     {
       for (auto& perOrder : perShape.second)
       {
-        use(part.Source, perOrder.second, Join(part.Where, "space/nodes"), s);
+        use(named ? part.Space.NodesSource : part.Source,
+            perOrder.second,
+            Join(part.Where, "space/nodes"),
+            s || named);
       }
     }
   };
@@ -1478,6 +1650,14 @@ void EmitSpace(const SpaceInfo& space, conduit::Node& node)
   {
     node["node_order"] = space.NodeOrder;
   }
+  if (!space.NodesName.empty())
+  {
+    node["nodes_name"] = space.NodesName;
+    if (!space.NodesIdentity.empty())
+    {
+      node["nodes_identity"] = space.NodesIdentity;
+    }
+  }
 }
 
 } // anonymous namespace
@@ -1501,9 +1681,12 @@ void TackLayoutModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType&
   {
     FromJson(root[key], this->Schema[key]);
   }
-  if (root.HasMember("sets"))
+  for (const char* key : { "sets", "bases" })
   {
-    FromJson(root["sets"], this->Schema["sets"]);
+    if (root.HasMember(key))
+    {
+      FromJson(root[key], this->Schema[key]);
+    }
   }
   // The first data source the schema lists, which a part reads when it
   // names none. A datasets[] entry's body has none of its own: the first of
@@ -1710,13 +1893,15 @@ void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& p
       }
       conduit::Node& spaceNode = node["space"];
       EmitSpace(space, spaceNode);
+      const auto nodesBlock = space.NodesSource.empty() ? block : blockOf(space.NodesSource);
       for (const auto& [shape, perOrder] : space.Nodes)
       {
         for (const auto& [order, spec] : perOrder)
         {
           if (!spec.Empty())
           {
-            arrays::Emit(builder, spaceNode["nodes"][shape], order, spec, block, std::nullopt, 0);
+            arrays::Emit(
+              builder, spaceNode["nodes"][shape], order, spec, nodesBlock, std::nullopt, 0);
           }
         }
       }

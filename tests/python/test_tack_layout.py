@@ -390,6 +390,71 @@ def test_static_parts():
                         first), "geometry/static: must be true or false")
 
 
+def test_named_bases():
+    """A solver's nodes defined once, in a data source of their own, and named by
+    a field's space: read on the first read and kept (a later read's bases
+    source may be empty); the IR has them as inline nodes, plus their name and
+    identity."""
+    d = two_blocks()
+    d.variable("hexes/u", np.arange(2 * 27.0))
+    b = Data()
+    gl = np.random.default_rng(1).random((27, 3))
+    b.variable("hex_gl_2", gl)
+    b.attribute("identity", "solver 1.0, Gauss-Legendre")
+    b.attribute("order", 2)
+    body = {
+        "data_sources": [{"name": "source", "type": "conduit"},
+                         {"name": "bases", "type": "conduit"}],
+        "geometry": {"space": H1, "values": "points"},
+        "cells": [{"name": "hexes", "shape": "hexahedron", "connectivity": "hex_rows"}],
+        "bases": [{"name": "gl", "data_source": "bases", "identity": {"attribute": "identity"},
+                   "nodes": {"hexahedron": {"2": "hex_gl_2"}}}],
+        "fields": [{"name": "u", "values": "{block}/u",
+                    "space": {"family": "L2", "basis": "nodal", "nodes": "gl",
+                              "order": {"attribute": "order", "data_source": "bases"},
+                              "nodes_identity": "solver 1.0, Gauss-Legendre"}}],
+    }
+
+    def reader(b_node):
+        r = fides.Reader(json.dumps({"mesh": body}), fides.InputType.JSONString)
+
+        def step(bases):
+            r.set_data_source_node("source", d.node)
+            r.set_data_source_node("bases", bases.node)
+            return Result(r.read({}))
+        return step
+
+    step = reader(b)
+    one = step(b)
+    space = partitions(one).child(0)["fields"].child(0)["space"]
+    check(space["nodes_name"] == "gl", "the basis's name")
+    check(int(space["order"]) == 2, "a pointer naming its data source")
+    check(space["nodes_identity"] == "solver 1.0, Gauss-Legendre", "its identity")
+    nodes = one.array("items/0/partitions/0/fields/0/space/nodes/hexahedron/2")
+    np.testing.assert_array_equal(nodes, gl)
+    later = Data()                                       # no nodes, no identity now
+    later.attribute("order", 2)
+    two = step(later)
+    np.testing.assert_array_equal(
+        two.array("items/0/partitions/0/fields/0/space/nodes/hexahedron/2"), gl)
+
+    def fails(change, text):
+        saved = json.dumps(body)
+        change(body)
+        try:
+            raises(lambda: reader(b)(b), text)
+        finally:
+            body.clear()
+            body.update(json.loads(saved))
+
+    fails(lambda x: x["fields"][0]["space"].update(nodes_identity="other"),
+          "expects basis 'gl' to be 'other'")
+    fails(lambda x: x["fields"][0]["space"].update(nodes="lobatto"),
+          "names basis 'lobatto', which 'bases' does not define")
+    fails(lambda x: x.pop("bases"), "bases: is not given")
+    fails(lambda x: x["bases"].append(x["bases"][0]), "names basis 'gl' again")
+
+
 def blocks_in_the_data(d, blocks):
     """This run's blocks, listed in the data (flattened, as ADIOS2 attributes)."""
     for i, (name, shape) in enumerate(blocks):
@@ -660,6 +725,57 @@ def test_static_mesh_in_an_adios2_stream():
                                       d.arrays["hex_rows"][0])
         np.testing.assert_array_equal(r.array("items/0/partitions/0/fields/0/values"),
                                       np.full(14, float(step)))
+
+
+def test_named_bases_from_a_bases_file():
+    """The solver ships its bases as a one-step BP file; the run streams three
+    steps. The bases are read on the first step and kept, after their file has
+    ended."""
+    try:
+        import adios2
+    except ImportError:
+        print("skip: no adios2 Python module")
+        return
+    import os
+    import tempfile
+    here = tempfile.mkdtemp()
+    gl = np.random.default_rng(2).random((27, 3))
+    with adios2.Stream(os.path.join(here, "bases.bp"), "w") as out:
+        for _ in out.steps(1):
+            out.write("bases/gl/hexahedron/2", gl, [27, 3], [0, 0], [27, 3])
+            out.write_attribute("bases/0/name", "gl")
+            out.write_attribute("bases/0/identity", "solver 1.0, Gauss-Legendre")
+            out.write_attribute("bases/0/nodes/hexahedron/2", "bases/gl/hexahedron/2")
+    d = two_blocks()
+    with adios2.Stream(os.path.join(here, "run.bp"), "w") as out:
+        for step in out.steps(3):
+            for name, a in (("points", d.arrays["points"][0]),
+                            ("hex_rows", d.arrays["hex_rows"][0])):
+                out.write(name, a, list(a.shape), [0] * a.ndim, list(a.shape))
+            u = np.full(2 * 27, float(step.current_step()))
+            out.write("u", u, [54], [0], [54])
+    schema = {"run": {
+        "data_sources": [{"name": "source", "filename_mode": "input"},
+                         {"name": "bases", "filename_mode": "input"}],
+        "step_information": {"data_source": "source"},
+        "geometry": {"space": H1, "values": "points"},
+        "cells": [{"name": "hexes", "shape": "hexahedron", "connectivity": "hex_rows"}],
+        "bases": {"attribute": "bases", "data_source": "bases"},
+        "fields": [{"name": "u", "values": "u",
+                    "space": {"family": "L2", "order": 2, "basis": "nodal", "nodes": "gl"}}],
+    }}
+    reader = fides.Reader(json.dumps(schema), fides.InputType.JSONString, stream_steps=True)
+    reader.set_data_source_path("source", os.path.join(here, "run.bp"))
+    reader.set_data_source_path("bases", os.path.join(here, "bases.bp"))
+    for step in range(3):
+        check(reader.prepare_next_step() == fides.StepStatus.OK, f"step {step}")
+        r = Result(reader.read())
+        np.testing.assert_array_equal(
+            r.array("items/0/partitions/0/fields/0/space/nodes/hexahedron/2"), gl)
+        check(partitions(r).child(0)["fields"].child(0)["space/nodes_identity"]
+              == "solver 1.0, Gauss-Legendre", "the identity, from the bases file")
+        np.testing.assert_array_equal(
+            r.array("items/0/partitions/0/fields/0/cell_blocks/0/values"), float(step))
 
 
 # -- errors ----------------------------------------------------------------------------------

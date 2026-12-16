@@ -32,6 +32,11 @@ Cells and points may carry ghost marks and global ids: a cell entry's
 A part marked `"static": true` (the geometry, a cell entry, a field, a set) is
 read once and kept, so a stream may write its mesh in the first step only.
 
+Named bases: a solver's nodes defined once in `bases` (often a small file the
+solver ships) and named by a space's `nodes`, read once, with an identity a
+space may check. A pointer may name the data source its attributes are in
+(`{"attribute": "path", "data_source": "name"}`).
+
 The IR of such a body has `geometry`, `cells` and `fields` with `space`
 instead of `coordinate_system`, `cell_set` and `association`. VTK's reader,
 `fides::ToViskores` and the writer do not read it yet.
