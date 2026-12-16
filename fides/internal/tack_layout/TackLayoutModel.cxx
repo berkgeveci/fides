@@ -472,11 +472,26 @@ struct Part
 };
 
 /// What the schema and the data say, resolved for one read.
+/// A named set of the mesh: points by id, or cells or faces (a cell and its
+/// local face) per cell entry, by the cell's index in its entry.
+struct NamedSet
+{
+  std::string Name;
+  std::string On; // points, cells, faces
+  std::string SideOrder;
+  std::string Source;
+  std::string Where;
+  ArraySpec Ids;
+  Slot Cells;
+  Slot Sides;
+};
+
 struct Description
 {
   std::vector<Cells> CellEntries;
   Part Geometry;
   std::vector<Part> Fields;
+  std::vector<NamedSet> Sets;
   Optional OptionalVariables;
 };
 
@@ -766,6 +781,73 @@ std::vector<Part> ParseFields(const conduit::Node& node,
   return result;
 }
 
+NamedSet ParseSet(const conduit::Node& node,
+                  const std::string& where,
+                  const std::string& source,
+                  const std::vector<std::string>& blockNames,
+                  Optional& optional)
+{
+  if (!node.dtype().is_object())
+  {
+    Fail(where, "must be an object with a 'name' and 'on'.");
+  }
+  OnlyKeys(node, { "name", "on", "side_order", "ids", "cells", "sides", "data_source" }, where);
+  NamedSet set;
+  set.Where = where;
+  set.Source = source;
+  set.Name = RequiredString(node, "name", where);
+  set.On = RequiredString(node, "on", where);
+  set.SideOrder = OptionalString(node, "side_order", where);
+  if (set.On != "points" && set.On != "cells" && set.On != "faces")
+  {
+    Fail(Join(where, "on"), "is '" + set.On + "'; a set is on points, cells or faces.");
+  }
+  if (!set.SideOrder.empty() && set.SideOrder != "vtk" && set.SideOrder != "cgns")
+  {
+    Fail(Join(where, "side_order"), "is '" + set.SideOrder + "'; it is vtk or cgns.");
+  }
+  auto slot = [&](const std::string& key) {
+    return ParseSlot(
+      node.has_child(key) ? &node[key] : nullptr, Join(where, key), blockNames, source, optional);
+  };
+  if (set.On == "points")
+  {
+    if (!node.has_child("ids") || node.has_child("cells") || node.has_child("sides"))
+    {
+      Fail(where, "is a point set: it has 'ids' (and no 'cells' or 'sides').");
+    }
+    set.Ids = arrays::ParseArraySpec(node["ids"], Join(where, "ids"));
+    return set;
+  }
+  if (node.has_child("ids"))
+  {
+    Fail(where, "is a " + set.On.substr(0, set.On.size() - 1) +
+           " set: its members are 'cells' per cell entry, not 'ids'.");
+  }
+  set.Cells = slot("cells");
+  if (set.Cells.Absent())
+  {
+    Fail(where, "needs 'cells', a cell's index in its entry, per cell entry.");
+  }
+  if (set.On == "faces")
+  {
+    set.Sides = slot("sides");
+    if (set.Sides.Absent())
+    {
+      Fail(where, "is a face set: it needs 'sides', a local face per member.");
+    }
+  }
+  else if (node.has_child("sides"))
+  {
+    Fail(where, "is a cell set: it has no 'sides'.");
+  }
+  if (!set.Cells.PerBlock && blockNames.size() > 1)
+  {
+    Fail(Join(where, "cells"), "is one array: give one per cell entry.");
+  }
+  return set;
+}
+
 fides::FieldAssociation AssociationOf(const SpaceInfo& space)
 {
   return space.PointHeld() ? fides::FieldAssociation::Points : fides::FieldAssociation::Cells;
@@ -1041,6 +1123,51 @@ void Resolve(const TackLayoutModel& model,
       what.Fields.end());
   }
 
+  // Sets: a list, an object keyed by name, or a pointer to either.
+  if (model.Schema.has_child("sets"))
+  {
+    conduit::Node sets;
+    sets.set(model.Schema["sets"]);
+    ResolvePointers(sets, loaderFor(model.DefaultSource), "sets", 0);
+    std::vector<std::pair<std::string, conduit::Node>> entries;
+    if (IsList(sets))
+    {
+      const auto items = Items(sets);
+      for (size_t i = 0; i < items.size(); ++i)
+      {
+        conduit::Node entry;
+        entry.set(*items[i]);
+        entries.emplace_back("sets/" + std::to_string(i), entry);
+      }
+    }
+    else if (sets.dtype().is_object())
+    {
+      for (const auto& name : sets.child_names())
+      {
+        conduit::Node entry;
+        entry.set(sets[name]);
+        if (entry.dtype().is_object() && !entry.has_child("name"))
+        {
+          entry["name"] = name;
+        }
+        entries.emplace_back("sets/" + name, entry);
+      }
+    }
+    else if (!sets.dtype().is_empty())
+    {
+      Fail("sets", "must be a list of sets, an object of them by name, or a pointer.");
+    }
+    for (auto& [where, entry] : entries)
+    {
+      const std::string from = partSource(entry, where);
+      if (from != model.DefaultSource)
+      {
+        ResolvePointers(entry, loaderFor(from), where, 0);
+      }
+      what.Sets.push_back(ParseSet(entry, where, from, blockNames, optional));
+    }
+  }
+
   // The variables: a template's missing variable leaves its block without
   // values; any other missing variable is an error.
   auto use = [&](const std::string& source, ArraySpec& spec, const std::string& what_) {
@@ -1110,6 +1237,12 @@ void Resolve(const TackLayoutModel& model,
   {
     usePart(field);
   }
+  for (auto& set : what.Sets)
+  {
+    use(set.Source, set.Ids, Join(set.Where, "ids"));
+    useSlot(set.Source, set.Cells, Join(set.Where, "cells"));
+    useSlot(set.Source, set.Sides, Join(set.Where, "sides"));
+  }
   out.Variables.Check();
 }
 
@@ -1177,6 +1310,10 @@ void TackLayoutModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType&
   for (const char* key : { "geometry", "cells", "fields" })
   {
     FromJson(root[key], this->Schema[key]);
+  }
+  if (root.HasMember("sets"))
+  {
+    FromJson(root["sets"], this->Schema["sets"]);
   }
   // The first data source the schema lists, which a part reads when it
   // names none. A datasets[] entry's body has none of its own: the first of
@@ -1536,6 +1673,49 @@ void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& p
     for (const auto& field : what.Fields)
     {
       emitPart(field, partition["fields"].append(), false);
+    }
+
+    // Sets: a point set's ids; a cell or face set's members per cell entry
+    // (an entry without members has an empty entry).
+    for (const auto& set : what.Sets)
+    {
+      const auto block = blockOf(set.Source);
+      conduit::Node& node = partition["sets"].append();
+      node["name"] = set.Name;
+      node["on"] = set.On;
+      if (!set.SideOrder.empty())
+      {
+        node["side_order"] = set.SideOrder;
+      }
+      if (set.On == "points")
+      {
+        arrays::Emit(builder, node, "ids", set.Ids, block, std::nullopt, 0);
+        continue;
+      }
+      conduit::Node& entries = node["cell_blocks"];
+      entries.set(conduit::DataType::list());
+      for (size_t b = 0; b < cellCounts.size(); ++b)
+      {
+        conduit::Node& entry = entries.append();
+        entry.set(conduit::DataType::object());
+        const ArraySpec& cells = set.Cells.PerBlock ? set.Cells.Blocks[b] : set.Cells.Whole;
+        if (cells.Empty())
+        {
+          continue;
+        }
+        const auto members = arrays::Emit(builder, entry, "cells", cells, block, std::nullopt, 0);
+        if (set.On == "faces")
+        {
+          const ArraySpec& sides = set.Sides.PerBlock ? set.Sides.Blocks[b] : set.Sides.Whole;
+          if (sides.Empty())
+          {
+            Fail(Join(set.Where, "sides"), "has no sides for an entry with members.");
+          }
+          requireTuples(arrays::Emit(builder, entry, "sides", sides, block, members.Tuples, 0),
+                        members.Tuples,
+                        Join(set.Where, "sides"));
+        }
+      }
     }
   }
 }

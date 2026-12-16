@@ -367,6 +367,58 @@ def test_partitions_and_selections():
                                   [2.0])
 
 
+def test_sets():
+    """Named sets: a point set by ids; a face set per cell entry by template (an
+    entry without the variable has no members), in CGNS's side order; sets
+    described in the data through a pointer."""
+    d = two_blocks()
+    d.variable("corner_ids", np.array([0, 13], dtype=np.int64))
+    d.variable("hexes/wall_cells", np.array([1], dtype=np.int64))
+    d.variable("hexes/wall_sides", np.array([4], dtype=np.uint8))
+    body = {
+        "geometry": {"space": H1, "values": "points"},
+        "cells": [
+            {"name": "hexes", "shape": "hexahedron", "connectivity": "hex_rows"},
+            {"name": "wedges", "shape": "wedge", "connectivity": "wedge_rows"},
+        ],
+        "fields": [],
+        "sets": [
+            {"name": "corners", "on": "points", "ids": "corner_ids"},
+            {"name": "wall", "on": "faces", "side_order": "cgns",
+             "cells": "{block}/wall_cells", "sides": "{block}/wall_sides"},
+        ],
+    }
+    result = read(body, d)
+    sets = partitions(result).child(0)["sets"]
+    check(sets.number_of_children() == 2, "two sets")
+    check(sets.child(0)["on"] == "points", "a point set")
+    np.testing.assert_array_equal(result.array("items/0/partitions/0/sets/0/ids"), [0, 13])
+    wall = sets.child(1)
+    check(wall["side_order"] == "cgns", "the side order")
+    check(wall["cell_blocks"].number_of_children() == 2, "an entry per cell entry")
+    np.testing.assert_array_equal(
+        result.array("items/0/partitions/0/sets/1/cell_blocks/0/sides"), [4])
+    check(not wall["cell_blocks"].child(1).has_child("cells"), "no members on the wedges")
+
+    # The same sets in the data: an object keyed by name.
+    d.attribute("fides/sets/inflow/on", "faces")
+    d.attribute("fides/sets/inflow/cells/0", "hexes/wall_cells")
+    d.attribute("fides/sets/inflow/cells/1", "")
+    d.attribute("fides/sets/inflow/sides/0", "hexes/wall_sides")
+    d.attribute("fides/sets/inflow/sides/1", "")
+    body["sets"] = {"attribute": "fides/sets"}
+    result = read(body, d)
+    inflow = partitions(result).child(0)["sets"].child(0)
+    check(inflow["name"] == "inflow", "named by its key")
+    np.testing.assert_array_equal(
+        result.array("items/0/partitions/0/sets/0/cell_blocks/0/cells"), [1])
+
+    body["sets"] = [{"name": "x", "on": "edges", "ids": "corner_ids"}]
+    raises(lambda: read(body, d), "a set is on points, cells or faces")
+    body["sets"] = [{"name": "x", "on": "faces", "cells": "{block}/wall_cells"}]
+    raises(lambda: read(body, d), "needs 'sides'")
+
+
 def test_pointers_into_an_adios2_file():
     """The block list, an order and a descriptor as flattened ADIOS2 attributes
     of a BP file (fides/blocks/0/name, ...), read through the same pointers."""

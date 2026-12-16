@@ -151,6 +151,33 @@ How much the schema says comes in three levels:
 A FIELDS selection chooses fields by name; `ReadMetaData` reports `H1` and
 `points` fields as point fields and the others as cell fields.
 
+### Sets
+
+Named parts of the mesh: a boundary condition's faces, a material's cells, a
+probe's points.
+
+```json
+"sets": [
+  {"name": "corners", "on": "points", "ids": "corner_ids"},
+  {"name": "wall", "on": "faces", "side_order": "cgns",
+   "cells": "{block}/wall_cells", "sides": "{block}/wall_sides"}
+]
+```
+
+- `on: "points"`: the points' ids (`ids`).
+- `on: "cells"` and `on: "faces"`: members per cell entry, by the cell's index in
+  its entry (`cells`, a slot per entry: a list, a template, ...), and for a face
+  set each member's local face (`sides`, one per member), as Exodus and CGNS
+  boundary conditions give them: a face named by a cell and its face needs no face
+  numbering of its own. An entry without members has none (a template's missing
+  variable, or `""` in a list).
+- `side_order`: how local faces are numbered, `"vtk"` (the default, Tack's) or
+  `"cgns"` (CGNS's face numbers less one), which the consumer maps.
+- `sets` may be an object keyed by set name, or a pointer to the sets in the data.
+
+Fides checks the vocabulary and that a face set has a side per member; a member's
+range (a cell of its entry, a face of its shape) is the consumer's to check.
+
 ### Partitions
 
 The partitions are the variables' blocks: every variable has one block per
@@ -224,6 +251,10 @@ fields/[k]/values                        H1 and points
 fields/[k]/cell_blocks/[b]/values        L2 and cells; a block without values has none
 fields/[k]/cell_blocks/[b]/orders        an order per cell
 fields/[k]/cell_blocks/[b]/dof_table     H1
+sets/[k]/name, on                         points | cells | faces
+sets/[k]/side_order                       when given
+sets/[k]/ids                              a point set's
+sets/[k]/cell_blocks/[b]/cells, sides     a cell or face set's, per cells entry
 ```
 
 `cell_blocks` has one entry per `cells` entry, in order. Arrays are the
@@ -238,7 +269,7 @@ where its values are.
   Tack's reader the finite-element prototype's. None reads this IR yet.
 - The writer, and a front end rewriting the prototype's `finite_element`
   schema and the regular schema into this layout.
-- Static parts (read once), sets, named bases, `{names, each}` collections,
+- Static parts (read once), named bases, `{names, each}` collections,
   AMR and octrees, and the units of a field kept as an attribute.
 - Value counts of `L2` fields of an order above 0 are not checked against
   their orders.

@@ -22,6 +22,10 @@ in Python) let a consumer compute a descriptor's values. A `uniform`
 descriptor takes a `start`, so a partition's points follow from the whole
 grid's origin.
 
+Named sets (`sets`) give points by id, or cells and faces per cell entry by the
+cell's index in its entry, a face by its cell and local face, in VTK's or CGNS's
+face numbering, as boundary conditions are kept.
+
 The IR of such a body has `geometry`, `cells` and `fields` with `space`
 instead of `coordinate_system`, `cell_set` and `association`. VTK's reader,
 `fides::ToViskores` and the writer do not read it yet.
