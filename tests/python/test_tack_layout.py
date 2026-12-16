@@ -413,6 +413,22 @@ def test_sets():
     np.testing.assert_array_equal(
         result.array("items/0/partitions/0/sets/0/cell_blocks/0/cells"), [1])
 
+    # A set described in another data source: its pointers are read there.
+    tags = Data()
+    tags.variable("blade_cells", np.array([0], dtype=np.int64))
+    tags.attribute("fides/sets/blade/cells/0", "blade_cells")
+    tags.attribute("fides/sets/blade/cells/1", "")
+    body["sets"] = [{"name": "blade", "data_source": "tags", "on": "cells",
+                     "cells": {"attribute": "fides/sets/blade/cells"}}]
+    schema = {"mesh": dict({"data_sources": [{"name": "source", "type": "conduit"},
+                                             {"name": "tags", "type": "conduit"}]}, **body)}
+    reader = fides.Reader(json.dumps(schema), fides.InputType.JSONString)
+    reader.set_data_source_node("source", d.node)
+    reader.set_data_source_node("tags", tags.node)
+    other = Result(reader.read())
+    np.testing.assert_array_equal(
+        other.array("items/0/partitions/0/sets/0/cell_blocks/0/cells"), [0])
+
     body["sets"] = [{"name": "x", "on": "edges", "ids": "corner_ids"}]
     raises(lambda: read(body, d), "a set is on points, cells or faces")
     body["sets"] = [{"name": "x", "on": "faces", "cells": "{block}/wall_cells"}]

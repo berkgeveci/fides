@@ -190,6 +190,37 @@ void ResolvePointers(conduit::Node& node, const Loader& load, const std::string&
   }
 }
 
+/// Replaces \c node, while it is a pointer, with what it points to (its entries'
+/// own pointers are left for their own data sources), then each entry's pointers
+/// with the loader of the entry's data source.
+void ResolveEntries(conduit::Node& node,
+                    const Loader& top,
+                    const std::function<Loader(const conduit::Node&, const std::string&)>& loaderOf,
+                    const std::string& where)
+{
+  for (int depth = 0; IsPointer(node); ++depth)
+  {
+    if (depth > 16)
+    {
+      Fail(where, "pointers into the data nest too deep (a cycle?).");
+    }
+    conduit::Node loaded;
+    top(node["attribute"].as_string(), loaded);
+    node.set(loaded);
+  }
+  if (!node.dtype().is_object() && !node.dtype().is_list())
+  {
+    return;
+  }
+  for (conduit::index_t i = 0; i < node.number_of_children(); ++i)
+  {
+    const std::string name =
+      node.dtype().is_list() ? std::to_string(i) : node.child_names()[static_cast<size_t>(i)];
+    const std::string at = Join(where, name);
+    ResolvePointers(node.child(i), loaderOf(node.child(i), at), at, 0);
+  }
+}
+
 /// A string child, or "" when absent.
 std::string OptionalString(const conduit::Node& node,
                            const std::string& key,
@@ -1090,24 +1121,14 @@ void Resolve(const TackLayoutModel& model,
   ResolvePointers(geometry, loaderFor(geometrySource), "geometry", 0);
   what.Geometry = ParsePart(geometry, "geometry", geometrySource, blockNames, true, optional);
 
+  // A pointer to the fields is read from the first data source; each field's own
+  // pointers from its own data source.
+  auto entryLoader = [&](const conduit::Node& entry, const std::string& where) {
+    return loaderFor(partSource(entry, where));
+  };
   conduit::Node fields;
   fields.set(model.Schema["fields"]);
-  ResolvePointers(fields, loaderFor(model.DefaultSource), "fields", 0);
-  // A field's own pointers are resolved with its own data source.
-  auto resolveEach = [&](conduit::Node& entry, const std::string& where) {
-    const std::string from = partSource(entry, where);
-    if (from != model.DefaultSource)
-    {
-      ResolvePointers(entry, loaderFor(from), where, 0);
-    }
-  };
-  if (IsList(fields))
-  {
-    for (conduit::index_t i = 0; i < fields.number_of_children(); ++i)
-    {
-      resolveEach(fields.child(i), "fields/" + std::to_string(i));
-    }
-  }
+  ResolveEntries(fields, loaderFor(model.DefaultSource), entryLoader, "fields");
   what.Fields = ParseFields(
     fields,
     model.DefaultSource,
@@ -1128,7 +1149,7 @@ void Resolve(const TackLayoutModel& model,
   {
     conduit::Node sets;
     sets.set(model.Schema["sets"]);
-    ResolvePointers(sets, loaderFor(model.DefaultSource), "sets", 0);
+    ResolveEntries(sets, loaderFor(model.DefaultSource), entryLoader, "sets");
     std::vector<std::pair<std::string, conduit::Node>> entries;
     if (IsList(sets))
     {
@@ -1159,12 +1180,8 @@ void Resolve(const TackLayoutModel& model,
     }
     for (auto& [where, entry] : entries)
     {
-      const std::string from = partSource(entry, where);
-      if (from != model.DefaultSource)
-      {
-        ResolvePointers(entry, loaderFor(from), where, 0);
-      }
-      what.Sets.push_back(ParseSet(entry, where, from, blockNames, optional));
+      what.Sets.push_back(
+        ParseSet(entry, where, partSource(entry, where), blockNames, optional));
     }
   }
 
