@@ -844,6 +844,39 @@ def test_pointers_into_an_adios2_file():
         result.materialize("items/0/partitions/0/fields/1/values"), np.full(14, 300.0))
 
 
+def test_numbers_in_an_adios2_file():
+    """A grid's dims, origin and spacing as variables of a BP file: ADIOS2 reads
+    are deferred to the end of the step, so the model completes them before it
+    reads the numbers."""
+    try:
+        import adios2
+    except ImportError:
+        print("skip: no adios2 Python module")
+        return
+    import os
+    import tempfile
+    path = os.path.join(tempfile.mkdtemp(), "grid.bp")
+    with adios2.Stream(path, "w") as out:
+        for _ in out.steps(1):
+            for name, a in (("dims", np.array([3, 3, 3], np.int64)),
+                            ("origin", np.array([1.0, 2.0, 3.0])),
+                            ("spacing", np.array([0.5, 0.5, 0.5])),
+                            ("density", np.arange(27.0))):
+                out.write(name, a, list(a.shape), [0], list(a.shape))
+    schema = {"grid": {
+        "data_sources": [{"name": "source", "filename_mode": "input"}],
+        "geometry": {"space": H1, "values": {"kind": "uniform", "dims": "dims",
+                                             "origin": "origin", "spacing": "spacing"}},
+        "cells": [{"shape": "hexahedron", "structured": {"dims": "dims"}}],
+        "fields": [{"name": "density", "space": H1, "values": "density"}]}}
+    reader = fides.Reader(json.dumps(schema), fides.InputType.JSONString)
+    reader.set_data_source_path("source", path)
+    result = Result(reader.read())
+    p = partitions(result).child(0)
+    np.testing.assert_array_equal(p["cells"].child(0)["structured/dims"], [3, 3, 3])
+    np.testing.assert_array_equal(p["geometry/values/origin"], [1.0, 2.0, 3.0])
+
+
 def test_static_mesh_in_an_adios2_stream():
     """A BP file whose mesh is written in the first step only, read step by step:
     the static geometry and cells come from the first step on every later one."""

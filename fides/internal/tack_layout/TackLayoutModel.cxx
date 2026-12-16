@@ -1169,6 +1169,17 @@ public:
       }
     }
     this->Results = ReadPlan::Execute(requests, paths, sources, selections);
+    // The reads are completed now, not at the end of the step: numbers in the
+    // data (a grid's dims, a descriptor's origin) are read here.
+    std::set<std::string> used;
+    for (const auto& req : requests)
+    {
+      used.insert(req.DataSourceName);
+    }
+    for (const auto& name : used)
+    {
+      sources.at(name)->DoAllReads();
+    }
     for (const auto& key : this->StaticKeys)
     {
       const ReadRequest& req = this->Requests.at(key);
