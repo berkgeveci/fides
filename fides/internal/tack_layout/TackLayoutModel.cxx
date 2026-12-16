@@ -578,6 +578,14 @@ struct Cells
   ArraySpec BoxHi;
   ArraySpec BoxLevel;
   Param GhostLayers;
+  /// A structured grid of octree roots refined (`refined: {kind: octree,
+  /// tree, level, key}`): its cells are the nodes, every one stored, in
+  /// pre-order; `hidden` hides a node.
+  bool Octree = false;
+  ArraySpec Tree;
+  ArraySpec NodeLevel;
+  ArraySpec Key;
+  ArraySpec Hidden;
   bool Static = false;
 };
 
@@ -655,7 +663,9 @@ Cells ParseCells(const conduit::Node& entry,
              "data_source",
              "static",
              "boxes",
-             "ghost_layers" },
+             "ghost_layers",
+             "refined",
+             "hidden" },
            where);
   Cells cells;
   cells.Where = where;
@@ -733,6 +743,10 @@ Cells ParseCells(const conduit::Node& entry,
   {
     Fail(Join(where, "ghost_layers"), "is for boxes.");
   }
+  if (entry.has_child("refined") && !entry.has_child("structured"))
+  {
+    Fail(Join(where, "refined"), "refines a structured grid of roots ('structured').");
+  }
   if (entry.has_child("structured"))
   {
     const conduit::Node& grid = entry["structured"];
@@ -744,6 +758,46 @@ Cells ParseCells(const conduit::Node& entry,
     OnlyKeys(grid, { "dims", "start" }, at);
     cells.Kind = CellKind::Structured;
     cells.Dims = ParamOf(grid["dims"], Join(at, "dims"));
+    if (entry.has_child("refined"))
+    {
+      // The roots' octrees: a node is its tree (root cell, x fastest), its
+      // level (0 at the root) and its Morton key at that level.
+      const conduit::Node& refined = entry["refined"];
+      const std::string r = Join(where, "refined");
+      if (!refined.dtype().is_object())
+      {
+        Fail(r, "must be an object: {kind: octree, tree, level, key}.");
+      }
+      OnlyKeys(refined, { "kind", "tree", "level", "key" }, r);
+      const std::string kind = RequiredString(refined, "kind", r);
+      if (kind != "octree")
+      {
+        Fail(Join(r, "kind"), "is '" + kind + "'; it is octree.");
+      }
+      if (cells.Shape != "hexahedron" && cells.Shape != "quad")
+      {
+        Fail(Join(where, "shape"), "is '" + cells.Shape + "'; octrees refine hexahedra or quads.");
+      }
+      for (const auto& [key, spec] : { std::make_pair("tree", &cells.Tree),
+                                       std::make_pair("level", &cells.NodeLevel),
+                                       std::make_pair("key", &cells.Key) })
+      {
+        if (!refined.has_child(key))
+        {
+          Fail(r, std::string("needs '") + key + "': one a node.");
+        }
+        *spec = arrays::ParseArraySpec(refined[key], Join(r, key));
+      }
+      cells.Octree = true;
+      if (entry.has_child("hidden"))
+      {
+        cells.Hidden = arrays::ParseArraySpec(entry["hidden"], Join(where, "hidden"));
+      }
+    }
+    else if (entry.has_child("hidden"))
+    {
+      Fail(Join(where, "hidden"), "is for an octree's nodes ('refined').");
+    }
     if (grid.has_child("start"))
     {
       cells.Start = ParamOf(grid["start"], Join(at, "start"));
@@ -1795,9 +1849,20 @@ void Resolve(const TackLayoutModel& model,
 
   // AMR fields: values on every box's cells or points, end to end in box
   // order (a box's grown by its ghost layers), one array a partition.
+  const bool octree = std::any_of(
+    what.CellEntries.begin(), what.CellEntries.end(), [](const Cells& c) { return c.Octree; });
+  if (octree && what.CellEntries.size() != 1)
+  {
+    Fail("cells", "refines its roots into octrees: it is one entry.");
+  }
   for (const auto& field : what.Fields)
   {
     const SpaceInfo& space = field.Space;
+    if (octree &&
+        !(space.Family == "cells" || (space.Family == "L2" && space.Order <= 0 && !space.PerCell)))
+    {
+      Fail(field.Where, "is on an octree's nodes: cell data (L2 of order 0, cells), one a node.");
+    }
     if (!what.Amr)
     {
       if (field.Blocked)
@@ -1864,6 +1929,10 @@ void Resolve(const TackLayoutModel& model,
     if (what.Amr && !what.Sets.empty())
     {
       Fail("sets", "are not read for an AMR hierarchy yet.");
+    }
+    if (octree && !what.Sets.empty())
+    {
+      Fail("sets", "are not read for octrees yet.");
     }
   }
 
@@ -1937,7 +2006,11 @@ void Resolve(const TackLayoutModel& model,
                         &cellsEntry.GlobalIds,
                         &cellsEntry.BoxLo,
                         &cellsEntry.BoxHi,
-                        &cellsEntry.BoxLevel })
+                        &cellsEntry.BoxLevel,
+                        &cellsEntry.Tree,
+                        &cellsEntry.NodeLevel,
+                        &cellsEntry.Key,
+                        &cellsEntry.Hidden })
     {
       use(cellsEntry.Source, *spec, cellsEntry.Where, cellsEntry.Static);
     }
@@ -2297,6 +2370,27 @@ void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& p
           if (d > 1)
           {
             count *= static_cast<size_t>(d - 1);
+          }
+        }
+        if (cells.Octree)
+        {
+          // The cells are the nodes: every one, refined ones included.
+          conduit::Node& refined = node["refined"];
+          refined["kind"] = "octree";
+          const auto tree =
+            arrays::Emit(builder, refined, "tree", cells.Tree, block, std::nullopt, 0);
+          count = tree.Tuples;
+          requireTuples(arrays::Emit(builder, refined, "level", cells.NodeLevel, block, count, 0),
+                        count,
+                        Join(cells.Where, "refined/level"));
+          requireTuples(arrays::Emit(builder, refined, "key", cells.Key, block, count, 0),
+                        count,
+                        Join(cells.Where, "refined/key"));
+          if (!cells.Hidden.Empty())
+          {
+            requireTuples(arrays::Emit(builder, node, "hidden", cells.Hidden, block, count, 0),
+                          count,
+                          Join(cells.Where, "hidden"));
           }
         }
       }

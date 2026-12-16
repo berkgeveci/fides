@@ -730,6 +730,56 @@ def test_amr_ghost_layers_2d_and_errors():
                         d), "blocked components")
 
 
+def octree_data():
+    """Two root cells; tree 0 refined once (its 8 children), tree 1 a leaf: 10
+    nodes in pre-order, every one with values."""
+    d = Data()
+    d.variable("root_dims", np.array([3, 2, 2]))
+    d.variable("tree", np.array([0] * 9 + [1], np.int64))
+    d.variable("level", np.array([0] + [1] * 8 + [0], np.uint8))
+    d.variable("key", np.array([0, 0, 1, 2, 3, 4, 5, 6, 7, 0], np.uint64))
+    d.variable("mask", np.array([0] * 9 + [1], np.uint8))
+    d.variable("density", np.arange(10.0))
+    return d
+
+
+OCTREE = {
+    "geometry": {"space": H1, "values": {"kind": "uniform", "dims": "root_dims"}},
+    "cells": [{"shape": "hexahedron", "structured": {"dims": "root_dims"},
+               "refined": {"kind": "octree", "tree": "tree", "level": "level", "key": "key"},
+               "hidden": "mask"}],
+    "fields": [{"name": "density", "space": L2_0, "values": "density"}],
+}
+
+
+def test_octree_forest():
+    """A structured grid of roots refined into octrees: the cells are the nodes
+    (tree, level, Morton key), every one stored; cell data one a node."""
+    d = octree_data()
+    result = read(OCTREE, d)
+    cells = partitions(result).child(0)["cells"].child(0)
+    check(cells["refined/kind"] == "octree", "an octree")
+    np.testing.assert_array_equal(cells["structured/dims"], [3, 2, 2])
+    key = result.array("items/0/partitions/0/cells/0/refined/key")
+    check(np.shares_memory(key, d.arrays["key"][0]), "the producer's keys")
+    np.testing.assert_array_equal(result.array("items/0/partitions/0/cells/0/hidden"),
+                                  [0] * 9 + [1])
+    np.testing.assert_array_equal(
+        result.array("items/0/partitions/0/fields/0/cell_blocks/0/values"), np.arange(10.0))
+
+    d.variable("short", np.arange(9.0))
+    raises(lambda: read(dict(OCTREE, fields=[{"name": "x", "space": L2_0, "values": "short"}]),
+                        d), "has 9 tuples, expected 10")
+    raises(lambda: read(dict(OCTREE, fields=[{"name": "x", "space": H1, "values": "density"}]),
+                        d), "is on an octree's nodes")
+    d.variable("short_key", np.arange(3, dtype=np.uint64))
+    bad = dict(OCTREE["cells"][0], refined=dict(OCTREE["cells"][0]["refined"], key="short_key"))
+    raises(lambda: read(dict(OCTREE, cells=[bad]), d), "has 3 tuples, expected 10")
+    raises(lambda: read(dict(OCTREE, cells=[{"shape": "hexahedron", "connectivity": "tree",
+                                             "refined": OCTREE["cells"][0]["refined"]}]), d),
+           "refines a structured grid of roots")
+
+
 def blocks_in_the_data(d, blocks):
     """This run's blocks, listed in the data (flattened, as ADIOS2 attributes)."""
     for i, (name, shape) in enumerate(blocks):

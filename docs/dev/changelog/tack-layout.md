@@ -46,6 +46,10 @@ field's values are every box's end to end, one array a block, with offsets the
 IR computes from the boxes; components may be blocked a box at a time
 (AMReX's). The item's `hierarchy` has every block's boxes.
 
+Octree forests: a structured grid of roots `refined` into octrees, every node
+stored in pre-order as its tree, level and Morton key, with cell data one
+value a node and an optional `hidden` mask.
+
 The IR of such a body has `geometry`, `cells` and `fields` with `space`
 instead of `coordinate_system`, `cell_set` and `association`. VTK's reader,
 `fides::ToViskores` and the writer do not read it yet.

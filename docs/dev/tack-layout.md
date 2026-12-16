@@ -175,6 +175,31 @@ Each writing rank writes each variable as one block holding all its boxes (AMReX
 Not yet: a variable a level, ghost layers a box, face-centred fields, a box's own
 geometry, sets.
 
+### Octree forests
+
+```json
+"geometry": {"values": {"kind": "uniform", "dims": "root_dims", "origin": "origin",
+                        "spacing": "root_spacing"}},
+"cells": [{"shape": "hexahedron", "structured": {"dims": "root_dims"},
+           "refined": {"kind": "octree", "tree": "tree", "level": "level", "key": "key"},
+           "hidden": "mask"}],
+"fields": [{"name": "density", "space": {"family": "L2", "order": 0}, "values": "density"}]
+```
+
+A structured grid of root cells, each the root of an octree (branching by 2
+along each axis; `quad` roots for 2D forests). A node is its `tree` (its root
+cell, x fastest), its `level` (0 at the root) and its `key` (its Morton key at
+that level, the integer coordinates in the tree interleaved, x lowest). Every
+node is stored, refined ones included, in pre-order, and nothing derived is:
+positions, children and neighbours are made by the reader. The entry's cells
+are the nodes, so a field is cell data (`L2` of order 0, `cells`) with one
+value a node; `hidden` (one a node, nonzero) hides a node. A partition is a
+writer's block of whole trees.
+
+Not yet: values on leaves only, a refinement bitstream (HyperTreeGrid's), a
+block's bounds, ghost nodes, a branching factor of 3, higher order on leaves,
+sets.
+
 ### Fields and spaces
 
 ```json
@@ -379,6 +404,8 @@ cells/[b]/structured/start               int64[3]
 cells/[b]/ghosts, global_ids             optional, one per cell
 cells/0/boxes/lo, hi, level              AMR: the partition's boxes, (boxes, 3) and (boxes)
 cells/0/ghost_layers                     AMR
+cells/0/refined/kind, tree, level, key   octrees: "octree", one of each a node
+cells/0/hidden                           octrees, optional, one a node
 fields/[k]/name
 fields/[k]/units                         optional
 fields/[k]/space/family                  H1 | L2 | points | cells
@@ -419,6 +446,6 @@ where its values are.
   and `fides::ToViskores` read only the regular IR.
 - The writer, and a front end rewriting the prototype's `finite_element`
   schema and the regular schema into this layout.
-- Octrees; AMR's open points (above).
+- AMR's and octrees' open points (above).
 - Datasets described in ADIOS2 attributes cannot hold an empty list (an
   attribute has a value): a dataset without cells has no way to say so yet.
