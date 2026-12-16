@@ -85,6 +85,13 @@ struct DataObjectModel
                     const fides::metadata::MetaData& selections,
                     fides::OutputBuilder& builder,
                     conduit::Node& item) = 0;
+
+  /// Whether Read takes a FIELDS selection by name alone, keeping the fields it
+  /// names and ignoring names it does not have. The reader then passes such a
+  /// model the whole selection rather than the (name, association) pairs
+  /// CollectFieldInformation reports, which may need sources the reader has
+  /// not opened yet (fields described in the data).
+  virtual bool SelectsFieldsByName() const { return false; }
 };
 
 }

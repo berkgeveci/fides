@@ -104,6 +104,9 @@ public:
   /// Returns the child names of the Conduit node at \c prefix.
   std::set<std::string> GetAttributeNames(const std::string& prefix) override;
 
+  /// Copies the subtree at \c path (Conduit lists stay lists).
+  bool ReadAttributeTree(const std::string& path, conduit::Node& out) override;
+
 protected:
   /// Look up a metadata leaf at the given Conduit Node path. List
   /// nodes are returned one string per child; a string scalar yields a
@@ -114,6 +117,10 @@ protected:
   /// Like ReadStringAttribute, but for integer scalars / lists.
   /// Accepts any int width (to_int32 converts on read).
   std::vector<std::int32_t> ReadInt32Attribute(const std::string& name) override;
+
+  /// Numbers at \c name as doubles: a scalar, a numeric array or a list of
+  /// numbers.
+  std::vector<double> ReadFloat64Attribute(const std::string& name) override;
 
 private:
 #if FIDES_USE_MPI

@@ -1,0 +1,27 @@
+## The tack layout: geometry, cells and fields
+
+A schema body with `geometry`, `cells` and `fields` now describes a data set
+the way Tack does: the geometry is an `H1` field (its values at order 1 are the
+points), `cells` is a list of entries (a structured grid, VTK's mixed cells,
+or blocks of one shape each), and every field lives in a space (`H1`, `L2`,
+`points`, `cells`) with an order, a basis and units. It describes regular and
+finite-element data alike. See `docs/dev/tack-layout.md`.
+
+The schema holds what stays the same from run to run. What changes is in the
+data, and the schema points to it with `{"attribute": "path"}`: a block list,
+an order, a field's description, a list of variable names. The attributes may
+be ADIOS2 attributes (flattened, path-named) or paths in a Conduit node, and
+they are read with the data, so they may change from step to step.
+
+Wherever an array is expected, the schema (or the data) may give a variable,
+one variable per cell entry, a `{block}` template, or an array descriptor
+(`soa`, `constant`, `counting`, `uniform`, `cartesian`, `view`, `strided`,
+`permutation`, `concatenate`) that the IR keeps as a descriptor.
+`fides::IsArrayDescriptor` and `fides::MaterializeArray` (`Data.materialize`
+in Python) let a consumer compute a descriptor's values. A `uniform`
+descriptor takes a `start`, so a partition's points follow from the whole
+grid's origin.
+
+The IR of such a body has `geometry`, `cells` and `fields` with `space`
+instead of `coordinate_system`, `cell_set` and `association`. VTK's reader,
+`fides::ToViskores` and the writer do not read it yet.

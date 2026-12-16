@@ -1,0 +1,1544 @@
+//============================================================================
+//  Copyright (c) Kitware, Inc.
+//  All rights reserved.
+//  See LICENSE.txt for details.
+//  This software is distributed WITHOUT ANY WARRANTY; without even
+//  the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR
+//  PURPOSE.  See the above copyright notice for more information.
+//
+//============================================================================
+
+#include <fides/internal/tack_layout/TackLayoutModel.h>
+
+#include <fides/DataSource.h>
+#include <fides/Keys.h>
+#include <fides/OutputBuilder.h>
+#include <fides/internal/ArrayDescriptor.h>
+#include <fides/internal/ReadPlan.h>
+
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <stdexcept>
+#include <utility>
+
+namespace fides
+{
+namespace datamodel
+{
+
+namespace
+{
+
+using arrays::ArraySpec;
+using arrays::Param;
+
+/// Every error names the place in the schema (or the data) it is about.
+[[noreturn]] void Fail(const std::string& where, const std::string& what)
+{
+  throw std::runtime_error(where + ": " + what);
+}
+
+std::string Join(const std::string& path, const std::string& child)
+{
+  return path.empty() ? child : path + "/" + child;
+}
+
+// --- Trees -------------------------------------------------------------------
+//
+// The schema's body and the attributes a pointer names are read into one kind
+// of tree, a conduit::Node, so a slot or an entry parses the same way from
+// either.
+
+/// Copies a JSON value into \c out: objects to objects (member names taken
+/// literally), arrays of numbers to numeric arrays, other arrays to lists.
+void FromJson(const rapidjson::Value& value, conduit::Node& out)
+{
+  if (value.IsObject())
+  {
+    out.set(conduit::DataType::object());
+    for (auto it = value.MemberBegin(); it != value.MemberEnd(); ++it)
+    {
+      FromJson(it->value, out.add_child(it->name.GetString()));
+    }
+  }
+  else if (value.IsArray())
+  {
+    const auto array = value.GetArray();
+    const bool numbers =
+      !array.Empty() && std::all_of(array.begin(), array.end(), [](const rapidjson::Value& v) {
+        return v.IsNumber();
+      });
+    if (numbers)
+    {
+      const bool integers = std::all_of(
+        array.begin(), array.end(), [](const rapidjson::Value& v) { return v.IsInt64(); });
+      if (integers)
+      {
+        std::vector<conduit::int64> values;
+        for (const auto& v : array)
+        {
+          values.push_back(v.GetInt64());
+        }
+        out.set(values);
+      }
+      else
+      {
+        std::vector<conduit::float64> values;
+        for (const auto& v : array)
+        {
+          values.push_back(v.GetDouble());
+        }
+        out.set(values);
+      }
+      return;
+    }
+    out.set(conduit::DataType::list());
+    for (const auto& v : array)
+    {
+      FromJson(v, out.append());
+    }
+  }
+  else if (value.IsString())
+  {
+    out.set(std::string(value.GetString()));
+  }
+  else if (value.IsBool())
+  {
+    out.set(static_cast<conduit::int64>(value.GetBool() ? 1 : 0));
+  }
+  else if (value.IsInt64())
+  {
+    out.set(static_cast<conduit::int64>(value.GetInt64()));
+  }
+  else if (value.IsNumber())
+  {
+    out.set(value.GetDouble());
+  }
+}
+
+/// Whether \c node is a pointer into the data: `{"attribute": "path"}`.
+bool IsPointer(const conduit::Node& node)
+{
+  return node.dtype().is_object() && node.number_of_children() == 1 &&
+    node.has_child("attribute") && node["attribute"].dtype().is_string();
+}
+
+/// Whether \c node is a list: a Conduit list, or an object whose children are
+/// named 0, 1, ... (the flattened form of ADIOS2 attributes).
+bool IsList(const conduit::Node& node)
+{
+  if (node.dtype().is_list())
+  {
+    return true;
+  }
+  if (!node.dtype().is_object() || node.number_of_children() == 0)
+  {
+    return false;
+  }
+  for (conduit::index_t i = 0; i < node.number_of_children(); ++i)
+  {
+    if (!node.has_child(std::to_string(i)))
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// The entries of a list, in order.
+std::vector<const conduit::Node*> Items(const conduit::Node& node)
+{
+  std::vector<const conduit::Node*> result;
+  for (conduit::index_t i = 0; i < node.number_of_children(); ++i)
+  {
+    result.push_back(node.dtype().is_list() ? &node.child(i) : &node[std::to_string(i)]);
+  }
+  return result;
+}
+
+/// Loads the attributes at a path into a tree; throws when there are none.
+using Loader = std::function<void(const std::string& path, conduit::Node& out)>;
+
+/// Replaces every pointer under \c node with what it points to, which may
+/// point further into the data.
+void ResolvePointers(conduit::Node& node, const Loader& load, const std::string& where, int depth)
+{
+  if (depth > 16)
+  {
+    Fail(where, "pointers into the data nest too deep (a cycle?).");
+  }
+  if (IsPointer(node))
+  {
+    conduit::Node loaded;
+    load(node["attribute"].as_string(), loaded);
+    node.set(loaded);
+    ResolvePointers(node, load, where, depth + 1);
+    return;
+  }
+  if (node.dtype().is_object() || node.dtype().is_list())
+  {
+    for (conduit::index_t i = 0; i < node.number_of_children(); ++i)
+    {
+      const std::string name =
+        node.dtype().is_list() ? std::to_string(i) : node.child_names()[static_cast<size_t>(i)];
+      ResolvePointers(node.child(i), load, Join(where, name), depth);
+    }
+  }
+}
+
+/// A string child, or "" when absent.
+std::string OptionalString(const conduit::Node& node,
+                           const std::string& key,
+                           const std::string& where)
+{
+  if (!node.has_child(key))
+  {
+    return {};
+  }
+  if (!node[key].dtype().is_string())
+  {
+    Fail(Join(where, key), "must be a string.");
+  }
+  return node[key].as_string();
+}
+
+std::string RequiredString(const conduit::Node& node,
+                           const std::string& key,
+                           const std::string& where)
+{
+  const std::string value = OptionalString(node, key, where);
+  if (value.empty())
+  {
+    Fail(where, "needs '" + key + "'.");
+  }
+  return value;
+}
+
+/// Checks that \c node has no keys but \c known.
+void OnlyKeys(const conduit::Node& node,
+              const std::set<std::string>& known,
+              const std::string& where)
+{
+  for (const auto& key : node.child_names())
+  {
+    if (known.count(key) == 0)
+    {
+      Fail(where, "has no key '" + key + "'.");
+    }
+  }
+}
+
+/// A descriptor-style parameter: the name of a variable or numbers.
+Param ParamOf(const conduit::Node& node, const std::string& where)
+{
+  Param param;
+  if (node.dtype().is_string())
+  {
+    param.Variable = node.as_string();
+    return param;
+  }
+  if (node.dtype().is_number())
+  {
+    conduit::Node values;
+    node.to_float64_array(values);
+    const conduit::float64_array array = values.value();
+    for (conduit::index_t i = 0; i < array.number_of_elements(); ++i)
+    {
+      param.Literal.push_back(array[i]);
+    }
+  }
+  if (!param.Present())
+  {
+    Fail(where, "must be numbers or the name of a variable.");
+  }
+  return param;
+}
+
+// --- Slots -------------------------------------------------------------------
+
+/// Where an array goes: one array (\c Whole: over all points, or all cells in
+/// cell order), or one per cell entry (\c Blocks, \c PerBlock; an empty spec
+/// for an entry without values).
+struct Slot
+{
+  ArraySpec Whole;
+  std::vector<ArraySpec> Blocks;
+  bool PerBlock = false;
+
+  bool Absent() const { return !this->PerBlock && this->Whole.Empty(); }
+};
+
+bool IsTemplate(const std::string& s)
+{
+  return s.find("{block}") != std::string::npos || s.find("{index}") != std::string::npos;
+}
+
+std::string Expand(std::string s, const std::string& block, size_t index)
+{
+  for (const auto& [key, value] : { std::make_pair(std::string("{block}"), block),
+                                    std::make_pair(std::string("{index}"), std::to_string(index)) })
+  {
+    for (size_t at = s.find(key); at != std::string::npos; at = s.find(key, at + value.size()))
+    {
+      s.replace(at, key.size(), value);
+    }
+  }
+  return s;
+}
+
+/// Variables named by a template, (data source, name): a block whose
+/// variable is missing has no values there.
+using Optional = std::set<std::pair<std::string, std::string>>;
+
+/// Parses a slot: a string (one array, or a template giving each entry's),
+/// an object with a kind (a descriptor) or a list (one per entry, in the
+/// order of the cells).
+Slot ParseSlot(const conduit::Node* node,
+               const std::string& where,
+               const std::vector<std::string>& blockNames,
+               const std::string& source,
+               Optional& optional)
+{
+  Slot slot;
+  if (!node || node->dtype().is_empty())
+  {
+    return slot;
+  }
+  if (node->dtype().is_string() && IsTemplate(node->as_string()))
+  {
+    slot.PerBlock = true;
+    for (size_t b = 0; b < blockNames.size(); ++b)
+    {
+      ArraySpec spec;
+      spec.Kind = "stored";
+      spec.Variable = Expand(node->as_string(), blockNames[b], b);
+      spec.Path = where;
+      optional.insert({ source, spec.Variable });
+      slot.Blocks.push_back(std::move(spec));
+    }
+    return slot;
+  }
+  if (IsList(*node))
+  {
+    const auto items = Items(*node);
+    if (items.size() != blockNames.size())
+    {
+      Fail(where,
+           "has " + std::to_string(items.size()) + " entries; the cells have " +
+             std::to_string(blockNames.size()) + " (one per cell entry, in order).");
+    }
+    slot.PerBlock = true;
+    for (size_t b = 0; b < items.size(); ++b)
+    {
+      slot.Blocks.push_back(arrays::ParseArraySpec(*items[b], Join(where, std::to_string(b))));
+    }
+    return slot;
+  }
+  slot.Whole = arrays::ParseArraySpec(*node, where);
+  return slot;
+}
+
+// --- Spaces, cells and parts -------------------------------------------------
+
+struct SpaceInfo
+{
+  std::string Family; // H1, L2, points, cells
+  int Order = -1;     // -1: not given
+  bool PerCell = false;
+  std::string Basis;
+  std::string NodeOrder;
+  /// A nodal basis's nodes: shape -> order -> slot (one array, or one per
+  /// partition).
+  std::map<std::string, std::map<std::string, ArraySpec>> Nodes;
+
+  /// Its values are on the points (or the geometry's nodes), not per cell.
+  bool PointHeld() const { return this->Family == "H1" || this->Family == "points"; }
+  /// Exactly one value per point.
+  bool OnePerPoint() const
+  {
+    return this->Family == "points" || (this->Family == "H1" && !this->PerCell && this->Order <= 1);
+  }
+  /// Exactly one value per cell.
+  bool OnePerCell() const
+  {
+    return this->Family == "cells" || (this->Family == "L2" && !this->PerCell && this->Order == 0);
+  }
+};
+
+SpaceInfo ParseSpace(const conduit::Node& node, const std::string& where)
+{
+  if (!node.dtype().is_object())
+  {
+    Fail(where, "must be an object with a 'family'.");
+  }
+  OnlyKeys(node, { "family", "order", "basis", "node_order", "nodes" }, where);
+  SpaceInfo space;
+  space.Family = RequiredString(node, "family", where);
+  if (space.Family == "constant")
+  {
+    space.Family = "L2";
+    space.Order = 0;
+  }
+  if (space.Family != "H1" && space.Family != "L2" && space.Family != "points" &&
+      space.Family != "cells")
+  {
+    Fail(Join(where, "family"),
+         "is '" + space.Family + "'; it is one of H1, L2, points, cells (or constant).");
+  }
+  if (node.has_child("order"))
+  {
+    const conduit::Node& order = node["order"];
+    if (order.dtype().is_string() && order.as_string() == "per_cell")
+    {
+      space.PerCell = true;
+    }
+    else if (order.dtype().is_number() && order.dtype().number_of_elements() == 1 &&
+             order.to_float64() >= 0 && std::floor(order.to_float64()) == order.to_float64())
+    {
+      space.Order = static_cast<int>(order.to_int64());
+    }
+    else
+    {
+      Fail(Join(where, "order"), "must be a non-negative integer or \"per_cell\".");
+    }
+  }
+  space.Basis = OptionalString(node, "basis", where);
+  space.NodeOrder = OptionalString(node, "node_order", where);
+  if (node.has_child("nodes"))
+  {
+    const conduit::Node& nodes = node["nodes"];
+    if (!nodes.dtype().is_object())
+    {
+      Fail(Join(where, "nodes"), "must be an object: {shape: {order: array}}.");
+    }
+    for (const auto& shape : nodes.child_names())
+    {
+      ConvertStringToCellShape(shape); // throws for an unknown shape
+      const conduit::Node& perOrder = nodes[shape];
+      if (!perOrder.dtype().is_object())
+      {
+        Fail(Join(Join(where, "nodes"), shape), "must be an object: {order: array}.");
+      }
+      for (const auto& order : perOrder.child_names())
+      {
+        space.Nodes[shape][order] =
+          arrays::ParseArraySpec(perOrder[order], Join(Join(Join(where, "nodes"), shape), order));
+      }
+    }
+  }
+  return space;
+}
+
+enum class CellKind
+{
+  Fixed,     // one shape, connectivity (cells, corners)
+  Mixed,     // VTK's cell types, offsets and connectivity
+  Structured // a grid's cells, implicit
+};
+
+struct Cells
+{
+  std::string Name;
+  std::string Shape;
+  std::string Source;
+  std::string Where;
+  CellKind Kind = CellKind::Fixed;
+  int Corners = 0;
+  ArraySpec Connectivity;
+  ArraySpec CellTypes;
+  ArraySpec Offsets;
+  ArraySpec Ghosts;
+  ArraySpec GlobalIds;
+  Param Dims;
+  Param Start;
+};
+
+/// The geometry, or a field.
+struct Part
+{
+  std::string Name;
+  std::string Source;
+  std::string Units;
+  std::string Where;
+  SpaceInfo Space;
+  Slot Values;
+  Slot Orders;
+  Slot DofTable;
+  Param NumPoints; // the geometry's, optional
+};
+
+/// What the schema and the data say, resolved for one read.
+struct Description
+{
+  std::vector<Cells> CellEntries;
+  Part Geometry;
+  std::vector<Part> Fields;
+  Optional OptionalVariables;
+};
+
+Cells ParseCells(const conduit::Node& entry,
+                 size_t index,
+                 const std::string& where,
+                 const std::string& source,
+                 Optional& optional,
+                 const std::set<std::string>& optionalKeys)
+{
+  if (!entry.dtype().is_object())
+  {
+    Fail(where, "must be an object with a 'shape'.");
+  }
+  OnlyKeys(entry,
+           { "name",
+             "shape",
+             "connectivity",
+             "cell_types",
+             "offsets",
+             "structured",
+             "ghosts",
+             "global_ids",
+             "data_source" },
+           where);
+  Cells cells;
+  cells.Where = where;
+  cells.Name = OptionalString(entry, "name", where);
+  cells.Shape = RequiredString(entry, "shape", where);
+  cells.Source =
+    entry.has_child("data_source") ? RequiredString(entry, "data_source", where) : source;
+  // A string slot may be a template naming the entry ({block}, {index}).
+  auto slot = [&](const std::string& key) -> ArraySpec {
+    if (!entry.has_child(key))
+    {
+      return {};
+    }
+    const conduit::Node& node = entry[key];
+    if (node.dtype().is_string())
+    {
+      conduit::Node expanded;
+      expanded.set(Expand(node.as_string(), cells.Name, index));
+      ArraySpec spec = arrays::ParseArraySpec(expanded, Join(where, key));
+      if (optionalKeys.count(key) > 0 && IsTemplate(node.as_string()))
+      {
+        optional.insert({ cells.Source, spec.Variable });
+      }
+      return spec;
+    }
+    return arrays::ParseArraySpec(node, Join(where, key));
+  };
+  cells.Ghosts = slot("ghosts");
+  cells.GlobalIds = slot("global_ids");
+  if (entry.has_child("structured"))
+  {
+    const conduit::Node& grid = entry["structured"];
+    const std::string at = Join(where, "structured");
+    if (!grid.dtype().is_object() || !grid.has_child("dims"))
+    {
+      Fail(at, "must be an object with 'dims' (and an optional 'start').");
+    }
+    OnlyKeys(grid, { "dims", "start" }, at);
+    cells.Kind = CellKind::Structured;
+    cells.Dims = ParamOf(grid["dims"], Join(at, "dims"));
+    if (grid.has_child("start"))
+    {
+      cells.Start = ParamOf(grid["start"], Join(at, "start"));
+    }
+    if (entry.has_child("connectivity") || entry.has_child("cell_types") ||
+        entry.has_child("offsets"))
+    {
+      Fail(where, "has 'structured' cells; they have no connectivity, cell types or offsets.");
+    }
+    return cells;
+  }
+  if (cells.Shape == "mixed")
+  {
+    cells.Kind = CellKind::Mixed;
+    cells.CellTypes = slot("cell_types");
+    cells.Offsets = slot("offsets");
+    cells.Connectivity = slot("connectivity");
+    if (cells.CellTypes.Empty() || cells.Offsets.Empty() || cells.Connectivity.Empty())
+    {
+      Fail(where, "has mixed cells; they need 'cell_types', 'offsets' and 'connectivity'.");
+    }
+    return cells;
+  }
+  cells.Corners = GetCellShapeNumberOfPoints(ConvertStringToCellShape(cells.Shape));
+  cells.Connectivity = slot("connectivity");
+  if (cells.Connectivity.Empty())
+  {
+    Fail(where, "needs 'connectivity'.");
+  }
+  if (entry.has_child("cell_types") || entry.has_child("offsets"))
+  {
+    Fail(where, "has one shape; 'cell_types' and 'offsets' are for \"mixed\" cells.");
+  }
+  return cells;
+}
+
+std::vector<Cells> ParseCellEntries(const conduit::Node& node,
+                                    const std::string& source,
+                                    Optional& optional)
+{
+  std::vector<Cells> result;
+  if (IsList(node))
+  {
+    const auto items = Items(node);
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+      result.push_back(
+        ParseCells(*items[i], i, "cells/" + std::to_string(i), source, optional, {}));
+    }
+    return result;
+  }
+  if (node.dtype().is_object() && node.has_child("blocks"))
+  {
+    // The block list (each entry's name, shape and any of its own slots),
+    // and what every entry adds by template.
+    OnlyKeys(node, { "blocks", "each", "data_source" }, "cells");
+    const std::string from =
+      node.has_child("data_source") ? RequiredString(node, "data_source", "cells") : source;
+    if (!IsList(node["blocks"]))
+    {
+      Fail("cells/blocks", "must be a list of cell entries ({name, shape}).");
+    }
+    const conduit::Node* each = node.has_child("each") ? &node["each"] : nullptr;
+    if (each && !each->dtype().is_object())
+    {
+      Fail("cells/each", "must be an object of slots.");
+    }
+    const auto items = Items(node["blocks"]);
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+      const std::string where = "cells/blocks/" + std::to_string(i);
+      if (!items[i]->dtype().is_object())
+      {
+        Fail(where, "must be an object with a 'name' and a 'shape'.");
+      }
+      conduit::Node entry;
+      entry.set(*items[i]);
+      if (each)
+      {
+        for (const auto& key : each->child_names())
+        {
+          if (!entry.has_child(key))
+          {
+            entry[key].set((*each)[key]);
+          }
+        }
+      }
+      result.push_back(ParseCells(entry, i, where, from, optional, { "ghosts", "global_ids" }));
+    }
+    return result;
+  }
+  Fail("cells",
+       "must be a list of cell entries, {blocks, each}, or a pointer into the data "
+       "({\"attribute\": path}).");
+}
+
+Part ParsePart(const conduit::Node& node,
+               const std::string& where,
+               const std::string& source,
+               const std::vector<std::string>& blockNames,
+               bool isGeometry,
+               Optional& optional)
+{
+  if (!node.dtype().is_object())
+  {
+    Fail(where, "must be an object.");
+  }
+  std::set<std::string> known = {
+    "space", "units", "values", "orders", "dof_table", "data_source"
+  };
+  known.insert(isGeometry ? "num_points" : "name");
+  OnlyKeys(node, known, where);
+  Part part;
+  part.Where = where;
+  part.Source = source;
+  if (!isGeometry)
+  {
+    part.Name = RequiredString(node, "name", where);
+  }
+  part.Units = OptionalString(node, "units", where);
+  if (node.has_child("space"))
+  {
+    part.Space = ParseSpace(node["space"], Join(where, "space"));
+  }
+  else if (isGeometry)
+  {
+    part.Space.Family = "H1";
+    part.Space.Order = 1;
+  }
+  else
+  {
+    Fail(where, "needs a 'space' ({\"family\": \"H1\", \"order\": 1} for point data).");
+  }
+  if (isGeometry && part.Space.Family != "H1")
+  {
+    Fail(Join(where, "space"), "is " + part.Space.Family + "; a geometry is H1.");
+  }
+  if (isGeometry && node.has_child("num_points"))
+  {
+    part.NumPoints = ParamOf(node["num_points"], Join(where, "num_points"));
+  }
+  auto slot = [&](const std::string& key) {
+    return ParseSlot(
+      node.has_child(key) ? &node[key] : nullptr, Join(where, key), blockNames, source, optional);
+  };
+  part.Values = slot("values");
+  part.Orders = slot("orders");
+  part.DofTable = slot("dof_table");
+  if (part.Values.Absent())
+  {
+    Fail(where, "needs 'values'.");
+  }
+  const SpaceInfo& space = part.Space;
+  if (space.PointHeld() && part.Values.PerBlock)
+  {
+    Fail(Join(where, "values"),
+         "is one per cell entry, but a " + space.Family +
+           " field's values are on the points: "
+           "give one array.");
+  }
+  if (!part.Orders.Absent() && !space.PerCell)
+  {
+    Fail(Join(where, "orders"), "is given, but the space's order is not \"per_cell\".");
+  }
+  if (space.PerCell && part.Orders.Absent())
+  {
+    Fail(where, "needs 'orders' (its space has an order per cell).");
+  }
+  if (!part.DofTable.Absent() && space.Family != "H1")
+  {
+    Fail(Join(where, "dof_table"), "is given, but only H1 has a dof table.");
+  }
+  return part;
+}
+
+/// The fields of a resolved `fields`: a list of entries, or an object keyed
+/// by field name (a field's name is then its key).
+std::vector<Part> ParseFields(const conduit::Node& node,
+                              const std::string& source,
+                              const std::vector<std::string>& blockNames,
+                              const std::function<std::string(const conduit::Node&)>& sourceOf,
+                              Optional& optional)
+{
+  std::vector<Part> result;
+  if (node.dtype().is_empty())
+  {
+    return result;
+  }
+  if (IsList(node))
+  {
+    const auto items = Items(node);
+    for (size_t i = 0; i < items.size(); ++i)
+    {
+      result.push_back(ParsePart(*items[i],
+                                 "fields/" + std::to_string(i),
+                                 sourceOf(*items[i]),
+                                 blockNames,
+                                 false,
+                                 optional));
+    }
+    return result;
+  }
+  if (!node.dtype().is_object())
+  {
+    Fail("fields", "must be a list of fields, an object of them by name, or a pointer.");
+  }
+  for (const auto& name : node.child_names())
+  {
+    conduit::Node entry;
+    entry.set(node[name]);
+    if (!entry.dtype().is_object())
+    {
+      Fail("fields/" + name, "must be an object.");
+    }
+    if (!entry.has_child("name"))
+    {
+      entry["name"] = name;
+    }
+    result.push_back(
+      ParsePart(entry, "fields/" + name, sourceOf(entry), blockNames, false, optional));
+  }
+  (void)source;
+  return result;
+}
+
+fides::FieldAssociation AssociationOf(const SpaceInfo& space)
+{
+  return space.PointHeld() ? fides::FieldAssociation::Points : fides::FieldAssociation::Cells;
+}
+
+// --- Reads -------------------------------------------------------------------
+
+/// The variables one read needs, their blocks in the file, and the read.
+/// Every variable has one block per partition, or one block for all of
+/// them (a whole grid's origin, say), which every partition shares.
+class Reads
+{
+public:
+  using Key = std::pair<std::string, std::string>; // data source, variable
+
+  /// Notes that \c variable of \c source is used; returns its block count
+  /// (0 when the source does not have it).
+  size_t Use(fides::io::DataSource& source,
+             const std::string& sourceName,
+             const std::string& variable)
+  {
+    const Key key{ sourceName, variable };
+    auto it = this->Counts.find(key);
+    if (it == this->Counts.end())
+    {
+      it = this->Counts.emplace(key, source.GetNumberOfBlocks(variable)).first;
+    }
+    return it->second;
+  }
+
+  /// The partitions: the most blocks a variable has (1 when none has more,
+  /// or when no variable is read).
+  size_t Blocks() const
+  {
+    size_t n = 1;
+    for (const auto& c : this->Counts)
+    {
+      n = std::max(n, c.second);
+    }
+    return n;
+  }
+
+  void Check() const
+  {
+    const size_t n = this->Blocks();
+    for (const auto& [key, count] : this->Counts)
+    {
+      // 0: a template's variable that is not there, left out.
+      if (count != n && count != 1 && count != 0)
+      {
+        throw std::runtime_error("variable '" + key.second + "' of data source '" + key.first +
+                                 "' has " + std::to_string(count) + " blocks, but others have " +
+                                 std::to_string(n) +
+                                 "; a variable has one block per partition, or one for all.");
+      }
+    }
+  }
+
+  void Execute(const std::unordered_map<std::string, std::string>& paths,
+               DataSourcesType& sources,
+               const fides::metadata::MetaData& selections)
+  {
+    const size_t n = this->Blocks();
+    std::vector<ReadRequest> requests;
+    for (const auto& [key, count] : this->Counts)
+    {
+      if (count == 0)
+      {
+        continue;
+      }
+      ReadRequest req;
+      req.DataSourceName = key.first;
+      req.VariableName = key.second;
+      req.IsVector = fides::io::IsVector::Auto;
+      req.MultiBlock = false;
+      req.Selection = SelectionKey::From(selections);
+      if (n > 1 && count == 1)
+      {
+        // Shared by every partition: read whole, whatever blocks are selected.
+        req.Selection.HasBlockSelection = false;
+        req.Selection.BlockSelection.clear();
+        this->Shared.insert(key);
+      }
+      this->Requests[key] = req;
+      requests.push_back(req);
+    }
+    this->Results = ReadPlan::Execute(requests, paths, sources, selections);
+    this->Partitions = this->Requests.empty() ? 1 : 0;
+    bool first = true;
+    for (const auto& [key, req] : this->Requests)
+    {
+      if (this->Shared.count(key) > 0)
+      {
+        continue;
+      }
+      const size_t got = this->Results.at(req).size();
+      if (!first && got != this->Partitions)
+      {
+        throw std::runtime_error("variable '" + key.second + "' gave " + std::to_string(got) +
+                                 " blocks where others gave " + std::to_string(this->Partitions) +
+                                 ".");
+      }
+      this->Partitions = got;
+      first = false;
+    }
+  }
+
+  const fides::RawArray& Get(const std::string& source, const std::string& variable, size_t j) const
+  {
+    const Key key{ source, variable };
+    auto req = this->Requests.find(key);
+    if (req == this->Requests.end())
+    {
+      throw std::runtime_error("variable '" + variable + "' of data source '" + source +
+                               "' was not read.");
+    }
+    const auto& blocks = this->Results.at(req->second);
+    const size_t at = this->Shared.count(key) > 0 ? 0 : j;
+    if (at >= blocks.size())
+    {
+      throw std::runtime_error("variable '" + variable + "' has no block " + std::to_string(at) +
+                               ".");
+    }
+    return blocks[at];
+  }
+
+  size_t Partitions = 0;
+
+private:
+  std::map<Key, size_t> Counts;
+  std::map<Key, ReadRequest> Requests;
+  std::set<Key> Shared;
+  ReadResultMap Results;
+};
+
+/// A partition's view of \c tuples tuples of \c array from tuple \c start,
+/// sharing its memory.
+fides::RawArray Slice(const fides::RawArray& array, size_t start, size_t tuples)
+{
+  const size_t bytes =
+    start * static_cast<size_t>(array.NumComponents) * SizeOfDataType(array.Type);
+  std::shared_ptr<void> data(array.Data, static_cast<char*>(array.Data.get()) + bytes);
+  return fides::RawArray(std::move(data), tuples, array.NumComponents, array.Type, array.Space);
+}
+
+std::vector<double> ParamValues(const Param& param, const arrays::BlockOf& block)
+{
+  if (!param.Variable.empty())
+  {
+    return arrays::ToDoubles(block(param.Variable));
+  }
+  return param.Literal;
+}
+
+std::vector<conduit::int64> Triple(const Param& param,
+                                   const arrays::BlockOf& block,
+                                   conduit::int64 fallback,
+                                   const std::string& where)
+{
+  if (!param.Present())
+  {
+    return { fallback, fallback, fallback };
+  }
+  const auto values = ParamValues(param, block);
+  if (values.empty() || values.size() > 3)
+  {
+    Fail(where, "must have 1 to 3 values.");
+  }
+  std::vector<conduit::int64> result(3, fallback);
+  for (size_t i = 0; i < values.size(); ++i)
+  {
+    if (std::floor(values[i]) != values[i])
+    {
+      Fail(where, "must be integers.");
+    }
+    result[i] = static_cast<conduit::int64>(values[i]);
+  }
+  return result;
+}
+
+// --- The model ---------------------------------------------------------------
+
+/// Everything one read needs: the description resolved from the schema and
+/// the data, and the variables it reads.
+struct TackLayoutRead
+{
+  Description What;
+  Reads Variables;
+};
+
+/// Resolves the schema's pointers with the data sources' attributes and
+/// parses the result, then sizes the reads. The sources must be open.
+void Resolve(const TackLayoutModel& model,
+             DataSourcesType& sources,
+             TackLayoutRead& out,
+             const std::set<std::string>* selectedFields)
+{
+  auto sourceNamed = [&](const std::string& name) -> fides::io::DataSource& {
+    auto it = sources.find(name);
+    if (it == sources.end() || !it->second)
+    {
+      throw std::runtime_error("unknown data source '" + name + "'.");
+    }
+    return *it->second;
+  };
+  auto loaderFor = [&](const std::string& sourceName) -> Loader {
+    return [&, sourceName](const std::string& path, conduit::Node& node) {
+      if (!sourceNamed(sourceName).ReadAttributeTree(path, node))
+      {
+        throw std::runtime_error("the data source '" + sourceName + "' has no attribute '" + path +
+                                 "', which the schema points to.");
+      }
+    };
+  };
+  auto partSource = [&](const conduit::Node& node, const std::string& where) {
+    return node.dtype().is_object() && node.has_child("data_source")
+      ? RequiredString(node, "data_source", where)
+      : model.DefaultSource;
+  };
+
+  Description& what = out.What;
+  Optional& optional = what.OptionalVariables;
+
+  // Cells first: their entries name the blocks every per-block slot follows.
+  conduit::Node cells;
+  cells.set(model.Schema["cells"]);
+  const std::string cellsSource = partSource(cells, "cells");
+  ResolvePointers(cells, loaderFor(cellsSource), "cells", 0);
+  what.CellEntries = ParseCellEntries(cells, cellsSource, optional);
+  std::vector<std::string> blockNames;
+  for (size_t b = 0; b < what.CellEntries.size(); ++b)
+  {
+    blockNames.push_back(what.CellEntries[b].Name.empty() ? std::to_string(b)
+                                                          : what.CellEntries[b].Name);
+  }
+
+  conduit::Node geometry;
+  geometry.set(model.Schema["geometry"]);
+  const std::string geometrySource = partSource(geometry, "geometry");
+  ResolvePointers(geometry, loaderFor(geometrySource), "geometry", 0);
+  what.Geometry = ParsePart(geometry, "geometry", geometrySource, blockNames, true, optional);
+
+  conduit::Node fields;
+  fields.set(model.Schema["fields"]);
+  ResolvePointers(fields, loaderFor(model.DefaultSource), "fields", 0);
+  // A field's own pointers are resolved with its own data source.
+  auto resolveEach = [&](conduit::Node& entry, const std::string& where) {
+    const std::string from = partSource(entry, where);
+    if (from != model.DefaultSource)
+    {
+      ResolvePointers(entry, loaderFor(from), where, 0);
+    }
+  };
+  if (IsList(fields))
+  {
+    for (conduit::index_t i = 0; i < fields.number_of_children(); ++i)
+    {
+      resolveEach(fields.child(i), "fields/" + std::to_string(i));
+    }
+  }
+  what.Fields = ParseFields(
+    fields,
+    model.DefaultSource,
+    blockNames,
+    [&](const conduit::Node& entry) { return partSource(entry, "fields"); },
+    optional);
+  if (selectedFields)
+  {
+    what.Fields.erase(
+      std::remove_if(what.Fields.begin(),
+                     what.Fields.end(),
+                     [&](const Part& f) { return selectedFields->count(f.Name) == 0; }),
+      what.Fields.end());
+  }
+
+  // The variables: a template's missing variable leaves its block without
+  // values; any other missing variable is an error.
+  auto use = [&](const std::string& source, ArraySpec& spec, const std::string& what_) {
+    if (spec.Empty())
+    {
+      return;
+    }
+    std::vector<std::string> variables;
+    spec.CollectVariables(variables);
+    for (const auto& variable : variables)
+    {
+      if (out.Variables.Use(sourceNamed(source), source, variable) > 0)
+      {
+        continue;
+      }
+      if (spec.IsStored() && optional.count({ source, variable }) > 0)
+      {
+        spec = ArraySpec{};
+        return;
+      }
+      Fail(spec.Path.empty() ? what_ : spec.Path,
+           "variable '" + variable + "' is not in data source '" + source + "'.");
+    }
+  };
+  auto useParam = [&](const std::string& source, const Param& param, const std::string& where) {
+    if (!param.Variable.empty() &&
+        out.Variables.Use(sourceNamed(source), source, param.Variable) == 0)
+    {
+      Fail(where, "variable '" + param.Variable + "' is not in data source '" + source + "'.");
+    }
+  };
+  auto useSlot = [&](const std::string& source, Slot& slot, const std::string& where) {
+    use(source, slot.Whole, where);
+    for (auto& spec : slot.Blocks)
+    {
+      use(source, spec, where);
+    }
+  };
+  auto usePart = [&](Part& part) {
+    useSlot(part.Source, part.Values, Join(part.Where, "values"));
+    useSlot(part.Source, part.Orders, Join(part.Where, "orders"));
+    useSlot(part.Source, part.DofTable, Join(part.Where, "dof_table"));
+    useParam(part.Source, part.NumPoints, Join(part.Where, "num_points"));
+    for (auto& perShape : part.Space.Nodes)
+    {
+      for (auto& perOrder : perShape.second)
+      {
+        use(part.Source, perOrder.second, Join(part.Where, "space/nodes"));
+      }
+    }
+  };
+  for (auto& cellsEntry : what.CellEntries)
+  {
+    for (auto* spec : { &cellsEntry.Connectivity,
+                        &cellsEntry.CellTypes,
+                        &cellsEntry.Offsets,
+                        &cellsEntry.Ghosts,
+                        &cellsEntry.GlobalIds })
+    {
+      use(cellsEntry.Source, *spec, cellsEntry.Where);
+    }
+    useParam(cellsEntry.Source, cellsEntry.Dims, Join(cellsEntry.Where, "structured/dims"));
+    useParam(cellsEntry.Source, cellsEntry.Start, Join(cellsEntry.Where, "structured/start"));
+  }
+  usePart(what.Geometry);
+  for (auto& field : what.Fields)
+  {
+    usePart(field);
+  }
+  out.Variables.Check();
+}
+
+std::vector<fides::metadata::FieldInformation> FieldInfoOf(const Description& what)
+{
+  std::vector<fides::metadata::FieldInformation> result;
+  for (const auto& field : what.Fields)
+  {
+    result.emplace_back(field.Name, AssociationOf(field.Space));
+  }
+  return result;
+}
+
+void OpenAll(const TackLayoutModel& model,
+             const std::unordered_map<std::string, std::string>& paths,
+             DataSourcesType& sources)
+{
+  (void)model;
+  for (auto& [name, source] : sources)
+  {
+    if (source)
+    {
+      source->OpenSource(paths, name);
+    }
+  }
+}
+
+void EmitSpace(const SpaceInfo& space, conduit::Node& node)
+{
+  node["family"] = space.Family;
+  if (space.PerCell)
+  {
+    node["order"] = "per_cell";
+  }
+  else if (space.Order >= 0)
+  {
+    node["order"] = static_cast<conduit::int32>(space.Order);
+  }
+  if (!space.Basis.empty())
+  {
+    node["basis"] = space.Basis;
+  }
+  if (!space.NodeOrder.empty())
+  {
+    node["node_order"] = space.NodeOrder;
+  }
+}
+
+} // anonymous namespace
+
+TackLayoutModel::TackLayoutModel() = default;
+TackLayoutModel::~TackLayoutModel() = default;
+
+void TackLayoutModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType& sources)
+{
+  for (const char* key : { "geometry", "cells", "fields" })
+  {
+    if (!root.HasMember(key))
+    {
+      throw std::runtime_error(std::string("a body with geometry, cells and fields needs '") + key +
+                               "' too.");
+    }
+  }
+  this->Schema.reset();
+  for (const char* key : { "geometry", "cells", "fields" })
+  {
+    FromJson(root[key], this->Schema[key]);
+  }
+  // The first data source the schema lists, which a part reads when it
+  // names none. A datasets[] entry's body has none of its own: the first of
+  // the reader's.
+  this->DefaultSource.clear();
+  if (root.HasMember("data_sources") && root["data_sources"].IsArray() &&
+      !root["data_sources"].GetArray().Empty())
+  {
+    const auto& first = root["data_sources"].GetArray()[0];
+    if (first.IsObject() && first.HasMember("name") && first["name"].IsString())
+    {
+      this->DefaultSource = first["name"].GetString();
+    }
+  }
+  if (this->DefaultSource.empty())
+  {
+    if (sources.size() != 1)
+    {
+      throw std::runtime_error("a body with geometry, cells and fields reads its parts from the "
+                               "first data source it lists; it lists none.");
+    }
+    this->DefaultSource = sources.begin()->first;
+  }
+  if (sources.find(this->DefaultSource) == sources.end())
+  {
+    throw std::runtime_error("unknown data source '" + this->DefaultSource + "'.");
+  }
+}
+
+size_t TackLayoutModel::GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
+                                          DataSourcesType& sources,
+                                          const std::string& fidesNotUsed(groupName))
+{
+  OpenAll(*this, paths, sources);
+  TackLayoutRead read;
+  Resolve(*this, sources, read, nullptr);
+  this->KnownFields = FieldInfoOf(read.What);
+  return read.Variables.Blocks();
+}
+
+std::set<std::string> TackLayoutModel::GetGroupNames(
+  const std::unordered_map<std::string, std::string>& fidesNotUsed(paths),
+  DataSourcesType& fidesNotUsed(sources))
+{
+  return {};
+}
+
+std::vector<fides::metadata::FieldInformation> TackLayoutModel::CollectFieldInformation(
+  std::shared_ptr<fides::predefined::InternalMetadataSource>& fidesNotUsed(metadataSource),
+  DataSourcesType& fidesNotUsed(sources))
+{
+  if (!this->KnownFields.empty())
+  {
+    return this->KnownFields;
+  }
+  // Before any read: the fields the schema lists itself.
+  std::vector<fides::metadata::FieldInformation> result;
+  const conduit::Node& fields = this->Schema["fields"];
+  if (!IsList(fields))
+  {
+    return result;
+  }
+  for (const auto* entry : Items(fields))
+  {
+    if (entry->dtype().is_object() && entry->has_child("name") &&
+        entry->fetch_existing("name").dtype().is_string() && entry->has_child("space") &&
+        entry->fetch_existing("space").dtype().is_object() &&
+        entry->fetch_existing("space").has_child("family"))
+    {
+      SpaceInfo space;
+      space.Family = entry->fetch_existing("space/family").as_string();
+      result.emplace_back(entry->fetch_existing("name").as_string(), AssociationOf(space));
+    }
+  }
+  return result;
+}
+
+void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections,
+                           fides::OutputBuilder& builder,
+                           conduit::Node& item)
+{
+  OpenAll(*this, paths, sources);
+  std::set<std::string> selected;
+  const bool hasSelection = selections.Has(fides::keys::FIELDS());
+  if (hasSelection)
+  {
+    for (const auto& f :
+         selections
+           .Get<fides::metadata::Vector<fides::metadata::FieldInformation>>(fides::keys::FIELDS())
+           .Data)
+    {
+      selected.insert(f.Name);
+    }
+  }
+  TackLayoutRead read;
+  Resolve(*this, sources, read, hasSelection ? &selected : nullptr);
+  if (!hasSelection)
+  {
+    this->KnownFields = FieldInfoOf(read.What);
+  }
+  read.Variables.Execute(paths, sources, selections);
+  const Description& what = read.What;
+  const Reads& reads = read.Variables;
+
+  for (size_t j = 0; j < reads.Partitions; ++j)
+  {
+    conduit::Node& partition = builder.AddPartition(item);
+    auto blockOf = [&reads, j](const std::string& source) -> arrays::BlockOf {
+      return [&reads, source, j](const std::string& variable) -> const fides::RawArray& {
+        return reads.Get(source, variable, j);
+      };
+    };
+    auto requireTuples = [](const arrays::Shape& shape, size_t expected, const std::string& what_) {
+      if (shape.Tuples != expected)
+      {
+        Fail(what_,
+             "has " + std::to_string(shape.Tuples) + " tuples, expected " +
+               std::to_string(expected) + ".");
+      }
+    };
+
+    // Cells.
+    std::vector<size_t> cellCounts;
+    for (const auto& cells : what.CellEntries)
+    {
+      const auto block = blockOf(cells.Source);
+      conduit::Node& node = partition["cells"].append();
+      if (!cells.Name.empty())
+      {
+        node["name"] = cells.Name;
+      }
+      node["shape"] = cells.Shape;
+      size_t count = 0;
+      if (cells.Kind == CellKind::Structured)
+      {
+        const auto dims = Triple(cells.Dims, block, 1, Join(cells.Where, "structured/dims"));
+        const auto start = Triple(cells.Start, block, 0, Join(cells.Where, "structured/start"));
+        node["structured/dims"].set(dims);
+        node["structured/start"].set(start);
+        count = 1;
+        for (auto d : dims)
+        {
+          if (d > 1)
+          {
+            count *= static_cast<size_t>(d - 1);
+          }
+        }
+      }
+      else if (cells.Kind == CellKind::Mixed)
+      {
+        const auto offsets =
+          arrays::Emit(builder, node, "offsets", cells.Offsets, block, std::nullopt, 0);
+        if (offsets.Tuples == 0)
+        {
+          Fail(Join(cells.Where, "offsets"), "is empty; it has one more entry than the cells.");
+        }
+        count = offsets.Tuples - 1;
+        const auto types =
+          arrays::Emit(builder, node, "cell_types", cells.CellTypes, block, count, 0);
+        requireTuples(types, count, Join(cells.Where, "cell_types"));
+        arrays::Emit(builder, node, "connectivity", cells.Connectivity, block, std::nullopt, 0);
+      }
+      else
+      {
+        const auto connectivity = arrays::Emit(
+          builder, node, "connectivity", cells.Connectivity, block, std::nullopt, cells.Corners);
+        if (connectivity.Components != cells.Corners)
+        {
+          Fail(Join(cells.Where, "connectivity"),
+               "has rows of " + std::to_string(connectivity.Components) + "; a " + cells.Shape +
+                 " has " + std::to_string(cells.Corners) + " corners.");
+        }
+        count = connectivity.Tuples;
+      }
+      if (!cells.Ghosts.Empty())
+      {
+        requireTuples(arrays::Emit(builder, node, "ghosts", cells.Ghosts, block, count, 0),
+                      count,
+                      Join(cells.Where, "ghosts"));
+      }
+      if (!cells.GlobalIds.Empty())
+      {
+        requireTuples(arrays::Emit(builder, node, "global_ids", cells.GlobalIds, block, count, 0),
+                      count,
+                      Join(cells.Where, "global_ids"));
+      }
+      cellCounts.push_back(count);
+    }
+
+    // The geometry and the fields: the same parts but for a name.
+    std::optional<size_t> points;
+    auto emitPart = [&](const Part& part, conduit::Node& node, bool isGeometry) {
+      const auto block = blockOf(part.Source);
+      const SpaceInfo& space = part.Space;
+      if (!isGeometry)
+      {
+        node["name"] = part.Name;
+      }
+      if (!part.Units.empty())
+      {
+        node["units"] = part.Units;
+      }
+      conduit::Node& spaceNode = node["space"];
+      EmitSpace(space, spaceNode);
+      for (const auto& [shape, perOrder] : space.Nodes)
+      {
+        for (const auto& [order, spec] : perOrder)
+        {
+          if (!spec.Empty())
+          {
+            arrays::Emit(builder, spaceNode["nodes"][shape], order, spec, block, std::nullopt, 0);
+          }
+        }
+      }
+      if (space.PointHeld())
+      {
+        const bool onePerPoint = space.OnePerPoint() && points.has_value();
+        const auto values = arrays::Emit(builder,
+                                         node,
+                                         "values",
+                                         part.Values.Whole,
+                                         block,
+                                         onePerPoint ? points : std::nullopt,
+                                         0);
+        if (onePerPoint)
+        {
+          requireTuples(values, *points, Join(part.Where, "values"));
+        }
+        if (isGeometry)
+        {
+          if (part.NumPoints.Present())
+          {
+            const auto n = ParamValues(part.NumPoints, block);
+            if (n.size() != 1 || n[0] < 0 || std::floor(n[0]) != n[0] ||
+                static_cast<size_t>(n[0]) > values.Tuples)
+            {
+              Fail(Join(part.Where, "num_points"),
+                   "must be one integer, at most the geometry's values.");
+            }
+            points = static_cast<size_t>(n[0]);
+            node["num_points"] = static_cast<conduit::int64>(*points);
+          }
+          else if (space.OnePerPoint())
+          {
+            points = values.Tuples;
+          }
+        }
+      }
+      // Per cell entry: values (cell-held spaces), orders, dof tables.
+      // A dof table is a row per cell: a flat array is regrouped.
+      auto perEntry =
+        [&](const Slot& slot, const std::string& key, bool onePerCell, const std::string& what_) {
+          const bool rows = key == "dof_table";
+          auto regroupOf = [&](const ArraySpec& spec, size_t cells) -> int {
+            if (!rows || cells == 0)
+            {
+              return 0;
+            }
+            const auto own = arrays::Evaluate(spec, block, std::nullopt);
+            return own.Components == 1 ? static_cast<int>(own.Tuples / cells) : 0;
+          };
+          if (slot.Absent())
+          {
+            return;
+          }
+          if (!slot.PerBlock && cellCounts.size() > 1 && !onePerCell)
+          {
+            Fail(what_,
+                 "is one array, but its values are not one per cell: give one per cell entry.");
+          }
+          if (!slot.PerBlock && cellCounts.size() > 1 && !slot.Whole.IsStored())
+          {
+            Fail(what_, "is a descriptor over every cell entry: give one per cell entry.");
+          }
+          size_t start = 0;
+          for (size_t b = 0; b < cellCounts.size(); ++b)
+          {
+            conduit::Node& entry = node["cell_blocks"].child(static_cast<conduit::index_t>(b));
+            const size_t cells = cellCounts[b];
+            if (slot.PerBlock)
+            {
+              if (!slot.Blocks[b].Empty())
+              {
+                const auto shape =
+                  arrays::Emit(builder,
+                               entry,
+                               key,
+                               slot.Blocks[b],
+                               block,
+                               onePerCell ? std::optional<size_t>(cells) : std::nullopt,
+                               regroupOf(slot.Blocks[b], cells));
+                if (onePerCell || rows)
+                {
+                  requireTuples(shape, cells, Join(what_, std::to_string(b)));
+                }
+              }
+              continue;
+            }
+            if (cellCounts.size() == 1)
+            {
+              const auto shape =
+                arrays::Emit(builder,
+                             entry,
+                             key,
+                             slot.Whole,
+                             block,
+                             onePerCell ? std::optional<size_t>(cells) : std::nullopt,
+                             regroupOf(slot.Whole, cells));
+              if (onePerCell || rows)
+              {
+                requireTuples(shape, cells, what_);
+              }
+              continue;
+            }
+            // One array over every entry's cells, in order: a view per entry.
+            const fides::RawArray& whole = block(slot.Whole.Variable);
+            if (b == 0)
+            {
+              size_t total = 0;
+              for (size_t c : cellCounts)
+              {
+                total += c;
+              }
+              if (whole.NumValues != total)
+              {
+                Fail(what_,
+                     "has " + std::to_string(whole.NumValues) + " tuples; the cells number " +
+                       std::to_string(total) + ".");
+              }
+            }
+            builder.BindBuffer(entry, key, Slice(whole, start, cells));
+            start += cells;
+          }
+        };
+      const bool anyPerEntry =
+        !space.PointHeld() || !part.Orders.Absent() || !part.DofTable.Absent();
+      if (anyPerEntry)
+      {
+        conduit::Node& blocks = node["cell_blocks"];
+        blocks.set(conduit::DataType::list());
+        for (size_t b = 0; b < cellCounts.size(); ++b)
+        {
+          blocks.append().set(conduit::DataType::object());
+        }
+      }
+      if (!space.PointHeld())
+      {
+        perEntry(part.Values, "values", space.OnePerCell(), Join(part.Where, "values"));
+      }
+      perEntry(part.Orders, "orders", true, Join(part.Where, "orders"));
+      perEntry(part.DofTable, "dof_table", false, Join(part.Where, "dof_table"));
+    };
+
+    emitPart(what.Geometry, partition["geometry"], true);
+    for (const auto& field : what.Fields)
+    {
+      emitPart(field, partition["fields"].append(), false);
+    }
+  }
+}
+
+}
+}

@@ -466,6 +466,23 @@ if(FIDES_ENABLE_PYTHON)
     TIMEOUT 300
     ENVIRONMENT "PYTHONPATH=${FIDES_BINARY_DIR}/python:${FIDES_CONDUIT_PYTHONPATH};MallocScribble=1;MALLOC_PERTURB_=165")
   fides_test_workdir(test-python)
+
+  # The tack layout (docs/dev/tack-layout.md), read from in-memory Conduit and,
+  # when ADIOS2's Python module is installed with ADIOS2, from a BP file.
+  set(_tack_layout_pythonpath "${FIDES_BINARY_DIR}/python:${FIDES_CONDUIT_PYTHONPATH}")
+  get_filename_component(_adios2_prefix "${ADIOS2_DIR}/../../.." ABSOLUTE)
+  file(GLOB _adios2_python LIST_DIRECTORIES true "${_adios2_prefix}/lib/python*/site-packages")
+  foreach(_dir IN LISTS _adios2_python)
+    if(EXISTS "${_dir}/adios2")
+      string(APPEND _tack_layout_pythonpath ":${_dir}")
+      break()
+    endif()
+  endforeach()
+  add_test(NAME test-python-tack-layout
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/test_tack_layout.py)
+  set_tests_properties(test-python-tack-layout PROPERTIES
+    ENVIRONMENT "PYTHONPATH=${_tack_layout_pythonpath}")
+  fides_test_workdir(test-python-tack-layout)
 endif()
 
 if(FIDES_USE_MPI)

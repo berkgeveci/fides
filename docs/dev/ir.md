@@ -204,6 +204,11 @@ Items are positional. One item is a `vtkPartitionedDataSet` /
 `{coordinate_system + cell_set + fields}` or `cell_grid`. Mixing the two
 kinds inside one item is rejected by consumers.
 
+A schema body with `geometry`, `cells` and `fields` (the tack layout) gives
+partitions of another shape: `geometry`, a list of `cells` entries and fields
+in spaces. They are described in `tack-layout.md`. Consumers that read only
+the shape above refuse a partition without a `coordinate_system`.
+
 The reader emits one item per entry of a `datasets[]` schema (named), one
 item per selected group, or a single unnamed item for a plain schema.
 

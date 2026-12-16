@@ -9,6 +9,7 @@
 
 set(fides_core_srcs
   internal/Array.cxx
+  internal/ArrayDescriptor.cxx
   internal/CellGridAttribute.cxx
   internal/CellGridModel.cxx
   internal/CellSet.cxx
@@ -21,6 +22,7 @@ set(fides_core_srcs
   internal/Value.cxx
   internal/WriterPartition.cxx
   internal/XGCCommon.cxx
+  internal/tack_layout/TackLayoutModel.cxx
   internal/predefined/DataModelHelperFunctions.cxx
   internal/predefined/DataModelFactory.cxx
   internal/predefined/InternalMetadataSource.cxx
@@ -30,6 +32,7 @@ set(fides_core_srcs
   ConduitDataSource.cxx
   DataSetReader.cxx
   DataSetWriter.cxx
+  DataSource.cxx
   DataSourceFactory.cxx
   ExternalDataRegistry.cxx
   FidesTypes.cxx
@@ -42,6 +45,7 @@ set(fides_core_srcs
 # These headers are private and are not installed.
 set(fides_core_private_headers
   internal/Array.h
+  internal/ArrayDescriptor.h
   internal/AssemblyNodeName.h
   internal/CellGridAttribute.h
   internal/CellGridModel.h
@@ -63,6 +67,7 @@ set(fides_core_private_headers
   internal/predefined/InternalMetadataSource.h
   internal/predefined/PredefinedDataModel.h
   internal/predefined/SupportedDataModels.h
+  internal/tack_layout/TackLayoutModel.h
 )
 
 set(fides_core_public_headers

@@ -151,6 +151,7 @@ protected:
   {
     return this->ReadAttribute<std::int32_t>(attrName);
   }
+  std::vector<double> ReadFloat64Attribute(const std::string& attrName) override;
 
 public:
   /// \c FileNameMode determines how full file paths are formed

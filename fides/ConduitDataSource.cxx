@@ -980,6 +980,44 @@ std::vector<std::int32_t> ConduitDataSource::ReadInt32Attribute(const std::strin
   return {};
 }
 
+std::vector<double> ConduitDataSource::ReadFloat64Attribute(const std::string& name)
+{
+  if (!this->Internals->Node)
+  {
+    return {};
+  }
+  const conduit::Node& root = *this->Internals->Node;
+  if (!root.has_path(name))
+  {
+    return {};
+  }
+  const conduit::Node& n = root[name];
+  std::vector<double> result;
+  if (n.dtype().is_list())
+  {
+    for (conduit::index_t i = 0; i < n.number_of_children(); i++)
+    {
+      const conduit::Node& child = n.child(i);
+      if (child.dtype().is_number() && child.dtype().number_of_elements() == 1)
+      {
+        result.push_back(child.to_float64());
+      }
+    }
+    return result;
+  }
+  if (n.dtype().is_number())
+  {
+    conduit::Node values;
+    n.to_float64_array(values);
+    const conduit::float64_array array = values.value();
+    for (conduit::index_t i = 0; i < array.number_of_elements(); i++)
+    {
+      result.push_back(array[i]);
+    }
+  }
+  return result;
+}
+
 std::set<std::string> ConduitDataSource::GetAttributeNames(const std::string& prefix)
 {
   std::set<std::string> result;
@@ -1006,6 +1044,26 @@ std::set<std::string> ConduitDataSource::GetAttributeNames(const std::string& pr
     result.insert(name);
   }
   return result;
+}
+
+bool ConduitDataSource::ReadAttributeTree(const std::string& path, conduit::Node& out)
+{
+  if (!this->Internals->Node)
+  {
+    return false;
+  }
+  const conduit::Node& root = *this->Internals->Node;
+  if (path.empty())
+  {
+    out.set(root);
+    return true;
+  }
+  if (!root.has_path(path))
+  {
+    return false;
+  }
+  out.set(root[path]);
+  return true;
 }
 
 }

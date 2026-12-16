@@ -31,6 +31,11 @@
 #include FIDES_RAPIDJSON(rapidjson/document.h)
 // clang-format on
 
+namespace conduit
+{
+class Node;
+}
+
 namespace fides
 {
 namespace io
@@ -213,8 +218,8 @@ public:
   /// path. Missing attributes return an empty vector — callers handle
   /// that as "not present".
   ///
-  /// Implemented for the two types the data models currently need
-  /// (string, std::int32_t) via per-type virtual hooks below; add a
+  /// Implemented for the types the data models currently need (string,
+  /// std::int32_t, double) via per-type virtual hooks below; add a
   /// specialization + matching virtual when a new type is needed.
   template <typename T>
   std::vector<T> ReadAttribute(const std::string& name);
@@ -223,14 +228,21 @@ public:
   /// path prefix — i.e. the distinct first path components that appear
   /// after "prefix/" among the data source's attribute names. For
   /// ADIOS2 this scans the global attributes; for Conduit it lists the
-  /// children of the node at \c prefix. Used to discover the set of
-  /// array roles a cell attribute carries without hardcoding them.
-  /// Default returns an empty set so a backend without metadata
-  /// enumeration degrades gracefully.
+  /// children of the node at \c prefix. Default returns an empty set so
+  /// a backend without metadata enumeration degrades gracefully.
   virtual std::set<std::string> GetAttributeNames(const std::string& fidesNotUsed(prefix))
   {
     return {};
   }
+
+  /// Copy the attributes at and under \c path into \c out, as a tree: a
+  /// string attribute becomes a string, a string-array attribute a list of
+  /// strings, numbers float64 values, and a path with attributes under it an
+  /// object of its children (the flattened form "a/0/name" becomes
+  /// a/0/name). Returns false, leaving \c out alone, when there is nothing
+  /// at \c path. The default walks GetAttributeNames and ReadAttribute; the
+  /// Conduit source copies its subtree, lists included.
+  virtual bool ReadAttributeTree(const std::string& path, conduit::Node& out);
 
 protected:
   /// Per-type backend hooks behind the public \c ReadAttribute<T>
@@ -242,6 +254,12 @@ protected:
     return {};
   }
   virtual std::vector<std::int32_t> ReadInt32Attribute(const std::string& fidesNotUsed(name))
+  {
+    return {};
+  }
+  /// Numbers of any type, converted to double: a scalar, a numeric array or
+  /// a list of numbers.
+  virtual std::vector<double> ReadFloat64Attribute(const std::string& fidesNotUsed(name))
   {
     return {};
   }
@@ -261,6 +279,11 @@ inline std::vector<std::int32_t> DataSource::ReadAttribute<std::int32_t>(const s
   return this->ReadInt32Attribute(name);
 }
 
+template <>
+inline std::vector<double> DataSource::ReadAttribute<double>(const std::string& name)
+{
+  return this->ReadFloat64Attribute(name);
+}
 }
 }
 

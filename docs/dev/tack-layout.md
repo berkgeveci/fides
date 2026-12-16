@@ -1,0 +1,244 @@
+# The tack layout
+
+A data set described by its **geometry**, its **cells** and its **fields**,
+as Tack describes one: the geometry is an `H1` field (its values at order 1
+are the points), cells are a list of entries (a grid, VTK's mixed cells, or
+blocks of one shape each), and every field lives in a space (`H1`, `L2`, ...)
+rather than on "points" or "cells". It describes regular and finite-element
+data alike, and is meant to replace the regular data model and the
+finite-element prototype; it is implemented on its own, in
+`fides/internal/tack_layout/` (`TackLayoutModel`), so it can.
+
+The rule behind it: **the schema holds what is the same from run to run; the
+data holds what changes.** The schema always says what a data set has
+(`geometry`, `cells`, `fields`); where what one of them *is* lives in the
+data, it points there with `{"attribute": "path"}`. Nothing is looked up in
+the data unless the schema points to it, and a missing attribute is an error
+that names its path.
+
+## The schema
+
+A body is recognised by its members: one with `geometry`, `cells` and
+`fields` is a tack layout (there is no keyword for it), as one with
+`coordinate_system` is the regular model. It may be the schema's body or a
+`datasets[]` entry's (`data_set`).
+
+```json
+{
+  "grid": {
+    "data_sources": [{"name": "source", "filename_mode": "input"}],
+    "step_information": {"data_source": "source"},
+    "geometry": {
+      "space": {"family": "H1", "order": 1},
+      "units": "m",
+      "values": {"kind": "uniform", "dims": "dims", "origin": "origin",
+                 "spacing": "spacing", "start": "start"}
+    },
+    "cells": [{"shape": "hexahedron", "structured": {"dims": "dims", "start": "start"}}],
+    "fields": [
+      {"name": "density", "space": {"family": "H1", "order": 1}, "units": "kg/m^3",
+       "values": "density"},
+      {"name": "pressure", "space": {"family": "L2", "order": 0}, "units": "Pa",
+       "values": "pressure"}
+    ]
+  }
+}
+```
+
+Each part reads from the first data source the schema lists, unless it names
+one (`data_source` on the geometry, a field, a cell entry or a `{blocks,
+each}` object).
+
+### Slots
+
+Wherever an array is expected, the slot holds one of:
+
+| the slot holds | meaning |
+|---|---|
+| a string | one array, a variable's name: over all points, or over all cells in cell order |
+| a string with `{block}` or `{index}` | a template: each cell entry's own array, by its name or position; a variable that is not there gives that entry no values |
+| a list | one entry per cell entry, in order (`""` for an entry without values) |
+| an object with `kind` | an array descriptor (below) |
+| `{"attribute": "path"}` | a pointer: what the slot holds is in the data |
+
+One array over several cell entries (one value per cell) is split into a view
+per entry, without a copy.
+
+### Pointers
+
+`{"attribute": "path"}` may stand for any value or subtree: a slot, a space's
+order, the block list, every cell entry, every field. Fides reads the
+attributes at and under `path` from the part's data source when the data is
+read (so they may change from step to step) and puts them in its place; what
+they hold may point further into the data.
+
+- **ADIOS2**: flattened, path-named attributes. A string is a string, a
+  string array a list of strings, numbers are numbers; `a/0/name`,
+  `a/1/name`, ... are a list of objects (children named `0`, `1`, ...).
+- **Conduit**: the same paths in the data source's node; a list may also be
+  a Conduit list.
+
+`fides/...` is a convention for the paths, not a rule.
+
+### Geometry
+
+```json
+"geometry": {"space": {"family": "H1", "order": 2}, "values": "nodes",
+             "num_points": "n_points", "dof_table": ["hex_dofs", "wedge_dofs"]}
+```
+
+An `H1` field without a name. Its space defaults to `H1` of order 1, whose
+values are the points. Above order 1 its first `num_points` values are the
+points (a number or a variable), and a dof table per cell entry (a row per
+cell; a flat array is regrouped) numbers each cell's values.
+
+### Cells
+
+`cells` is a list of entries, each one kind of cells:
+
+```json
+{"shape": "hexahedron", "connectivity": "hex_rows"}
+{"shape": "mixed", "cell_types": "types", "offsets": "offsets", "connectivity": "conn"}
+{"shape": "hexahedron", "structured": {"dims": "dims", "start": "start"}}
+```
+
+- One shape: `connectivity` is a row of corners per cell (a flat array is
+  regrouped).
+- `mixed`: VTK's cells, with `offsets` (one more than the cells) rather than
+  counts. Constant cell types are a descriptor (`{"kind": "constant",
+  "value": [10]}`).
+- `structured`: a grid's cells, implicit; `dims` are its points per axis and
+  `start` the index of its first point in the whole grid (numbers or
+  variables).
+- Each may have a `name`, `ghosts` and `global_ids` (one per cell).
+
+How much the schema says comes in three levels:
+
+1. **The entries**, when they never change: as above.
+2. **A block list in the data, and templates**:
+   ```json
+   "cells": {"blocks": {"attribute": "fides/blocks"},
+             "each": {"connectivity": "{block}/connectivity", "ghosts": "{block}/ghosts"}}
+   ```
+   `fides/blocks` lists this run's blocks (`fides/blocks/0/name`,
+   `fides/blocks/0/shape`, ...); `each` adds the slots every block has, by
+   template. A block may give a slot itself. A template's missing `ghosts` or
+   `global_ids` variable leaves that block without them.
+3. **The entries in the data**: `"cells": {"attribute": "fides/cells"}`, each
+   entry with its own name, shape and variable names.
+
+### Fields and spaces
+
+```json
+{"name": "u", "units": "m/s",
+ "space": {"family": "L2", "basis": "gauss_lobatto", "order": {"attribute": "fides/fields/u/order"}},
+ "values": "{block}/u"}
+```
+
+- `space/family`: `H1` (point data at order 1, shared values above it),
+  `L2` (cell data at order 0, a cell's own values above it), `points` and
+  `cells` (values that are not functions: ids, flags, material numbers).
+  `constant` is `L2` of order 0.
+- `space/order`: a number, `"per_cell"` (then `orders`, an order per cell,
+  as a slot), or a pointer.
+- `space/basis`, `space/node_order`, and `space/nodes/<shape>/<order>` (a
+  nodal basis's reference coordinates) are passed on as they are.
+- `H1` and `points` values are one array on the points (`values`); `L2` and
+  `cells` values are per cell entry. `H1` may have a `dof_table` per entry.
+- `fields` may be a pointer to the fields in the data: a list of entries, or
+  an object keyed by field name (`fides/fields/u/space/family`, ...).
+
+A FIELDS selection chooses fields by name; `ReadMetaData` reports `H1` and
+`points` fields as point fields and the others as cell fields.
+
+### Partitions
+
+The partitions are the variables' blocks: every variable has one block per
+partition, or one block for all of them (a whole grid's origin and spacing,
+say), which every partition shares and which is read whatever blocks are
+selected. A data set whose arrays are all computed from numbers has one
+partition. `BLOCK_SELECTION` selects partitions.
+
+## Array descriptors
+
+Wherever a slot expects an array, it may hold a descriptor: an object with a
+`kind`, whose values are computed or are other arrays' values rearranged, as
+Tack's implicit arrays are. Descriptors parse the same way in the schema and
+in the data.
+
+| kind | keys | value `k` |
+|---|---|---|
+| `soa` | `components`: scalar arrays | a tuple of `components[i][k]` |
+| `constant` | `value`, `size`, `dtype` | `value` (one tuple) |
+| `counting` | `start` (0), `step` (1), `size`, `dtype` | `start + k * step` |
+| `uniform` | `dims`, `origin` (0), `spacing` (1), `direction` (identity), `start` (0) | the image's point `k`, the first axis fastest |
+| `cartesian` | `axes`: three scalar arrays | `(x[i], y[j], z[l])`, the first axis fastest |
+| `view` | `base`, `start`, `size` | `base[start + k]` |
+| `strided` | `base`, `stride`, `offset` (0), `size` | `base[offset + k * stride]` |
+| `permutation` | `base`, `ids` | `base[ids[k]]` |
+| `concatenate` | `parts` | from the part holding `k` |
+
+- `components`, `axes` and `parts` are a list of variable names, or of slots
+  (a list, or an object whose children `0`, `1`, ... are slots); `base` and
+  `ids` are slots. So descriptors nest; every chain ends in variables.
+- A numeric key holds numbers, the same in every partition and step, or a
+  string naming a variable, read per partition and step.
+- `uniform`'s `start` is the index of the partition's first point in the
+  whole grid: the partition's origin is `origin + start * spacing` (along
+  `direction`'s axes), so `origin` stays the whole grid's.
+- `size` may be left out where the slot fixes the count (values on the points
+  or one per cell, ghosts, global ids, orders). A view or strided array
+  without one runs to the end of its base.
+- `dtype` names the element type of a `constant`'s or `counting`'s literal
+  numbers (`float64` by default).
+- A slot that regroups its values (the geometry into 3-tuples, connectivity
+  into rows) regroups a scalar descriptor's values the same way.
+
+The IR keeps descriptors as descriptors: `fides::IsArrayDescriptor` tells one
+from an array, and `fides::MaterializeArray` (`IRDecode.h`; `Data.materialize`
+in Python) computes its values for a consumer that does not handle the kind.
+
+## The IR (a partition)
+
+```
+geometry/space/family                    "H1"
+geometry/space/order                     int32 (absent when not given)
+geometry/units                           optional
+geometry/values                          an array or a descriptor
+geometry/num_points                      int64, above order 1 when given
+geometry/cell_blocks/[b]/dof_table       optional, (cells, n)
+cells/[b]/name                           optional
+cells/[b]/shape                          a cell shape name, or "mixed"
+cells/[b]/connectivity                   one shape: (cells, corners); mixed: flat
+cells/[b]/cell_types, offsets            mixed
+cells/[b]/structured/dims                int64[3], points per axis
+cells/[b]/structured/start               int64[3]
+cells/[b]/ghosts, global_ids             optional, one per cell
+fields/[k]/name
+fields/[k]/units                         optional
+fields/[k]/space/family                  H1 | L2 | points | cells
+fields/[k]/space/order                   int32, or "per_cell"; absent when not given
+fields/[k]/space/basis, node_order       when given
+fields/[k]/space/nodes/<shape>/<order>   when given
+fields/[k]/values                        H1 and points
+fields/[k]/cell_blocks/[b]/values        L2 and cells; a block without values has none
+fields/[k]/cell_blocks/[b]/orders        an order per cell
+fields/[k]/cell_blocks/[b]/dof_table     H1
+```
+
+`cell_blocks` has one entry per `cells` entry, in order. Arrays are the
+producer's memory where the data source allows (Conduit, ADIOS2's inline
+engine), and multi-component arrays carry `<key>_num_components` as
+everywhere in the IR (`ir.md`). A field has no `association`: its space says
+where its values are.
+
+## Not done
+
+- Consumers: VTK's reader and `fides::ToViskores` read the regular IR, and
+  Tack's reader the finite-element prototype's. None reads this IR yet.
+- The writer, and a front end rewriting the prototype's `finite_element`
+  schema and the regular schema into this layout.
+- Static parts (read once), sets, named bases, `{names, each}` collections,
+  AMR and octrees, and the units of a field kept as an attribute.
+- Value counts of `L2` fields of an order above 0 are not checked against
+  their orders.

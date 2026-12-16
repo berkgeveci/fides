@@ -27,6 +27,7 @@
 #include <fides/ExternalDataRegistry.h>
 #include <fides/FidesOptions.h>
 #include <fides/FidesTypes.h>
+#include <fides/IRDecode.h>
 #include <fides/Keys.h>
 #include <fides/MetaData.h>
 #include <fides/OutputBuilder.h>
@@ -376,6 +377,42 @@ py::array ArrayFromIR(const fides::OutputBuilder& builder, const std::string& pa
   return array;
 }
 
+/// The array at \c path as fides::MaterializeArray gives it: a bulk leaf as
+/// ArrayFromIR returns it, an array descriptor computed into a new array
+/// that the numpy array owns.
+py::array MaterializeFromIR(const fides::OutputBuilder& builder, const std::string& path)
+{
+  const auto leafRef = ResolveLeaf(builder.GetOutputNode(), path);
+  if (!fides::IsArrayDescriptor(*leafRef.first, leafRef.second))
+  {
+    return ArrayFromIR(builder, path);
+  }
+  const fides::Buffer buffer = fides::MaterializeArray(builder, *leafRef.first, leafRef.second);
+  const auto n = static_cast<py::ssize_t>(buffer.NumValues);
+  const auto c = static_cast<py::ssize_t>(buffer.NumComponents);
+  const auto item = static_cast<py::ssize_t>(fides::SizeOfDataType(buffer.Type));
+  std::vector<py::ssize_t> shape = { n };
+  std::vector<py::ssize_t> strides = { item };
+  if (c != 1)
+  {
+    shape = { n, c };
+    strides = { c * item, item };
+  }
+  py::array array;
+  if (!buffer.Data)
+  {
+    array = py::array(DtypeOf(buffer.Type), shape, strides);
+  }
+  else
+  {
+    auto* owner = new std::shared_ptr<void>(buffer.Data);
+    py::capsule base(owner, [](void* p) { delete static_cast<std::shared_ptr<void>*>(p); });
+    array = py::array(DtypeOf(buffer.Type), shape, strides, buffer.Data.get(), base);
+  }
+  array.attr("setflags")(py::arg("write") = false);
+  return array;
+}
+
 // --- MPI -------------------------------------------------------------------
 
 #if FIDES_USE_MPI && defined(FIDES_HAS_MPI4PY)
@@ -699,6 +736,10 @@ public:
   std::string ToYaml() const { return this->Builder->DumpAsYaml(); }
   size_t NumberOfItems() const { return NumberOfItemsOf(*this->Builder); }
   py::array Array(const std::string& path) const { return ArrayFromIR(*this->Builder, path); }
+  py::array Materialize(const std::string& path) const
+  {
+    return MaterializeFromIR(*this->Builder, path);
+  }
   const std::shared_ptr<fides::OutputBuilder>& GetBuilder() const { return this->Builder; }
 
   static size_t NumberOfItemsOf(const fides::OutputBuilder& builder)
@@ -1160,6 +1201,14 @@ PYBIND11_MODULE(_fides, m)
          "outlive this Data, the Reader and the rest of the read. A strided or byte-swapped "
          "array comes back as a compacted copy, and so does an array the IR does not own "
          "(stored in the Conduit node itself, such as dims).")
+    .def("materialize",
+         &Data::Materialize,
+         py::arg("path"),
+         "The values of the array at `path`, as array() gives them for a stored array. An "
+         "array descriptor (a node with a `kind`: soa, constant, counting, uniform, cartesian, "
+         "view, strided, permutation, concatenate; docs/dev/tack-layout.md) is computed "
+         "into a new read-only numpy array shaped (num_tuples,) or (num_tuples, "
+         "num_components).")
     .def_property_readonly("number_of_items", &Data::NumberOfItems)
     .def("to_yaml", &Data::ToYaml)
     .def_static(

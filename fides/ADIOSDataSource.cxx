@@ -1526,6 +1526,42 @@ std::string ADIOSDataSource::GetAttributeType(const std::string& attrName, const
   return itr->second["Type"];
 }
 
+std::vector<double> ADIOSDataSource::ReadFloat64Attribute(const std::string& attrName)
+{
+  if (!this->AdiosIO)
+  {
+    throw std::runtime_error("Cannot read attribute without setting the adios engine.");
+  }
+  const std::string type = this->AdiosIO.AttributeType(attrName);
+  std::vector<double> result;
+  auto convert = [&](auto tag) {
+    using T = decltype(tag);
+    if (type != adios2::GetType<T>())
+    {
+      return;
+    }
+    auto attr = this->AdiosIO.InquireAttribute<T>(attrName);
+    if (attr)
+    {
+      for (const auto& value : attr.Data())
+      {
+        result.push_back(static_cast<double>(value));
+      }
+    }
+  };
+  convert(std::int8_t{});
+  convert(std::int16_t{});
+  convert(std::int32_t{});
+  convert(std::int64_t{});
+  convert(std::uint8_t{});
+  convert(std::uint16_t{});
+  convert(std::uint32_t{});
+  convert(std::uint64_t{});
+  convert(float{});
+  convert(double{});
+  return result;
+}
+
 std::set<std::string> ADIOSDataSource::GetAttributeNames(const std::string& prefix)
 {
   std::set<std::string> result;

@@ -34,6 +34,7 @@
 #include <fides/internal/CellGridAttribute.h>
 #include <fides/internal/CellGridModel.h>
 #include <fides/internal/DataSetModel.h>
+#include <fides/internal/tack_layout/TackLayoutModel.h>
 
 namespace fides
 {
@@ -601,9 +602,10 @@ public:
   /// queries like step/time that are shared across PDC peers).
   fides::datamodel::DataObjectModel& PrimaryModel() const { return *this->Datasets.front().Model; }
 
-  /// Build a model for a schema body, dispatching on required members:
-  /// `cell_attributes` → CellGridModel, `coordinate_system` → DataSetModel.
-  /// Works for legacy bodies and `datasets[]` entry bodies alike.
+  /// Build a model for a schema body, by its members: `cell_attributes` →
+  /// CellGridModel; `coordinate_system` → DataSetModel; `geometry`, `cells`
+  /// and `fields` → TackLayoutModel (docs/dev/tack-layout.md). Works for
+  /// legacy bodies and `datasets[]` entry bodies alike.
   std::unique_ptr<fides::datamodel::DataObjectModel> BuildModelFor(const rapidjson::Value& obj)
   {
     const bool hasCellAttributes = obj.HasMember("cell_attributes");
@@ -621,9 +623,14 @@ public:
     {
       return std::make_unique<fides::datamodel::DataSetModel>();
     }
+    if (obj.HasMember("geometry") || obj.HasMember("cells"))
+    {
+      return std::make_unique<fides::datamodel::TackLayoutModel>();
+    }
     throw std::runtime_error(
-      "Schema body must contain either 'cell_attributes' (cell_grid model) or "
-      "'coordinate_system' (dataset model). Predefined data models (uniform, "
+      "Schema body must contain 'cell_attributes' (cell_grid model), "
+      "'coordinate_system' (dataset model), or 'geometry', 'cells' and 'fields' "
+      "(tack layout). Predefined data models (uniform, "
       "rectilinear, unstructured, unstructured_single, xgc, gtc) are activated by "
       "the Fides_Data_Model ADIOS attribute on a .bp file, not by JSON, and are "
       "not currently supported inside a datasets[] collection; expand them into "
@@ -1122,7 +1129,7 @@ public:
   void FilterFieldsForModel(fides::metadata::MetaData& sel,
                             fides::datamodel::DataObjectModel& model)
   {
-    if (!sel.Has(fides::keys::FIELDS()))
+    if (!sel.Has(fides::keys::FIELDS()) || model.SelectsFieldsByName())
     {
       return;
     }

@@ -76,6 +76,33 @@ FIDES_EXPORT Buffer FlatBufferFromNode(const OutputBuilder& builder,
 /// models' types ("fides/xgc", "fides/gtc", "fides/gx").
 FIDES_EXPORT bool IsFusionType(const std::string& type);
 
+/// The Conduit (and numpy) name of a DataType: "float32", "float64", "int8",
+/// ..., "uint64".
+FIDES_EXPORT std::string DataTypeName(DataType type);
+
+/// The DataType named \c name as DataTypeName gives it; throws for another
+/// name.
+FIDES_EXPORT DataType DataTypeFromName(const std::string& name);
+
+/// Whether \c parent[key] is an array descriptor (docs/dev/tack-layout.md,
+/// "Array descriptors"): an object with a \c kind, which describes values
+/// that are computed (constant, counting, uniform, cartesian) or are other
+/// arrays' values rearranged (soa, view, strided, permutation, concatenate)
+/// instead of being a bulk leaf.
+FIDES_EXPORT bool IsArrayDescriptor(const conduit::Node& parent, const std::string& key);
+
+/// The values of the array at \c parent[key], for a consumer that does not
+/// handle array descriptors itself. A bulk leaf comes back as
+/// fides::BufferFromNode gives it (zero-copy). An array descriptor is
+/// computed into a new Buffer of its \c num_tuples tuples of
+/// \c num_components components and its \c dtype; the arrays it is made of
+/// are not copied by the IR, so this is the first copy. Returns an absent
+/// Buffer when \c key is absent. Errors name the descriptor's path, for
+/// example when a permutation's id is out of range.
+FIDES_EXPORT Buffer MaterializeArray(const OutputBuilder& builder,
+                                     const conduit::Node& parent,
+                                     const std::string& key);
+
 } // namespace fides
 
 #endif // fides_IRDecode_H_
