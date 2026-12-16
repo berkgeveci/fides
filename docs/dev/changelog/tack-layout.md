@@ -37,6 +37,9 @@ solver ships) and named by a space's `nodes`, read once, with an identity a
 space may check. A pointer may name the data source its attributes are in
 (`{"attribute": "path", "data_source": "name"}`).
 
+An `L2` field's values and an `H1` dof table's rows are checked against the
+cells' shapes and orders.
+
 The IR of such a body has `geometry`, `cells` and `fields` with `space`
 instead of `coordinate_system`, `cell_set` and `association`. VTK's reader,
 `fides::ToViskores` and the writer do not read it yet.

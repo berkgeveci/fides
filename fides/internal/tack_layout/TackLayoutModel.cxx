@@ -11,6 +11,7 @@
 #include <fides/internal/tack_layout/TackLayoutModel.h>
 
 #include <fides/DataSource.h>
+#include <fides/IRDecode.h>
 #include <fides/Keys.h>
 #include <fides/OutputBuilder.h>
 #include <fides/internal/ArrayDescriptor.h>
@@ -1275,6 +1276,59 @@ std::vector<conduit::int64> Triple(const Param& param,
   return result;
 }
 
+/// How many functions the space of order \c p on \c shape has (Tack's: Q_p on
+/// lines, quadrilaterals and hexahedra, P_p on triangles and tetrahedra, their
+/// product on a wedge); 0 for a shape not checked: a vertex, a polygon, and a
+/// pyramid, whose count depends on the basis (Tack's 18 nodes at order 2, as
+/// VTK's; Bergot's 14 for a producer's nodal basis).
+size_t NodalCount(const std::string& shape, size_t p)
+{
+  if (shape == "line")
+  {
+    return p + 1;
+  }
+  if (shape == "quad")
+  {
+    return (p + 1) * (p + 1);
+  }
+  if (shape == "hexahedron")
+  {
+    return (p + 1) * (p + 1) * (p + 1);
+  }
+  if (shape == "triangle")
+  {
+    return (p + 1) * (p + 2) / 2;
+  }
+  if (shape == "tetrahedron")
+  {
+    return (p + 1) * (p + 2) * (p + 3) / 6;
+  }
+  if (shape == "wedge")
+  {
+    return (p + 1) * (p + 1) * (p + 2) / 2;
+  }
+  return 0;
+}
+
+/// The values of \c parent[key] in the IR (a leaf or a descriptor), and how
+/// many components a tuple has.
+std::pair<size_t, size_t> ValuesIn(const conduit::Node& parent, const std::string& key)
+{
+  if (fides::IsArrayDescriptor(parent, key))
+  {
+    const conduit::Node& d = parent[key];
+    const size_t tuples = static_cast<size_t>(d["num_tuples"].to_int64());
+    const size_t components =
+      d.has_child("num_components") ? static_cast<size_t>(d["num_components"].to_int64()) : 1;
+    return { tuples * components, components };
+  }
+  const size_t values = static_cast<size_t>(parent[key].dtype().number_of_elements());
+  const std::string width = key + "_num_components";
+  const size_t components =
+    parent.has_child(width) ? static_cast<size_t>(parent[width].to_int64()) : 1;
+  return { values, components };
+}
+
 // --- The model ---------------------------------------------------------------
 
 /// Everything one read needs: the description resolved from the schema and
@@ -2063,6 +2117,61 @@ void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& p
       }
       perEntry(part.Orders, "orders", true, Join(part.Where, "orders"));
       perEntry(part.DofTable, "dof_table", false, Join(part.Where, "dof_table"));
+
+      // Counts against the space, per cell entry of one shape: an L2 field's
+      // values (its order's, or each cell's), an H1 dof table's row width.
+      const bool checkValues = space.Family == "L2" && (space.PerCell || space.Order > 0);
+      const bool checkTable = !part.DofTable.Absent() && !space.PerCell && space.Order >= 1;
+      for (size_t b = 0; (checkValues || checkTable) && b < cellCounts.size(); ++b)
+      {
+        const Cells& cells = what.CellEntries[b];
+        if (cells.Kind == CellKind::Mixed || NodalCount(cells.Shape, 1) == 0)
+        {
+          continue;
+        }
+        const conduit::Node& entry = node["cell_blocks"].child(static_cast<conduit::index_t>(b));
+        const std::string at = Join(part.Where, "cell_blocks/" + std::to_string(b));
+        if (checkValues && entry.has_child("values"))
+        {
+          size_t expected = 0;
+          if (space.PerCell)
+          {
+            if (!entry.has_child("orders"))
+            {
+              continue;
+            }
+            const auto orders = fides::MaterializeArray(builder, entry, "orders");
+            for (size_t c = 0; c < orders.NumValues; ++c)
+            {
+              expected += NodalCount(cells.Shape, GetRawArrayValueAs<size_t>(orders, c));
+            }
+          }
+          else
+          {
+            expected = cellCounts[b] * NodalCount(cells.Shape, static_cast<size_t>(space.Order));
+          }
+          const size_t got = ValuesIn(entry, "values").first;
+          if (got != expected)
+          {
+            Fail(Join(part.Where, "values"),
+                 "has " + std::to_string(got) + " values for cell entry " + std::to_string(b) +
+                   " (" + cells.Shape + "); its cells' orders need " + std::to_string(expected) +
+                   ".");
+          }
+        }
+        if (checkTable && entry.has_child("dof_table"))
+        {
+          const size_t width = ValuesIn(entry, "dof_table").second;
+          const size_t expected = NodalCount(cells.Shape, static_cast<size_t>(space.Order));
+          if (width != expected)
+          {
+            Fail(Join(part.Where, "dof_table"),
+                 "has rows of " + std::to_string(width) + " for cell entry " + std::to_string(b) +
+                   "; a " + cells.Shape + " of order " + std::to_string(space.Order) + " has " +
+                   std::to_string(expected) + " nodes.");
+          }
+        }
+      }
     };
 
     emitPart(what.Geometry, partition["geometry"], true);

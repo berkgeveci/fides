@@ -561,6 +561,63 @@ def test_datasets_described_in_the_data():
            "references unknown dataset 'muons'")
 
 
+def test_counts_against_the_spaces():
+    """An L2 field's values per cell entry are its cells' orders' (Q_p on a
+    hexahedron, the product on a wedge), and an H1 dof table's rows as wide as
+    its order's nodes; an order per cell is summed."""
+    d = two_blocks()
+    cells = [{"name": "hexes", "shape": "hexahedron", "connectivity": "hex_rows"},
+             {"name": "wedges", "shape": "wedge", "connectivity": "wedge_rows"}]
+    d.variable("hexes/u", np.arange(2 * 27.0))
+    d.variable("wedges/u", np.arange(18.0))
+    body = {"geometry": {"space": H1, "values": "points"}, "cells": cells,
+            "fields": [{"name": "u", "space": {"family": "L2", "order": 2},
+                        "values": "{block}/u"}]}
+    read(body, d)
+    d.variable("wedges/short", np.arange(17.0))
+    short = dict(body, fields=[dict(body["fields"][0], values=["hexes/u", "wedges/short"])])
+    raises(lambda: read(short, d), "has 17 values for cell entry 1 (wedge); its cells' orders "
+                                   "need 18")
+
+    # An order per cell: 8 + 27 values for orders 1 and 2.
+    d.variable("hex_orders", np.array([1, 2], np.int32))
+    d.variable("hexes/v", np.arange(35.0))
+    d.variable("wedges/v", np.arange(6.0))
+    per_cell = dict(body, fields=[{
+        "name": "v", "space": {"family": "L2", "order": "per_cell"}, "values": "{block}/v",
+        "orders": ["hex_orders", {"kind": "constant", "value": [1], "dtype": "int32"}]}])
+    read(per_cell, d)
+    d.variable("hexes/long", np.arange(36.0))
+    long_ = dict(per_cell, fields=[dict(per_cell["fields"][0], values=["hexes/long", "wedges/v"])])
+    raises(lambda: read(long_, d), "has 36 values for cell entry 0 (hexahedron)")
+
+    # A dof table's width.
+    d.variable("nodes", np.zeros((14 + 54 + 18, 3)))
+    d.variable("n_points", np.array([14]))
+    d.variable("hex_dofs", np.arange(2 * 20, dtype=np.int64).reshape(2, 20))
+    d.variable("wedge_dofs", np.arange(18, dtype=np.int64).reshape(1, 18))
+    curved = {"geometry": {"space": {"family": "H1", "order": 2}, "values": "nodes",
+                           "num_points": "n_points", "dof_table": ["hex_dofs", "wedge_dofs"]},
+              "cells": cells, "fields": []}
+    raises(lambda: read(curved, d), "has rows of 20 for cell entry 0; a hexahedron of order 2 "
+                                    "has 27 nodes")
+
+
+def test_units_kept_as_attributes():
+    """A field's units (and the geometry's) may be an attribute of the data."""
+    d = two_blocks()
+    d.variable("T", np.arange(14.0))
+    d.attribute("T/units", "K")
+    d.attribute("points/units", "mm")
+    body = {"geometry": {"space": H1, "values": "points", "units": {"attribute": "points/units"}},
+            "cells": [{"shape": "hexahedron", "connectivity": "hex_rows"}],
+            "fields": [{"name": "T", "space": H1, "units": {"attribute": "T/units"},
+                        "values": "T"}]}
+    result = read(body, d)                       # holds the IR its views are into
+    p = partitions(result).child(0)
+    check(p["geometry/units"] == "mm" and p["fields"].child(0)["units"] == "K", "units")
+
+
 def blocks_in_the_data(d, blocks):
     """This run's blocks, listed in the data (flattened, as ADIOS2 attributes)."""
     for i, (name, shape) in enumerate(blocks):

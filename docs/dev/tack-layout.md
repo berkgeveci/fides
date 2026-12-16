@@ -157,6 +157,13 @@ How much the schema says comes in three levels:
   may instead name a basis (below).
 - `H1` and `points` values are one array on the points (`values`); `L2` and
   `cells` values are per cell entry. `H1` may have a `dof_table` per entry.
+- Counts are checked against the space, per cell entry of one shape: an `L2`
+  field above order 0 has as many values as its cells' orders need (Q_p on
+  lines, quadrilaterals and hexahedra, P_p on triangles and tetrahedra, their
+  product on wedges; an order per cell summed), and a dof table's rows are as
+  wide as its order's nodes. Pyramids, whose count depends on the basis (18 at
+  order 2 in Tack and VTK, Bergot's 14 in a nodal basis), and `mixed` entries
+  are not checked.
 - `fields` may be a pointer to the fields in the data: a list of entries, or
   an object keyed by field name (`fides/fields/u/space/family`, ...).
 
@@ -362,8 +369,6 @@ where its values are.
   and `fides::ToViskores` read only the regular IR.
 - The writer, and a front end rewriting the prototype's `finite_element`
   schema and the regular schema into this layout.
-- AMR and octrees, and the units of a field kept as an attribute.
+- AMR and octrees.
 - Datasets described in ADIOS2 attributes cannot hold an empty list (an
   attribute has a value): a dataset without cells has no way to say so yet.
-- Value counts of `L2` fields of an order above 0 are not checked against
-  their orders.
