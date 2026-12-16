@@ -17,6 +17,8 @@
 
 #include <algorithm>
 #include <ios>
+#include <map>
+#include <set>
 #include <stdexcept>
 #include <unordered_map>
 #include <vector>
@@ -34,6 +36,7 @@
 #include <fides/internal/CellGridAttribute.h>
 #include <fides/internal/CellGridModel.h>
 #include <fides/internal/DataSetModel.h>
+#include <fides/internal/DatasetList.h>
 #include <fides/internal/tack_layout/TackLayoutModel.h>
 
 namespace fides
@@ -104,7 +107,24 @@ public:
   struct DatasetEntry
   {
     std::string Name;
-    std::unique_ptr<fides::datamodel::DataObjectModel> Model;
+    std::shared_ptr<fides::datamodel::DataObjectModel> Model;
+    /// The body's JSON when it is not the schema's own (a group's expanded
+    /// template, an entry from the data), kept alive with the model.
+    std::shared_ptr<rapidjson::Document> Body;
+  };
+
+  /// A `datasets` entry of the schema: one dataset, or a group whose names
+  /// are in the data (`{name, names, each}`), expanded when the data is read.
+  struct DatasetSpec
+  {
+    DatasetEntry Fixed;
+    bool IsGroup = false;
+    std::string GroupName;
+    std::string Where;
+    std::shared_ptr<rapidjson::Document> Names;
+    std::shared_ptr<rapidjson::Document> Each;
+    /// The group's datasets by name, kept from read to read.
+    std::map<std::string, DatasetEntry> Members;
   };
 
   DataSetReaderImpl(const std::string& dataModel,
@@ -593,14 +613,194 @@ public:
   /// PDC). More than one entry, or one entry with a non-empty name.
   bool IsMultiDataset() const
   {
-    return this->Datasets.size() > 1 ||
+    return this->HasDatasets || this->Datasets.size() > 1 ||
       (this->Datasets.size() == 1 && !this->Datasets.front().Name.empty());
   }
 
   /// The first/primary model — the single model for legacy schemas, or
   /// the first dataset of a `datasets[]` schema (used for whole-schema
   /// queries like step/time that are shared across PDC peers).
-  fides::datamodel::DataObjectModel& PrimaryModel() const { return *this->Datasets.front().Model; }
+  fides::datamodel::DataObjectModel& PrimaryModel() const
+  {
+    if (this->Datasets.empty())
+    {
+      throw std::runtime_error("The schema's datasets are described in the data, and the data "
+                               "lists none.");
+    }
+    return *this->Datasets.front().Model;
+  }
+
+  /// One dataset from its `datasets` entry (`{name, data_set}`, or the body
+  /// beside the name); \c keep holds the JSON the entry lives in.
+  DatasetEntry MakeEntry(const std::string& name,
+                         const rapidjson::Value& entry,
+                         std::shared_ptr<rapidjson::Document> keep)
+  {
+    const rapidjson::Value* body = &entry;
+    if (entry.IsObject() && entry.HasMember("data_set"))
+    {
+      body = &entry["data_set"];
+    }
+    else if (entry.IsObject() && entry.HasMember("cell_grid"))
+    {
+      body = &entry["cell_grid"];
+    }
+    if (!body->IsObject())
+    {
+      throw std::runtime_error("Dataset '" + name + "' has no body (data_set).");
+    }
+    // PDC peers share one step axis; reject a per-dataset
+    // step_information that would silently disagree with the
+    // top-level StepSource.
+    if (body->HasMember("step_information") ||
+        (entry.IsObject() && entry.HasMember("step_information")))
+    {
+      throw std::runtime_error(
+        "step_information must be at the schema top level, not inside dataset '" + name +
+        "'. PDC peers share a single step axis; move it next to 'datasets'.");
+    }
+    auto model = this->BuildModelFor(*body);
+    model->ProcessJSON(*body, this->DataSources);
+    return { name, std::move(model), std::move(keep) };
+  }
+
+  /// What a pointer in the schema (`{"attribute": path}`, an optional
+  /// `data_source`, else the first) points to.
+  void LoadPointer(const rapidjson::Value& pointer,
+                   const std::unordered_map<std::string, std::string>& paths,
+                   conduit::Node& out,
+                   const std::string& where)
+  {
+    const std::string source =
+      pointer.HasMember("data_source") ? pointer["data_source"].GetString() : this->FirstSourceName;
+    auto it = this->DataSources.find(source);
+    if (it == this->DataSources.end() || !it->second)
+    {
+      throw std::runtime_error(where + ": unknown data source '" + source + "'.");
+    }
+    it->second->OpenSource(paths, source);
+    const std::string path = pointer["attribute"].GetString();
+    if (!it->second->ReadAttributeTree(path, out))
+    {
+      throw std::runtime_error(where + ": the data source '" + source + "' has no attribute '" +
+                               path + "', which the schema points to.");
+    }
+  }
+
+  /// Makes the list of datasets for this read when some are described in
+  /// the data: a group's names, or the entries themselves. A dataset that
+  /// stays keeps its model (and what the model keeps, such as static arrays).
+  void ResolveDatasets(const std::unordered_map<std::string, std::string>& paths)
+  {
+    if (!this->DatasetsFromData)
+    {
+      return;
+    }
+    std::vector<DatasetEntry> resolved;
+    this->GroupMembers.clear();
+    if (this->DatasetsPointer)
+    {
+      conduit::Node tree;
+      this->LoadPointer(*this->DatasetsPointer, paths, tree, "datasets");
+      auto json = fides::datamodel::datasets::ToJson(tree);
+      std::vector<std::pair<std::string, const rapidjson::Value*>> entries;
+      if (json->IsArray())
+      {
+        for (const auto& entry : json->GetArray())
+        {
+          if (!entry.IsObject() || !entry.HasMember("name") || !entry["name"].IsString())
+          {
+            throw std::runtime_error("datasets: each entry in the data needs a 'name'.");
+          }
+          entries.emplace_back(entry["name"].GetString(), &entry);
+        }
+      }
+      else if (json->IsObject())
+      {
+        for (auto it = json->MemberBegin(); it != json->MemberEnd(); ++it)
+        {
+          entries.emplace_back(it->name.GetString(), &it->value);
+        }
+      }
+      else
+      {
+        throw std::runtime_error("datasets: the data's entries must be a list or an object.");
+      }
+      std::map<std::string, DatasetEntry> kept;
+      for (const auto& [name, entry] : entries)
+      {
+        // An entry whose description is unchanged keeps its model.
+        auto own = fides::datamodel::datasets::Expand(*entry, name);
+        auto previous = this->DataEntries.find(name);
+        const bool same = previous != this->DataEntries.end() &&
+          static_cast<const rapidjson::Value&>(*previous->second.Body) ==
+            static_cast<const rapidjson::Value&>(*own);
+        kept[name] = same ? previous->second : this->MakeEntry(name, *own, own);
+        resolved.push_back(kept[name]);
+      }
+      this->DataEntries = std::move(kept);
+    }
+    else
+    {
+      for (auto& spec : this->DatasetSpecs)
+      {
+        if (!spec.IsGroup)
+        {
+          resolved.push_back(spec.Fixed);
+          continue;
+        }
+        std::vector<std::string> names;
+        if (fides::datamodel::datasets::IsPointer(*spec.Names))
+        {
+          conduit::Node tree;
+          this->LoadPointer(*spec.Names, paths, tree, spec.Where + "/names");
+          names = fides::datamodel::datasets::NamesOf(tree, spec.Where + "/names");
+        }
+        else
+        {
+          names = fides::datamodel::datasets::NamesOf(*spec.Names, spec.Where + "/names");
+        }
+        std::map<std::string, DatasetEntry> members;
+        for (const auto& name : names)
+        {
+          auto previous = spec.Members.find(name);
+          if (previous != spec.Members.end())
+          {
+            members[name] = previous->second;
+          }
+          else
+          {
+            auto body = fides::datamodel::datasets::Expand(*spec.Each, name);
+            members[name] = this->MakeEntry(name, *body, body);
+          }
+          resolved.push_back(members[name]);
+          if (!spec.GroupName.empty())
+          {
+            this->GroupMembers[spec.GroupName].push_back(name);
+          }
+        }
+        spec.Members = std::move(members);
+      }
+    }
+    std::set<std::string> seen;
+    this->DataSetNames.clear();
+    for (const auto& entry : resolved)
+    {
+      if (entry.Name.empty())
+      {
+        throw std::runtime_error("datasets: a dataset in the data has an empty name.");
+      }
+      if (!seen.insert(entry.Name).second)
+      {
+        throw std::runtime_error("datasets: '" + entry.Name +
+                                 "' is listed twice (in the schema or the data).");
+      }
+      this->DataSetNames.push_back(entry.Name);
+    }
+    this->Datasets = std::move(resolved);
+  }
+
+
 
   /// Build a model for a schema body, by its members: `cell_attributes` →
   /// CellGridModel; `coordinate_system` → DataSetModel; `geometry`, `cells`
@@ -671,12 +871,44 @@ public:
     }
   }
 
+  /// The assembly for this read: a leaf naming a group lists its datasets;
+  /// with the entries in the data, the leaves are checked here.
+  void ExpandAssembly(const AssemblyNode& in, AssemblyNode& out) const
+  {
+    out.Name = in.Name;
+    for (const auto& name : in.Datasets)
+    {
+      auto group = this->GroupMembers.find(name);
+      if (group != this->GroupMembers.end())
+      {
+        out.Datasets.insert(out.Datasets.end(), group->second.begin(), group->second.end());
+        continue;
+      }
+      if (std::find(this->DataSetNames.begin(), this->DataSetNames.end(), name) ==
+          this->DataSetNames.end())
+      {
+        if (this->GroupNames.count(name) > 0)
+        {
+          continue; // a group without datasets in this run
+        }
+        throw std::runtime_error("Schema 'assembly' references unknown dataset '" + name + "'.");
+      }
+      out.Datasets.push_back(name);
+    }
+    for (const auto& child : in.Children)
+    {
+      out.Children.emplace_back();
+      this->ExpandAssembly(child, out.Children.back());
+    }
+  }
+
   /// Recursively translate the JSON assembly tree into an AssemblyNode,
   /// validating every leaf `datasets` reference against the declared
   /// dataset names.
   void ParseAssemblyTree(const rapidjson::Value& json,
                          AssemblyNode& out,
-                         const std::set<std::string>& declaredNames)
+                         const std::set<std::string>& declaredNames,
+                         bool check = true)
   {
     if (!json.IsObject())
     {
@@ -720,7 +952,7 @@ public:
           throw std::runtime_error("Schema 'assembly' 'datasets' entries must be strings.");
         }
         std::string name = ds.GetString();
-        if (declaredNames.count(name) == 0)
+        if (check && declaredNames.count(name) == 0)
         {
           throw std::runtime_error("Schema 'assembly' references unknown dataset '" + name +
                                    "'. Every name in a leaf 'datasets' list must match a "
@@ -743,7 +975,7 @@ public:
       for (const auto& child : json["children"].GetArray())
       {
         out.Children.emplace_back();
-        this->ParseAssemblyTree(child, out.Children.back(), declaredNames);
+        this->ParseAssemblyTree(child, out.Children.back(), declaredNames, check);
       }
     }
   }
@@ -772,65 +1004,127 @@ public:
 
     this->Datasets.clear();
     this->DataSetNames.clear();
+    this->DatasetSpecs.clear();
+    this->DataEntries.clear();
+    this->GroupMembers.clear();
+    this->GroupNames.clear();
+    this->DatasetsPointer.reset();
+    this->DatasetsFromData = false;
+    this->HasDatasets = obj.HasMember("datasets");
+    this->FirstSourceName.clear();
+    const auto& sourcesJson = obj["data_sources"];
+    if (sourcesJson.IsArray() && !sourcesJson.Empty() && sourcesJson[0].IsObject() &&
+        sourcesJson[0].HasMember("name") && sourcesJson[0]["name"].IsString())
+    {
+      this->FirstSourceName = sourcesJson[0]["name"].GetString();
+    }
 
     if (obj.HasMember("datasets"))
     {
-      // Multi-dataset (PDC) schema: a top-level `datasets[]` array, each
-      // entry a named child carrying its own `data_set` / `cell_grid`
-      // body (inline or wrapped). Name doubles as the ADIOS group prefix
-      // and the DATASET_SELECTION key.
+      // Multi-dataset (PDC) schema: `datasets` lists named entries, each
+      // carrying its own `data_set` / `cell_grid` body (inline or wrapped).
+      // Name doubles as the ADIOS group prefix and the DATASET_SELECTION key.
+      // An entry {name, names, each} is a group of datasets whose names are
+      // in the data, `each` their entry with {dataset} for the name; and
+      // `datasets` may be a pointer to the entries in the data. Those are
+      // made when the data is read (ResolveDatasets).
       const auto& datasets = obj["datasets"];
-      if (!datasets.IsArray())
+      if (fides::datamodel::datasets::IsPointer(datasets))
       {
-        throw std::runtime_error("Schema 'datasets' member must be an array.");
+        this->DatasetsPointer = std::make_shared<rapidjson::Document>();
+        this->DatasetsPointer->CopyFrom(datasets, this->DatasetsPointer->GetAllocator());
+        this->DatasetsFromData = true;
       }
-      this->Datasets.reserve(datasets.Size());
-      std::set<std::string> seenNames;
-      for (rapidjson::SizeType i = 0; i < datasets.Size(); ++i)
+      else
       {
-        const auto& entry = datasets[i];
-        if (!entry.IsObject() || !entry.HasMember("name"))
+        std::vector<const rapidjson::Value*> items;
+        if (datasets.IsArray())
         {
-          throw std::runtime_error("Schema 'datasets' entry " + std::to_string(i) +
-                                   " missing 'name'.");
+          for (const auto& entry : datasets.GetArray())
+          {
+            items.push_back(&entry);
+          }
         }
-        // A dataset name is a plain label (and the ADIOS group prefix of
-        // its variables): any non-empty string. VTK's node-name rule applies
-        // to assembly nodes only; the VTK builder makes a node name for each
-        // dataset itself.
-        if (!entry["name"].IsString() || entry["name"].GetStringLength() == 0)
+        else if (datasets.IsObject() && datasets.HasMember("names"))
         {
-          throw std::runtime_error("Schema 'datasets' entry " + std::to_string(i) +
-                                   " must have a non-empty string 'name'.");
+          items.push_back(&datasets);
         }
-        const std::string name = entry["name"].GetString();
-        if (!seenNames.insert(name).second)
+        else
         {
-          throw std::runtime_error("Schema 'datasets' lists name '" + name +
-                                   "' twice. Each entry must have a unique name.");
+          throw std::runtime_error("Schema 'datasets' member must be an array, a group "
+                                   "({names, each}) or a pointer into the data.");
         }
-        const rapidjson::Value* body = &entry;
-        if (entry.HasMember("data_set"))
+        std::set<std::string> seenNames;
+        for (size_t i = 0; i < items.size(); ++i)
         {
-          body = &entry["data_set"];
+          const auto& entry = *items[i];
+          const std::string where = "datasets/" + std::to_string(i);
+          if (entry.IsObject() && entry.HasMember("names"))
+          {
+            DatasetSpec spec;
+            spec.IsGroup = true;
+            spec.Where = where;
+            for (auto it = entry.MemberBegin(); it != entry.MemberEnd(); ++it)
+            {
+              const std::string key = it->name.GetString();
+              if (key != "name" && key != "names" && key != "each")
+              {
+                throw std::runtime_error(where + ": a group has 'name', 'names' and 'each'; '" +
+                                         key + "' is not one of them.");
+              }
+            }
+            if (entry.HasMember("name"))
+            {
+              if (!entry["name"].IsString() || entry["name"].GetStringLength() == 0)
+              {
+                throw std::runtime_error(where + ": a group's 'name' is a non-empty string.");
+              }
+              spec.GroupName = entry["name"].GetString();
+              if (!seenNames.insert(spec.GroupName).second)
+              {
+                throw std::runtime_error("Schema 'datasets' lists name '" + spec.GroupName +
+                                         "' twice. Each entry must have a unique name.");
+              }
+              this->GroupNames.insert(spec.GroupName);
+            }
+            if (!entry.HasMember("each") || !entry["each"].IsObject())
+            {
+              throw std::runtime_error(where + ": a group needs 'each', its datasets' entry.");
+            }
+            spec.Names = std::make_shared<rapidjson::Document>();
+            spec.Names->CopyFrom(entry["names"], spec.Names->GetAllocator());
+            spec.Each = std::make_shared<rapidjson::Document>();
+            spec.Each->CopyFrom(entry["each"], spec.Each->GetAllocator());
+            this->DatasetSpecs.push_back(std::move(spec));
+            this->DatasetsFromData = true;
+            continue;
+          }
+          if (!entry.IsObject() || !entry.HasMember("name"))
+          {
+            throw std::runtime_error("Schema 'datasets' entry " + std::to_string(i) +
+                                     " missing 'name'.");
+          }
+          // A dataset name is a plain label (and the ADIOS group prefix of
+          // its variables): any non-empty string. VTK's node-name rule applies
+          // to assembly nodes only; the VTK builder makes a node name for each
+          // dataset itself.
+          if (!entry["name"].IsString() || entry["name"].GetStringLength() == 0)
+          {
+            throw std::runtime_error("Schema 'datasets' entry " + std::to_string(i) +
+                                     " must have a non-empty string 'name'.");
+          }
+          const std::string name = entry["name"].GetString();
+          if (!seenNames.insert(name).second)
+          {
+            throw std::runtime_error("Schema 'datasets' lists name '" + name +
+                                     "' twice. Each entry must have a unique name.");
+          }
+          DatasetSpec spec;
+          spec.Fixed = this->MakeEntry(name, entry, nullptr);
+          this->Datasets.push_back(spec.Fixed);
+          this->DataSetNames.push_back(name);
+          this->DatasetSpecs.push_back(std::move(spec));
         }
-        else if (entry.HasMember("cell_grid"))
-        {
-          body = &entry["cell_grid"];
-        }
-        // PDC peers share one step axis; reject a per-dataset
-        // step_information that would silently disagree with the
-        // top-level StepSource.
-        if (body->HasMember("step_information") || entry.HasMember("step_information"))
-        {
-          throw std::runtime_error(
-            "step_information must be at the schema top level, not inside dataset '" + name +
-            "'. PDC peers share a single step axis; move it next to 'datasets'.");
-        }
-        auto model = this->BuildModelFor(*body);
-        model->ProcessJSON(*body, this->DataSources);
-        this->Datasets.push_back({ name, std::move(model) });
-        this->DataSetNames.push_back(name);
       }
     }
     else
@@ -839,7 +1133,7 @@ public:
       // one nameless entry.
       auto model = this->BuildModelFor(obj);
       model->ProcessJSON(obj, this->DataSources);
-      this->Datasets.push_back({ std::string{}, std::move(model) });
+      this->Datasets.push_back({ std::string{}, std::move(model), nullptr });
     }
 
     if (obj.HasMember("step_information"))
@@ -858,8 +1152,12 @@ public:
       {
         throw std::runtime_error("Schema 'assembly' requires a multi-dataset 'datasets[]' block.");
       }
+      // A group's name stands for its datasets; with the entries in the
+      // data, the names are checked when the data is read.
       std::set<std::string> declaredNames(this->DataSetNames.begin(), this->DataSetNames.end());
-      this->ParseAssemblyTree(obj["assembly"], this->Assembly, declaredNames);
+      declaredNames.insert(this->GroupNames.begin(), this->GroupNames.end());
+      this->ParseAssemblyTree(
+        obj["assembly"], this->Assembly, declaredNames, this->DatasetsPointer == nullptr);
       this->HasAssembly = true;
       AssemblyToConduit(this->Assembly, this->SchemaAssembly);
     }
@@ -869,6 +1167,7 @@ public:
                                          const std::string& groupName)
   {
     fides::metadata::MetaData metaData;
+    this->ResolveDatasets(paths);
 
     if (this->IsMultiDataset() && groupName.empty())
     {
@@ -980,6 +1279,7 @@ public:
     // (the unification — dataset name = group prefix).
     if (this->IsMultiDataset())
     {
+      this->ResolveDatasets(paths);
       return std::set<std::string>(this->DataSetNames.begin(), this->DataSetNames.end());
     }
     auto it = this->DataSources.find(this->StepSource);
@@ -1004,6 +1304,7 @@ public:
   {
     if (this->IsMultiDataset())
     {
+      this->ResolveDatasets(paths);
       return this->DataSetNames;
     }
     if (paths.empty())
@@ -1233,6 +1534,7 @@ public:
     };
     if (this->IsMultiDataset())
     {
+      this->ResolveDatasets(paths);
       // One collection item per selected datasets[] entry; the entry name
       // is the ADIOS group prefix.
       std::vector<std::string> itemNames;
@@ -1258,9 +1560,17 @@ public:
         this->FilterFieldsForModel(perDataset, *ds.Model);
         ds.Model->Read(paths, this->DataSources, perDataset, builder, item);
       }
-      if (this->HasAssembly)
+      if (this->HasAssembly && !this->DatasetsFromData)
       {
         builder.SetAssembly(this->SchemaAssembly);
+      }
+      else if (this->HasAssembly)
+      {
+        AssemblyNode expanded;
+        this->ExpandAssembly(this->Assembly, expanded);
+        conduit::Node assembly;
+        AssemblyToConduit(expanded, assembly);
+        builder.SetAssembly(assembly);
       }
       return;
     }
@@ -1328,8 +1638,24 @@ public:
   DataSourcesType DataSources;
   std::shared_ptr<fides::predefined::InternalMetadataSource> MetadataSource = nullptr;
   /// Schema-declared datasets. Single-dataset schema = 1 entry, empty
-  /// Name; `datasets[]` schema = N named entries.
+  /// Name; `datasets[]` schema = N named entries. With datasets described in
+  /// the data, those of the last read (ResolveDatasets).
   std::vector<DatasetEntry> Datasets;
+  /// The schema's `datasets` entries, groups among them, in order.
+  std::vector<DatasetSpec> DatasetSpecs;
+  /// The schema has `datasets` (a collection, however many it has).
+  bool HasDatasets = false;
+  /// Some datasets are described in the data: made when it is read.
+  bool DatasetsFromData = false;
+  /// `datasets` as a pointer to the entries in the data, and those entries'
+  /// datasets of the last read, by name.
+  std::shared_ptr<rapidjson::Document> DatasetsPointer;
+  std::map<std::string, DatasetEntry> DataEntries;
+  /// The groups' names, and their datasets in the last read.
+  std::set<std::string> GroupNames;
+  std::map<std::string, std::vector<std::string>> GroupMembers;
+  /// The first data source the schema lists: a pointer's default.
+  std::string FirstSourceName;
   /// Schema-declared dataset names (`datasets[]` order). Empty for a
   /// legacy single-dataset schema (the "is this a PDC schema?" probe).
   std::vector<std::string> DataSetNames;

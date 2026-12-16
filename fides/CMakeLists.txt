@@ -16,6 +16,7 @@ set(fides_core_srcs
   internal/CoordinateSystem.cxx
   internal/DataModel.cxx
   internal/DataSetModel.cxx
+  internal/DatasetList.cxx
   internal/Field.cxx
   internal/FidesWriter.cxx
   internal/ReadPlan.cxx
@@ -54,6 +55,7 @@ set(fides_core_private_headers
   internal/DataModel.h
   internal/DataObjectModel.h
   internal/DataSetModel.h
+  internal/DatasetList.h
   internal/Field.h
   internal/FidesWriter.h
   internal/MpiHelper.h

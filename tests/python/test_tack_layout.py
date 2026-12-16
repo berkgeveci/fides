@@ -455,6 +455,112 @@ def test_named_bases():
     fails(lambda x: x["bases"].append(x["bases"][0]), "names basis 'gl' again")
 
 
+def items_of(result):
+    items = result.node.fetch("items")
+    return {items.child(i)["name"]: items.child(i) for i in range(items.number_of_children())}
+
+
+def particles(d, name, n, k):
+    d.variable(f"{name}/position", np.full((n, 3), float(k)))
+    d.variable(f"{name}/weight", np.arange(float(n)) + k)
+
+
+SPECIES = {"data_set": {
+    "geometry": {"space": H1, "values": "{dataset}/position", "static": True},
+    "cells": [],
+    "fields": [{"name": "weight", "space": {"family": "points"},
+                "values": "{dataset}/weight"}]}}
+
+
+def test_a_group_of_datasets_named_in_the_data():
+    """datasets: a fixed mesh beside a group of particle species whose names
+    are in the data, each species' entry a template ({dataset}); the assembly
+    names the group. Names may change between reads; a species that stays keeps
+    its model (its static geometry)."""
+    d = two_blocks()
+    particles(d, "electrons", 3, 1)
+    particles(d, "ions", 2, 2)
+    d.attribute("fides/species", ["electrons", "ions"])
+    body = {
+        "datasets": [
+            {"name": "mesh", "data_set": {
+                "geometry": {"space": H1, "values": "points"},
+                "cells": [{"shape": "hexahedron", "connectivity": "hex_rows"}],
+                "fields": []}},
+            {"name": "species", "names": {"attribute": "fides/species"}, "each": SPECIES},
+        ],
+        "assembly": {"name": "run", "children": [
+            {"name": "domain", "datasets": ["mesh"]},
+            {"name": "particles", "datasets": ["species"]}]},
+    }
+    steps = Steps(body)
+    steps.reader.set_data_source_node("source", d.node)
+    check(steps.reader.dataset_names() == ["mesh", "electrons", "ions"], "the names, resolved")
+    one = steps.read(d)
+    items = items_of(one)
+    check(list(items) == ["mesh", "electrons", "ions"], f"items: {list(items)}")
+    ions = items["ions"]["partitions"].child(0)
+    np.testing.assert_array_equal(ions["fields"].child(0)["values"], [2.0, 3.0])
+    assembly = one.node["assembly"]
+    leaves = assembly["children"].child(1)["datasets"]
+    check([leaves.child(i).value() for i in range(leaves.number_of_children())]
+          == ["electrons", "ions"], "the group's leaf lists its datasets")
+
+    # The next step: positrons appear; the electrons' positions are not written
+    # again (static), the ions' are.
+    later = two_blocks()
+    particles(later, "ions", 2, 5)
+    particles(later, "positrons", 4, 7)
+    later.variable("electrons/weight", np.arange(3.0) + 10)
+    later.attribute("fides/species", ["electrons", "ions", "positrons"])
+    two = steps.read(later)
+    items = items_of(two)
+    check(list(items) == ["mesh", "electrons", "ions", "positrons"], f"items: {list(items)}")
+    np.testing.assert_array_equal(items["electrons"]["partitions"].child(0)["geometry/values"],
+                                  np.full((3, 3), 1.0).reshape(-1))
+    np.testing.assert_array_equal(items["positrons"]["partitions"].child(0)["fields"]
+                                  .child(0)["values"], np.arange(4.0) + 7)
+
+    # Names in the schema; a group's name duplicating an entry's.
+    fixed = dict(body, datasets=[body["datasets"][0],
+                                 dict(body["datasets"][1], names=["ions"])])
+    check(list(items_of(Steps(fixed).read(d))) == ["mesh", "ions"], "names in the schema")
+    raises(lambda: Steps(dict(body, datasets=[body["datasets"][0],
+                                              dict(body["datasets"][1], name="mesh")])),
+           "lists name 'mesh' twice")
+    raises(lambda: Steps(dict(body, assembly={"name": "run", "datasets": ["nothing"]})),
+           "references unknown dataset 'nothing'")
+    d.attribute("fides/species", ["ions", "mesh"])
+    raises(lambda: Steps(body).read(d), "'mesh' is listed twice")
+
+
+def test_datasets_described_in_the_data():
+    """datasets: a pointer to the entries themselves, flattened as attributes
+    (fides/datasets/0/name, fides/datasets/0/data_set/geometry/values, ...)."""
+    d = Data()
+    particles(d, "electrons", 3, 1)
+    particles(d, "ions", 2, 2)
+    for i, name in enumerate(["electrons", "ions"]):
+        base = f"fides/datasets/{i}"
+        d.attribute(f"{base}/name", name)
+        d.attribute(f"{base}/data_set/geometry/values", f"{name}/position")
+        d.attribute(f"{base}/data_set/geometry/space/family", "H1")
+        d.attribute(f"{base}/data_set/geometry/space/order", 1)
+        d.attribute(f"{base}/data_set/cells", conduit.Node())
+        d.attribute(f"{base}/data_set/fields/0/name", "weight")
+        d.attribute(f"{base}/data_set/fields/0/space/family", "points")
+        d.attribute(f"{base}/data_set/fields/0/values", f"{name}/weight")
+    body = {"datasets": {"attribute": "fides/datasets"},
+            "assembly": {"name": "run", "datasets": ["ions"]}}
+    one = Steps(body).read(d)
+    items = items_of(one)
+    check(list(items) == ["electrons", "ions"], f"items: {list(items)}")
+    np.testing.assert_array_equal(items["ions"]["partitions"].child(0)["fields"].child(0)["values"],
+                                  [2.0, 3.0])
+    raises(lambda: Steps(dict(body, assembly={"name": "run", "datasets": ["muons"]})).read(d),
+           "references unknown dataset 'muons'")
+
+
 def blocks_in_the_data(d, blocks):
     """This run's blocks, listed in the data (flattened, as ADIOS2 attributes)."""
     for i, (name, shape) in enumerate(blocks):

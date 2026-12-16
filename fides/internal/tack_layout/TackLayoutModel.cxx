@@ -721,6 +721,10 @@ std::vector<Cells> ParseCellEntries(const conduit::Node& node,
                                     Optional& optional)
 {
   std::vector<Cells> result;
+  if (node.dtype().is_empty())
+  {
+    return result; // no cells (an empty node: a list without entries)
+  }
   if (IsList(node))
   {
     const auto items = Items(node);

@@ -237,6 +237,46 @@ read every time. Pointers are still resolved on every read; ADIOS2 keeps a
 file's attributes for all its steps. `static` is a value like any other, so it
 may be a pointer itself.
 
+### Collections
+
+A schema's `datasets` lists named datasets, each with its own body (a tack
+layout, or any other model's), and an optional `assembly` groups them by name.
+Where the list changes between runs (particle species, say), it is described in
+the data, in the same levels as `cells`:
+
+```json
+"datasets": [
+  {"name": "mesh", "data_set": {"geometry": ..., "cells": ..., "fields": ...}},
+  {"name": "species", "names": {"attribute": "fides/species"},
+   "each": {"data_set": {
+     "geometry": {"values": "{dataset}/position", "static": true},
+     "cells": [],
+     "fields": [{"name": "weight", "space": {"family": "points"},
+                 "values": "{dataset}/weight"}]}}}
+],
+"assembly": {"name": "run", "children": [{"name": "domain", "datasets": ["mesh"]},
+                                         {"name": "particles", "datasets": ["species"]}]}
+```
+
+- A group, `{name, names, each}`: `names` lists its datasets (in the schema,
+  or a pointer into the data), and `each` is each one's entry, `{dataset}` in
+  its strings standing for the dataset's name. Fixed entries and groups stand
+  side by side; a group's datasets take its place in the list. A group's
+  `name` is optional and names no dataset: in the assembly it stands for all
+  of its datasets.
+- `datasets: {"attribute": "fides/datasets"}`: the entries themselves are in
+  the data (`fides/datasets/0/name`, `fides/datasets/0/data_set/geometry/...`;
+  with ADIOS2 as flattened attributes). The assembly's names are then checked
+  when the data is read.
+
+Groups and entries in the data are resolved on every read (and by
+`ReadMetaData` and the dataset names), so they may change from step to step. A
+dataset that stays keeps its model, and so what its model keeps (static
+parts); an entry from the data keeps it while its description is unchanged.
+`GetSchemaAssembly` gives the assembly as the schema has it (a group's name as
+a leaf); the IR's has the group's datasets. An empty list (`cells` of a
+dataset without cells) is an empty node in the data.
+
 ## Array descriptors
 
 Wherever a slot expects an array, it may hold a descriptor: an object with a
@@ -322,7 +362,8 @@ where its values are.
   and `fides::ToViskores` read only the regular IR.
 - The writer, and a front end rewriting the prototype's `finite_element`
   schema and the regular schema into this layout.
-- `{names, each}` collections, AMR and octrees, and the units of a field kept
-  as an attribute.
+- AMR and octrees, and the units of a field kept as an attribute.
+- Datasets described in ADIOS2 attributes cannot hold an empty list (an
+  attribute has a value): a dataset without cells has no way to say so yet.
 - Value counts of `L2` fields of an order above 0 are not checked against
   their orders.
