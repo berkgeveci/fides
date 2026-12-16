@@ -15,6 +15,7 @@
 
 #include <conduit.hpp>
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,9 @@ namespace fides
 {
 namespace datamodel
 {
+
+/// The arrays of static parts, kept from the read that first needed them.
+struct TackLayoutStatic;
 
 /// \brief The tack layout: a data set described by its geometry, cells and
 /// fields (docs/dev/tack-layout.md).
@@ -72,6 +76,9 @@ struct TackLayoutModel : public DataObjectModel
   /// The fields found by the last read or block count (their names and
   /// families), for metadata when the schema points to them.
   std::vector<fides::metadata::FieldInformation> KnownFields;
+
+  /// The static parts' arrays (copies), read once and shared by later reads.
+  std::unique_ptr<TackLayoutStatic> Static;
 };
 
 }

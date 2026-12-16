@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <map>
 #include <optional>
@@ -29,6 +30,14 @@ namespace fides
 {
 namespace datamodel
 {
+
+struct TackLayoutStatic
+{
+  /// A static variable's blocks (copies), by its read without the step.
+  ReadResultMap Arrays;
+  /// Its block count, (data source, variable).
+  std::map<std::pair<std::string, std::string>, size_t> Counts;
+};
 
 namespace
 {
@@ -289,6 +298,26 @@ Param ParamOf(const conduit::Node& node, const std::string& where)
   return param;
 }
 
+/// A yes-or-no key (`static`): absent is no; a number (JSON's true is 1) or
+/// "true" or "false" (an attribute).
+bool OptionalFlag(const conduit::Node& node, const std::string& key, const std::string& where)
+{
+  if (!node.has_child(key))
+  {
+    return false;
+  }
+  const conduit::Node& value = node[key];
+  if (value.dtype().is_number() && value.dtype().number_of_elements() == 1)
+  {
+    return value.to_int64() != 0;
+  }
+  if (value.dtype().is_string() && (value.as_string() == "true" || value.as_string() == "false"))
+  {
+    return value.as_string() == "true";
+  }
+  Fail(Join(where, key), "must be true or false.");
+}
+
 // --- Slots -------------------------------------------------------------------
 
 /// Where an array goes: one array (\c Whole: over all points, or all cells in
@@ -486,6 +515,7 @@ struct Cells
   ArraySpec GlobalIds;
   Param Dims;
   Param Start;
+  bool Static = false;
 };
 
 /// The geometry, or a field.
@@ -503,6 +533,7 @@ struct Part
   /// The geometry's: one per point (its first num_points values above order 1).
   ArraySpec Ghosts;
   ArraySpec GlobalIds;
+  bool Static = false;
 };
 
 /// What the schema and the data say, resolved for one read.
@@ -518,6 +549,7 @@ struct NamedSet
   ArraySpec Ids;
   Slot Cells;
   Slot Sides;
+  bool Static = false;
 };
 
 struct Description
@@ -549,10 +581,12 @@ Cells ParseCells(const conduit::Node& entry,
              "structured",
              "ghosts",
              "global_ids",
-             "data_source" },
+             "data_source",
+             "static" },
            where);
   Cells cells;
   cells.Where = where;
+  cells.Static = OptionalFlag(entry, "static", where);
   cells.Name = OptionalString(entry, "name", where);
   cells.Shape = RequiredString(entry, "shape", where);
   cells.Source =
@@ -645,7 +679,7 @@ std::vector<Cells> ParseCellEntries(const conduit::Node& node,
   {
     // The block list (each entry's name, shape and any of its own slots),
     // and what every entry adds by template.
-    OnlyKeys(node, { "blocks", "each", "data_source" }, "cells");
+    OnlyKeys(node, { "blocks", "each", "data_source", "static" }, "cells");
     const std::string from =
       node.has_child("data_source") ? RequiredString(node, "data_source", "cells") : source;
     if (!IsList(node["blocks"]))
@@ -677,6 +711,10 @@ std::vector<Cells> ParseCellEntries(const conduit::Node& node,
           }
         }
       }
+      if (node.has_child("static") && !entry.has_child("static"))
+      {
+        entry["static"].set(node["static"]);
+      }
       result.push_back(ParseCells(entry, i, where, from, optional, { "ghosts", "global_ids" }));
     }
     return result;
@@ -697,9 +735,8 @@ Part ParsePart(const conduit::Node& node,
   {
     Fail(where, "must be an object.");
   }
-  std::set<std::string> known = {
-    "space", "units", "values", "orders", "dof_table", "data_source"
-  };
+  std::set<std::string> known = { "space",     "units",       "values", "orders",
+                                  "dof_table", "data_source", "static" };
   if (isGeometry)
   {
     known.insert({ "num_points", "ghosts", "global_ids" });
@@ -717,6 +754,7 @@ Part ParsePart(const conduit::Node& node,
     part.Name = RequiredString(node, "name", where);
   }
   part.Units = OptionalString(node, "units", where);
+  part.Static = OptionalFlag(node, "static", where);
   if (node.has_child("space"))
   {
     part.Space = ParseSpace(node["space"], Join(where, "space"));
@@ -845,10 +883,12 @@ NamedSet ParseSet(const conduit::Node& node,
   {
     Fail(where, "must be an object with a 'name' and 'on'.");
   }
-  OnlyKeys(node, { "name", "on", "side_order", "ids", "cells", "sides", "data_source" }, where);
+  OnlyKeys(
+    node, { "name", "on", "side_order", "ids", "cells", "sides", "data_source", "static" }, where);
   NamedSet set;
   set.Where = where;
   set.Source = source;
+  set.Static = OptionalFlag(node, "static", where);
   set.Name = RequiredString(node, "name", where);
   set.On = RequiredString(node, "on", where);
   set.SideOrder = OptionalString(node, "side_order", where);
@@ -910,27 +950,66 @@ fides::FieldAssociation AssociationOf(const SpaceInfo& space)
 
 // --- Reads -------------------------------------------------------------------
 
+/// A copy of \c array in memory of its own: a static array outlives the step
+/// it came from, and a Conduit node's or ADIOS2's inline engine's memory
+/// need not. Device memory is kept as it is.
+fides::RawArray OwnCopy(const fides::RawArray& array)
+{
+  if (array.Space != fides::MemorySpace::Host || !array.Data)
+  {
+    return array;
+  }
+  const size_t bytes =
+    array.NumValues * static_cast<size_t>(array.NumComponents) * SizeOfDataType(array.Type);
+  std::shared_ptr<void> data(new char[bytes], [](void* p) { delete[] static_cast<char*>(p); });
+  std::memcpy(data.get(), array.Data.get(), bytes);
+  return fides::RawArray(std::move(data), array.NumValues, array.NumComponents, array.Type);
+}
+
 /// The variables one read needs, their blocks in the file, and the read.
 /// Every variable has one block per partition, or one block for all of
 /// them (a whole grid's origin, say), which every partition shares.
+///
+/// A variable only static parts use is read once and kept (\c TackLayoutStatic,
+/// by data source, variable and block selection); later reads take it from
+/// there without asking the data source, which need not have it any more.
 class Reads
 {
 public:
   using Key = std::pair<std::string, std::string>; // data source, variable
 
-  /// Notes that \c variable of \c source is used; returns its block count
-  /// (0 when the source does not have it).
+  explicit Reads(TackLayoutStatic* kept)
+    : Kept(kept)
+  {
+  }
+
+  /// Notes that \c variable of \c source is used, by a static part or not;
+  /// returns its block count (0 when the source does not have it).
   size_t Use(fides::io::DataSource& source,
              const std::string& sourceName,
-             const std::string& variable)
+             const std::string& variable,
+             bool isStatic)
   {
     const Key key{ sourceName, variable };
-    auto it = this->Counts.find(key);
-    if (it == this->Counts.end())
+    Usage& usage = this->Uses[key];
+    usage.Dynamic = usage.Dynamic || !isStatic;
+    if (usage.Count && !(usage.Dynamic && usage.CountKept))
     {
-      it = this->Counts.emplace(key, source.GetNumberOfBlocks(variable)).first;
+      return *usage.Count;
     }
-    return it->second;
+    if (!usage.Dynamic && this->Kept)
+    {
+      auto kept = this->Kept->Counts.find(key);
+      if (kept != this->Kept->Counts.end())
+      {
+        usage.Count = kept->second;
+        usage.CountKept = true;
+        return *usage.Count;
+      }
+    }
+    usage.Count = source.GetNumberOfBlocks(variable);
+    usage.CountKept = false;
+    return *usage.Count;
   }
 
   /// The partitions: the most blocks a variable has (1 when none has more,
@@ -938,9 +1017,9 @@ public:
   size_t Blocks() const
   {
     size_t n = 1;
-    for (const auto& c : this->Counts)
+    for (const auto& u : this->Uses)
     {
-      n = std::max(n, c.second);
+      n = std::max(n, *u.second.Count);
     }
     return n;
   }
@@ -948,8 +1027,9 @@ public:
   void Check() const
   {
     const size_t n = this->Blocks();
-    for (const auto& [key, count] : this->Counts)
+    for (const auto& [key, usage] : this->Uses)
     {
+      const size_t count = *usage.Count;
       // 0: a template's variable that is not there, left out.
       if (count != n && count != 1 && count != 0)
       {
@@ -967,18 +1047,21 @@ public:
   {
     const size_t n = this->Blocks();
     std::vector<ReadRequest> requests;
-    for (const auto& [key, count] : this->Counts)
+    std::vector<ReadRequest> firstStatic;
+    for (const auto& [key, usage] : this->Uses)
     {
+      const size_t count = *usage.Count;
       if (count == 0)
       {
         continue;
       }
+      const bool isStatic = !usage.Dynamic && this->Kept;
       ReadRequest req;
       req.DataSourceName = key.first;
       req.VariableName = key.second;
       req.IsVector = fides::io::IsVector::Auto;
       req.MultiBlock = false;
-      req.Selection = SelectionKey::From(selections);
+      req.Selection = SelectionKey::From(selections, isStatic);
       if (n > 1 && count == 1)
       {
         // Shared by every partition: read whole, whatever blocks are selected.
@@ -987,9 +1070,49 @@ public:
         this->Shared.insert(key);
       }
       this->Requests[key] = req;
+      if (isStatic)
+      {
+        this->StaticKeys.insert(key);
+        if (this->Kept->Arrays.count(req) == 0)
+        {
+          firstStatic.push_back(req);
+        }
+        continue;
+      }
       requests.push_back(req);
     }
+    // Static variables not kept yet: read now and completed (an ADIOS2 read
+    // is deferred to the end of the step otherwise), then copied and kept.
+    if (!firstStatic.empty())
+    {
+      const auto read = ReadPlan::Execute(firstStatic, paths, sources, selections);
+      std::set<std::string> used;
+      for (const auto& req : firstStatic)
+      {
+        used.insert(req.DataSourceName);
+      }
+      for (const auto& name : used)
+      {
+        sources.at(name)->DoAllReads();
+      }
+      for (const auto& req : firstStatic)
+      {
+        std::vector<fides::RawArray> copies;
+        for (const auto& block : read.at(req))
+        {
+          copies.push_back(OwnCopy(block));
+        }
+        this->Kept->Arrays.emplace(req, std::move(copies));
+        this->Kept->Counts[{ req.DataSourceName, req.VariableName }] =
+          *this->Uses.at({ req.DataSourceName, req.VariableName }).Count;
+      }
+    }
     this->Results = ReadPlan::Execute(requests, paths, sources, selections);
+    for (const auto& key : this->StaticKeys)
+    {
+      const ReadRequest& req = this->Requests.at(key);
+      this->Results[req] = this->Kept->Arrays.at(req);
+    }
     this->Partitions = this->Requests.empty() ? 1 : 0;
     bool first = true;
     for (const auto& [key, req] : this->Requests)
@@ -1032,9 +1155,18 @@ public:
   size_t Partitions = 0;
 
 private:
-  std::map<Key, size_t> Counts;
+  struct Usage
+  {
+    bool Dynamic = false;        // a part that is not static uses it
+    std::optional<size_t> Count; // its blocks
+    bool CountKept = false;      // the count is the static read's
+  };
+
+  TackLayoutStatic* Kept;
+  std::map<Key, Usage> Uses;
   std::map<Key, ReadRequest> Requests;
   std::set<Key> Shared;
+  std::set<Key> StaticKeys;
   ReadResultMap Results;
 };
 
@@ -1089,6 +1221,11 @@ std::vector<conduit::int64> Triple(const Param& param,
 /// the data, and the variables it reads.
 struct TackLayoutRead
 {
+  explicit TackLayoutRead(TackLayoutStatic* kept)
+    : Variables(kept)
+  {
+  }
+
   Description What;
   Reads Variables;
 };
@@ -1210,54 +1347,58 @@ void Resolve(const TackLayoutModel& model,
 
   // The variables: a template's missing variable leaves its block without
   // values; any other missing variable is an error.
-  auto use = [&](const std::string& source, ArraySpec& spec, const std::string& what_) {
-    if (spec.Empty())
-    {
-      return;
-    }
-    std::vector<std::string> variables;
-    spec.CollectVariables(variables);
-    for (const auto& variable : variables)
-    {
-      if (out.Variables.Use(sourceNamed(source), source, variable) > 0)
+  auto use =
+    [&](const std::string& source, ArraySpec& spec, const std::string& what_, bool isStatic) {
+      if (spec.Empty())
       {
-        continue;
-      }
-      if (spec.IsStored() && optional.count({ source, variable }) > 0)
-      {
-        spec = ArraySpec{};
         return;
       }
-      Fail(spec.Path.empty() ? what_ : spec.Path,
-           "variable '" + variable + "' is not in data source '" + source + "'.");
-    }
-  };
-  auto useParam = [&](const std::string& source, const Param& param, const std::string& where) {
-    if (!param.Variable.empty() &&
-        out.Variables.Use(sourceNamed(source), source, param.Variable) == 0)
-    {
-      Fail(where, "variable '" + param.Variable + "' is not in data source '" + source + "'.");
-    }
-  };
-  auto useSlot = [&](const std::string& source, Slot& slot, const std::string& where) {
-    use(source, slot.Whole, where);
-    for (auto& spec : slot.Blocks)
-    {
-      use(source, spec, where);
-    }
-  };
+      std::vector<std::string> variables;
+      spec.CollectVariables(variables);
+      for (const auto& variable : variables)
+      {
+        if (out.Variables.Use(sourceNamed(source), source, variable, isStatic) > 0)
+        {
+          continue;
+        }
+        if (spec.IsStored() && optional.count({ source, variable }) > 0)
+        {
+          spec = ArraySpec{};
+          return;
+        }
+        Fail(spec.Path.empty() ? what_ : spec.Path,
+             "variable '" + variable + "' is not in data source '" + source + "'.");
+      }
+    };
+  auto useParam =
+    [&](const std::string& source, const Param& param, const std::string& where, bool isStatic) {
+      if (!param.Variable.empty() &&
+          out.Variables.Use(sourceNamed(source), source, param.Variable, isStatic) == 0)
+      {
+        Fail(where, "variable '" + param.Variable + "' is not in data source '" + source + "'.");
+      }
+    };
+  auto useSlot =
+    [&](const std::string& source, Slot& slot, const std::string& where, bool isStatic) {
+      use(source, slot.Whole, where, isStatic);
+      for (auto& spec : slot.Blocks)
+      {
+        use(source, spec, where, isStatic);
+      }
+    };
   auto usePart = [&](Part& part) {
-    useSlot(part.Source, part.Values, Join(part.Where, "values"));
-    useSlot(part.Source, part.Orders, Join(part.Where, "orders"));
-    useSlot(part.Source, part.DofTable, Join(part.Where, "dof_table"));
-    useParam(part.Source, part.NumPoints, Join(part.Where, "num_points"));
-    use(part.Source, part.Ghosts, Join(part.Where, "ghosts"));
-    use(part.Source, part.GlobalIds, Join(part.Where, "global_ids"));
+    const bool s = part.Static;
+    useSlot(part.Source, part.Values, Join(part.Where, "values"), s);
+    useSlot(part.Source, part.Orders, Join(part.Where, "orders"), s);
+    useSlot(part.Source, part.DofTable, Join(part.Where, "dof_table"), s);
+    useParam(part.Source, part.NumPoints, Join(part.Where, "num_points"), s);
+    use(part.Source, part.Ghosts, Join(part.Where, "ghosts"), s);
+    use(part.Source, part.GlobalIds, Join(part.Where, "global_ids"), s);
     for (auto& perShape : part.Space.Nodes)
     {
       for (auto& perOrder : perShape.second)
       {
-        use(part.Source, perOrder.second, Join(part.Where, "space/nodes"));
+        use(part.Source, perOrder.second, Join(part.Where, "space/nodes"), s);
       }
     }
   };
@@ -1269,10 +1410,16 @@ void Resolve(const TackLayoutModel& model,
                         &cellsEntry.Ghosts,
                         &cellsEntry.GlobalIds })
     {
-      use(cellsEntry.Source, *spec, cellsEntry.Where);
+      use(cellsEntry.Source, *spec, cellsEntry.Where, cellsEntry.Static);
     }
-    useParam(cellsEntry.Source, cellsEntry.Dims, Join(cellsEntry.Where, "structured/dims"));
-    useParam(cellsEntry.Source, cellsEntry.Start, Join(cellsEntry.Where, "structured/start"));
+    useParam(cellsEntry.Source,
+             cellsEntry.Dims,
+             Join(cellsEntry.Where, "structured/dims"),
+             cellsEntry.Static);
+    useParam(cellsEntry.Source,
+             cellsEntry.Start,
+             Join(cellsEntry.Where, "structured/start"),
+             cellsEntry.Static);
   }
   usePart(what.Geometry);
   for (auto& field : what.Fields)
@@ -1281,9 +1428,9 @@ void Resolve(const TackLayoutModel& model,
   }
   for (auto& set : what.Sets)
   {
-    use(set.Source, set.Ids, Join(set.Where, "ids"));
-    useSlot(set.Source, set.Cells, Join(set.Where, "cells"));
-    useSlot(set.Source, set.Sides, Join(set.Where, "sides"));
+    use(set.Source, set.Ids, Join(set.Where, "ids"), set.Static);
+    useSlot(set.Source, set.Cells, Join(set.Where, "cells"), set.Static);
+    useSlot(set.Source, set.Sides, Join(set.Where, "sides"), set.Static);
   }
   out.Variables.Check();
 }
@@ -1349,6 +1496,7 @@ void TackLayoutModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType&
     }
   }
   this->Schema.reset();
+  this->Static = std::make_unique<TackLayoutStatic>();
   for (const char* key : { "geometry", "cells", "fields" })
   {
     FromJson(root[key], this->Schema[key]);
@@ -1390,7 +1538,7 @@ size_t TackLayoutModel::GetNumberOfBlocks(const std::unordered_map<std::string, 
                                           const std::string& fidesNotUsed(groupName))
 {
   OpenAll(*this, paths, sources);
-  TackLayoutRead read;
+  TackLayoutRead read(this->Static.get());
   Resolve(*this, sources, read, nullptr);
   this->KnownFields = FieldInfoOf(read.What);
   return read.Variables.Blocks();
@@ -1452,7 +1600,7 @@ void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& p
       selected.insert(f.Name);
     }
   }
-  TackLayoutRead read;
+  TackLayoutRead read(this->Static.get());
   Resolve(*this, sources, read, hasSelection ? &selected : nullptr);
   if (!hasSelection)
   {

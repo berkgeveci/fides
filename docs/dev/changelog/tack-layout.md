@@ -29,6 +29,9 @@ face numbering, as boundary conditions are kept.
 Cells and points may carry ghost marks and global ids: a cell entry's
 `ghosts` and `global_ids` are its cells', the geometry's its points'.
 
+A part marked `"static": true` (the geometry, a cell entry, a field, a set) is
+read once and kept, so a stream may write its mesh in the first step only.
+
 The IR of such a body has `geometry`, `cells` and `fields` with `space`
 instead of `coordinate_system`, `cell_set` and `association`. VTK's reader,
 `fides::ToViskores` and the writer do not read it yet.

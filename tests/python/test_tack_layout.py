@@ -317,6 +317,79 @@ def test_point_ghosts_and_global_ids():
            "ghosts")
 
 
+class Steps:
+    """One reader over several reads, as over steps: each read hands it the
+    data of that step."""
+
+    def __init__(self, body):
+        schema = {"mesh": dict({"data_sources": [{"name": "source", "type": "conduit"}]}, **body)}
+        self.reader = fides.Reader(json.dumps(schema), fides.InputType.JSONString)
+
+    def read(self, data, selections=None):
+        self.reader.set_data_source_node("source", data.node)
+        return Result(self.reader.read(selections or {}))
+
+
+def test_static_parts():
+    """A static part's variables are read on the first read and kept (copied):
+    a later step need not have them. A variable a part that is not static also
+    uses is read every time."""
+    first = two_blocks()
+    first.variable("t", np.arange(14.0))
+    cells = [{"name": "hexes", "shape": "hexahedron", "connectivity": "hex_rows"},
+             {"name": "wedges", "shape": "wedge", "connectivity": "wedge_rows"}]
+    body = {
+        "geometry": {"space": H1, "values": "points", "static": True},
+        "cells": [dict(c, static=True) for c in cells],
+        "fields": [{"name": "t", "space": H1, "values": "t"}],
+    }
+    steps = Steps(body)
+    one = steps.read(first)
+    points = one.array("items/0/partitions/0/geometry/values")
+    np.testing.assert_array_equal(points, first.arrays["points"][0])
+    check(not np.shares_memory(points, first.arrays["points"][0]), "a static array is a copy")
+
+    later = Data()                                   # no points, no cells
+    later.variable("t", np.arange(14.0) + 100)
+    two = steps.read(later)
+    np.testing.assert_array_equal(two.array("items/0/partitions/0/geometry/values"),
+                                  first.arrays["points"][0])
+    np.testing.assert_array_equal(two.array("items/0/partitions/0/cells/1/connectivity"),
+                                  first.arrays["wedge_rows"][0])
+    np.testing.assert_array_equal(two.array("items/0/partitions/0/fields/0/values"),
+                                  np.arange(14.0) + 100)
+
+    # Without static, the later step lacks what the part reads.
+    moving = Steps(dict(body, geometry={"space": H1, "values": "points"}))
+    moving.read(first)
+    raises(lambda: moving.read(later), "variable 'points' is not in data source 'source'")
+
+    # A field over the same variable is not static: the variable is read every time.
+    shared = Steps(dict(body, fields=[{"name": "x", "space": H1, "values": "points"}]))
+    shared.read(first)
+    moved = two_blocks()
+    moved.arrays["points"][0] += 1.0
+    again = shared.read(moved)
+    np.testing.assert_array_equal(again.array("items/0/partitions/0/geometry/values"),
+                                  first.arrays["points"][0] + 1.0)  # read again
+
+    # Kept by block selection: another block is read on the read that asks for it.
+    d = Data()
+    pts = [np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0]], dtype=float) + k for k in range(2)]
+    d.variable("points", *pts)
+    d.variable("tris", *[np.array([[0, 1, 2]], dtype=np.int64)] * 2)
+    blocks = Steps({"geometry": {"space": H1, "values": "points", "static": True},
+                    "cells": {"blocks": [{"name": "tris", "shape": "triangle"}],
+                              "each": {"connectivity": "tris"}, "static": True},
+                    "fields": []})
+    for k in (0, 1, 0):
+        r = blocks.read(d, {"block_selection": [k]})
+        np.testing.assert_array_equal(r.array("items/0/partitions/0/geometry/values"), pts[k])
+
+    raises(lambda: read(dict(body, geometry={"space": H1, "values": "points", "static": "yes"}),
+                        first), "geometry/static: must be true or false")
+
+
 def blocks_in_the_data(d, blocks):
     """This run's blocks, listed in the data (flattened, as ADIOS2 attributes)."""
     for i, (name, shape) in enumerate(blocks):
@@ -541,6 +614,52 @@ def test_pointers_into_an_adios2_file():
     check(temperature["values/kind"] == "constant", "a descriptor from attributes")
     np.testing.assert_array_equal(
         result.materialize("items/0/partitions/0/fields/1/values"), np.full(14, 300.0))
+
+
+def test_static_mesh_in_an_adios2_stream():
+    """A BP file whose mesh is written in the first step only, read step by step:
+    the static geometry and cells come from the first step on every later one."""
+    try:
+        import adios2
+    except ImportError:
+        print("skip: no adios2 Python module")
+        return
+    import os
+    import tempfile
+    d = two_blocks()
+    path = os.path.join(tempfile.mkdtemp(), "static.bp")
+    mesh = {"points": d.arrays["points"][0], "hexes/connectivity": d.arrays["hex_rows"][0],
+            "wedges/connectivity": d.arrays["wedge_rows"][0]}
+    with adios2.Stream(path, "w") as out:
+        for step in out.steps(3):
+            if step.current_step() == 0:
+                for name, a in mesh.items():
+                    a = np.ascontiguousarray(a)
+                    out.write(name, a, list(a.shape), [0] * a.ndim, list(a.shape))
+                for i, (name, shape) in enumerate([("hexes", "hexahedron"), ("wedges", "wedge")]):
+                    out.write_attribute(f"fides/blocks/{i}/name", name)
+                    out.write_attribute(f"fides/blocks/{i}/shape", shape)
+            t = np.full(14, float(step.current_step()))
+            out.write("t", t, [14], [0], [14])
+    schema = {"run": {
+        "data_sources": [{"name": "source", "filename_mode": "input"}],
+        "step_information": {"data_source": "source"},
+        "geometry": {"space": H1, "values": "points", "static": True},
+        "cells": {"blocks": {"attribute": "fides/blocks"},
+                  "each": {"connectivity": "{block}/connectivity"}, "static": True},
+        "fields": [{"name": "t", "space": H1, "values": "t"}],
+    }}
+    reader = fides.Reader(json.dumps(schema), fides.InputType.JSONString, stream_steps=True)
+    reader.set_data_source_path("source", path)
+    for step in range(3):
+        check(reader.prepare_next_step() == fides.StepStatus.OK, f"step {step}")
+        r = Result(reader.read())
+        np.testing.assert_array_equal(r.array("items/0/partitions/0/geometry/values"),
+                                      d.arrays["points"][0])
+        np.testing.assert_array_equal(r.array("items/0/partitions/0/cells/0/connectivity"),
+                                      d.arrays["hex_rows"][0])
+        np.testing.assert_array_equal(r.array("items/0/partitions/0/fields/0/values"),
+                                      np.full(14, float(step)))
 
 
 # -- errors ----------------------------------------------------------------------------------

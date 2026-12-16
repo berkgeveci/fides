@@ -191,6 +191,19 @@ say), which every partition shares and which is read whatever blocks are
 selected. A data set whose arrays are all computed from numbers has one
 partition. `BLOCK_SELECTION` selects partitions.
 
+### Static parts
+
+`"static": true` on the geometry, a cell entry (or on `cells` given as
+`{blocks, each}`, for every entry), a field or a set says it does not change
+during the run: its variables are read on the first read that needs them,
+copied, and the copies serve every later read, so a later step need not have
+them (a mesh written in a stream's first step only). The copies are kept by
+data source, variable and block selection: a read selecting other blocks
+reads those once too. A variable that a part without `static` also reads is
+read every time. Pointers are still resolved on every read; ADIOS2 keeps a
+file's attributes for all its steps. `static` is a value like any other, so it
+may be a pointer itself.
+
 ## Array descriptors
 
 Wherever a slot expects an array, it may hold a descriptor: an object with a
@@ -271,11 +284,11 @@ where its values are.
 
 ## Not done
 
-- Consumers: VTK's reader and `fides::ToViskores` read the regular IR, and
-  Tack's reader the finite-element prototype's. None reads this IR yet.
+- Consumers: Tack's reader (`tack.interop.fides`) reads this IR; VTK's reader
+  and `fides::ToViskores` read only the regular IR.
 - The writer, and a front end rewriting the prototype's `finite_element`
   schema and the regular schema into this layout.
-- Static parts (read once), named bases, `{names, each}` collections,
-  AMR and octrees, and the units of a field kept as an attribute.
+- Named bases, `{names, each}` collections, AMR and octrees, and the units of
+  a field kept as an attribute.
 - Value counts of `L2` fields of an order above 0 are not checked against
   their orders.
