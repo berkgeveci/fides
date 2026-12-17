@@ -385,7 +385,7 @@ last group's overlap continues at unit 0 (without it, the overlap is cut
 at the end). A single group holds every unit and no overlap. With
 `wrap`, a group holds each unit once: an overlap that would make the
 largest group hold more units than there are is refused, naming the
-largest overlap allowed (`group_size` must be at least 1, `overlap` and
+largest overlap allowed (`group_size` must be at least 1 or `"all"`, `overlap` and
 `extra_units` at least 0).
 `BLOCK_SELECTION` (or the item's entry in `DATASET_BLOCK_SELECTION`)
 selects groups, and `NUMBER_OF_BLOCKS` counts them (`ReadMetaData` has no
