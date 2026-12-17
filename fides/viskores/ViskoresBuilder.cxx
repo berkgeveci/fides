@@ -38,6 +38,7 @@
 #include <viskores/filter/clean_grid/CleanGrid.h>
 
 #include <array>
+#include <cstring>
 #include <stdexcept>
 #include <string>
 
@@ -1283,10 +1284,399 @@ void BuildXGC(const OutputBuilder& ir,
   }
 }
 
+// --- The tack layout's IR (docs/dev/tack-layout.md) --------------------------
+
+/// The array at \c parent[key], a leaf or a descriptor, as a Buffer (a
+/// descriptor's values computed).
+Buffer LayoutBuffer(const OutputBuilder& ir, const conduit::Node& parent, const std::string& key)
+{
+  return IsArrayDescriptor(parent, key) ? MaterializeArray(ir, parent, key)
+                                        : BufferFromNode(ir, parent, key);
+}
+
+void LayoutGeometry(const OutputBuilder& ir,
+                    const conduit::Node& geometry,
+                    viskores::cont::DataSet& dataSet)
+{
+  if (geometry.has_path("space/order") && geometry["space/order"].dtype().is_number() &&
+      geometry["space/order"].to_int32() > 1)
+  {
+    throw std::runtime_error("ViskoresBuilder: a geometry of order " +
+                             std::to_string(geometry["space/order"].to_int32()) +
+                             " (a curved mesh) is not representable in Viskores.");
+  }
+  if (IsArrayDescriptor(geometry, "values"))
+  {
+    const conduit::Node& values = geometry["values"];
+    const std::string kind = values["kind"].as_string();
+    if (kind == "uniform" && !values.has_child("direction"))
+    {
+      int64_t dims[3];
+      double origin[3];
+      double spacing[3];
+      ReadInt64Triple(RequireChild(values, "dims"), dims);
+      ReadFloat64Triple(RequireChild(values, "origin"), origin);
+      ReadFloat64Triple(RequireChild(values, "spacing"), spacing);
+      auto ah = viskores::cont::ArrayHandleUniformPointCoordinates(
+        viskores::Id3(static_cast<viskores::Id>(dims[0]),
+                      static_cast<viskores::Id>(dims[1]),
+                      static_cast<viskores::Id>(dims[2])),
+        viskores::Vec3f(static_cast<viskores::FloatDefault>(origin[0]),
+                        static_cast<viskores::FloatDefault>(origin[1]),
+                        static_cast<viskores::FloatDefault>(origin[2])),
+        viskores::Vec3f(static_cast<viskores::FloatDefault>(spacing[0]),
+                        static_cast<viskores::FloatDefault>(spacing[1]),
+                        static_cast<viskores::FloatDefault>(spacing[2])));
+      dataSet.AddCoordinateSystem(viskores::cont::CoordinateSystem("coords", ah));
+      return;
+    }
+    if ((kind == "cartesian" || kind == "soa") &&
+        RequireChild(values, kind == "cartesian" ? "axes" : "components").number_of_children() == 3)
+    {
+      const conduit::Node& parts = values[kind == "cartesian" ? "axes" : "components"];
+      Buffer x = LayoutBuffer(ir, parts.child(0), "values");
+      Buffer y = LayoutBuffer(ir, parts.child(1), "values");
+      Buffer z = LayoutBuffer(ir, parts.child(2), "values");
+      viskores::cont::UnknownArrayHandle result;
+      if (x.Type == DataType::Float32 && y.Type == x.Type && z.Type == x.Type)
+      {
+        result = MakeXYZCoordinates<float>(x, y, z, kind == "cartesian");
+      }
+      else if (x.Type == DataType::Float64 && y.Type == x.Type && z.Type == x.Type)
+      {
+        result = MakeXYZCoordinates<double>(x, y, z, kind == "cartesian");
+      }
+      if (result.IsValid())
+      {
+        dataSet.AddCoordinateSystem(viskores::cont::CoordinateSystem("coords", result));
+        return;
+      }
+    }
+  }
+  Buffer buf = LayoutBuffer(ir, geometry, "values");
+  if (!buf.HasType())
+  {
+    throw std::runtime_error("ViskoresBuilder: the geometry has no values.");
+  }
+  if (!buf.IsValid())
+  {
+    // A partition without points: no Vec3 points.
+    buf.NumValues = 0;
+    buf.NumComponents = 3;
+  }
+  dataSet.AddCoordinateSystem(
+    viskores::cont::CoordinateSystem("coords", ViskoresBuilder::MakeHandle(buf)));
+}
+
+/// Values of \c type as int64.
+std::vector<int64_t> AsInt64(const Buffer& buffer)
+{
+  std::vector<int64_t> result(buffer.NumValues * static_cast<size_t>(buffer.NumComponents));
+  auto copy = [&](auto sentinel) {
+    using T = decltype(sentinel);
+    const T* data = static_cast<const T*>(buffer.Data.get());
+    for (size_t i = 0; i < result.size(); ++i)
+    {
+      result[i] = static_cast<int64_t>(data[i]);
+    }
+  };
+  switch (buffer.Type)
+  {
+    case DataType::Int8:
+      copy(int8_t{});
+      break;
+    case DataType::Int16:
+      copy(int16_t{});
+      break;
+    case DataType::Int32:
+      copy(int32_t{});
+      break;
+    case DataType::Int64:
+      copy(int64_t{});
+      break;
+    case DataType::UInt8:
+      copy(uint8_t{});
+      break;
+    case DataType::UInt16:
+      copy(uint16_t{});
+      break;
+    case DataType::UInt32:
+      copy(uint32_t{});
+      break;
+    case DataType::UInt64:
+      copy(uint64_t{});
+      break;
+    default:
+      throw std::runtime_error("ViskoresBuilder: cell arrays must be integers.");
+  }
+  return result;
+}
+
+void LayoutCells(const OutputBuilder& ir,
+                 const conduit::Node& cells,
+                 viskores::cont::DataSet& dataSet)
+{
+  const viskores::Id numPoints = dataSet.GetNumberOfPoints();
+  const conduit::index_t entries = cells.number_of_children();
+  if (entries == 1)
+  {
+    const conduit::Node& entry = cells.child(0);
+    const std::string shape = entry.has_child("shape") ? entry["shape"].as_string() : "";
+    if (shape.empty())
+    {
+      // An entry without cells and without a shape: CellSetSingleType needs
+      // some shape with a non-zero vertex count to hold no cells.
+      viskores::cont::CellSetSingleType<> cellSet;
+      cellSet.Fill(
+        numPoints, viskores::CELL_SHAPE_VERTEX, 1, viskores::cont::ArrayHandle<viskores::Id>{});
+      dataSet.SetCellSet(cellSet);
+      return;
+    }
+    if (entry.has_child("structured"))
+    {
+      int64_t dims[3];
+      int64_t start[3] = { 0, 0, 0 };
+      ReadInt64Triple(RequireChild(RequireChild(entry, "structured"), "dims"), dims);
+      if (entry.has_path("structured/start"))
+      {
+        ReadInt64Triple(entry["structured/start"], start);
+      }
+      if (dims[2] > 1)
+      {
+        viskores::cont::CellSetStructured<3> cellSet;
+        cellSet.SetPointDimensions(viskores::Id3(dims[0], dims[1], dims[2]));
+        cellSet.SetGlobalPointIndexStart(viskores::Id3(start[0], start[1], start[2]));
+        dataSet.SetCellSet(cellSet);
+      }
+      else if (dims[1] > 1)
+      {
+        viskores::cont::CellSetStructured<2> cellSet;
+        cellSet.SetPointDimensions(viskores::Id2(dims[0], dims[1]));
+        cellSet.SetGlobalPointIndexStart(viskores::Id2(start[0], start[1]));
+        dataSet.SetCellSet(cellSet);
+      }
+      else
+      {
+        viskores::cont::CellSetStructured<1> cellSet;
+        cellSet.SetPointDimensions(dims[0]);
+        cellSet.SetGlobalPointIndexStart(start[0]);
+        dataSet.SetCellSet(cellSet);
+      }
+      return;
+    }
+    if (entry.has_child("refined") || entry.has_child("boxes"))
+    {
+      throw std::runtime_error("ViskoresBuilder: octrees and AMR boxes are not read yet.");
+    }
+    if (shape != "mixed" && entry.has_child("connectivity") && !entry.has_child("offsets"))
+    {
+      Buffer conn = LayoutBuffer(ir, entry, "connectivity");
+      const int corners = conn.NumComponents > 1
+        ? conn.NumComponents
+        : GetCellShapeNumberOfPoints(ConvertStringToCellShape(shape));
+      conn.NumValues *= static_cast<size_t>(conn.NumComponents);
+      conn.NumComponents = 1;
+      viskores::cont::CellSetSingleType<> cellSet;
+      cellSet.Fill(numPoints,
+                   fides::internal::ConvertCellShapeToViskores(ConvertStringToCellShape(shape)),
+                   corners,
+                   AsArrayHandleOf<viskores::Id>(conn));
+      dataSet.SetCellSet(cellSet);
+      return;
+    }
+  }
+  // Any other cells: one explicit cell set over every entry (types and
+  // offsets made for entries of one shape).
+  std::vector<uint8_t> types;
+  std::vector<int64_t> offsets{ 0 };
+  std::vector<int64_t> connectivity;
+  for (conduit::index_t b = 0; b < entries; ++b)
+  {
+    const conduit::Node& entry = cells.child(b);
+    const std::string shape = RequireChild(entry, "shape").as_string();
+    if (entry.has_child("structured") || entry.has_child("boxes"))
+    {
+      throw std::runtime_error("ViskoresBuilder: a structured entry beside other cells.");
+    }
+    if (shape == "poly_vertex" || shape == "polyline" || shape == "polygon" ||
+        shape == "triangle_strip")
+    {
+      throw std::runtime_error("ViskoresBuilder: polydata is not yet supported by the Viskores "
+                               "backend; use the VTK backend.");
+    }
+    const Buffer connBuf = LayoutBuffer(ir, entry, "connectivity");
+    const auto conn = connBuf.HasType() ? AsInt64(connBuf) : std::vector<int64_t>{};
+    const int64_t base = offsets.back();
+    connectivity.insert(connectivity.end(), conn.begin(), conn.end());
+    if (shape == "mixed")
+    {
+      const auto own = AsInt64(LayoutBuffer(ir, entry, "offsets"));
+      const auto ownTypes = AsInt64(LayoutBuffer(ir, entry, "cell_types"));
+      for (size_t c = 0; c + 1 < own.size(); ++c)
+      {
+        offsets.push_back(base + own[c + 1]);
+        types.push_back(static_cast<uint8_t>(ownTypes.at(c)));
+      }
+      continue;
+    }
+    const auto shapeId = static_cast<uint8_t>(
+      fides::internal::ConvertCellShapeToViskores(ConvertStringToCellShape(shape)));
+    const auto corners = static_cast<size_t>(std::max(connBuf.NumComponents, 1));
+    for (size_t c = 0; c < conn.size() / corners; ++c)
+    {
+      offsets.push_back(base + static_cast<int64_t>((c + 1) * corners));
+      types.push_back(shapeId);
+    }
+  }
+  viskores::cont::CellSetExplicit<> cellSet;
+  cellSet.Fill(numPoints,
+               viskores::cont::make_ArrayHandle(types, viskores::CopyFlag::On),
+               viskores::cont::make_ArrayHandleCast<viskores::Id>(
+                 viskores::cont::make_ArrayHandle(connectivity, viskores::CopyFlag::On)),
+               viskores::cont::make_ArrayHandleCast<viskores::Id>(
+                 viskores::cont::make_ArrayHandle(offsets, viskores::CopyFlag::On)));
+  dataSet.SetCellSet(cellSet);
+}
+
+/// Cell entries' arrays at \c key (cell_blocks/[b]/key or cells/[b]/key)
+/// as one buffer: the entry's own when there is one, joined (copied)
+/// otherwise.
+Buffer JoinedPerEntry(const OutputBuilder& ir, const conduit::Node& entries, const std::string& key)
+{
+  std::vector<Buffer> parts;
+  for (conduit::index_t b = 0; b < entries.number_of_children(); ++b)
+  {
+    const Buffer part = LayoutBuffer(ir, entries.child(b), key);
+    if (part.HasType())
+    {
+      parts.push_back(part);
+    }
+  }
+  if (parts.empty())
+  {
+    return Buffer{};
+  }
+  if (parts.size() == 1)
+  {
+    return parts.front();
+  }
+  size_t tuples = 0;
+  for (const auto& part : parts)
+  {
+    tuples += part.NumValues;
+  }
+  const size_t width = static_cast<size_t>(parts.front().NumComponents);
+  const size_t element = SizeOfDataType(parts.front().Type);
+  std::shared_ptr<void> data(new char[tuples * width * element],
+                             [](void* p) { delete[] static_cast<char*>(p); });
+  char* at = static_cast<char*>(data.get());
+  for (const auto& part : parts)
+  {
+    const size_t bytes = part.NumValues * width * element;
+    if (bytes > 0)
+    {
+      std::memcpy(at, part.Data.get(), bytes);
+    }
+    at += bytes;
+  }
+  return Buffer(data, tuples, parts.front().NumComponents, parts.front().Type, MemorySpace::Host);
+}
+
+void LayoutField(const OutputBuilder& ir,
+                 const conduit::Node& field,
+                 viskores::cont::DataSet& dataSet)
+{
+  const std::string name = RequireChild(field, "name").as_string();
+  const std::string family = RequireChild(RequireChild(field, "space"), "family").as_string();
+  const bool hasOrder = field.has_path("space/order") && field["space/order"].dtype().is_number();
+  const int order = hasOrder ? field["space/order"].to_int32() : -1;
+  FieldAssociation assoc;
+  Buffer buf;
+  if (family == "whole_dataset")
+  {
+    assoc = FieldAssociation::WholeDataSet;
+    buf = LayoutBuffer(ir, field, "values");
+  }
+  else if (family == "points" || (family == "H1" && order <= 1 && !field.has_child("cell_blocks")))
+  {
+    assoc = FieldAssociation::Points;
+    buf = LayoutBuffer(ir, field, "values");
+  }
+  else if (family == "cells" || (family == "L2" && order <= 0))
+  {
+    assoc = FieldAssociation::Cells;
+    if (!field.has_child("cell_blocks"))
+    {
+      return;
+    }
+    buf = JoinedPerEntry(ir, field["cell_blocks"], "values");
+  }
+  else
+  {
+    throw std::runtime_error("ViskoresBuilder: field '" + name + "' is " + family + " of order " +
+                             std::to_string(order) +
+                             "; Viskores reads point data (H1 of order 1) and cell data (L2 of "
+                             "order 0).");
+  }
+  if (!buf.HasType())
+  {
+    return;
+  }
+  if (!buf.IsValid() &&
+      ((assoc == FieldAssociation::Points && dataSet.GetNumberOfPoints() != 0) ||
+       (assoc == FieldAssociation::Cells && dataSet.GetNumberOfCells() != 0)))
+  {
+    return; // a typed empty field where there are values: no field
+  }
+  dataSet.AddField(viskores::cont::Field(name,
+                                         fides::internal::ConvertToViskoresFieldAssociation(assoc),
+                                         ViskoresBuilder::MakeHandle(buf)));
+}
+
+/// A partition of the tack layout's IR, which every model but the fusion
+/// types and cell grids gives.
+viskores::cont::DataSet MaterializeLayoutPartition(const OutputBuilder& ir,
+                                                   const conduit::Node& partition)
+{
+  viskores::cont::DataSet ds;
+  LayoutGeometry(ir, partition["geometry"], ds);
+  if (partition.has_child("cells"))
+  {
+    LayoutCells(ir, partition["cells"], ds);
+  }
+  // Ghost marks, as VTK's vtkGhostType arrays.
+  const Buffer pointGhosts = LayoutBuffer(ir, partition["geometry"], "ghosts");
+  if (pointGhosts.IsValid())
+  {
+    ds.AddPointField("vtkGhostType", ViskoresBuilder::MakeHandle(pointGhosts));
+  }
+  if (partition.has_child("cells"))
+  {
+    const Buffer cellGhosts = JoinedPerEntry(ir, partition["cells"], "ghosts");
+    if (cellGhosts.IsValid())
+    {
+      ds.AddCellField("vtkGhostType", ViskoresBuilder::MakeHandle(cellGhosts));
+    }
+  }
+  if (partition.has_child("fields"))
+  {
+    const conduit::Node& fields = partition["fields"];
+    for (conduit::index_t k = 0; k < fields.number_of_children(); ++k)
+    {
+      LayoutField(ir, fields.child(k), ds);
+    }
+  }
+  return ds;
+}
+
 viskores::cont::DataSet MaterializePartition(const OutputBuilder& ir,
                                              const conduit::Node& partition,
                                              const metadata::MetaData& selections)
 {
+  if (partition.has_child("geometry"))
+  {
+    return MaterializeLayoutPartition(ir, partition);
+  }
   if (partition.has_child("cell_grid"))
   {
     throw std::runtime_error("ViskoresBuilder: cell_grid partitions are not representable in "

@@ -11,6 +11,7 @@
 #include <fides/viskores/Adapter.h>
 
 #include <fides/FidesTypes.h>
+#include <fides/IRDecode.h>
 #include <fides/OutputBuilder.h>
 #include <fides/viskores/internal/DataWrapHelper.h>
 #include <fides/viskores/internal/FromViskoresInternal.h>
@@ -234,12 +235,12 @@ bool StructuredLayout(const viskores::cont::DataSet& ds, int64_t dims[3], int64_
   return false;
 }
 
-/// Emit a rectilinear coordinate system when \c handle is a cartesian
-/// product of three basic arrays of \c T.
+/// Emit a cartesian descriptor when \c handle is a cartesian product of
+/// three basic arrays of \c T.
 template <typename T>
 bool TryEmitRectilinear(const viskores::cont::UnknownArrayHandle& handle,
                         OutputBuilder& builder,
-                        conduit::Node& cs)
+                        conduit::Node& values)
 {
   using AxisType = viskores::cont::ArrayHandle<T>;
   using RectCoordType = viskores::cont::ArrayHandleCartesianProduct<AxisType, AxisType, AxisType>;
@@ -248,80 +249,90 @@ bool TryEmitRectilinear(const viskores::cont::UnknownArrayHandle& handle,
     return false;
   }
   auto rc = handle.AsArrayHandle<RectCoordType>();
-  cs["type"] = "rectilinear";
-  builder.BindBuffer(
-    cs, "x_values", WrapBasicArray<T>(viskores::cont::ArrayHandleBasic<T>(rc.GetFirstArray())));
-  builder.BindBuffer(
-    cs, "y_values", WrapBasicArray<T>(viskores::cont::ArrayHandleBasic<T>(rc.GetSecondArray())));
-  builder.BindBuffer(
-    cs, "z_values", WrapBasicArray<T>(viskores::cont::ArrayHandleBasic<T>(rc.GetThirdArray())));
+  values["kind"] = "cartesian";
+  values["dtype"] = DataTypeName(GetDataType<T>());
+  values["num_tuples"] = static_cast<conduit::int64>(rc.GetNumberOfValues());
+  values["num_components"] = static_cast<conduit::int64>(3);
+  conduit::Node& axes = values["axes"];
+  builder.BindBuffer(axes.append(),
+                     "values",
+                     WrapBasicArray<T>(viskores::cont::ArrayHandleBasic<T>(rc.GetFirstArray())));
+  builder.BindBuffer(axes.append(),
+                     "values",
+                     WrapBasicArray<T>(viskores::cont::ArrayHandleBasic<T>(rc.GetSecondArray())));
+  builder.BindBuffer(axes.append(),
+                     "values",
+                     WrapBasicArray<T>(viskores::cont::ArrayHandleBasic<T>(rc.GetThirdArray())));
   return true;
 }
 
-void EmitCoordSystem(const viskores::cont::DataSet& ds,
-                     OutputBuilder& builder,
-                     conduit::Node& partition)
+/// The geometry, in the tack layout's IR: H1 of order 1, its values the
+/// points (a uniform or cartesian descriptor for an image or a rectilinear
+/// grid's structured cells, the points otherwise).
+void EmitGeometry(const viskores::cont::DataSet& ds,
+                  OutputBuilder& builder,
+                  conduit::Node& partition)
 {
   const auto& coordSys = ds.GetCoordinateSystem();
   auto handle = coordSys.GetData();
-
-  // The implicit coordinate types only exist together with structured
-  // cells in the IR's wire format. Unstructured cells over uniform or
-  // rectilinear points (the output of Threshold on an image, say) get
-  // their points materialized as an "array" coordinate system instead.
   int64_t cellDims[3];
   int64_t start[3];
   const bool structured = StructuredLayout(ds, cellDims, start);
 
   using UniformCoordType = viskores::cont::ArrayHandleUniformPointCoordinates;
-
-  conduit::Node& cs = partition["coordinate_system"];
+  conduit::Node& geometry = partition["geometry"];
+  geometry["space/family"] = "H1";
+  geometry["space/order"] = static_cast<conduit::int32>(1);
+  conduit::Node& values = geometry["values"];
 
   if (structured && handle.IsType<UniformCoordType>())
   {
-    auto uc = handle.AsArrayHandle<UniformCoordType>();
-    auto portal = uc.ReadPortal();
+    // The block's own origin, as Viskores keeps it.
+    auto portal = handle.AsArrayHandle<UniformCoordType>().ReadPortal();
     auto origin = portal.GetOrigin();
     auto spacing = portal.GetSpacing();
     auto range = portal.GetRange3();
-    int64_t dims[3] = { static_cast<int64_t>(range[0]),
-                        static_cast<int64_t>(range[1]),
-                        static_cast<int64_t>(range[2]) };
-    double spacingA[3] = { static_cast<double>(spacing[0]),
-                           static_cast<double>(spacing[1]),
-                           static_cast<double>(spacing[2]) };
-    // Viskores keeps the block's own origin; the IR keeps the origin of the
-    // whole grid and the block's start (cell_set/start) next to it.
-    double originA[3];
-    for (int i = 0; i < 3; ++i)
-    {
-      originA[i] = static_cast<double>(origin[i]) - spacingA[i] * static_cast<double>(start[i]);
-    }
-    cs["type"] = "uniform";
-    cs["dims"].set(dims, 3);
-    cs["origin"].set(originA, 3);
-    cs["spacing"].set(spacingA, 3);
+    values["kind"] = "uniform";
+    values["dtype"] = "float64";
+    values["num_tuples"] = static_cast<conduit::int64>(range[0] * range[1] * range[2]);
+    values["num_components"] = static_cast<conduit::int64>(3);
+    const conduit::int64 dims[3] = { range[0], range[1], range[2] };
+    const double originA[3] = { origin[0], origin[1], origin[2] };
+    const double spacingA[3] = { spacing[0], spacing[1], spacing[2] };
+    values["dims"].set(dims, 3);
+    values["origin"].set(originA, 3);
+    values["spacing"].set(spacingA, 3);
+    return;
   }
-  else if (structured &&
-           (TryEmitRectilinear<viskores::Float32>(handle, builder, cs) ||
-            TryEmitRectilinear<viskores::Float64>(handle, builder, cs)))
+  if (structured &&
+      (TryEmitRectilinear<viskores::Float32>(handle, builder, values) ||
+       TryEmitRectilinear<viskores::Float64>(handle, builder, values)))
   {
-    // emitted
+    return;
   }
-  else
-  {
-    Buffer pts = ExtractExplicitCoords(coordSys);
-    cs["type"] = "array";
-    builder.BindBuffer(cs, "values", pts);
-  }
+  geometry.remove("values");
+  builder.BindBuffer(geometry, "values", ExtractExplicitCoords(coordSys));
 }
 
-void EmitCellSet(const viskores::cont::DataSet& ds,
-                 OutputBuilder& builder,
-                 conduit::Node& partition)
+/// The shape of a structured grid's cells, by how many axes have cells.
+std::string StructuredShape(const int64_t dims[3])
+{
+  int axes = 0;
+  for (int i = 0; i < 3; ++i)
+  {
+    axes += dims[i] > 1 ? 1 : 0;
+  }
+  static const char* shapes[] = { "vertex", "line", "quad", "hexahedron" };
+  return shapes[axes];
+}
+
+/// The cells, in the tack layout's IR: one entry.
+void EmitCells(const viskores::cont::DataSet& ds, OutputBuilder& builder, conduit::Node& partition)
 {
   const auto& cellSet = ds.GetCellSet();
-  conduit::Node& cs = partition["cell_set"];
+  conduit::Node& cells = partition["cells"];
+  cells.set(conduit::DataType::list());
+  conduit::Node& entry = cells.append();
 
   using SingleType = viskores::cont::CellSetSingleType<>;
   using Explicit = viskores::cont::CellSetExplicit<>;
@@ -330,65 +341,53 @@ void EmitCellSet(const viskores::cont::DataSet& ds,
   int64_t start[3];
   if (StructuredLayout(ds, dims, start))
   {
-    cs["type"] = "structured";
-    cs["dims"].set(dims, 3);
-    cs["start"].set(start, 3);
+    entry["shape"] = StructuredShape(dims);
+    entry["structured/dims"].set(dims, 3);
+    entry["structured/start"].set(start, 3);
   }
   else if (cellSet.IsType<SingleType>())
   {
     auto c = cellSet.AsCellSet<SingleType>();
     const auto& conn = c.GetConnectivityArray(viskores::TopologyElementTagCell{},
                                               viskores::TopologyElementTagPoint{});
-    Buffer connBuf =
+    Buffer rows =
       WrapBasicArray<viskores::Id>(viskores::cont::ArrayHandleBasic<viskores::Id>(conn));
-
-    cs["type"] = "single_type";
-    // A cell set without cells has no cell to ask for its shape: it gets
-    // typed empty connectivity, and no shape or vertex count (the writer
-    // takes them from the partitions with cells).
+    // A cell set without cells has no cell to ask for its shape: the entry
+    // has typed empty connectivity and no shape (the writer takes it from
+    // the partitions with cells).
     if (c.GetNumberOfCells() > 0)
     {
-      viskores::UInt8 shape = c.GetCellShape(0);
-      fides::CellShape fidesShape = internal::ConvertCellShapeFromViskores(shape);
-      cs["shape"] = fides::ConvertCellShapeToString(fidesShape);
-      cs["verts_per_cell"] = static_cast<int>(c.GetNumberOfPointsInCell(0));
+      entry["shape"] =
+        ConvertCellShapeToString(internal::ConvertCellShapeFromViskores(c.GetCellShape(0)));
+      const int corners = static_cast<int>(c.GetNumberOfPointsInCell(0));
+      rows.NumValues /= static_cast<size_t>(corners);
+      rows.NumComponents = corners;
     }
-    builder.BindBuffer(cs, "connectivity", connBuf);
+    builder.BindBuffer(entry, "connectivity", rows);
   }
   else if (cellSet.IsType<Explicit>())
   {
     auto c = cellSet.AsCellSet<Explicit>();
-
     const auto& shapes =
       c.GetShapesArray(viskores::TopologyElementTagCell{}, viskores::TopologyElementTagPoint{});
     const auto& offsets =
       c.GetOffsetsArray(viskores::TopologyElementTagCell{}, viskores::TopologyElementTagPoint{});
     const auto& conn = c.GetConnectivityArray(viskores::TopologyElementTagCell{},
                                               viskores::TopologyElementTagPoint{});
-
     // Cell types: CellShape values match Viskores' so this is a direct wrap.
-    Buffer typesBuf =
-      WrapBasicArray<viskores::UInt8>(viskores::cont::ArrayHandleBasic<viskores::UInt8>(shapes));
-
-    // Schema currently stores per-cell vertex counts, so derive from offsets.
-    size_t nCells = static_cast<size_t>(c.GetNumberOfCells());
-    auto nVertsRaw = AllocateBuffer<int32_t>(nCells, 1);
-    int32_t* nVertsBuf = nVertsRaw.GetWritePointer<int32_t>();
-    auto offsetsPortal = offsets.ReadPortal();
-    for (size_t i = 0; i < nCells; i++)
-    {
-      auto o0 = offsetsPortal.Get(static_cast<viskores::Id>(i));
-      auto o1 = offsetsPortal.Get(static_cast<viskores::Id>(i + 1));
-      nVertsBuf[i] = static_cast<int32_t>(o1 - o0);
-    }
-
-    Buffer connBuf =
-      WrapBasicArray<viskores::Id>(viskores::cont::ArrayHandleBasic<viskores::Id>(conn));
-
-    cs["type"] = "explicit";
-    builder.BindBuffer(cs, "cell_types", typesBuf);
-    builder.BindBuffer(cs, "number_of_vertices", nVertsRaw);
-    builder.BindBuffer(cs, "connectivity", connBuf);
+    entry["shape"] = "mixed";
+    builder.BindBuffer(
+      entry,
+      "cell_types",
+      WrapBasicArray<viskores::UInt8>(viskores::cont::ArrayHandleBasic<viskores::UInt8>(shapes)));
+    builder.BindBuffer(
+      entry,
+      "offsets",
+      WrapBasicArray<viskores::Id>(viskores::cont::ArrayHandleBasic<viskores::Id>(offsets)));
+    builder.BindBuffer(
+      entry,
+      "connectivity",
+      WrapBasicArray<viskores::Id>(viskores::cont::ArrayHandleBasic<viskores::Id>(conn)));
   }
   else
   {
@@ -396,6 +395,9 @@ void EmitCellSet(const viskores::cont::DataSet& ds,
   }
 }
 
+/// The fields, in the tack layout's IR: point data H1 of order 1, cell data
+/// L2 of order 0, whole-data-set fields whole_dataset; vtkGhostType the
+/// points' or the cells' ghosts.
 void EmitFields(const viskores::cont::DataSet& ds,
                 OutputBuilder& builder,
                 conduit::Node& partition,
@@ -413,24 +415,15 @@ void EmitFields(const viskores::cont::DataSet& ds,
     {
       continue;
     }
-    FieldAssociation fidesAssoc;
-    switch (field.GetAssociation())
+    const auto association = field.GetAssociation();
+    if (association != viskores::cont::Field::Association::Points &&
+        association != viskores::cont::Field::Association::Cells &&
+        association != viskores::cont::Field::Association::WholeDataSet)
     {
-      case viskores::cont::Field::Association::Points:
-        fidesAssoc = FieldAssociation::Points;
-        break;
-      case viskores::cont::Field::Association::Cells:
-        fidesAssoc = FieldAssociation::Cells;
-        break;
-      case viskores::cont::Field::Association::WholeDataSet:
-        fidesAssoc = FieldAssociation::WholeDataSet;
-        break;
-      default:
-        // Partition / global fields describe something other than this
-        // data set; they have no place in its IR.
-        continue;
+      // Partition / global fields describe something other than this
+      // data set; they have no place in its IR.
+      continue;
     }
-
     // A field without values is kept, as a typed empty leaf: it defines
     // the field (its element type and component count) for the writer.
     Buffer data = ExtractFieldArray(field);
@@ -438,10 +431,37 @@ void EmitFields(const viskores::cont::DataSet& ds,
     {
       continue;
     }
+    if (name == "vtkGhostType" && data.Type == DataType::UInt8 && data.NumComponents == 1 &&
+        association != viskores::cont::Field::Association::WholeDataSet)
+    {
+      builder.BindBuffer(association == viskores::cont::Field::Association::Points
+                           ? partition["geometry"]
+                           : partition["cells"].child(0),
+                         "ghosts",
+                         data);
+      continue;
+    }
     conduit::Node& entry = partition["fields"].append();
     entry["name"] = name;
-    entry["association"] = FieldAssociationToString(fidesAssoc);
-    builder.BindBuffer(entry, "values", data);
+    if (association == viskores::cont::Field::Association::Points)
+    {
+      entry["space/family"] = "H1";
+      entry["space/order"] = static_cast<conduit::int32>(1);
+      builder.BindBuffer(entry, "values", data);
+    }
+    else if (association == viskores::cont::Field::Association::Cells)
+    {
+      entry["space/family"] = "L2";
+      entry["space/order"] = static_cast<conduit::int32>(0);
+      conduit::Node& blocks = entry["cell_blocks"];
+      blocks.set(conduit::DataType::list());
+      builder.BindBuffer(blocks.append(), "values", data);
+    }
+    else
+    {
+      entry["space/family"] = "whole_dataset";
+      builder.BindBuffer(entry, "values", data);
+    }
   }
 }
 
@@ -479,8 +499,8 @@ void internal::ExtractViskores(const viskores::cont::PartitionedDataSet& dataSet
       continue;
     }
     conduit::Node& partition = builder.AddPartition(item);
-    EmitCoordSystem(ds, builder, partition);
-    EmitCellSet(ds, builder, partition);
+    EmitGeometry(ds, builder, partition);
+    EmitCells(ds, builder, partition);
     EmitFields(ds, builder, partition, fieldsToWrite);
   }
 }
