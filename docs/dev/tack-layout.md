@@ -116,7 +116,12 @@ its cells'.
 - One shape: `connectivity` is a row of corners per cell (a flat array is
   regrouped).
 - `mixed`: VTK's cells, with `offsets` (one more than the cells) rather than
-  counts. Constant cell types are a descriptor (`{"kind": "constant",
+  counts.
+- `poly_vertex`, `polyline`, `polygon`, `triangle_strip`: cells of one kind
+  and any size, `offsets` and a flat `connectivity` (vtkCellArray's layout).
+  vtkPolyData is an entry of each kind it has, in VTK's order (vertices,
+  lines, polygons, strips), so its cell data, one array over all of them,
+  splits into one view per entry. Constant cell types are a descriptor (`{"kind": "constant",
   "value": [10]}`).
 - `structured`: a grid's cells, implicit; `dims` are its points per axis and
   `start` the index of its first point in the whole grid (numbers or
@@ -210,7 +215,8 @@ sets.
 
 - `space/family`: `H1` (point data at order 1, shared values above it),
   `L2` (cell data at order 0, a cell's own values above it), `points` and
-  `cells` (values that are not functions: ids, flags, material numbers).
+  `cells` (values that are not functions: ids, flags, material numbers), and
+  `whole_dataset` (VTK's field data: one array of any length, the data set's).
   `constant` is `L2` of order 0.
 - `space/order`: a number, `"per_cell"` (then `orders`, an order per cell,
   as a slot), or a pointer.
@@ -398,7 +404,7 @@ geometry/cell_blocks/[b]/dof_table       optional, (cells, n)
 cells/[b]/name                           optional
 cells/[b]/shape                          a cell shape name, or "mixed"
 cells/[b]/connectivity                   one shape: (cells, corners); mixed: flat
-cells/[b]/cell_types, offsets            mixed
+cells/[b]/cell_types, offsets            mixed; offsets for poly_vertex, polyline, polygon, triangle_strip
 cells/[b]/structured/dims                int64[3], points per axis
 cells/[b]/structured/start               int64[3]
 cells/[b]/ghosts, global_ids             optional, one per cell
@@ -413,7 +419,7 @@ fields/[k]/space/order                   int32, or "per_cell"; absent when not g
 fields/[k]/space/basis, node_order       when given
 fields/[k]/space/nodes/<shape>/<order>   when given
 fields/[k]/space/nodes_name, nodes_identity  a named basis's
-fields/[k]/values                        H1 and points
+fields/[k]/values                        H1, points and whole_dataset
 fields/[k]/cell_blocks/[b]/values        L2 and cells; a block without values has none
 fields/[k](/cell_blocks/0)/offsets       AMR: each box's first tuple, and the end
 fields/[k](/cell_blocks/0)/components, component_layout  AMR, blocked components

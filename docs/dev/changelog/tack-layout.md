@@ -50,6 +50,10 @@ Octree forests: a structured grid of roots `refined` into octrees, every node
 stored in pre-order as its tree, level and Morton key, with cell data one
 value a node and an optional `hidden` mask.
 
+Cells of one kind and any size (`poly_vertex`, `polyline`, `polygon`,
+`triangle_strip`, with offsets), so vtkPolyData is an entry of each kind; and
+whole-data-set fields (`whole_dataset`, VTK's field data).
+
 The IR of such a body has `geometry`, `cells` and `fields` with `space`
 instead of `coordinate_system`, `cell_set` and `association`. VTK's reader,
 `fides::ToViskores` and the writer do not read it yet.

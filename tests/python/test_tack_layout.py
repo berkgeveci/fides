@@ -780,6 +780,47 @@ def test_octree_forest():
            "refines a structured grid of roots")
 
 
+def test_polydata_and_whole_dataset_fields():
+    """vtkPolyData's kinds as entries of cells of any size (offsets and a flat
+    connectivity, VTK's cell-array layout); one cell field over all of them,
+    split per entry; a whole-data-set field of any length."""
+    d = Data()
+    d.variable("points", np.array([[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [2, 0, 0]],
+                                  dtype=float))
+    d.variable("vert_offsets", np.array([0, 1], np.int64))
+    d.variable("vert_conn", np.array([4], np.int64))
+    d.variable("line_offsets", np.array([0, 3], np.int64))
+    d.variable("line_conn", np.array([0, 1, 4], np.int64))
+    d.variable("poly_offsets", np.array([0, 3, 7], np.int64))
+    d.variable("poly_conn", np.array([0, 1, 2, 0, 1, 2, 3], np.int64))
+    d.variable("id", np.arange(4.0))                          # verts, lines, polys in order
+    d.variable("time_history", np.array([0.0, 0.5, 1.0]))
+    body = {
+        "geometry": {"space": H1, "values": "points"},
+        "cells": [{"shape": "poly_vertex", "offsets": "vert_offsets", "connectivity": "vert_conn"},
+                  {"shape": "polyline", "offsets": "line_offsets", "connectivity": "line_conn"},
+                  {"shape": "polygon", "offsets": "poly_offsets", "connectivity": "poly_conn"}],
+        "fields": [{"name": "id", "space": L2_0, "values": "id"},
+                   {"name": "time_history", "space": {"family": "whole_dataset"},
+                    "values": "time_history"}],
+    }
+    result = read(body, d)
+    p = partitions(result).child(0)
+    check(p["cells"].child(2)["shape"] == "polygon", "the polygons")
+    np.testing.assert_array_equal(result.array("items/0/partitions/0/cells/2/offsets"), [0, 3, 7])
+    np.testing.assert_array_equal(
+        result.array("items/0/partitions/0/fields/0/cell_blocks/2/values"), [2.0, 3.0])
+    history = field_named(p, "time_history")
+    check(history["space/family"] == "whole_dataset", "a whole-data-set field")
+    np.testing.assert_array_equal(result.array("items/0/partitions/0/fields/1/values"),
+                                  [0.0, 0.5, 1.0])
+    raises(lambda: read(dict(body, cells=[{"shape": "polygon", "connectivity": "poly_conn"}]),
+                        d), "need 'offsets' and 'connectivity'")
+    raises(lambda: read(dict(body, fields=[{"name": "h", "space": {"family": "whole_dataset"},
+                                            "values": ["time_history"] * 3}]), d),
+           "is the whole data set's")
+
+
 def blocks_in_the_data(d, blocks):
     """This run's blocks, listed in the data (flattened, as ADIOS2 attributes)."""
     for i, (name, shape) in enumerate(blocks):

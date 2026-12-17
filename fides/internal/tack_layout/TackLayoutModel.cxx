@@ -455,6 +455,8 @@ struct SpaceInfo
 
   /// Its values are on the points (or the geometry's nodes), not per cell.
   bool PointHeld() const { return this->Family == "H1" || this->Family == "points"; }
+  /// Its values are the whole data set's (VTK's field data): any number.
+  bool WholeDataSet() const { return this->Family == "whole_dataset"; }
   /// Exactly one value per point.
   bool OnePerPoint() const
   {
@@ -508,10 +510,11 @@ SpaceInfo ParseSpace(const conduit::Node& node, const std::string& where)
     space.Order = 0;
   }
   if (space.Family != "H1" && space.Family != "L2" && space.Family != "points" &&
-      space.Family != "cells")
+      space.Family != "cells" && space.Family != "whole_dataset")
   {
     Fail(Join(where, "family"),
-         "is '" + space.Family + "'; it is one of H1, L2, points, cells (or constant).");
+         "is '" + space.Family +
+           "'; it is one of H1, L2, points, cells, whole_dataset (or constant).");
   }
   if (node.has_child("order"))
   {
@@ -551,10 +554,19 @@ SpaceInfo ParseSpace(const conduit::Node& node, const std::string& where)
   return space;
 }
 
+/// Shapes whose cells have any number of points (vtkPolyData's kinds):
+/// an entry of them has offsets and a flat connectivity.
+bool VariableShape(const std::string& shape)
+{
+  return shape == "poly_vertex" || shape == "polyline" || shape == "polygon" ||
+    shape == "triangle_strip";
+}
+
 enum class CellKind
 {
   Fixed,      // one shape, connectivity (cells, corners)
   Mixed,      // VTK's cell types, offsets and connectivity
+  Variable,   // cells of one kind and any size: offsets and connectivity
   Structured, // a grid's cells, implicit
   Boxes       // an AMR hierarchy's boxes, by cell index (hi inclusive) and level
 };
@@ -809,6 +821,22 @@ Cells ParseCells(const conduit::Node& entry,
     }
     return cells;
   }
+  if (VariableShape(cells.Shape))
+  {
+    cells.Kind = CellKind::Variable;
+    cells.Offsets = slot("offsets");
+    cells.Connectivity = slot("connectivity");
+    if (cells.Offsets.Empty() || cells.Connectivity.Empty())
+    {
+      Fail(where,
+           "has " + cells.Shape + " cells, of any size: they need 'offsets' and 'connectivity'.");
+    }
+    if (entry.has_child("cell_types"))
+    {
+      Fail(where, "has " + cells.Shape + " cells; 'cell_types' is for \"mixed\" cells.");
+    }
+    return cells;
+  }
   if (cells.Shape == "mixed")
   {
     cells.Kind = CellKind::Mixed;
@@ -998,6 +1026,11 @@ Part ParsePart(const conduit::Node& node,
     Fail(where, "needs 'values'.");
   }
   const SpaceInfo& space = part.Space;
+  if (space.WholeDataSet() &&
+      (part.Values.PerBlock || !part.Orders.Absent() || !part.DofTable.Absent()))
+  {
+    Fail(where, "is the whole data set's: one array, without orders or a dof table.");
+  }
   if (space.PointHeld() && part.Values.PerBlock)
   {
     Fail(Join(where, "values"),
@@ -1142,6 +1175,10 @@ NamedSet ParseSet(const conduit::Node& node,
 
 fides::FieldAssociation AssociationOf(const SpaceInfo& space)
 {
+  if (space.WholeDataSet())
+  {
+    return fides::FieldAssociation::WholeDataSet;
+  }
   return space.PointHeld() ? fides::FieldAssociation::Points : fides::FieldAssociation::Cells;
 }
 
@@ -1858,7 +1895,7 @@ void Resolve(const TackLayoutModel& model,
   for (const auto& field : what.Fields)
   {
     const SpaceInfo& space = field.Space;
-    if (octree &&
+    if (octree && !space.WholeDataSet() &&
         !(space.Family == "cells" || (space.Family == "L2" && space.Order <= 0 && !space.PerCell)))
     {
       Fail(field.Where, "is on an octree's nodes: cell data (L2 of order 0, cells), one a node.");
@@ -1869,6 +1906,10 @@ void Resolve(const TackLayoutModel& model,
       {
         Fail(Join(field.Where, "component_layout"), "is for AMR fields, a box's at a time.");
       }
+      continue;
+    }
+    if (space.WholeDataSet())
+    {
       continue;
     }
     const bool simple = space.Family == "points" || space.Family == "cells" ||
@@ -2442,6 +2483,17 @@ void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& p
           count += c;
         }
       }
+      else if (cells.Kind == CellKind::Variable)
+      {
+        const auto offsets =
+          arrays::Emit(builder, node, "offsets", cells.Offsets, block, std::nullopt, 0);
+        if (offsets.Tuples == 0)
+        {
+          Fail(Join(cells.Where, "offsets"), "is empty; it has one more entry than the cells.");
+        }
+        count = offsets.Tuples - 1;
+        arrays::Emit(builder, node, "connectivity", cells.Connectivity, block, std::nullopt, 0);
+      }
       else if (cells.Kind == CellKind::Mixed)
       {
         const auto offsets =
@@ -2509,6 +2561,12 @@ void TackLayoutModel::Read(const std::unordered_map<std::string, std::string>& p
               builder, spaceNode["nodes"][shape], order, spec, nodesBlock, std::nullopt, 0);
           }
         }
+      }
+      if (space.WholeDataSet())
+      {
+        // The whole data set's: one array, of any length.
+        arrays::Emit(builder, node, "values", part.Values.Whole, block, std::nullopt, 0);
+        return;
       }
       if (what.Amr && !isGeometry)
       {
