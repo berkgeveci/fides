@@ -108,3 +108,8 @@ Rules of the new features (`docs/dev/ir.md`):
 - Every item of the IR records the custom types its data model declares as
   `items/[i]/custom_types` (a list of strings, present only when there are
   some), including those of fields that were not selected or not read.
+- A partitioning's `count` may be `{"source": "number_of_blocks",
+  "data_source": ..., "variable": ..., "static": ...}`, the number of ADIOS
+  blocks of a variable in the step read, and `"group_size": "all"` puts
+  every unit in a single group. Together they read data written as several
+  blocks as one partition, as GTC data was read before custom types.

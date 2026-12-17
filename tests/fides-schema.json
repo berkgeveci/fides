@@ -507,12 +507,26 @@
             },
             {
               "$ref": "#/definitions/value_alltype"
+            },
+            {
+              "$ref": "#/definitions/count_number_of_blocks"
             }
           ]
         },
         "group_size": {
-          "type": "integer",
-          "minimum": 1
+          "description": "Units per group, or \"all\" for a single group (then without overlap)",
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "string",
+              "enum": [
+                "all"
+              ]
+            }
+          ]
         },
         "overlap": {
           "type": "integer",
@@ -526,6 +540,33 @@
       "required": [
         "type",
         "count"
+      ]
+    },
+    "count_number_of_blocks": {
+      "description": "A partitioning's count: the number of ADIOS blocks of a variable",
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "number_of_blocks"
+          ]
+        },
+        "data_source": {
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
+        },
+        "static": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "source",
+        "data_source",
+        "variable"
       ]
     },
     "custom_name": {

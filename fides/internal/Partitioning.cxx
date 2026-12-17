@@ -32,7 +32,8 @@ int64_t NonNegativeInt(const rapidjson::Value& json, const char* name, int64_t m
   if (!json[name].IsInt64() || json[name].GetInt64() < minimum)
   {
     throw std::runtime_error(std::string("partitioning: ") + name +
-                             " must be an integer >= " + std::to_string(minimum) + ".");
+                             " must be an integer >= " + std::to_string(minimum) +
+                             (std::string(name) == "group_size" ? " or \"all\"." : "."));
   }
   return json[name].GetInt64();
 }
@@ -65,6 +66,42 @@ void UnitPartitioning::ProcessJSON(const rapidjson::Value& json, DataSourcesType
     }
     this->ConstantCount = count.GetInt64();
   }
+  else if (count.IsObject() && count.HasMember("source") && count["source"].IsString() &&
+           std::string(count["source"].GetString()) == "number_of_blocks")
+  {
+    // One unit per ADIOS block of a variable.
+    for (const auto& member : count.GetObject())
+    {
+      const std::string key = member.name.GetString();
+      if (key != "source" && key != "data_source" && key != "variable" && key != "static")
+      {
+        throw std::runtime_error("partitioning: count from number_of_blocks has an unknown key '" +
+                                 key + "'.");
+      }
+    }
+    if (!count.HasMember("data_source") || !count["data_source"].IsString() ||
+        !count.HasMember("variable") || !count["variable"].IsString())
+    {
+      throw std::runtime_error("partitioning: count from number_of_blocks needs a data_source "
+                               "and a variable.");
+    }
+    this->BlocksDataSource = count["data_source"].GetString();
+    if (sources.find(this->BlocksDataSource) == sources.end())
+    {
+      throw std::runtime_error("partitioning: count: data_source." + this->BlocksDataSource +
+                               " was not found.");
+    }
+    this->BlocksVariable = count["variable"].GetString();
+    if (count.HasMember("static"))
+    {
+      if (!count["static"].IsBool())
+      {
+        throw std::runtime_error("partitioning: count: static must be a boolean.");
+      }
+      this->BlocksStatic = count["static"].GetBool();
+    }
+    this->CountFromBlocks = true;
+  }
   else if (count.IsObject())
   {
     this->Count.reset(new Value());
@@ -75,8 +112,16 @@ void UnitPartitioning::ProcessJSON(const rapidjson::Value& json, DataSourcesType
   {
     throw std::runtime_error("partitioning: count must be an integer or a value object.");
   }
-  this->GroupSize = NonNegativeInt(json, "group_size", 1);
+  this->AllInOneGroup = json.HasMember("group_size") && json["group_size"].IsString() &&
+    std::string(json["group_size"].GetString()) == "all";
+  this->GroupSize = this->AllInOneGroup ? 1 : NonNegativeInt(json, "group_size", 1);
   this->Overlap = NonNegativeInt(json, "overlap", 0);
+  if (this->AllInOneGroup && this->Overlap != 0)
+  {
+    throw std::runtime_error("partitioning: group_size \"all\" makes a single group, which has "
+                             "no overlap: overlap must be 0 or left out, not " +
+                             std::to_string(this->Overlap) + ".");
+  }
   if (json.HasMember("wrap"))
   {
     if (!json["wrap"].IsBool())
@@ -91,7 +136,7 @@ int64_t UnitPartitioning::NumberOfUnits(const std::unordered_map<std::string, st
                                         DataSourcesType& sources,
                                         const fides::metadata::MetaData& selections)
 {
-  if (!this->Count)
+  if (!this->Count && !this->CountFromBlocks)
   {
     return this->ConstantCount;
   }
@@ -114,23 +159,85 @@ int64_t UnitPartitioning::NumberOfUnits(const std::unordered_map<std::string, st
   {
     return *this->CountOfRead;
   }
-  // The count is needed right away (it decides what is read), so it is read
-  // synchronously.
-  auto raw = this->Count->Read(paths, sources, countSelections, fides::io::ReadMode::Sync);
-  if (raw.empty() || raw[0].NumValues < 1)
+  int64_t count = 0;
+  if (this->CountFromBlocks)
   {
-    throw std::runtime_error("partitioning: the count value is empty.");
+    count = this->NumberOfBlocks(paths, sources, countSelections);
+    if (count < 1)
+    {
+      throw std::runtime_error("partitioning: the count is the number of blocks of '" +
+                               this->BlocksVariable + "', which has none in the step read.");
+    }
   }
-  const auto count = GetRawArrayValueAs<int64_t>(raw[0], 0);
-  if (count < 1)
+  else
   {
-    throw std::runtime_error("partitioning: the count read from the data is " +
-                             std::to_string(count) + "; it must be positive.");
+    // The count is needed right away (it decides what is read), so it is
+    // read synchronously.
+    auto raw = this->Count->Read(paths, sources, countSelections, fides::io::ReadMode::Sync);
+    if (raw.empty() || raw[0].NumValues < 1)
+    {
+      throw std::runtime_error("partitioning: the count value is empty.");
+    }
+    count = GetRawArrayValueAs<int64_t>(raw[0], 0);
+    if (count < 1)
+    {
+      throw std::runtime_error("partitioning: the count read from the data is " +
+                               std::to_string(count) + "; it must be positive.");
+    }
   }
   if (this->Reading)
   {
     this->CountOfRead = count;
     this->CountOfReadKey = key;
+  }
+  return count;
+}
+
+int64_t UnitPartitioning::NumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
+                                         DataSourcesType& sources,
+                                         const fides::metadata::MetaData& countSelections)
+{
+  std::string group;
+  if (countSelections.Has(fides::keys::GROUP_SELECTION()))
+  {
+    group = countSelections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
+  }
+  // A static variable is counted once, in the first step that holds it:
+  // read step by step, the later steps need not hold it.
+  if (this->BlocksStatic)
+  {
+    auto counted = this->StaticNumberOfBlocks.find(group);
+    if (counted != this->StaticNumberOfBlocks.end())
+    {
+      return counted->second;
+    }
+  }
+  const auto& ds = sources[this->BlocksDataSource];
+  ds->OpenSource(paths, this->BlocksDataSource);
+  // The blocks of the step read, counted as a partitioned array counts its
+  // own (ArrayBasic::ReadDistributed): GetNumberOfBlocks counts those of the
+  // engine's current step, which in random access is not the selected one;
+  // a static variable's are those of the first step that holds it.
+  int64_t count = 0;
+  if (this->BlocksStatic || countSelections.Has(fides::keys::STEP_SELECTION()))
+  {
+    fides::metadata::MetaData stepSelections = countSelections;
+    if (this->BlocksStatic)
+    {
+      stepSelections.Remove(fides::keys::STEP_SELECTION());
+    }
+    count =
+      static_cast<int64_t>(ds->GetVariableDimensions(
+                               this->BlocksVariable, stepSelections, fides::FieldAssociation::Cells)
+                             .size());
+  }
+  else
+  {
+    count = static_cast<int64_t>(ds->GetNumberOfBlocks(this->BlocksVariable, group));
+  }
+  if (this->BlocksStatic && count > 0)
+  {
+    this->StaticNumberOfBlocks[group] = count;
   }
   return count;
 }
@@ -152,7 +259,7 @@ void UnitPartitioning::EndRead()
 std::vector<UnitRange> UnitPartitioning::Groups(int64_t numberOfUnits) const
 {
   std::vector<UnitRange> groups;
-  const int64_t numberOfGroups = numberOfUnits / this->GroupSize;
+  const int64_t numberOfGroups = this->AllInOneGroup ? 1 : numberOfUnits / this->GroupSize;
   if (numberOfGroups <= 1)
   {
     groups.push_back(UnitRange{ 0, numberOfUnits });

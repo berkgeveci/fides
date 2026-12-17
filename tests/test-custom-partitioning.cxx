@@ -2180,6 +2180,206 @@ bool TestCustomTypesOnItems()
   return ok;
 }
 
+constexpr size_t BlockRows = 3;
+constexpr size_t BlockColumns = 4;
+
+/// Writes \c filename with 2 steps of GTC-like data split into \c blocks
+/// ADIOS blocks (1 or 3) of the same values: "x", a 3 x 4 array in step 0
+/// only (values 0..11), "phi" (values 100 * step + 0..11) in every step,
+/// and, as single blocks, "igrid" (3 integers) in step 0 and the scalar
+/// "num_planes" in every step.
+void WriteBlocks(const std::string& filename, size_t blocks)
+{
+  std::error_code ec;
+  std::filesystem::remove_all(filename, ec);
+  adios2::ADIOS adios;
+  auto io = adios.DeclareIO("write-blocks");
+  io.SetEngine("BP5");
+  const size_t rows = BlockRows / blocks;
+  auto x = io.DefineVariable<float>("x", {}, {}, { rows, BlockColumns });
+  auto phi = io.DefineVariable<float>("phi", {}, {}, { rows, BlockColumns });
+  auto igrid = io.DefineVariable<std::int32_t>("igrid", {}, {}, { 3 });
+  auto planes = io.DefineVariable<std::int32_t>("num_planes");
+  auto writer = io.Open(filename, adios2::Mode::Write);
+  for (size_t step = 0; step < 2; ++step)
+  {
+    writer.BeginStep();
+    for (size_t b = 0; b < blocks; ++b)
+    {
+      std::vector<float> xs;
+      std::vector<float> phis;
+      for (size_t i = b * rows * BlockColumns; i < (b + 1) * rows * BlockColumns; ++i)
+      {
+        xs.push_back(static_cast<float>(i));
+        phis.push_back(static_cast<float>(100 * step + i));
+      }
+      if (step == 0)
+      {
+        writer.Put(x, xs.data(), adios2::Mode::Sync);
+      }
+      writer.Put(phi, phis.data(), adios2::Mode::Sync);
+    }
+    if (step == 0)
+    {
+      const std::vector<std::int32_t> grid{ 7, 8, 9 };
+      writer.Put(igrid, grid.data(), adios2::Mode::Sync);
+    }
+    writer.Put(planes, static_cast<std::int32_t>(BlockRows), adios2::Mode::Sync);
+    writer.EndStep();
+  }
+  writer.Close();
+}
+
+/// A GTC-like data model over a WriteBlocks file: one unit per block of
+/// "x", all in one partition.
+std::string BlocksModel(bool shared)
+{
+  const std::string sharedArray = shared ? R"(,
+                 "x_shared": {"array_type": "basic", "data_source": "source", "variable": "x",
+                              "static": true, "distribution": "shared",
+                              "is_vector": "false"})"
+                                         : "";
+  return R"({"gtc": {
+    "data_sources": [{"name": "source", "filename_mode": "input"}],
+    "partitioning": {"type": "unit_groups",
+                     "count": {"source": "number_of_blocks", "data_source": "source",
+                               "variable": "x", "static": true},
+                     "group_size": "all"},
+    "coordinate_system": {"array": {"array_type": "custom", "name": "test/gtc",
+      "arrays": {"x_values": {"array_type": "basic", "data_source": "source", "variable": "x",
+                              "static": true})" +
+    sharedArray + R"(}}},
+    "cell_set": {"cell_set_type": "custom", "name": "test/gtc",
+      "arrays": {"igrid": {"array_type": "basic", "data_source": "source", "variable": "igrid",
+                           "static": true}},
+      "values": {"num_planes": {"source": "scalar", "data_source": "source",
+                                "variable": "num_planes"}}},
+    "fields": [{"name": "phi", "association": "points",
+                "array": {"array_type": "basic", "data_source": "source", "variable": "phi"}}]}})";
+}
+
+/// Checks a read of step \c step of a WriteBlocks file of \c blocks blocks:
+/// one partition with the values of every block, whatever the number of
+/// blocks.
+bool CheckBlocks(const fides::OutputBuilder& ir,
+                 size_t blocks,
+                 size_t step,
+                 const std::string& label)
+{
+  const conduit::Node& parts = irtest::Partitions(FirstItem(ir));
+  if (!Check(parts.number_of_children() == 1, label + ": one partition"))
+  {
+    return false;
+  }
+  const conduit::Node& part = parts[0];
+  std::vector<double> xs;
+  std::vector<double> phis;
+  for (size_t i = 0; i < BlockRows * BlockColumns; ++i)
+  {
+    xs.push_back(static_cast<double>(i));
+    phis.push_back(static_cast<double>(100 * step + i));
+  }
+  const auto total = static_cast<conduit::int64>(blocks);
+  bool ok =
+    Check(part["units/start"].to_int64() == 0 && part["units/count"].to_int64() == total &&
+            part["units/total"].to_int64() == total && part["units/partitions"].to_int64() == 1 &&
+            part["units/overlap"].to_int64() == 0,
+          label + ": the partition holds every block");
+  const conduit::Node& cs = part["coordinate_system"];
+  const fides::Buffer x = fides::BufferFromNode(ir, cs, "x_values");
+  ok &= Check(x.NumComponents == 1 && irtest::AsDoubles(x) == xs &&
+                cs["x_values_units/count"].to_int64() == total,
+              label + ": the blocks of x concatenated, partitioned (auto)");
+  ok &= Check(blocks != 1 || ValuesOf(ir, cs, "x_shared") == xs,
+              label + ": one block: x shared reads the same values");
+  ok &= Check(ValuesOf(ir, part["cell_set"], "igrid") == std::vector<double>{ 7, 8, 9 } &&
+                part["cell_set/num_planes"].to_int64() == static_cast<conduit::int64>(BlockRows),
+              label + ": the cell set");
+  const conduit::Node* phi = irtest::FindField(part, "phi");
+  ok &= Check(phi && ValuesOf(ir, *phi, "values") == phis, label + ": the blocks of phi");
+  return ok;
+}
+
+/// A partitioning whose count is the number of ADIOS blocks of a variable,
+/// all in one group, reads data written as several blocks as one partition,
+/// as it reads the same data written as one block (GTC). BLOCK_SELECTION
+/// {0} selects it; {1} does not exist.
+bool TestAllBlocksInOnePartition()
+{
+  bool ok = true;
+  for (size_t blocks : { size_t{ 1 }, size_t{ 3 } })
+  {
+    const std::string filename = "custom-blocks-" + std::to_string(blocks) + ".bp";
+    const std::string kind = std::to_string(blocks) + " blocks";
+    WriteBlocks(filename, blocks);
+    const Paths paths = { { "source", filename } };
+    try
+    {
+      fides::io::DataSetReader reader(BlocksModel(blocks == 1),
+                                      fides::io::DataSetReader::DataModelInput::JSONString);
+      const auto metaData = reader.ReadMetaData(paths);
+      ok &= Check(
+        metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS()).NumberOfItems == 1,
+        kind + ": NUMBER_OF_BLOCKS is 1");
+      for (size_t step : { size_t{ 1 }, size_t{ 0 } })
+      {
+        ok &= CheckBlocks(*irtest::ReadStep(reader, paths, step),
+                          blocks,
+                          step,
+                          kind + ", random access, step " + std::to_string(step));
+      }
+      // The count from a variable of every step, counted in the step read.
+      std::string perStep = BlocksModel(blocks == 1);
+      const std::string staticCount = R"("variable": "x", "static": true},)";
+      perStep.replace(perStep.find(staticCount), staticCount.size(), R"("variable": "phi"},)");
+      fides::io::DataSetReader perStepReader(perStep,
+                                             fides::io::DataSetReader::DataModelInput::JSONString);
+      perStepReader.ReadMetaData(paths);
+      ok &= CheckBlocks(*irtest::ReadStep(perStepReader, paths, 1),
+                        blocks,
+                        1,
+                        kind + ", count from a variable of the step");
+
+      fides::metadata::MetaData first;
+      first.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>({ 0 }));
+      ok &= CheckBlocks(
+        *irtest::ReadStep(reader, paths, 1, first), blocks, 1, kind + ", BLOCK_SELECTION {0}");
+      fides::metadata::MetaData second;
+      second.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>({ 1 }));
+      const std::string error = ErrorOf([&] { irtest::ReadStep(reader, paths, 1, second); });
+      ok &= Check(Contains(error, "BLOCK_SELECTION has block 1") && Contains(error, "1 groups"),
+                  kind + ": BLOCK_SELECTION {1} is refused: " + error);
+
+      fides::io::DataSetReader stepper(BlocksModel(blocks == 1),
+                                       fides::io::DataSetReader::DataModelInput::JSONString);
+      for (size_t step = 0; step < 2; ++step)
+      {
+        const std::string label = kind + ", step by step, step " + std::to_string(step);
+        if (!Check(stepper.PrepareNextStep(paths) == fides::StepStatus::OK, label))
+        {
+          return false;
+        }
+        ok &= CheckBlocks(
+          *stepper.ReadDataSet(paths, fides::metadata::MetaData()), blocks, step, label);
+      }
+    }
+    catch (const std::exception& e)
+    {
+      ok &= Check(false, kind + ": " + e.what());
+    }
+  }
+
+  // "all" makes one group: an overlap is refused.
+  const std::string overlap = ErrorOf([&] {
+    std::string model = BlocksModel(false);
+    model.replace(model.find(R"("group_size": "all")"), 19, R"("group_size": "all", "overlap": 1)");
+    fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+  });
+  ok &= Check(Contains(overlap, "group_size \"all\"") && Contains(overlap, "no overlap"),
+              "group_size all with an overlap is refused: " + overlap);
+  return ok;
+}
+
 /// A partitioning needs a custom coordinate system and a custom cell set:
 /// built-in ones would read BLOCK_SELECTION as ADIOS block ids. It is
 /// refused when the reader is built, in a data set, in a datasets[] item and
@@ -2361,6 +2561,7 @@ int main(int argc, char** argv)
     ok &= TestCustomArrayRefused();
     ok &= TestPartitioningNeedsCustomTypes();
     ok &= TestCustomTypesOnItems();
+    ok &= TestAllBlocksInOnePartition();
     ok &= TestWriterRefusesCustomField();
     ok &= TestGXOnIR();
   }

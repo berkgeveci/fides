@@ -14,6 +14,7 @@
 #include <fides/internal/DataModel.h>
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -54,7 +55,10 @@ struct UnitRange
 ///   }
 /// \endcode
 ///
-/// \c count is an integer or a Value. The reader records each partition's
+/// \c count is an integer, a Value, or the number of ADIOS blocks of a
+/// variable ({"source": "number_of_blocks", "data_source": ..., "variable":
+/// ..., "static": ...}). \c group_size "all" puts every unit in one group.
+/// The reader records each partition's
 /// units in the IR (\c units), and partitioned arrays record the units they
 /// hold (\c values_units), so consumers need no knowledge of this object.
 class UnitPartitioning
@@ -114,7 +118,23 @@ public:
                    size_t numberOfPartitions) const;
 
 private:
+  /// The number of blocks of the count's variable, in the step and group
+  /// of \c countSelections.
+  int64_t NumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
+                         DataSourcesType& sources,
+                         const fides::metadata::MetaData& countSelections);
+
   std::unique_ptr<Value> Count;
+  /// A count from the number of blocks of a variable
+  /// ({"source": "number_of_blocks", "data_source", "variable", "static"}).
+  bool CountFromBlocks = false;
+  std::string BlocksDataSource;
+  std::string BlocksVariable;
+  bool BlocksStatic = false;
+  /// For a static variable: its number of blocks, per group, once counted.
+  std::map<std::string, int64_t> StaticNumberOfBlocks;
+  /// group_size "all": every unit in a single group.
+  bool AllInOneGroup = false;
   int64_t ConstantCount = -1;
   int64_t GroupSize = 1;
   int64_t Overlap = 0;

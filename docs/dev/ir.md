@@ -372,9 +372,13 @@ other coordinate system or cell set, whose arrays would read
 basic arrays. `SPATIAL_SELECTION` does not apply to custom coordinates, so
 it reads every unit group of a partitioned data model.
 
-With `count` units (an integer or a value object, read once per
-`ReadDataSet`, in the selected step and in the group read, see
-`GROUP_SELECTION`) there are `count / group_size` groups, at least one;
+With `count` units (an integer, a value object, or `{"source":
+"number_of_blocks", "data_source": ..., "variable": ..., "static": ...}`,
+the number of ADIOS blocks of a variable; read once per `ReadDataSet`, in
+the selected step and in the group read, see `GROUP_SELECTION`, or with
+`"static": true` in the first step that holds it) there are
+`count / group_size` groups, at least one (`"group_size": "all"` makes a
+single group, and refuses an overlap);
 the first `count % groups` hold one more unit. With more than one group,
 each also holds the first `overlap` units of the next, and with `wrap` the
 last group's overlap continues at unit 0 (without it, the overlap is cut
@@ -449,6 +453,19 @@ other custom type, of a coordinate system, a cell set or a field's custom
 block, and a `fides/xgc_field_following` field outside a `fides/xgc`
 partition. `tests/test-xgc*.json`, `tests/test-gtc.json` and
 `tests/test-gx.json` are complete data models.
+
+GTC data may be written as several ADIOS blocks, which make one partition:
+its data model groups every block of its arrays into a single partition,
+
+```json
+"partitioning": { "type": "unit_groups",
+                  "count": { "source": "number_of_blocks", "data_source": "source",
+                             "variable": "x", "static": true },
+                  "group_size": "all" }
+```
+
+so that its `auto` arrays read the blocks of every unit as one buffer
+(data written as one block reads the same way).
 
 | type | where | arrays | values |
 |---|---|---|---|

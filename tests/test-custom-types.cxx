@@ -342,6 +342,27 @@ bool TestGTCValues()
   ok &= Check(parts[0]["cell_set/num_planes"].to_int64() == 8 &&
                 parts[0]["coordinate_system/x_values"].dtype().number_of_elements() == 8 * 2145,
               "GTC custom arrays and values");
+
+  // The same with every ADIOS block of x in one partition: the GTC form
+  // that also reads data written as several blocks.
+  std::string partitioned = model;
+  partitioned.insert(partitioned.find(R"("coordinate_system")"),
+                     R"("partitioning": {"type": "unit_groups",
+                         "count": {"source": "number_of_blocks", "data_source": "source",
+                                   "variable": "x", "static": true},
+                         "group_size": "all"},
+                       )");
+  fides::io::DataSetReader blocksReader(partitioned,
+                                        fides::io::DataSetReader::DataModelInput::JSONString);
+  blocksReader.ReadMetaData(paths);
+  auto blocksIR = blocksReader.ReadDataSet(paths, selections);
+  const conduit::Node& blocksParts = blocksIR->GetOutputNode()["items"][0]["partitions"];
+  ok &=
+    Check(blocksParts.number_of_children() == 1 && blocksParts[0]["units/count"].to_int64() == 1 &&
+            blocksParts[0]["cell_set/num_planes"].to_int64() == 8 &&
+            blocksParts[0]["coordinate_system/x_values"].dtype().number_of_elements() == 8 * 2145 &&
+            !blocksParts[0]["coordinate_system"].has_child("x_values_num_components"),
+          "GTC with every block in one partition: one partition of scalars");
   return ok;
 }
 
