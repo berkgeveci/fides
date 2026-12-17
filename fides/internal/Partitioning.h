@@ -79,7 +79,8 @@ public:
   void BeginRead();
   void EndRead();
 
-  /// Every group, for \c numberOfUnits units.
+  /// Every group, for \c numberOfUnits units. With wrap, an overlap that
+  /// would make a group hold a unit twice is refused.
   std::vector<UnitRange> Groups(int64_t numberOfUnits) const;
 
   /// The groups \c BLOCK_SELECTION selects (all of them without it), with
@@ -94,6 +95,10 @@ public:
   std::vector<size_t> UnitsToRead(const UnitRange& group,
                                   int64_t extraUnits,
                                   int64_t numberOfUnits) const;
+
+  /// Refuses \c extraUnits for \c numberOfUnits units when, with wrap, a
+  /// group would read past its first unit again; \c what names the array.
+  void CheckExtraUnits(int64_t extraUnits, int64_t numberOfUnits, const std::string& what) const;
 
   /// The number of partitions (groups), for the step and group
   /// \c selections select.

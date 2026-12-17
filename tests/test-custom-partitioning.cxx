@@ -989,6 +989,254 @@ bool TestStaticAutoAtStep(const std::string& engine)
   return ok;
 }
 
+/// Writes \c filename with one step: "nunits" = \c units, "f" (one block of
+/// NumPoints values per unit, FValue(0, unit, i)) and "one" (a single block
+/// of NumPoints values, GeomValue(0, i)).
+void WriteNUnits(const std::string& filename, size_t units)
+{
+  std::error_code ec;
+  std::filesystem::remove_all(filename, ec);
+  adios2::ADIOS adios;
+  auto io = adios.DeclareIO("write-n-units");
+  io.SetEngine("BP5");
+  auto nunits = io.DefineVariable<std::int32_t>("nunits");
+  auto f = io.DefineVariable<double>("f", {}, {}, { NumPoints });
+  auto one = io.DefineVariable<double>("one", {}, {}, { NumPoints });
+  auto writer = io.Open(filename, adios2::Mode::Write);
+  writer.BeginStep();
+  writer.Put(nunits, static_cast<std::int32_t>(units), adios2::Mode::Sync);
+  for (size_t unit = 0; unit < units; ++unit)
+  {
+    std::vector<double> values(NumPoints);
+    for (size_t i = 0; i < NumPoints; ++i)
+    {
+      values[i] = FValue(0, unit, i);
+    }
+    writer.Put(f, values.data(), adios2::Mode::Sync);
+  }
+  std::vector<double> oneValues(NumPoints);
+  for (size_t i = 0; i < NumPoints; ++i)
+  {
+    oneValues[i] = GeomValue(0, i);
+  }
+  writer.Put(one, oneValues.data(), adios2::Mode::Sync);
+  writer.EndStep();
+  writer.Close();
+}
+
+/// A data model over a WriteNUnits file with \c partitioning: a custom
+/// coordinate system with "f" partitioned, "one" (auto) and \c arrays, and
+/// the fields "f" (auto) and \c fields.
+std::string NUnitsModel(const std::string& partitioning,
+                        const std::string& arrays = "",
+                        const std::string& fields = "")
+{
+  return R"({"n": {
+    "data_sources": [{"name": "source", "filename_mode": "input"}],
+    "partitioning": )" +
+    partitioning + R"(,
+    "coordinate_system": {"array": {"array_type": "custom", "name": "test/units",
+      "arrays": {"f_values": {"array_type": "basic", "data_source": "source", "variable": "f",
+                              "distribution": "partitioned"},
+                 "one_values": {"array_type": "basic", "data_source": "source",
+                                "variable": "one"})" +
+    arrays + R"(}}},
+    "cell_set": {"cell_set_type": "custom", "name": "test/units"},
+    "fields": [{"name": "f", "association": "points",
+                "array": {"array_type": "basic", "data_source": "source", "variable": "f"}})" +
+    fields + R"(]}})";
+}
+
+/// The units of unit group \c units, as read by every partition, for each
+/// \c (start, count) and units list expected: checks \c units/start and
+/// \c units/count of every partition, and that the partitioned \c key of
+/// the coordinate system (or field \c key when \c field) holds the values
+/// of the listed units of "f".
+bool CheckUnitsRead(const fides::OutputBuilder& ir,
+                    const std::vector<std::pair<int64_t, int64_t>>& groups,
+                    const std::vector<std::vector<size_t>>& unitsRead,
+                    const std::string& key,
+                    bool field,
+                    const std::string& label)
+{
+  const conduit::Node& parts = irtest::Partitions(FirstItem(ir));
+  if (!Check(parts.number_of_children() == static_cast<conduit::index_t>(groups.size()),
+             label + ": " + std::to_string(groups.size()) + " partitions, not " +
+               std::to_string(parts.number_of_children())))
+  {
+    return false;
+  }
+  bool ok = true;
+  const auto f = [](size_t unit, size_t i) { return FValue(0, unit, i); };
+  for (size_t p = 0; p < groups.size(); ++p)
+  {
+    const conduit::Node& part = parts[static_cast<conduit::index_t>(p)];
+    const std::string where = label + ", partition " + std::to_string(p);
+    ok &= Check(part["units/start"].to_int64() == groups[p].first &&
+                  part["units/count"].to_int64() == groups[p].second,
+                where + ": units {" + std::to_string(part["units/start"].to_int64()) + ", " +
+                  std::to_string(part["units/count"].to_int64()) + "}");
+    const conduit::Node* node = field ? irtest::FindField(part, key) : &part["coordinate_system"];
+    const std::string valuesKey = field ? "values" : key;
+    ok &= Check(node && ValuesOf(ir, *node, valuesKey) == Expected(unitsRead[p], f) &&
+                  (*node)[valuesKey + "_units/start"].to_int64() == groups[p].first &&
+                  (*node)[valuesKey + "_units/count"].to_int64() ==
+                    static_cast<conduit::int64>(unitsRead[p].size()),
+                where + ": the values of the units read of " + key);
+  }
+  return ok;
+}
+
+/// With wrap, an overlap or extra_units that would make a group read a unit
+/// twice is refused, naming the values: a group holds each unit once, and
+/// an array's extra units may close the ring back to the group's first
+/// unit, no further. The largest accepted values read right. Without wrap,
+/// a large overlap is cut at the end. extra_units on a shared array is
+/// refused; on an auto array that turns out shared it is ignored.
+bool TestOverlapBounds()
+{
+  bool ok = true;
+  const std::string file4 = "custom-units-4.bp";
+  const std::string file5 = "custom-units-5.bp";
+  WriteNUnits(file4, 4);
+  WriteNUnits(file5, 5);
+  const Paths paths4 = { { "source", file4 } };
+  const Paths paths5 = { { "source", file5 } };
+  auto partitioning = [](const std::string& rest) {
+    return R"({"type": "unit_groups",
+               "count": {"source": "scalar", "data_source": "source", "variable": "nunits"}, )" +
+      rest + "}";
+  };
+  const std::string extraField = R"(,
+      {"name": "f_extra", "association": "points",
+       "array": {"array_type": "basic", "data_source": "source", "variable": "f",
+                 "distribution": "partitioned", "extra_units": EXTRA}})";
+  auto withExtra = [&extraField](int extra) {
+    std::string field = extraField;
+    field.replace(field.find("EXTRA"), 5, std::to_string(extra));
+    return field;
+  };
+  auto attempt = [&ok](const std::string& where, const std::function<bool()>& check) {
+    try
+    {
+      ok &= check();
+    }
+    catch (const std::exception& e)
+    {
+      ok &= Check(false, where + ": " + e.what());
+    }
+  };
+
+  // 4 units, 2 groups of 2: an overlap of 2 makes each group hold all 4.
+  const std::string overlap2 = partitioning(R"("group_size": 2, "overlap": 2, "wrap": true)");
+  attempt("overlap 2 of 4 units", [&] {
+    auto ir = ReadModel(NUnitsModel(overlap2, "", withExtra(1)), paths4);
+    return CheckUnitsRead(*ir,
+                          { { 0, 4 }, { 2, 4 } },
+                          { { 0, 1, 2, 3 }, { 2, 3, 0, 1 } },
+                          "f_values",
+                          false,
+                          "overlap 2 of 4 units") &&
+      CheckUnitsRead(*ir,
+                     { { 0, 4 }, { 2, 4 } },
+                     { { 0, 1, 2, 3, 0 }, { 2, 3, 0, 1, 2 } },
+                     "f_extra",
+                     true,
+                     "overlap 2 of 4 units, extra_units 1 closes the ring");
+  });
+  const std::string overlap3 = ErrorOf([&] {
+    ReadModel(NUnitsModel(partitioning(R"("group_size": 2, "overlap": 3, "wrap": true)")), paths4);
+  });
+  ok &= Check(Contains(overlap3, "overlap 3 with wrap") && Contains(overlap3, "at most 2"),
+              "an overlap of 3 of 4 units, 2 per group, is refused: " + overlap3);
+  const std::string extra2 =
+    ErrorOf([&] { ReadModel(NUnitsModel(overlap2, "", withExtra(2)), paths4); });
+  ok &= Check(Contains(extra2, "('f'): extra_units 2 with wrap") && Contains(extra2, "at most 1"),
+              "extra_units past the group's first unit again is refused: " + extra2);
+
+  // The reviewer's case: 2 units, a group each, overlap 3 would read 0, 1, 0, 1.
+  const std::string twoUnits = ErrorOf([&] {
+    ReadModel(NUnitsModel(R"({"type": "unit_groups", "count": 2, "group_size": 1, "overlap": 3,
+                              "wrap": true})"),
+              paths4);
+  });
+  ok &= Check(Contains(twoUnits, "overlap 3 with wrap") && Contains(twoUnits, "at most 1"),
+              "overlap 3 of 2 units is refused: " + twoUnits);
+
+  // A single group holds every unit and no overlap: extra_units 1 closes
+  // the ring (what a periodic XGC model with one partition reads).
+  const std::string single = partitioning(R"("group_size": 8, "overlap": 1, "wrap": true)");
+  attempt("a single group", [&] {
+    auto ir = ReadModel(NUnitsModel(single, "", withExtra(1)), paths4);
+    return CheckUnitsRead(*ir, { { 0, 4 } }, { { 0, 1, 2, 3 } }, "f_values", false, "one group") &&
+      CheckUnitsRead(*ir, { { 0, 4 } }, { { 0, 1, 2, 3, 0 } }, "f_extra", true, "one group");
+  });
+  const std::string singleExtra2 =
+    ErrorOf([&] { ReadModel(NUnitsModel(single, "", withExtra(2)), paths4); });
+  ok &=
+    Check(Contains(singleExtra2, "extra_units 2 with wrap") && Contains(singleExtra2, "at most 1"),
+          "a single group: extra_units 2 is refused: " + singleExtra2);
+
+  // 5 units in 2 groups of 3 and 2: the larger group bounds the overlap.
+  attempt("overlap 2 of 5 units", [&] {
+    auto ir = ReadModel(NUnitsModel(partitioning(R"("group_size": 2, "overlap": 2, "wrap": true)")),
+                        paths5);
+    return CheckUnitsRead(*ir,
+                          { { 0, 5 }, { 3, 4 } },
+                          { { 0, 1, 2, 3, 4 }, { 3, 4, 0, 1 } },
+                          "f_values",
+                          false,
+                          "overlap 2 of 5 units");
+  });
+  const std::string overlap5 = ErrorOf([&] {
+    ReadModel(NUnitsModel(partitioning(R"("group_size": 2, "overlap": 3, "wrap": true)")), paths5);
+  });
+  ok &= Check(Contains(overlap5, "overlap 3 with wrap") && Contains(overlap5, "group of 3") &&
+                Contains(overlap5, "at most 2"),
+              "overlap 3 of 5 units in groups of 3 and 2 is refused: " + overlap5);
+
+  // Without wrap nothing is read twice: the overlap is cut at the end.
+  attempt("a large overlap without wrap", [&] {
+    auto ir = ReadModel(
+      NUnitsModel(partitioning(R"("group_size": 2, "overlap": 9)"), "", withExtra(9)), paths4);
+    return CheckUnitsRead(*ir,
+                          { { 0, 4 }, { 2, 2 } },
+                          { { 0, 1, 2, 3 }, { 2, 3 } },
+                          "f_extra",
+                          true,
+                          "a large overlap and extra_units without wrap");
+  });
+
+  // extra_units on a shared array is refused when the reader is built; on
+  // an auto array that turns out shared, it is ignored.
+  const std::string shared = ErrorOf([&] {
+    fides::io::DataSetReader reader(NUnitsModel(overlap2,
+                                                R"(,
+        "bad": {"array_type": "basic", "data_source": "source", "variable": "one",
+                "distribution": "shared", "extra_units": 1})"),
+                                    fides::io::DataSetReader::DataModelInput::JSONString);
+  });
+  ok &= Check(Contains(shared, "coordinate_system array 'bad': extra_units is for a partitioned"),
+              "extra_units on a shared array is refused: " + shared);
+  attempt("extra_units on an auto array that is shared", [&] {
+    auto ir = ReadModel(NUnitsModel(overlap2,
+                                    R"(,
+        "one_extra": {"array_type": "basic", "data_source": "source", "variable": "one",
+                      "extra_units": 1})"),
+                        paths4);
+    const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
+    bool same = parts.number_of_children() == 2;
+    for (conduit::index_t p = 0; same && p < 2; ++p)
+    {
+      const conduit::Node& cs = parts[p]["coordinate_system"];
+      same = ValuesOf(*ir, cs, "one_extra") == Expected({ 0 }, GeomValue) &&
+        !cs.has_child("one_extra_units");
+    }
+    return Check(same, "extra_units on an auto array that turns out shared is ignored");
+  });
+  return ok;
+}
+
 /// The value of component \c c of point \c i of unit \c unit of "vec".
 double VecValue(size_t unit, size_t i, size_t c)
 {
@@ -1899,6 +2147,7 @@ int main(int argc, char** argv)
     ok &= TestStaticAutoAtStep("BP5");
     ok &= TestValuesIgnoreBlockSelection();
     ok &= TestPartitionedComponents();
+    ok &= TestOverlapBounds();
     WriteGroups();
     ok &= TestGroups();
     ok &= TestCollection();

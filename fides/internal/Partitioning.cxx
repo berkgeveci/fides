@@ -13,6 +13,7 @@
 #include <fides/Keys.h>
 #include <fides/internal/Value.h>
 
+#include <algorithm>
 #include <stdexcept>
 
 namespace fides
@@ -159,6 +160,18 @@ std::vector<UnitRange> UnitPartitioning::Groups(int64_t numberOfUnits) const
   }
   const int64_t base = numberOfUnits / numberOfGroups;
   const int64_t remainder = numberOfUnits % numberOfGroups;
+  // With wrap, a group's overlap continues at unit 0: a group with more
+  // units than there are would hold some twice.
+  const int64_t largest = base + (remainder > 0 ? 1 : 0);
+  if (this->Wrap && largest + this->Overlap > numberOfUnits)
+  {
+    throw std::runtime_error(
+      "partitioning: overlap " + std::to_string(this->Overlap) + " with wrap makes a group of " +
+      std::to_string(largest) + " units hold " + std::to_string(largest + this->Overlap) +
+      " of the " + std::to_string(numberOfUnits) + " units, some of them twice: with " +
+      std::to_string(numberOfGroups) + " groups the overlap can be at most " +
+      std::to_string(numberOfUnits - largest) + ".");
+  }
   int64_t start = 0;
   for (int64_t g = 0; g < numberOfGroups; ++g)
   {
@@ -231,6 +244,33 @@ std::vector<size_t> UnitPartitioning::UnitsToRead(const UnitRange& group,
     units.push_back(static_cast<size_t>(u % numberOfUnits));
   }
   return units;
+}
+
+void UnitPartitioning::CheckExtraUnits(int64_t extraUnits,
+                                       int64_t numberOfUnits,
+                                       const std::string& what) const
+{
+  if (!this->Wrap || extraUnits == 0)
+  {
+    return;
+  }
+  int64_t largest = 0;
+  for (const auto& group : this->Groups(numberOfUnits))
+  {
+    largest = std::max(largest, group.Count);
+  }
+  // A group's units and its extra units may come back to the group's first
+  // unit (closing the ring: a single group of a periodic model ends with
+  // unit 0 again), but no further.
+  if (largest + extraUnits > numberOfUnits + 1)
+  {
+    throw std::runtime_error(
+      what + ": extra_units " + std::to_string(extraUnits) + " with wrap makes a group of " +
+      std::to_string(largest) + " units read " + std::to_string(largest + extraUnits) + " of the " +
+      std::to_string(numberOfUnits) + " units: a group's units and its extra units may end with " +
+      "the group's first unit again, but no further, so extra_units can be at most " +
+      std::to_string(numberOfUnits + 1 - largest) + ".");
+  }
 }
 
 size_t UnitPartitioning::NumberOfPartitions(

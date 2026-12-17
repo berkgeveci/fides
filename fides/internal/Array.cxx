@@ -456,6 +456,12 @@ void ArrayBasic::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
       throw std::runtime_error(this->ObjectName + ": extra_units must be an integer >= 0.");
     }
     this->ExtraUnits = json["extra_units"].GetInt64();
+    // A shared array is read whole: it has no units to add to.
+    if (this->Distribution == DistributionType::Shared && this->ExtraUnits != 0)
+    {
+      throw std::runtime_error(this->ObjectName +
+                               ": extra_units is for a partitioned array, not a \"shared\" one.");
+    }
   }
 }
 
@@ -617,6 +623,8 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
                                "support: use BP files or SST.");
     }
   }
+  this->Partitioning->CheckExtraUnits(
+    this->ExtraUnits, numberOfUnits, this->ObjectName + " ('" + this->VariableName + "')");
   size_t numberRead = 0;
   for (const auto& entry : selected)
   {

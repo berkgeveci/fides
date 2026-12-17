@@ -360,7 +360,11 @@ With `count` units (an integer or a value object, read once per
 the first `count % groups` hold one more unit. With more than one group,
 each also holds the first `overlap` units of the next, and with `wrap` the
 last group's overlap continues at unit 0 (without it, the overlap is cut
-at the end). A single group holds every unit and no overlap.
+at the end). A single group holds every unit and no overlap. With
+`wrap`, a group holds each unit once: an overlap that would make the
+largest group hold more units than there are is refused, naming the
+largest overlap allowed (`group_size` must be at least 1, `overlap` and
+`extra_units` at least 0).
 `BLOCK_SELECTION` (or the item's entry in `DATASET_BLOCK_SELECTION`)
 selects groups, and `NUMBER_OF_BLOCKS` counts them (`ReadMetaData` has no
 step: it counts those of the first step that holds the count, in the group
@@ -386,9 +390,15 @@ item. `ReadMetaData(paths, name)` gives `NUMBER_OF_BLOCKS` of item `name`.
 A basic array of such a data model has a `distribution`: `partitioned` (one
 ADIOS block per unit; a partition reads the blocks of its units, plus
 `extra_units` more, as one buffer, and records `values_units: {start,
-count}`), `shared` (read whole once and bound in every partition) or `auto`
+count}`), `shared` (read whole once and bound in every partition; it
+cannot have `extra_units`) or `auto`
 (the default: partitioned when the array has as many blocks in the
-selected step as there are units). A partitioned array has the components
+selected step as there are units; an `auto` array that turns out shared
+ignores its `extra_units`). With `wrap`, a partition's units and its extra
+units may end with the partition's first unit again, closing the ring (a
+single group of a periodic model ends with unit 0 again), but no further:
+larger `extra_units` are refused. Without `wrap`, the extra units, like the
+overlap, are cut at the last unit. A partitioned array has the components
 its `is_vector` gives a block, as a shared array has (`"auto"`: a 2-D block
 is tuples of its last dimension); without `is_vector` it is scalars, since
 units are usually slabs of a global array (one plane per unit) rather than

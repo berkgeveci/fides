@@ -91,3 +91,9 @@ Rules of the new features (`docs/dev/ir.md`):
   scalars. `DataSource::ReadMultiBlockVariable` has an overload that takes
   an `IsVector` (the ADIOS2 and Conduit sources implement it; the default
   implementation keeps the other overload's components, or makes scalars).
+- With `"wrap": true`, an `overlap` that would make a unit group hold a unit
+  twice, and `extra_units` that would make an array read past the group's
+  first unit again, are refused with an error naming the largest allowed
+  value (they used to read repeated units). `extra_units` on a
+  `"distribution": "shared"` array is refused; on an `auto` array that turns
+  out shared it is ignored.
