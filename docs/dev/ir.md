@@ -499,6 +499,18 @@ fields read; an IR without `custom_types` (built by hand) is rotated when
 the partition has such a field. GTC data is periodic unless the option
 says otherwise.
 
+The importer reads the values of these types as numbers: a flag or number
+(`is_cylindrical`, `periodic`, `delta_phi`, `psi_x`, the GX values, and the
+`units`) must be a numeric leaf of one element, and anything else, such as
+the string a quoted JSON `"true"` gives, is refused. It also refuses, with
+an error naming the array, XGC `connectivity` that is not triangles of a
+plane's points, an XGC point field that is neither one plane nor a plane
+per unit (with `values_units`, at least the partition's planes; without,
+the partition's planes), `psi_values` that is not one plane (for `Psi`),
+GX `num_theta` or `num_zeta` below 2, a GX `nfp_values` that is not
+positive, and GX amplitudes (`rmnc_values`, `zmns_values`, `lmns_values`)
+that are not float64.
+
 ## Cell grids (`cell_grid`)
 
 vtkCellGrid partitions replace the three regular children with:

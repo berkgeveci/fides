@@ -581,6 +581,166 @@ bool TestXGCUnitGroups()
   return ok;
 }
 
+/// A point field "p" of \c values doubles, with values_units of \c units
+/// units when \c units >= 0.
+XGCEdit PointField(size_t values, int64_t units = -1)
+{
+  return [=](fides::OutputBuilder& ir, conduit::Node&, conduit::Node& part) {
+    conduit::Node& field = part["fields"].append();
+    field["name"] = "p";
+    field["association"] = "points";
+    ir.BindBuffer(field, "values", fides_test::WrapVec<double>(std::vector<double>(values, 1)));
+    if (units >= 0)
+    {
+      field["values_units/start"] = part["units/start"].to_int64();
+      field["values_units/count"] = static_cast<conduit::int64>(units);
+    }
+  };
+}
+
+/// A hand-built fides/gx partition: one surface of two Fourier amplitudes,
+/// 4 x 3 (theta, zeta) points per field period, 2 field periods.
+std::shared_ptr<fides::OutputBuilder> GXIR(
+  const std::function<void(fides::OutputBuilder& ir, conduit::Node& cs)>& edit = {})
+{
+  auto ir = std::make_shared<fides::OutputBuilder>();
+  conduit::Node& part = ir->AddPartition(ir->AddItem());
+  conduit::Node& cs = part["coordinate_system"];
+  cs["type"] = "fides/gx";
+  ir->BindBuffer(cs, "xm_values", fides_test::WrapVec<double>({ 0, 1 }));
+  ir->BindBuffer(cs, "xn_values", fides_test::WrapVec<double>({ 0, 0 }));
+  ir->BindBuffer(cs, "nfp_values", fides_test::WrapVec<int32_t>({ 2 }));
+  ir->BindBuffer(cs, "rmnc_values", fides_test::WrapVec<double>({ 2, 0.5 }, 2));
+  ir->BindBuffer(cs, "zmns_values", fides_test::WrapVec<double>({ 0, 0.5 }, 2));
+  ir->BindBuffer(cs, "lmns_values", fides_test::WrapVec<double>({ 0, 0.1 }, 2));
+  cs["num_theta"] = static_cast<conduit::int64>(4);
+  cs["num_zeta"] = static_cast<conduit::int64>(3);
+  part["cell_set/type"] = "fides/gx";
+  if (edit)
+  {
+    edit(*ir, cs);
+  }
+  return ir;
+}
+
+/// The importer checks the sizes and types of the fusion arrays and values
+/// it reads, with a clear error instead of reading out of bounds or
+/// misreading them.
+bool TestFusionSizesAndTypes()
+{
+  bool ok = true;
+  auto errorOf = [](const std::shared_ptr<fides::OutputBuilder>& ir,
+                    const fides::metadata::MetaData& options = {}) {
+    return ErrorOf([&] { fides::ToViskores(*ir, options); });
+  };
+  const std::vector<std::pair<int64_t, int64_t>> whole{ { 0, 4 } };
+
+  // XGC point fields: one plane, or the partition's planes.
+  ok &= Check(errorOf(XGCIR(4, whole, PointField(3))).empty() &&
+                errorOf(XGCIR(4, whole, PointField(12))).empty() &&
+                errorOf(XGCIR(4, whole, PointField(12, 4))).empty(),
+              "XGC fields: one plane, every plane, and a plane per unit are read");
+  const std::string fieldSize = errorOf(XGCIR(4, whole, PointField(7)));
+  ok &= Check(Contains(fieldSize, "point field 'p'") && Contains(fieldSize, "7 values") &&
+                Contains(fieldSize, "one plane (3 values)"),
+              "XGC fields: a point field of another size is refused: " + fieldSize);
+  const std::string unitsSize = errorOf(XGCIR(4, whole, PointField(9, 4)));
+  ok &= Check(Contains(unitsSize, "9 values for 4 units"),
+              "XGC fields: values that do not fill values_units are refused: " + unitsSize);
+  const std::string fewUnits = errorOf(XGCIR(4, whole, PointField(6, 2)));
+  ok &= Check(Contains(fewUnits, "at least the partition's 4 planes"),
+              "XGC fields: fewer units than planes are refused: " + fewUnits);
+  fides::metadata::MetaData open;
+  open.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), fides::metadata::Bool(false));
+  const auto dropped = fides::ToViskores(*XGCIR(4, { { 0, 3 }, { 2, 3 } }, PointField(9, 3)), open);
+  ok &= Check(dropped.GetPartition(1).GetField("p").GetNumberOfValues() == 6,
+              "XGC fields: a non-periodic import drops the last plane's values");
+
+  // Psi needs a plane of psi_values and a numeric psi_x.
+  fides::metadata::MetaData psi;
+  psi.Set(fides::keys::fusion::ADD_PSI_FIELD(), fides::metadata::Bool(true));
+  auto withPsi = [](std::vector<double> values, bool numericX) {
+    return [=](fides::OutputBuilder& ir, conduit::Node&, conduit::Node& part) {
+      ir.BindBuffer(part["coordinate_system"], "psi_values", fides_test::WrapVec<double>(values));
+      if (numericX)
+      {
+        part["coordinate_system/psi_x"] = 2.0;
+      }
+      else
+      {
+        part["coordinate_system/psi_x"] = "2";
+      }
+    };
+  };
+  ok &= Check(errorOf(XGCIR(4, whole, withPsi({ 1, 2, 3 }, true)), psi).empty(),
+              "XGC Psi: a plane of psi_values is read");
+  const std::string psiSize = errorOf(XGCIR(4, whole, withPsi({ 1, 2 }, true)), psi);
+  ok &= Check(Contains(psiSize, "psi_values") && Contains(psiSize, "has 2 values") &&
+                Contains(psiSize, "3 points"),
+              "XGC Psi: psi_values of another size is refused: " + psiSize);
+  const std::string psiX = errorOf(XGCIR(4, whole, withPsi({ 1, 2, 3 }, false)), psi);
+  ok &= Check(Contains(psiX, "psi_x must be a single number"),
+              "XGC Psi: a string psi_x is refused: " + psiX);
+
+  // Flags and numbers given as strings (a JSON "true" in quotes) are
+  // refused, not read as 0.
+  auto setString = [](const std::string& path) {
+    return [=](fides::OutputBuilder&, conduit::Node&, conduit::Node& part) { part[path] = "true"; };
+  };
+  for (const std::string path :
+       { "cell_set/periodic", "coordinate_system/is_cylindrical", "coordinate_system/delta_phi" })
+  {
+    const std::string error = errorOf(XGCIR(4, whole, setString(path)));
+    ok &= Check(Contains(error, path + " must be a single number or boolean") &&
+                  Contains(error, "char8_str"),
+                "XGC values: a string " + path + " is refused: " + error);
+  }
+
+  // Units that are not planes of the stored ones, and connectivity outside
+  // a plane.
+  const std::string units = errorOf(XGCIR(4, { { 4, 1 } }));
+  ok &= Check(Contains(units, "are not planes of the stored ones"),
+              "XGC units: a start past the stored planes is refused: " + units);
+  auto connectivity = [](std::vector<int32_t> conn) {
+    return [=](fides::OutputBuilder& ir, conduit::Node&, conduit::Node& part) {
+      ir.BindBuffer(part["cell_set"], "connectivity", fides_test::WrapVec<int32_t>(conn));
+    };
+  };
+  for (const auto& conn : std::vector<std::vector<int32_t>>{ { 0, 1, 3 }, { 0, 1, -1 }, { 0, 1 } })
+  {
+    const std::string error = errorOf(XGCIR(4, whole, connectivity(conn)));
+    ok &= Check(Contains(error, "is not triangles of the 3 points of a plane"),
+                "XGC connectivity outside a plane is refused: " + error);
+  }
+
+  // GX.
+  ok &= Check(errorOf(GXIR()).empty(), "GX: the hand-built partition is read");
+  using GXEdit = std::function<void(fides::OutputBuilder&, conduit::Node&)>;
+  const std::vector<std::pair<GXEdit, std::string>> gxCases{
+    { [](fides::OutputBuilder&, conduit::Node& cs) { cs["num_theta"] = 1; },
+      "num_theta and num_zeta must be at least 2" },
+    { [](fides::OutputBuilder&, conduit::Node& cs) { cs["num_zeta"] = "20"; },
+      "num_zeta must be a single number" },
+    { [](fides::OutputBuilder&, conduit::Node& cs) { cs["full_torus"] = "false"; },
+      "full_torus must be a single number" },
+    { [](fides::OutputBuilder& ir, conduit::Node& cs) {
+       ir.BindBuffer(cs, "nfp_values", fides_test::WrapVec<int32_t>({ 0 }));
+     },
+      "nfp_values must be positive" },
+    { [](fides::OutputBuilder& ir, conduit::Node& cs) {
+       ir.BindBuffer(cs, "rmnc_values", fides_test::WrapVec<float>({ 2, 0.5 }, 2));
+     },
+      "rmnc_values must be float64" },
+  };
+  for (const auto& gxCase : gxCases)
+  {
+    const std::string error = errorOf(GXIR(gxCase.first));
+    ok &=
+      Check(Contains(error, gxCase.second), "GX: expected '" + gxCase.second + "', got: " + error);
+  }
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -608,6 +768,7 @@ int main(int argc, char** argv)
       ok &= TestUnknownCustomTypes();
       ok &= TestXGCPlaneOffset();
       ok &= TestXGCUnitGroups();
+      ok &= TestFusionSizesAndTypes();
     }
     catch (const std::exception& e)
     {

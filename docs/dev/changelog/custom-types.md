@@ -87,6 +87,12 @@ Rules of the new features (`docs/dev/ir.md`):
   under its name, and `BLOCK_SELECTION` or the item's entry in
   `DATASET_BLOCK_SELECTION` selects its unit groups.
 - A custom block on a wildcard field is refused when the reader is built.
+- The Viskores importer checks the fusion arrays and values it reads (sizes
+  of XGC point fields, connectivity and `psi_values`; GX sample counts,
+  `nfp_values` and amplitude types; numeric values such as `periodic` and
+  `is_cylindrical`, which a quoted JSON `"true"` used to turn into false)
+  and refuses what does not fit, instead of reading out of bounds or
+  passing Viskores a field of the wrong size.
 - An empty `BLOCK_SELECTION` (or an empty entry of `DATASET_BLOCK_SELECTION`)
   gives the item no partitions, with or without a partitioning, as it does
   for built-in types; it is not taken for a missing array.
