@@ -25,6 +25,7 @@
 #include <fides/OutputBuilder.h>
 
 #include "CellGridIRTestUtils.h"
+#include "IRTestUtils.h"
 #include "TestUtilities.h"
 
 #include <conduit.hpp>
@@ -242,8 +243,9 @@ bool TestCellGridRoundTrip()
   const conduit::Node& part = root["items"][0]["partitions"][0];
   ok = ok && Check(part.has_child("cell_grid"), "round-trip: expected a cell_grid partition");
   ok = ok &&
-    Check(!part.has_child("coordinate_system") && !part.has_child("cell_set"),
-          "round-trip: cell_grid partition must not carry coordinate_system / cell_set");
+    Check(!part.has_child("geometry") && !part.has_child("cells") &&
+            !part.has_child("coordinate_system") && !part.has_child("cell_set"),
+          "round-trip: cell_grid partition must not carry a data set's geometry / cells");
   if (!part.has_child("cell_grid"))
   {
     return ok;
@@ -764,15 +766,7 @@ bool TestStructureErrors()
              conduit::Node& item = cgir::AddItem(b);
              cgir::AddCellGridPartition(b, item, base);
              conduit::Node& part = b.AddPartition(item);
-             const int64_t dims[3] = { 2, 2, 2 };
-             const double origin[3] = { 0.0, 0.0, 0.0 };
-             const double spacing[3] = { 1.0, 1.0, 1.0 };
-             part["coordinate_system/type"] = "uniform";
-             part["coordinate_system/dims"].set(dims, 3);
-             part["coordinate_system/origin"].set(origin, 3);
-             part["coordinate_system/spacing"].set(spacing, 3);
-             part["cell_set/type"] = "structured";
-             part["cell_set/dims"].set(dims, 3);
+             irtest::SetUniform(b, part, { 2, 2, 2 }, { 0.0, 0.0, 0.0 }, { 1.0, 1.0, 1.0 });
              fides::io::DataSetWriter writer(filename);
              writer.BeginStep();
              writer.Write(b);

@@ -35,6 +35,7 @@
 #include <fides/internal/WriterPartition.h>
 
 #include "CellGridIRTestUtils.h"
+#include "IRTestUtils.h"
 #include "TestUtilities.h"
 
 #include <adios2.h>
@@ -59,7 +60,6 @@ namespace
 
 using cgir::Check;
 using cgir::RemoveBP;
-using cgir::WrapVec;
 
 /// One item of a collection: cell-grid partitions (one option set each),
 /// or uniform-grid partitions (one density base each), or none.
@@ -76,24 +76,13 @@ using Collection = std::vector<ItemSpec>;
 void AddImage(fides::OutputBuilder& b, conduit::Node& item, double base)
 {
   conduit::Node& part = b.AddPartition(item);
-  const int64_t dims[3] = { 3, 3, 3 };
-  const double origin[3] = { 0.0, 0.0, 0.0 };
-  const double spacing[3] = { 0.1, 0.1, 0.1 };
-  part["coordinate_system/type"] = "uniform";
-  part["coordinate_system/dims"].set(dims, 3);
-  part["coordinate_system/origin"].set(origin, 3);
-  part["coordinate_system/spacing"].set(spacing, 3);
-  part["cell_set/type"] = "structured";
-  part["cell_set/dims"].set(dims, 3);
+  irtest::SetUniform(b, part, { 3, 3, 3 }, { 0.0, 0.0, 0.0 }, { 0.1, 0.1, 0.1 });
   std::vector<double> density(27);
   for (int i = 0; i < 27; ++i)
   {
     density[static_cast<size_t>(i)] = base + i;
   }
-  conduit::Node& field = part["fields"].append();
-  field["name"] = "density";
-  field["association"] = fides::FieldAssociationToString(fides::FieldAssociation::Points);
-  b.BindBuffer(field, "values", WrapVec(std::move(density)));
+  irtest::AddField(b, part, "density", fides::FieldAssociation::Points, std::move(density));
 }
 
 void AddItems(fides::OutputBuilder& b, const Collection& items)
@@ -246,8 +235,7 @@ using ExpectedStep = std::vector<Expected>;
 
 bool CheckImage(const fides::OutputBuilder& ir, const conduit::Node& part, double base)
 {
-  if (!part.has_path("coordinate_system/type") ||
-      part["coordinate_system/type"].as_string() != "uniform" || !part.has_child("fields"))
+  if (irtest::GeometryKind(part) != "uniform" || !part.has_child("fields"))
   {
     return false;
   }

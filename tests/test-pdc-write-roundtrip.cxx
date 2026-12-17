@@ -21,6 +21,7 @@
 #include <fides/IRDecode.h>
 #include <fides/OutputBuilder.h>
 
+#include "IRTestUtils.h"
 #include "TestUtilities.h"
 
 #include <conduit.hpp>
@@ -38,7 +39,6 @@
 
 using fides_test::Check;
 using fides_test::RemoveBP;
-using fides_test::WrapVec;
 
 namespace
 {
@@ -48,25 +48,14 @@ void AddUniformItem(fides::OutputBuilder& b, const std::string& name, double bas
   conduit::Node& item = b.AddItem();
   item["name"] = name;
   conduit::Node& part = b.AddPartition(item);
-  const int64_t dims[3] = { 3, 3, 3 };
-  const double origin[3] = { 0.0, 0.0, 0.0 };
-  const double spacing[3] = { 0.1, 0.1, 0.1 };
-  part["coordinate_system/type"] = "uniform";
-  part["coordinate_system/dims"].set(dims, 3);
-  part["coordinate_system/origin"].set(origin, 3);
-  part["coordinate_system/spacing"].set(spacing, 3);
-  part["cell_set/type"] = "structured";
-  part["cell_set/dims"].set(dims, 3);
+  irtest::SetUniform(b, part, { 3, 3, 3 }, { 0.0, 0.0, 0.0 }, { 0.1, 0.1, 0.1 });
 
   std::vector<double> density(27);
   for (int i = 0; i < 27; ++i)
   {
     density[i] = base + i;
   }
-  conduit::Node& field = part["fields"].append();
-  field["name"] = "density";
-  field["association"] = fides::FieldAssociationToString(fides::FieldAssociation::Points);
-  b.BindBuffer(field, "values", WrapVec(std::move(density)));
+  irtest::AddField(b, part, "density", fides::FieldAssociation::Points, std::move(density));
 }
 
 void SetTwoLevelAssembly(fides::OutputBuilder& b)
@@ -187,15 +176,18 @@ bool TestRoundTrip()
       continue;
     }
     const conduit::Node& p = item["partitions"][0];
-    ok &= Check(p["coordinate_system/type"].as_string() == "uniform", label + ": uniform coords");
-    const int64_t* dims = p["coordinate_system/dims"].as_int64_ptr();
+    ok &= Check(irtest::GeometryKind(p) == "uniform", label + ": uniform coords");
+    int64_t dims[3];
+    fides::ReadInt64Triple(p["geometry/values/dims"], dims);
     ok &= Check(dims[0] == 3 && dims[1] == 3 && dims[2] == 3, label + ": dims 3x3x3");
-    const double* spacing = p["coordinate_system/spacing"].as_float64_ptr();
+    double spacing[3];
+    fides::ReadFloat64Triple(p["geometry/values/spacing"], spacing);
     ok &= Check(std::abs(spacing[0] - 0.1) < 1e-12 && std::abs(spacing[2] - 0.1) < 1e-12,
                 label + ": spacing 0.1");
-    ok &= Check(p["cell_set/type"].as_string() == "structured", label + ": structured cells");
+    ok &= Check(irtest::CellsKind(p) == "structured", label + ": structured cells");
     ok &= Check(p.has_child("fields") && p["fields"].number_of_children() == 1 &&
-                  p["fields"][0]["name"].as_string() == "density",
+                  p["fields"][0]["name"].as_string() == "density" &&
+                  irtest::AssociationOf(p["fields"][0]) == "points",
                 label + ": density field");
     if (!p.has_child("fields") || p["fields"].number_of_children() != 1)
     {
@@ -274,18 +266,13 @@ bool TestItemsWithDifferentDims(const std::string& engine)
     for (const auto& d : dims[i])
     {
       conduit::Node& part = b.AddPartition(item);
-      const double origin[3] = { static_cast<double>(d[0]),
-                                 static_cast<double>(d[1]),
-                                 static_cast<double>(d[2]) };
-      const double spacing[3] = { 0.5 * static_cast<double>(d[0]),
-                                  0.5 * static_cast<double>(d[1]),
-                                  0.5 * static_cast<double>(d[2]) };
-      part["coordinate_system/type"] = "uniform";
-      part["coordinate_system/dims"].set(d.data(), 3);
-      part["coordinate_system/origin"].set(origin, 3);
-      part["coordinate_system/spacing"].set(spacing, 3);
-      part["cell_set/type"] = "structured";
-      part["cell_set/dims"].set(d.data(), 3);
+      const std::vector<double> origin = { static_cast<double>(d[0]),
+                                           static_cast<double>(d[1]),
+                                           static_cast<double>(d[2]) };
+      const std::vector<double> spacing = { 0.5 * static_cast<double>(d[0]),
+                                            0.5 * static_cast<double>(d[1]),
+                                            0.5 * static_cast<double>(d[2]) };
+      irtest::SetUniform(b, part, { d[0], d[1], d[2] }, origin, spacing);
     }
   }
   {
@@ -318,22 +305,21 @@ bool TestItemsWithDifferentDims(const std::string& engine)
       const auto& d = dims[i][p];
       const conduit::Node& part = item["partitions"][static_cast<conduit::index_t>(p)];
       const std::string where = label + " partition " + std::to_string(p);
-      if (!Check(part.has_path("coordinate_system/type") &&
-                   part["coordinate_system/type"].as_string() == "uniform",
-                 where + " is no uniform grid"))
+      if (!Check(irtest::GeometryKind(part) == "uniform", where + " is no uniform grid"))
       {
         ok = false;
         continue;
       }
       int64_t got[3];
-      fides::ReadInt64Triple(part["coordinate_system/dims"], got);
+      fides::ReadInt64Triple(part["geometry/values/dims"], got);
       ok &= Check(got[0] == d[0] && got[1] == d[1] && got[2] == d[2],
                   where + " has dimensions " + std::to_string(got[0]) + " " +
                     std::to_string(got[1]) + " " + std::to_string(got[2]));
       double origin[3];
       double spacing[3];
-      fides::ReadFloat64Triple(part["coordinate_system/origin"], origin);
-      fides::ReadFloat64Triple(part["coordinate_system/spacing"], spacing);
+      // The partition's origin, the whole grid's here (each starts at 0).
+      fides::ReadFloat64Triple(part["geometry/values/origin"], origin);
+      fides::ReadFloat64Triple(part["geometry/values/spacing"], spacing);
       for (size_t c = 0; c < 3; ++c)
       {
         ok &= Check(std::abs(origin[c] - static_cast<double>(d[c])) < 1e-12 &&

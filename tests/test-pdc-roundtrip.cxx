@@ -18,6 +18,7 @@
 #include <fides/FidesTypes.h>
 #include <fides/OutputBuilder.h>
 
+#include "IRTestUtils.h"
 #include "TestUtilities.h"
 
 #include <adios2.h>
@@ -195,13 +196,15 @@ bool Run()
       continue;
     }
     const conduit::Node& p = item["partitions"][0];
-    ok &= Check(p["coordinate_system/type"].as_string() == "uniform", label + ": uniform coords");
-    const int64_t* dims = p["coordinate_system/dims"].as_int64_ptr();
+    ok &= Check(irtest::GeometryKind(p) == "uniform", label + ": uniform coords");
+    int64_t dims[3];
+    fides::ReadInt64Triple(p["geometry/values/dims"], dims);
     ok &= Check(dims[0] == 3 && dims[1] == 3 && dims[2] == 3, label + ": dims 3x3x3");
-    ok &= Check(p["cell_set/type"].as_string() == "structured", label + ": structured cells");
+    ok &= Check(irtest::CellsKind(p) == "structured", label + ": structured cells");
     ok &= Check(p.has_child("fields") && p["fields"].number_of_children() == 1 &&
-                  p["fields"][0]["name"].as_string() == "density",
-                label + ": single 'density' field");
+                  p["fields"][0]["name"].as_string() == "density" &&
+                  irtest::AssociationOf(p["fields"][0]) == "points",
+                label + ": single 'density' point field");
     if (!p.has_child("fields") || p["fields"].number_of_children() != 1)
     {
       continue;

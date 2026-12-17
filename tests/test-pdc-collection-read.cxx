@@ -16,6 +16,7 @@
 #include <fides/FidesTypes.h>
 #include <fides/OutputBuilder.h>
 
+#include "IRTestUtils.h"
 #include "TestUtilities.h"
 
 #include <conduit.hpp>
@@ -171,12 +172,13 @@ bool Run(const std::string& dataDir)
       continue;
     }
     const conduit::Node& p = (*item)["partitions"][0];
-    ok &= Check(p["coordinate_system/type"].as_string() == "uniform", e.name + ": uniform coords");
-    const int64_t* dims = p["coordinate_system/dims"].as_int64_ptr();
+    ok &= Check(irtest::GeometryKind(p) == "uniform", e.name + ": uniform coords");
+    int64_t dims[3];
+    fides::ReadInt64Triple(p["geometry/values/dims"], dims);
     ok &= Check(dims[0] == 3 && dims[1] == 2 && dims[2] == 2,
                 e.name + ": dims " + std::to_string(dims[0]) + "x" + std::to_string(dims[1]) + "x" +
                   std::to_string(dims[2]) + " != 3x2x2");
-    ok &= Check(p["cell_set/type"].as_string() == "structured", e.name + ": structured cells");
+    ok &= Check(irtest::CellsKind(p) == "structured", e.name + ": structured cells");
 
     const conduit::Node* field = nullptr;
     if (p.has_child("fields"))
@@ -196,7 +198,7 @@ bool Run(const std::string& dataDir)
     {
       continue;
     }
-    ok &= Check((*field)["association"].as_string() == "points",
+    ok &= Check(irtest::AssociationOf(*field) == "points",
                 e.name + "/" + e.field + ": point association");
     fides::Buffer buf = fides::BufferFromNode(*ir, *field, "values");
     ok &=

@@ -96,24 +96,13 @@ cgir::CellGridOptions Options(double offset)
 void AddUniformPartition(fides::OutputBuilder& b, conduit::Node& item, double base)
 {
   conduit::Node& part = b.AddPartition(item);
-  const int64_t dims[3] = { 3, 3, 3 };
-  const double origin[3] = { 0.0, 0.0, 0.0 };
-  const double spacing[3] = { 0.1, 0.1, 0.1 };
-  part["coordinate_system/type"] = "uniform";
-  part["coordinate_system/dims"].set(dims, 3);
-  part["coordinate_system/origin"].set(origin, 3);
-  part["coordinate_system/spacing"].set(spacing, 3);
-  part["cell_set/type"] = "structured";
-  part["cell_set/dims"].set(dims, 3);
+  irtest::SetUniform(b, part, { 3, 3, 3 }, { 0.0, 0.0, 0.0 }, { 0.1, 0.1, 0.1 });
   std::vector<double> density(27);
   for (int i = 0; i < 27; ++i)
   {
     density[static_cast<size_t>(i)] = base + i;
   }
-  conduit::Node& field = part["fields"].append();
-  field["name"] = "density";
-  field["association"] = fides::FieldAssociationToString(fides::FieldAssociation::Points);
-  b.BindBuffer(field, "values", cgir::WrapVec(std::move(density)));
+  irtest::AddField(b, part, "density", fides::FieldAssociation::Points, std::move(density));
 }
 
 /// Per step, the options of this rank's partitions.

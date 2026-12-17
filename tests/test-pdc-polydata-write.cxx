@@ -9,15 +9,16 @@
 //============================================================================
 
 // Multi-dataset write of polydata partitions through the IR: two named
-// items, each one triangle in the polydata cell set layout
-// (cell_set/type "polydata" with polys/{offsets, connectivity}), are
-// written with fides::io::DataSetWriter, read back and compared.
+// items, each one triangle in polydata's cells (one "polygon" cell entry
+// with offsets and connectivity), are written with fides::io::DataSetWriter,
+// read back and compared.
 
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
 #include <fides/FidesTypes.h>
 #include <fides/OutputBuilder.h>
 
+#include "IRTestUtils.h"
 #include "TestUtilities.h"
 
 #include <conduit.hpp>
@@ -35,7 +36,6 @@
 
 using fides_test::Check;
 using fides_test::RemoveBP;
-using fides_test::WrapVec;
 
 namespace
 {
@@ -48,19 +48,14 @@ void AddTriangleItem(fides::OutputBuilder& b, const std::string& name, double ba
   item["name"] = name;
   conduit::Node& part = b.AddPartition(item);
 
-  part["coordinate_system/type"] = "array";
   std::vector<double> coords = { base + 0.0, 0.0, 0.0, base + 1.0, 0.0, 0.0, base + 0.0, 1.0, 0.0 };
-  b.BindBuffer(part["coordinate_system"], "values", WrapVec(std::move(coords), 3));
+  irtest::SetExplicitPoints(b, part, std::move(coords));
 
-  part["cell_set/type"] = "polydata";
-  b.BindBuffer(part["cell_set/polys"], "offsets", WrapVec<int64_t>({ 0, 3 }));
-  b.BindBuffer(part["cell_set/polys"], "connectivity", WrapVec<int64_t>({ 0, 1, 2 }));
+  irtest::SetPolyDataCells(
+    b, part, { { static_cast<int>(fides::CellShape::Triangle), { 0, 1, 2 } } });
 
   std::vector<double> density = { base + 0.0, base + 1.0, base + 2.0 };
-  conduit::Node& field = part["fields"].append();
-  field["name"] = "density";
-  field["association"] = fides::FieldAssociationToString(fides::FieldAssociation::Points);
-  b.BindBuffer(field, "values", WrapVec(std::move(density)));
+  irtest::AddField(b, part, "density", fides::FieldAssociation::Points, std::move(density));
 }
 
 template <typename T>
@@ -140,29 +135,30 @@ bool Run()
     const conduit::Node& p = item["partitions"][0];
     const double base = expectedBase[i];
 
-    ok &= Check(p["coordinate_system/type"].as_string() == "array", label + ": array coords");
+    ok &= Check(irtest::GeometryKind(p) == "array", label + ": array coords");
     ok &= BufferEquals(
-      fides::BufferFromNode(*back, p["coordinate_system"], "values"),
+      fides::BufferFromNode(*back, p["geometry"], "values"),
       std::vector<double>{ base + 0.0, 0.0, 0.0, base + 1.0, 0.0, 0.0, base + 0.0, 1.0, 0.0 },
       label + ": points");
 
-    ok &= Check(p["cell_set/type"].as_string() == "polydata", label + ": polydata cells");
-    ok &= Check(p["cell_set"].has_child("polys") && !p["cell_set"].has_child("verts") &&
-                  !p["cell_set"].has_child("lines") && !p["cell_set"].has_child("strips"),
-                label + ": only the polys role comes back");
-    if (p["cell_set"].has_child("polys"))
+    // Polydata cells: an entry of each kind with cells, here the polygons
+    // only.
+    const bool polysOnly = irtest::CellsKind(p) == "polygon";
+    ok &= Check(polysOnly, label + ": only the polygon entry comes back");
+    if (polysOnly)
     {
-      ok &= BufferEquals(fides::BufferFromNode(*back, p["cell_set/polys"], "offsets"),
+      const conduit::Node& polys = p["cells"][0];
+      ok &= BufferEquals(fides::BufferFromNode(*back, polys, "offsets"),
                          std::vector<int64_t>{ 0, 3 },
                          label + ": polys offsets");
-      ok &= BufferEquals(fides::BufferFromNode(*back, p["cell_set/polys"], "connectivity"),
+      ok &= BufferEquals(fides::BufferFromNode(*back, polys, "connectivity"),
                          std::vector<int64_t>{ 0, 1, 2 },
                          label + ": polys connectivity");
     }
 
     ok &= Check(p.has_child("fields") && p["fields"].number_of_children() == 1 &&
                   p["fields"][0]["name"].as_string() == "density" &&
-                  p["fields"][0]["association"].as_string() == "points",
+                  irtest::AssociationOf(p["fields"][0]) == "points",
                 label + ": one point field 'density'");
     if (p.has_child("fields") && p["fields"].number_of_children() == 1)
     {
