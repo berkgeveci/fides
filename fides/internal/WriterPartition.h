@@ -33,9 +33,10 @@ struct IRItem
 };
 
 /// Translate every /items/[i] of the IR (docs/dev/ir.md) into writer
-/// records. Throws for shapes the ADIOS2 writer cannot represent yet
-/// (fusion types, composite coordinates, SOA fields, constant cell types)
-/// and for items mixing data sets and cell grids.
+/// records. An array descriptor the file cannot hold as such is written as
+/// its values. Throws for shapes the ADIOS2 writer cannot represent yet
+/// (fusion types, fields of higher order, AMR boxes, octrees) and for items
+/// mixing data sets and cell grids.
 std::vector<IRItem> ItemsFromIR(const OutputBuilder& ir);
 
 /// Translate the IR's /assembly/ tree. Returns false when the IR has none.

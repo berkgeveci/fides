@@ -62,9 +62,12 @@ namespace io
 /// /assembly/ tree. An item holds data set or cell_grid partitions, not
 /// both; cell-grid items of one collection share the (unprefixed) ADIOS2
 /// attributes describing their structure, so items with the same cell
-/// attribute on the same cell type must define it identically. Fusion
-/// partitions, composite coordinates, SOA fields and constant cell types
-/// are not supported by the writer yet and throw.
+/// attribute on the same cell type must define it identically. A data
+/// set's IR is the tack layout's (geometry, cells, fields); an array
+/// descriptor the file cannot hold as such (an soa geometry, a constant
+/// array) is written as its values. Fusion partitions, fields other than
+/// point, cell and whole-data-set data, AMR boxes and octrees are not
+/// supported by the writer yet and throw.
 ///
 /// What can be written is stated by the write rules of the writer engine
 /// ("Write rules" in fides/internal/FidesWriter.h), summarized in the
