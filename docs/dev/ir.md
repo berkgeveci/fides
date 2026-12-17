@@ -486,8 +486,12 @@ plane 0 only then, and only a single partition's cells wrap around the
 torus. A point field without `values_units` holds one plane and is repeated
 for every plane. A `fides/xgc_field_following` field holds its partition's
 planes plus the next one (`extra_units: 1`) and is interpolated along the
-field lines; a mesh with such a field is rotated by half a plane. GTC data
-is periodic unless the option says otherwise.
+field lines. The mesh is rotated by half a plane when the item's
+`custom_types` lists `fides/xgc_field_following`, whether or not such a
+field was selected or is in the step, so the points do not depend on the
+fields read; an IR without `custom_types` (built by hand) is rotated when
+the partition has such a field. GTC data is periodic unless the option
+says otherwise.
 
 ## Cell grids (`cell_grid`)
 

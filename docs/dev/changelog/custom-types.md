@@ -51,8 +51,10 @@ The fusion types (`fides/xgc`, `fides/xgc_field_following`, `fides/gtc`,
 Some inputs that it used to find by field name are now explicit values:
 GTC's `num_planes` and `num_pts_per_plane` are cell set values, and XGC's
 `Psi` field uses the coordinate system's `psi_values` array and `psi_x`
-value. XGC's mesh rotation for field-following data now applies when the
-partition has a field-following field.
+value. XGC's mesh rotation for field-following data (half a plane) applies
+when the data model declares a field-following field, as before, whether or
+not that field is selected or in the step: the importer reads it from the
+item's `custom_types`.
 
 `fides::IsFusionType` is now `fides::IsCustomType` (any type containing a
 `/`), and `DataSetReader::GetCustomTypes()` lists the custom types of a data

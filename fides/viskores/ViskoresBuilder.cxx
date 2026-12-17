@@ -156,8 +156,8 @@ viskores::cont::UnknownArrayHandle MakeXYZCoordinates(const Buffer& xBuf,
 /// whole torus. The last partition keeps plane 0 only then. Only a
 /// partition that is the whole torus (a single one) has cells joining its
 /// last plane to its first. The planes of a full turn come from the
-/// optional \c delta_phi (a simulation wedge stores fewer), and a mesh with
-/// field-following fields is rotated by half a plane.
+/// optional \c delta_phi (a simulation wedge stores fewer), and the mesh of
+/// a data model with a field-following field is rotated by half a plane.
 struct XGCPlanes
 {
   viskores::Id Owned = 0;       // planes the IR holds for the partition
@@ -175,7 +175,42 @@ bool IsFieldFollowing(const conduit::Node& fieldNode)
     fieldNode["custom/type"].as_string() == "fides/xgc_field_following";
 }
 
-XGCPlanes XGCPlanesOf(const conduit::Node& partition, const metadata::MetaData& selections)
+/// Whether the mesh of a fides/xgc partition is rotated by half a plane: the
+/// data model declares a fides/xgc_field_following field (the item's
+/// custom_types), whether or not it was selected or is in the step, so the
+/// mesh does not move with the fields read. An IR without custom_types (one
+/// built by hand) decides from the partition's fields.
+bool XGCIsFieldFollowing(const conduit::Node& item, const conduit::Node& partition)
+{
+  if (item.has_child("custom_types"))
+  {
+    const conduit::Node& types = item["custom_types"];
+    for (conduit::index_t t = 0; t < types.number_of_children(); ++t)
+    {
+      if (types[t].dtype().is_string() && types[t].as_string() == "fides/xgc_field_following")
+      {
+        return true;
+      }
+    }
+    return false;
+  }
+  if (partition.has_child("fields"))
+  {
+    const conduit::Node& fields = partition["fields"];
+    for (conduit::index_t k = 0; k < fields.number_of_children(); ++k)
+    {
+      if (IsFieldFollowing(fields[k]))
+      {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+XGCPlanes XGCPlanesOf(const conduit::Node& item,
+                      const conduit::Node& partition,
+                      const metadata::MetaData& selections)
 {
   if (selections.Has(fides::keys::fusion::PLANE_INSERTION()) &&
       selections.Get<metadata::Size>(fides::keys::fusion::PLANE_INSERTION()).NumberOfItems > 0)
@@ -221,17 +256,7 @@ XGCPlanes XGCPlanesOf(const conduit::Node& partition, const metadata::MetaData& 
     planes.TotalPlanes = turn;
   }
 
-  if (partition.has_child("fields"))
-  {
-    const conduit::Node& fields = partition["fields"];
-    for (conduit::index_t k = 0; k < fields.number_of_children(); ++k)
-    {
-      if (IsFieldFollowing(fields[k]))
-      {
-        planes.PlaneOffset = 0.5;
-      }
-    }
-  }
+  planes.PlaneOffset = XGCIsFieldFollowing(item, partition) ? 0.5 : 0.0;
 
   bool periodic = false;
   if (selections.Has(fides::keys::fusion::FUSION_PERIODIC_CELLSET()))
@@ -260,8 +285,9 @@ Buffer FirstTuples(Buffer buffer, viskores::Id tuples)
   return buffer;
 }
 
-// Extrude the shared RZ plane into this block's planes; field-following
-// meshes are rotated by half a plane spacing (plane_offset).
+// Extrude the shared RZ plane into this block's planes, rotated by
+// planeOffset plane spacings (half a plane for field-following data, see
+// XGCIsFieldFollowing).
 template <typename T>
 viskores::cont::UnknownArrayHandle MakeXGCCoordinates(const Buffer& flatRZ,
                                                       viskores::Id planesOwned,
@@ -1375,6 +1401,7 @@ void CheckCustomTypes(const conduit::Node& partition)
 }
 
 viskores::cont::DataSet MaterializePartition(const OutputBuilder& ir,
+                                             const conduit::Node& item,
                                              const conduit::Node& partition,
                                              const metadata::MetaData& selections)
 {
@@ -1392,7 +1419,7 @@ viskores::cont::DataSet MaterializePartition(const OutputBuilder& ir,
   const XGCPlanes* xgc = nullptr;
   if (coordType == "fides/xgc")
   {
-    xgcPlanes = XGCPlanesOf(partition, selections);
+    xgcPlanes = XGCPlanesOf(item, partition, selections);
     xgc = &xgcPlanes;
   }
   if (partition.has_child("coordinate_system"))
@@ -1453,7 +1480,8 @@ ViskoresBuilder::ViskoresBuilder(const OutputBuilder& ir, const metadata::MetaDa
     const conduit::Node& partitions = item["partitions"];
     for (conduit::index_t j = 0; j < partitions.number_of_children(); ++j)
     {
-      this->ItemDataSets.back().push_back(MaterializePartition(ir, partitions[j], selections));
+      this->ItemDataSets.back().push_back(
+        MaterializePartition(ir, item, partitions[j], selections));
     }
   }
 }

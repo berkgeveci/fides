@@ -24,6 +24,7 @@
 #include "TestUtilities.h"
 
 #include <viskores/cont/ArrayHandleUniformPointCoordinates.h>
+#include <viskores/cont/ArrayHandleXGCCoordinates.h>
 #include <viskores/cont/CellSetSingleType.h>
 #include <viskores/cont/CellSetStructured.h>
 #include <viskores/cont/DataSet.h>
@@ -31,6 +32,7 @@
 #include <viskores/cont/PartitionedDataSet.h>
 
 #include <cmath>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -282,6 +284,206 @@ bool TestUnknownCustomTypes()
   return ok;
 }
 
+// --- Hand-built fusion IRs ---------------------------------------------------
+
+/// The message of the std::exception \c f throws, or "" when it throws
+/// nothing.
+template <typename F>
+std::string ErrorOf(F&& f)
+{
+  try
+  {
+    f();
+  }
+  catch (const std::exception& e)
+  {
+    return e.what();
+  }
+  return std::string();
+}
+
+bool Contains(const std::string& s, const std::string& part)
+{
+  return s.find(part) != std::string::npos;
+}
+
+using XGCEdit =
+  std::function<void(fides::OutputBuilder& ir, conduit::Node& item, conduit::Node& part)>;
+
+/// A hand-built fides/xgc item: \c total planes of a three-point plane (one
+/// triangle at r = 1..2, z = 0..1), one partition per (start, count) of
+/// \c groups, the units recorded without overlap and wrap. \c edit changes
+/// each partition once it is built.
+std::shared_ptr<fides::OutputBuilder> XGCIR(int64_t total,
+                                            const std::vector<std::pair<int64_t, int64_t>>& groups,
+                                            const XGCEdit& edit = {})
+{
+  auto ir = std::make_shared<fides::OutputBuilder>();
+  conduit::Node& item = ir->AddItem();
+  for (const auto& group : groups)
+  {
+    conduit::Node& part = ir->AddPartition(item);
+    conduit::Node& cs = part["coordinate_system"];
+    cs["type"] = "fides/xgc";
+    ir->BindBuffer(cs, "rz_values", fides_test::WrapVec<double>({ 1, 0, 2, 0, 1, 1 }));
+    cs["is_cylindrical"] = static_cast<conduit::uint8>(0);
+    part["cell_set/type"] = "fides/xgc";
+    ir->BindBuffer(part["cell_set"], "connectivity", fides_test::WrapVec<int32_t>({ 0, 1, 2 }));
+    part["units/start"] = static_cast<conduit::int64>(group.first);
+    part["units/count"] = static_cast<conduit::int64>(group.second);
+    part["units/total"] = static_cast<conduit::int64>(total);
+    part["units/partitions"] = static_cast<conduit::int64>(groups.size());
+    if (edit)
+    {
+      edit(*ir, item, part);
+    }
+  }
+  return ir;
+}
+
+/// Adds a field-following point field "dpot" to \c part holding its
+/// planes and the next one, with identity mapping tables of width 1.
+void AddFieldFollowing(fides::OutputBuilder& ir, conduit::Node& part)
+{
+  const int64_t planes = part["units/count"].to_int64() + 1;
+  conduit::Node& field = part["fields"].append();
+  field["name"] = "dpot";
+  field["association"] = "points";
+  ir.BindBuffer(
+    field,
+    "values",
+    fides_test::WrapVec<double>(std::vector<double>(static_cast<size_t>(3 * planes), 1)));
+  field["values_units/start"] = part["units/start"].to_int64();
+  field["values_units/count"] = static_cast<conduit::int64>(planes);
+  conduit::Node& custom = field["custom"];
+  custom["type"] = "fides/xgc_field_following";
+  for (const char* key : { "forward_indices", "reverse_indices" })
+  {
+    ir.BindBuffer(custom, key, fides_test::WrapVec<int32_t>({ 1, 2, 3 }));
+  }
+  for (const char* key : { "forward_weights", "reverse_weights" })
+  {
+    ir.BindBuffer(custom, key, fides_test::WrapVec<double>({ 1, 1, 1 }));
+  }
+}
+
+/// The points of an XGC data set (rotated: basic; otherwise XGC storage).
+std::vector<viskores::Vec3f_64> PointsOf(const viskores::cont::DataSet& ds)
+{
+  using Basic = viskores::cont::ArrayHandle<viskores::Vec3f_64>;
+  using XGC = viskores::cont::ArrayHandleXGCCoordinates<double>;
+  std::vector<viskores::Vec3f_64> result;
+  const auto data = ds.GetCoordinateSystem().GetData();
+  auto copy = [&result](const auto& portal) {
+    for (viskores::Id i = 0; i < portal.GetNumberOfValues(); ++i)
+    {
+      result.push_back(portal.Get(i));
+    }
+  };
+  if (data.IsType<Basic>())
+  {
+    copy(data.AsArrayHandle<Basic>().ReadPortal());
+  }
+  else
+  {
+    copy(data.AsArrayHandle<XGC>().ReadPortal());
+  }
+  return result;
+}
+
+/// The toroidal angle of the first point of each plane (3 points) of \c ds, in turns
+/// of 2 pi / \c total planes (so plane k without rotation is k).
+std::vector<double> PlaneAngles(const viskores::cont::DataSet& ds, viskores::Id total)
+{
+  std::vector<double> result;
+  const auto points = PointsOf(ds);
+  for (size_t i = 0; i < points.size(); i += 3)
+  {
+    const auto& p = points[i];
+    double angle = std::atan2(p[1], p[0]);
+    if (angle < -1e-9)
+    {
+      angle += 2 * M_PI;
+    }
+    result.push_back(angle * static_cast<double>(total) / (2 * M_PI));
+  }
+  return result;
+}
+
+bool Near(const std::vector<double>& a, const std::vector<double>& b)
+{
+  if (a.size() != b.size())
+  {
+    return false;
+  }
+  for (size_t i = 0; i < a.size(); ++i)
+  {
+    if (std::abs(a[i] - b[i]) > 1e-9)
+    {
+      return false;
+    }
+  }
+  return true;
+}
+
+/// The XGC mesh is rotated by half a plane when the data model declares a
+/// field-following field (items/[i]/custom_types), whether or not the
+/// partition has one; without custom_types (a hand-built IR), when the
+/// partition has one.
+bool TestXGCPlaneOffset()
+{
+  bool ok = true;
+  auto anglesOf = [](const std::shared_ptr<fides::OutputBuilder>& ir) {
+    return PlaneAngles(fides::ToViskores(*ir).GetPartition(0), 4);
+  };
+  auto declare = [](conduit::Node& item, std::vector<std::string> types) {
+    if (item.has_child("custom_types"))
+    {
+      item.remove_child("custom_types");
+    }
+    for (const auto& type : types)
+    {
+      item["custom_types"].append().set(type);
+    }
+  };
+  const std::vector<double> unrotated{ 0, 1, 2, 3 };
+  const std::vector<double> rotated{ 0.5, 1.5, 2.5, 3.5 };
+  ok &= Check(Near(anglesOf(XGCIR(4,
+                                  { { 0, 4 } },
+                                  [&](fides::OutputBuilder&, conduit::Node& item, conduit::Node&) {
+                                    declare(item, { "fides/xgc" });
+                                  })),
+                   unrotated),
+              "XGC offset: a data model without a field-following field is not rotated");
+  ok &= Check(Near(anglesOf(XGCIR(4,
+                                  { { 0, 4 } },
+                                  [&](fides::OutputBuilder&, conduit::Node& item, conduit::Node&) {
+                                    declare(item, { "fides/xgc", "fides/xgc_field_following" });
+                                  })),
+                   rotated),
+              "XGC offset: a declared field-following field rotates the mesh, unread");
+  ok &= Check(
+    Near(anglesOf(XGCIR(4,
+                        { { 0, 4 } },
+                        [&](fides::OutputBuilder& ir, conduit::Node& item, conduit::Node& part) {
+                          declare(item, { "fides/xgc" });
+                          AddFieldFollowing(ir, part);
+                        })),
+         unrotated),
+    "XGC offset: custom_types decides, not the partition's fields");
+  ok &= Check(Near(anglesOf(XGCIR(4, { { 0, 4 } })), unrotated),
+              "XGC offset: without custom_types or a field-following field, no rotation");
+  ok &=
+    Check(Near(anglesOf(XGCIR(4,
+                              { { 0, 4 } },
+                              [](fides::OutputBuilder& ir, conduit::Node&, conduit::Node& part) {
+                                AddFieldFollowing(ir, part);
+                              })),
+               rotated),
+          "XGC offset: without custom_types, a field-following field rotates the mesh");
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -307,6 +509,7 @@ int main(int argc, char** argv)
       ok &= TestCollection(src);
       ok &= TestCollectionFromViskores();
       ok &= TestUnknownCustomTypes();
+      ok &= TestXGCPlaneOffset();
     }
     catch (const std::exception& e)
     {

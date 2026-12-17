@@ -581,6 +581,67 @@ static void CheckReaderReuse(const std::string& singleBlockDataModelFile,
   }
 }
 
+// The data model declares a field-following field (dpot), so the mesh is
+// rotated by half a plane whether or not dpot is read: leaving it out of
+// FIELDS gives the same points and Phi.
+static void CheckPlaneOffsetWithoutDpot(const std::string& dataModelFile)
+{
+  auto read = [&](bool withDpot) {
+    fides::io::DataSetReader reader(dataModelFile);
+    reader.ReadMetaData();
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+    selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), fides::metadata::Bool(true));
+    if (!withDpot)
+    {
+      fides::metadata::Vector<fides::metadata::FieldInformation> fields;
+      fields.Data.emplace_back("pot0", fides::FieldAssociation::WholeDataSet);
+      selections.Set(fides::keys::FIELDS(), fields);
+    }
+    auto ir = reader.ReadDataSet(selections);
+    const conduit::Node& item = ir->GetOutputNode()["items"][0];
+    bool listed = false;
+    for (conduit::index_t t = 0; t < item["custom_types"].number_of_children(); ++t)
+    {
+      listed |= item["custom_types"][t].as_string() == "fides/xgc_field_following";
+    }
+    if (!listed)
+    {
+      throw std::runtime_error("The XGC item does not list fides/xgc_field_following.");
+    }
+    viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
+    if (output.GetNumberOfPartitions() != 1)
+      throw std::runtime_error("Expected one XGC partition.");
+    return output.GetPartition(0);
+  };
+  const viskores::cont::DataSet withDpot = read(true);
+  const viskores::cont::DataSet withoutDpot = read(false);
+  if (!withDpot.HasPointField("dpot") || withoutDpot.HasPointField("dpot"))
+    throw std::runtime_error("The FIELDS selection did not leave dpot out.");
+  CheckDataSet(withoutDpot, 4, 4, 0, true);
+  CheckPhiField(withoutDpot, 4, 0);
+  const auto a =
+    withDpot.GetCoordinateSystem().GetData().AsArrayHandle<XGCCoordinates>().ReadPortal();
+  const auto b =
+    withoutDpot.GetCoordinateSystem().GetData().AsArrayHandle<XGCCoordinates>().ReadPortal();
+  const auto phiA = withDpot.GetField("Phi")
+                      .GetData()
+                      .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                      .ReadPortal();
+  const auto phiB = withoutDpot.GetField("Phi")
+                      .GetData()
+                      .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                      .ReadPortal();
+  if (a.GetNumberOfValues() != b.GetNumberOfValues() ||
+      phiA.GetNumberOfValues() != phiB.GetNumberOfValues())
+    throw std::runtime_error("Leaving dpot out changed the XGC mesh size.");
+  for (viskores::Id i = 0; i < a.GetNumberOfValues(); ++i)
+  {
+    if (a.Get(i) != b.Get(i) || phiA.Get(i) != phiB.Get(i))
+      throw std::runtime_error("Leaving dpot out moved the XGC mesh.");
+  }
+}
+
 int main(int argc, char** argv)
 {
 #if FIDES_USE_MPI
@@ -713,6 +774,7 @@ int main(int argc, char** argv)
   }
 
   CheckMultiBlock(argv[1], argv[2]);
+  CheckPlaneOffsetWithoutDpot(argv[1]);
   CheckReaderReuse(argv[1], argv[2]);
   CheckOptionsOnlyAtImport(argv[2]);
 
