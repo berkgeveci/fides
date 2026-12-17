@@ -376,7 +376,16 @@ group:
 units/start, units/count     the partition's units
 units/total                  the number of units
 units/partitions             the number of groups
+units/overlap                int64: the units each group holds of the next
+                             (0 with a single group)
+units/wrap                   uint8: 1 when the last group's overlap
+                             continues at unit 0
 ```
+
+A consumer that relies on a particular overlap or wrap (the XGC importer
+expects each group to hold the next one's first unit, wrapped) must check
+`units/overlap` and `units/wrap` and refuse other values, rather than
+assume them.
 
 The items of a `datasets[]` collection (or the groups of a file read as
 one item each) may have custom types and a partitioning, the same or their

@@ -284,12 +284,15 @@ size_t UnitPartitioning::NumberOfPartitions(
 void UnitPartitioning::RecordUnits(conduit::Node& node,
                                    const UnitRange& group,
                                    int64_t numberOfUnits,
-                                   size_t numberOfPartitions)
+                                   size_t numberOfPartitions) const
 {
   node["start"] = static_cast<conduit::int64>(group.Start);
   node["count"] = static_cast<conduit::int64>(group.Count);
   node["total"] = static_cast<conduit::int64>(numberOfUnits);
   node["partitions"] = static_cast<conduit::int64>(numberOfPartitions);
+  // A single group has no overlap, whatever the data model says.
+  node["overlap"] = static_cast<conduit::int64>(numberOfPartitions > 1 ? this->Overlap : 0);
+  node["wrap"] = static_cast<conduit::uint8>(this->Wrap ? 1 : 0);
 }
 
 }

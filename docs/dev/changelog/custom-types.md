@@ -97,3 +97,6 @@ Rules of the new features (`docs/dev/ir.md`):
   value (they used to read repeated units). `extra_units` on a
   `"distribution": "shared"` array is refused; on an `auto` array that turns
   out shared it is ignored.
+- Every partition's `units` also records `overlap` (int64; 0 with a single
+  group) and `wrap` (uint8), so a consumer can check how the groups fit
+  together instead of assuming it.

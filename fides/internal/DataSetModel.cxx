@@ -435,7 +435,7 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
     partitions[static_cast<size_t>(i)] = &partition;
     if (this->Partitioning)
     {
-      UnitPartitioning::RecordUnits(
+      this->Partitioning->RecordUnits(
         partition["units"], units[static_cast<size_t>(i)].second, numberOfUnits, numberOfGroups);
     }
     if (i < nCoords && coordBlocks[i].number_of_children() > 0)

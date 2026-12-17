@@ -149,7 +149,9 @@ bool TestPassThroughAndUnits()
     const conduit::Node& part = parts[p];
     const conduit::Node& units = part["units"];
     ok &= Check(units["start"].to_int64() == 2 * p && units["count"].to_int64() == 3 &&
-                  units["total"].to_int64() == 4 && units["partitions"].to_int64() == 2,
+                  units["total"].to_int64() == 4 && units["partitions"].to_int64() == 2 &&
+                  units["overlap"].dtype().is_int64() && units["overlap"].to_int64() == 1 &&
+                  units["wrap"].dtype().is_uint8() && units["wrap"].to_uint8() == 1,
                 "units of partition " + std::to_string(p) + ": " + units.to_yaml());
 
     const conduit::Node& cs = part["coordinate_system"];
@@ -197,13 +199,24 @@ bool TestPassThroughAndUnits()
 bool TestGroupArithmetic()
 {
   bool ok = true;
-  auto unitsOf = [](const std::string& partitioning) {
+  // The (start, count) of every partition, and the overlap and wrap that
+  // every partition records (all must agree; -1 if they do not).
+  int64_t overlap = 0;
+  int64_t wrap = 0;
+  auto unitsOf = [&overlap, &wrap](const std::string& partitioning) {
     std::vector<std::pair<int64_t, int64_t>> result;
     auto ir = Read(XGCModel(partitioning, R"(, "distribution": "partitioned")"));
     const conduit::Node& parts = ir->GetOutputNode()["items"][0]["partitions"];
+    overlap = parts[0]["units/overlap"].to_int64();
+    wrap = parts[0]["units/wrap"].to_int64();
     for (conduit::index_t p = 0; p < parts.number_of_children(); ++p)
     {
       result.emplace_back(parts[p]["units/start"].to_int64(), parts[p]["units/count"].to_int64());
+      if (parts[p]["units/overlap"].to_int64() != overlap ||
+          parts[p]["units/wrap"].to_int64() != wrap)
+      {
+        overlap = wrap = -1;
+      }
     }
     return result;
   };
@@ -211,14 +224,21 @@ bool TestGroupArithmetic()
   ok &= Check(unitsOf(R"({"type": "unit_groups", "count": 4})") ==
                 V{ { 0, 1 }, { 1, 1 }, { 2, 1 }, { 3, 1 } },
               "constant count, group_size 1: one unit per partition");
+  ok &= Check(overlap == 0 && wrap == 0, "no overlap and no wrap are recorded");
   ok &= Check(unitsOf(R"({"type": "unit_groups", "count": 4, "group_size": 2, "overlap": 1})") ==
                 V{ { 0, 3 }, { 2, 2 } },
               "without wrap, the last group's overlap is cut at the end");
+  ok &= Check(overlap == 1 && wrap == 0, "the overlap is recorded, without wrap");
   ok &= Check(unitsOf(R"({"type": "unit_groups", "count": 4, "group_size": 3})") == V{ { 0, 4 } },
               "fewer than two groups: one partition with every unit and no overlap");
+  ok &= Check(unitsOf(R"({"type": "unit_groups", "count": 4, "group_size": 3, "overlap": 1,
+                          "wrap": true})") == V{ { 0, 4 } } &&
+                overlap == 0 && wrap == 1,
+              "a single group records no overlap, whatever the data model says");
   ok &= Check(unitsOf(R"({"type": "unit_groups", "count": 3, "group_size": 1, "overlap": 1,
                           "wrap": true})") == V{ { 0, 2 }, { 1, 2 }, { 2, 2 } },
               "wrap: the last group's overlap continues at unit 0");
+  ok &= Check(overlap == 1 && wrap == 1, "the overlap and wrap are recorded");
   return ok;
 }
 

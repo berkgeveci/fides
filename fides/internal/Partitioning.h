@@ -106,11 +106,12 @@ public:
                             DataSourcesType& sources,
                             const fides::metadata::MetaData& selections);
 
-  /// Write \c units ({start, count, total, partitions}) for \c group.
-  static void RecordUnits(conduit::Node& node,
-                          const UnitRange& group,
-                          int64_t numberOfUnits,
-                          size_t numberOfPartitions);
+  /// Write \c units ({start, count, total, partitions, overlap, wrap}) for
+  /// \c group.
+  void RecordUnits(conduit::Node& node,
+                   const UnitRange& group,
+                   int64_t numberOfUnits,
+                   size_t numberOfPartitions) const;
 
 private:
   std::unique_ptr<Value> Count;
