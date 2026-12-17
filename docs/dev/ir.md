@@ -354,6 +354,13 @@ per plane for XGC), into partitions:
                   "group_size": 2, "overlap": 1, "wrap": true }
 ```
 
+A partitioning needs a custom coordinate system and a custom cell set
+(their arrays are read per unit group); the reader refuses it with any
+other coordinate system or cell set, whose arrays would read
+`BLOCK_SELECTION` as ADIOS block ids, and in a cell grid. Fields may be
+basic arrays. `SPATIAL_SELECTION` does not apply to custom coordinates, so
+it reads every unit group of a partitioned data model.
+
 With `count` units (an integer or a value object, read once per
 `ReadDataSet`, in the selected step and in the group read, see
 `GROUP_SELECTION`) there are `count / group_size` groups, at least one;

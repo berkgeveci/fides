@@ -127,6 +127,30 @@ void DataSetModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType& so
   }
   this->ProcessCellSet(FindAndReturnObject(root, "cell_set"), sources);
 
+  // Built-in coordinate systems and cell sets read BLOCK_SELECTION as ADIOS
+  // block ids, which with a partitioning are unit group ids: their points
+  // and cells would not come from the groups' units.
+  if (this->Partitioning)
+  {
+    const auto& coordinates = root["coordinate_system"];
+    const auto& cells = root["cell_set"];
+    const bool customCoordinates = coordinates.HasMember("array") &&
+      coordinates["array"].IsObject() && coordinates["array"].HasMember("array_type") &&
+      coordinates["array"]["array_type"].IsString() &&
+      std::string(coordinates["array"]["array_type"].GetString()) == "custom";
+    const bool customCells = cells.HasMember("cell_set_type") &&
+      cells["cell_set_type"].IsString() &&
+      std::string(cells["cell_set_type"].GetString()) == "custom";
+    if (!customCoordinates || !customCells)
+    {
+      throw std::runtime_error(
+        std::string("partitioning is only supported with a custom coordinate system and a custom "
+                    "cell set (\"array_type\": \"custom\", \"cell_set_type\": \"custom\"), "
+                    "but the ") +
+        (!customCoordinates ? "coordinate system" : "cell set") + " is not custom.");
+    }
+  }
+
   if (root.HasMember("fields"))
   {
     this->ProcessFields(root["fields"], sources);

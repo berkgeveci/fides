@@ -2050,6 +2050,80 @@ bool TestCustomArrayRefused()
   return ok;
 }
 
+/// A partitioning needs a custom coordinate system and a custom cell set:
+/// built-in ones would read BLOCK_SELECTION as ADIOS block ids. It is
+/// refused when the reader is built, in a data set, in a datasets[] item and
+/// in a cell grid. A SPATIAL_SELECTION does not apply to custom coordinates,
+/// so it reads every unit group of a partitioned model.
+bool TestPartitioningNeedsCustomTypes()
+{
+  bool ok = true;
+  const std::string partitioning = R"("partitioning": {"type": "unit_groups", "count": 4},)";
+  const std::string basicCoordinates =
+    R"("coordinate_system": {"array": {"array_type": "basic", "data_source": "source",
+                                       "variable": "f"}},)";
+  const std::string customCoordinates =
+    R"("coordinate_system": {"array": {"array_type": "custom", "name": "test/units"}},)";
+  const std::string singleType =
+    R"("cell_set": {"cell_set_type": "single_type", "cell_type": "triangle",
+                    "data_source": "source", "variable": "conn"})";
+  const std::string customCells =
+    R"("cell_set": {"cell_set_type": "custom", "name": "test/units"})";
+  auto errorOf = [](const std::string& model) {
+    return ErrorOf([&] {
+      fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+    });
+  };
+  const std::string sources = R"("data_sources": [{"name": "source", "filename_mode": "input"}],)";
+
+  const std::string coordinates =
+    errorOf("{\"m\": {" + sources + partitioning + basicCoordinates + customCells + "}}");
+  ok &= Check(Contains(coordinates, "partitioning is only supported with a custom coordinate") &&
+                Contains(coordinates, "the coordinate system is not custom"),
+              "a partitioning with basic coordinates is refused: " + coordinates);
+  const std::string cells =
+    errorOf("{\"m\": {" + sources + partitioning + customCoordinates + singleType + "}}");
+  ok &= Check(Contains(cells, "partitioning is only supported") &&
+                Contains(cells, "the cell set is not custom"),
+              "a partitioning with a single-type cell set is refused: " + cells);
+  const std::string uniform =
+    errorOf("{\"m\": {" + sources + partitioning +
+            R"("coordinate_system": {"array": {"array_type": "uniform_point_coordinates",
+        "dimensions": {"source": "array", "values": [2, 2, 2]}}},
+       "cell_set": {"cell_set_type": "structured",
+                    "dimensions": {"source": "array", "values": [2, 2, 2]}}}})");
+  ok &=
+    Check(Contains(uniform, "partitioning is only supported"),
+          "a partitioning with uniform coordinates and structured cells is refused: " + uniform);
+  const std::string item = errorOf("{\"c\": {" + sources + R"("datasets": [
+      {"name": "a", )" + partitioning +
+                                   customCoordinates + customCells + R"(},
+      {"name": "b", )" + partitioning +
+                                   basicCoordinates + customCells + "}]}}");
+  ok &= Check(Contains(item, "partitioning is only supported"),
+              "a partitioning with basic coordinates in a datasets[] item is refused: " + item);
+  const std::string cellGrid =
+    errorOf("{\"g\": {" + sources + partitioning + R"("cell_attributes": [], "cell_types": []}})");
+  ok &= Check(Contains(cellGrid, "partitioning is not supported in a cell grid"),
+              "a partitioning in a cell grid is refused: " + cellGrid);
+
+  // Custom coordinates report a spatial selection as unsupported: it is
+  // ignored, and every unit group is read.
+  try
+  {
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::SPATIAL_SELECTION(),
+                   fides::metadata::SpatialBounds({ 1e9, 2e9 }, { 1e9, 2e9 }, { 1e9, 2e9 }));
+    auto ir = ReadModel(Model(), UnitsPaths(), 1, selections);
+    ok &= CheckStep(*ir, FirstItem(*ir), 1, "a spatial selection of a partitioned model");
+  }
+  catch (const std::exception& e)
+  {
+    ok &= Check(false, std::string("a spatial selection of a partitioned model: ") + e.what());
+  }
+  return ok;
+}
+
 /// The writer refuses a field with a custom block.
 bool TestWriterRefusesCustomField()
 {
@@ -2155,6 +2229,7 @@ int main(int argc, char** argv)
     ok &= TestPredefinedXGCCustomTypes();
     ok &= TestWildcardCustomRefused();
     ok &= TestCustomArrayRefused();
+    ok &= TestPartitioningNeedsCustomTypes();
     ok &= TestWriterRefusesCustomField();
     ok &= TestGXOnIR();
   }

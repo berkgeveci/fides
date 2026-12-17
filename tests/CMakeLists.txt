@@ -346,6 +346,16 @@ add_test(NAME validate-gx-min-only
   COMMAND validate-schema
   ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
   ${CMAKE_CURRENT_SOURCE_DIR}/test-gx-min-only.json)
+# Data models the reader refuses must not validate either.
+file(GLOB fides_invalid_schemas ${CMAKE_CURRENT_SOURCE_DIR}/schema-invalid/*.json)
+foreach(invalid IN LISTS fides_invalid_schemas)
+  get_filename_component(invalid_name ${invalid} NAME_WE)
+  add_test(NAME validate-invalid-${invalid_name}
+    COMMAND validate-schema
+    ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+    ${invalid}
+    --invalid)
+endforeach()
 
 add_executable(test-deprecated test-deprecated.cxx)
 target_link_libraries(test-deprecated PRIVATE fides ${MPI_LIBS})

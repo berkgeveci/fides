@@ -37,6 +37,30 @@
         "data_sources",
         "coordinate_system",
         "cell_set"
+      ],
+      "anyOf": [
+        {
+          "not": {
+            "required": [
+              "partitioning"
+            ]
+          }
+        },
+        {
+          "description": "A partitioning needs a custom coordinate system and cell set",
+          "properties": {
+            "coordinate_system": {
+              "properties": {
+                "array": {
+                  "$ref": "#/definitions/array_custom"
+                }
+              }
+            },
+            "cell_set": {
+              "$ref": "#/definitions/cellset_custom"
+            }
+          }
+        }
       ]
     },
     "data_sources_item": {

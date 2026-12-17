@@ -100,3 +100,8 @@ Rules of the new features (`docs/dev/ir.md`):
 - Every partition's `units` also records `overlap` (int64; 0 with a single
   group) and `wrap` (uint8), so a consumer can check how the groups fit
   together instead of assuming it.
+- A `partitioning` is refused, when the reader is built, unless the
+  coordinate system and the cell set are custom types (built-in ones read
+  `BLOCK_SELECTION` as ADIOS block ids, so their points and cells would not
+  come from the selected unit groups), and in a cell grid, also in the items
+  of a `datasets[]` collection.
