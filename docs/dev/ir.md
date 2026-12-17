@@ -404,10 +404,9 @@ units/wrap                   uint8: 1 when the last group's overlap
                              continues at unit 0
 ```
 
-A consumer that relies on a particular overlap or wrap (the XGC importer
-expects each group to hold the next one's first unit, wrapped) must check
+A consumer that relies on a particular overlap or wrap must check
 `units/overlap` and `units/wrap` and refuse other values, rather than
-assume them.
+assume them (the XGC importer does, see "The fusion types").
 
 The items of a `datasets[]` collection (or the groups of a file read as
 one item each) may have custom types and a partitioning, the same or their
@@ -481,8 +480,12 @@ so that its `auto` arrays read the blocks of every unit as one buffer
 | `fides/gx` | cell set | | |
 
 XGC needs a partitioning with one unit per plane (`units` on every
-partition). With several partitions, each also holds the next one's first
-plane and the last one holds plane 0 again. The data is periodic when the
+partition). With several partitions, each must also hold the next one's
+first plane and the last one plane 0 again (`"overlap": 1, "wrap": true`):
+the importer refuses several partitions whose `units/overlap` is not 1 or
+whose `units/wrap` is 0, and takes an IR without them (built by hand) to be
+so. The partitions may hold different numbers of planes (the remainder of
+`count / group_size`). The data is periodic when the
 `FUSION_PERIODIC_CELLSET` option says so, or by default when `periodic` is
 set and the stored planes cover the whole torus; the last partition keeps
 plane 0 only then, and only a single partition's cells wrap around the

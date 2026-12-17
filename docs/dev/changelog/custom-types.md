@@ -104,7 +104,10 @@ Rules of the new features (`docs/dev/ir.md`):
   out shared it is ignored.
 - Every partition's `units` also records `overlap` (int64; 0 with a single
   group) and `wrap` (uint8), so a consumer can check how the groups fit
-  together instead of assuming it.
+  together instead of assuming it. The Viskores importer refuses XGC data
+  in several partitions unless the overlap is 1 and wrap is set (each
+  partition holds the next one's first plane, and the last plane 0 again);
+  it used to build overlapping or disconnected partitions.
 - A `partitioning` is refused, when the reader is built, unless the
   coordinate system and the cell set are custom types (built-in ones read
   `BLOCK_SELECTION` as ADIOS block ids, so their points and cells would not

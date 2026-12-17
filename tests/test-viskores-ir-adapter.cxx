@@ -31,6 +31,7 @@
 #include <viskores/cont/DataSetBuilderUniform.h>
 #include <viskores/cont/PartitionedDataSet.h>
 
+#include <algorithm>
 #include <cmath>
 #include <functional>
 #include <iostream>
@@ -501,6 +502,85 @@ bool TestXGCPlaneOffset()
   return ok;
 }
 
+/// The cell layers (k for the cells from plane k to the next) of every
+/// partition of \c pds, from the planes each holds.
+std::vector<int64_t> CellLayers(const viskores::cont::PartitionedDataSet& pds, viskores::Id total)
+{
+  std::vector<int64_t> layers;
+  for (viskores::Id p = 0; p < pds.GetNumberOfPartitions(); ++p)
+  {
+    const auto& ds = pds.GetPartition(p);
+    const auto angles = PlaneAngles(ds, total);
+    const auto cells = static_cast<size_t>(ds.GetNumberOfCells());
+    for (size_t k = 0; k < cells; ++k)
+    {
+      layers.push_back(std::llround(angles[k % angles.size()]) % total);
+    }
+  }
+  std::sort(layers.begin(), layers.end());
+  return layers;
+}
+
+/// XGC unit groups: the importer needs each group to hold the next one's
+/// first plane, wrapped (units/overlap 1, units/wrap 1), refuses other
+/// values with several groups, and puts every cell layer of the torus in
+/// exactly one partition when the groups have different sizes.
+bool TestXGCUnitGroups()
+{
+  bool ok = true;
+  auto recorded = [](int64_t overlap, int64_t wrap) {
+    return [=](fides::OutputBuilder&, conduit::Node&, conduit::Node& part) {
+      part["units/overlap"] = static_cast<conduit::int64>(overlap);
+      part["units/wrap"] = static_cast<conduit::uint8>(wrap);
+    };
+  };
+  const std::string overlap0 = ErrorOf([&] {
+    fides::ToViskores(*XGCIR(4, { { 0, 2 }, { 2, 2 } }, recorded(0, 1)));
+  });
+  ok &= Check(Contains(overlap0, "overlap of 0") && Contains(overlap0, "\"overlap\": 1"),
+              "XGC groups: overlap 0 is refused: " + overlap0);
+  const std::string overlap2 = ErrorOf([&] {
+    fides::ToViskores(*XGCIR(4, { { 0, 4 }, { 2, 4 } }, recorded(2, 1)));
+  });
+  ok &= Check(Contains(overlap2, "overlap of 2"), "XGC groups: overlap 2 is refused: " + overlap2);
+  const std::string noWrap = ErrorOf([&] {
+    fides::ToViskores(*XGCIR(4, { { 0, 3 }, { 2, 2 } }, recorded(1, 0)));
+  });
+  ok &= Check(Contains(noWrap, "without wrap") && Contains(noWrap, "\"wrap\": true"),
+              "XGC groups: no wrap is refused: " + noWrap);
+  ok &= Check(ErrorOf([&] {
+                fides::ToViskores(*XGCIR(4, { { 0, 4 } }, recorded(0, 0)));
+              }).empty(),
+              "XGC groups: a single group needs no overlap or wrap");
+  ok &= Check(ErrorOf([&] {
+                fides::ToViskores(*XGCIR(4, { { 0, 3 }, { 2, 3 } }));
+              }).empty(),
+              "XGC groups: an IR without overlap and wrap is taken to have overlap 1 and wrap");
+
+  // 5 planes in groups of 2 (the first group gets the remainder): units
+  // (0, 4) and (3, 3) with overlap 1 and wrap, as the reader records them.
+  const auto unequal = XGCIR(5, { { 0, 4 }, { 3, 3 } }, recorded(1, 1));
+  const auto periodic = fides::ToViskores(*unequal);
+  ok &= Check(periodic.GetNumberOfPartitions() == 2 &&
+                periodic.GetPartition(0).GetNumberOfPoints() == 12 &&
+                periodic.GetPartition(1).GetNumberOfPoints() == 9 &&
+                periodic.GetPartition(0).GetNumberOfCells() == 3 &&
+                periodic.GetPartition(1).GetNumberOfCells() == 2,
+              "XGC groups: unequal groups keep their planes, periodic");
+  ok &= Check(Near(PlaneAngles(periodic.GetPartition(1), 5), { 3, 4, 0 }),
+              "XGC groups: the last group ends with plane 0 again");
+  ok &= Check(CellLayers(periodic, 5) == std::vector<int64_t>{ 0, 1, 2, 3, 4 },
+              "XGC groups: every cell layer once, closing the torus");
+  fides::metadata::MetaData open;
+  open.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), fides::metadata::Bool(false));
+  const auto nonPeriodic = fides::ToViskores(*unequal, open);
+  ok &= Check(nonPeriodic.GetPartition(1).GetNumberOfPoints() == 6 &&
+                nonPeriodic.GetPartition(1).GetNumberOfCells() == 1 &&
+                CellLayers(nonPeriodic, 5) == std::vector<int64_t>{ 0, 1, 2, 3 },
+              "XGC groups: non-periodic, the last group drops plane 0");
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -527,6 +607,7 @@ int main(int argc, char** argv)
       ok &= TestCollectionFromViskores();
       ok &= TestUnknownCustomTypes();
       ok &= TestXGCPlaneOffset();
+      ok &= TestXGCUnitGroups();
     }
     catch (const std::exception& e)
     {

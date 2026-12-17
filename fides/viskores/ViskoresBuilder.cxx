@@ -238,6 +238,25 @@ XGCPlanes XGCPlanesOf(const conduit::Node& item,
                              " needs a positive units/count and (r, z) pairs in rz_values.");
   }
   planes.PointsPerPlane = static_cast<viskores::Id>(rzValues / 2);
+  // With several groups, each must hold the next one's first plane and the
+  // last one plane 0 again: the cells between groups, and those closing the
+  // torus, are built from them. An IR without overlap and wrap (built by
+  // hand) is taken to be so.
+  if (partitions > 1 && units.has_child("overlap") && units["overlap"].to_int64() != 1)
+  {
+    throw std::runtime_error("Fides IR: " + partition.path() + " is of type fides/xgc with " +
+                             std::to_string(partitions) + " unit groups and an overlap of " +
+                             std::to_string(units["overlap"].to_int64()) +
+                             ": the XGC importer needs each group to hold the next group's "
+                             "first plane (a partitioning with \"overlap\": 1).");
+  }
+  if (partitions > 1 && units.has_child("wrap") && units["wrap"].to_uint8() == 0)
+  {
+    throw std::runtime_error("Fides IR: " + partition.path() + " is of type fides/xgc with " +
+                             std::to_string(partitions) +
+                             " unit groups without wrap: the XGC importer needs the last group "
+                             "to hold plane 0 again (a partitioning with \"wrap\": true).");
+  }
 
   planes.TotalPlanes = stored;
   if (cs.has_child("delta_phi"))
