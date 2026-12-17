@@ -20,8 +20,9 @@
 // model and the GX data model read on the IR alone, and that the writer
 // refuses a field with a custom block.
 //
-// usage: test-custom-partitioning <tests/data directory>
-// (run in a scratch directory; it writes its BP files there)
+// usage: test-custom-partitioning <tests/data directory> [sst]
+// (run in a scratch directory; it writes its BP files there; with "sst",
+// it streams a partitioned data model over SST instead)
 
 #include <fides/DataSetReader.h>
 #include <fides/ExternalDataRegistry.h>
@@ -42,6 +43,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -3045,6 +3047,82 @@ bool TestGXOnIR()
   return ok;
 }
 
+/// The partitioned data model of TestStaticPartitionedSteps streamed over
+/// SST, writer and reader in one process: every step reads as from the
+/// file, the static arrays written in the first step only included.
+bool TestSST()
+{
+  const std::string stream = "custom-units-sst";
+  // A contact file left by a killed run would make the reader wait for a
+  // dead writer.
+  std::error_code ec;
+  std::filesystem::remove(stream + ".sst", ec);
+  // The writer's Open waits for the reader to connect, so it runs on its
+  // own thread.
+  std::string writeError;
+  std::thread writer([&]() {
+    try
+    {
+      adios2::ADIOS adios;
+      auto io = adios.DeclareIO("write-units-sst");
+      io.SetEngine("SST");
+      DefineUnits(io, "");
+      auto engine = io.Open(stream, adios2::Mode::Write);
+      for (size_t step = 0; step < NumSteps; ++step)
+      {
+        engine.BeginStep();
+        PutUnits(io, engine, "", step);
+        engine.EndStep();
+      }
+      engine.Close();
+    }
+    catch (const std::exception& e)
+    {
+      writeError = e.what();
+    }
+  });
+
+  bool ok = true;
+  try
+  {
+    fides::DataSourceParams sourceParams{ { "engine_type", "SST" } };
+    fides::Params params{ { "source", sourceParams } };
+    fides::io::DataSetReader reader(
+      Model(), fides::io::DataSetReader::DataModelInput::JSONString, true, params);
+    const Paths paths = { { "source", stream } };
+    size_t step = 0;
+    while (true)
+    {
+      const auto status = reader.PrepareNextStep(paths);
+      if (status == fides::StepStatus::NotReady)
+      {
+        continue;
+      }
+      if (status == fides::StepStatus::EndOfStream)
+      {
+        break;
+      }
+      const std::string where = "sst, step " + std::to_string(step);
+      if (!Check(step < NumSteps, where + ": more steps than written"))
+      {
+        ok = false;
+        break;
+      }
+      auto ir = reader.ReadDataSet(paths, fides::metadata::MetaData());
+      ok &= CheckStep(*ir, FirstItem(*ir), step, where);
+      ++step;
+    }
+    ok &= Check(step == NumSteps, "sst: read " + std::to_string(step) + " steps");
+  }
+  catch (const std::exception& e)
+  {
+    ok &= Check(false, std::string("sst: read failed: ") + e.what());
+  }
+  writer.join();
+  ok &= Check(writeError.empty(), "sst: write failed: " + writeError);
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -3062,6 +3140,18 @@ int main(int argc, char** argv)
   }
   DataDir = argv[1];
   bool ok = true;
+  if (argc > 2 && std::string(argv[2]) == "sst")
+  {
+    // Registered separately, since it needs ADIOS2 with SST.
+    ok = TestSST();
+    std::cout << (ok ? "test-custom-partitioning sst passed"
+                     : "test-custom-partitioning sst FAILED")
+              << std::endl;
+#if FIDES_USE_MPI
+    MPI_Finalize();
+#endif
+    return ok ? 0 : 1;
+  }
   try
   {
     WriteUnits(UnitsFile, { "" });

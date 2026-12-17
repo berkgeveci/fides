@@ -203,6 +203,12 @@ add_test(NAME test-custom-types COMMAND test-custom-types ${CMAKE_CURRENT_SOURCE
 # and step by step) on BP files the test writes, and GetCustomTypes, GX and
 # the writer's refusal on the test data.
 fides_add_ir_test(test-custom-partitioning ARGS ${CMAKE_CURRENT_SOURCE_DIR}/data WORKDIR)
+if(ADIOS2_HAVE_SST)
+  add_test(NAME test-custom-partitioning-sst
+    COMMAND test-custom-partitioning ${CMAKE_CURRENT_SOURCE_DIR}/data sst)
+  set_tests_properties(test-custom-partitioning-sst PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-custom-partitioning-sst)
+endif()
 
 # Public IR container (fides::OutputBuilder) in isolation; no backend needed.
 add_executable(test-ir-builder test-ir-builder.cxx)
