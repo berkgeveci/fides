@@ -2050,6 +2050,136 @@ bool TestCustomArrayRefused()
   return ok;
 }
 
+/// The custom types an item of \c ir records (items/[i]/custom_types).
+std::vector<std::string> CustomTypesOf(const conduit::Node& item)
+{
+  std::vector<std::string> types;
+  if (item.has_child("custom_types"))
+  {
+    const conduit::Node& list = item["custom_types"];
+    for (conduit::index_t i = 0; i < list.number_of_children(); ++i)
+    {
+      types.push_back(list[i].as_string());
+    }
+  }
+  return types;
+}
+
+/// Every item records the custom types its data model declares, as
+/// GetCustomTypes() lists them for it, whether or not the fields with a
+/// custom block were selected or are in the step: a single data set, the
+/// items of a collection, and the predefined XGC model. An item without
+/// custom types has no custom_types.
+bool TestCustomTypesOnItems()
+{
+  bool ok = true;
+  auto attempt = [&ok](const std::string& where, const std::function<bool()>& check) {
+    try
+    {
+      ok &= check();
+    }
+    catch (const std::exception& e)
+    {
+      ok &= Check(false, where + ": " + e.what());
+    }
+  };
+  const std::string model = Model(R"(,
+      {"name": "g", "association": "points",
+       "array": {"array_type": "basic", "data_source": "source", "variable": "f"},
+       "custom": {"name": "test/field", "values": {"k": 1}}},
+      {"name": "absent", "association": "points",
+       "array": {"array_type": "basic", "data_source": "source", "variable": "no_such_variable"},
+       "custom": {"name": "test/absent"}})");
+  const std::vector<std::string> all{ "test/absent", "test/field", "test/units" };
+  attempt("custom types, a data set", [&] {
+    fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+    reader.ReadMetaData(UnitsPaths());
+    // Only "f" is selected: the custom fields are not read.
+    fides::metadata::MetaData selections;
+    fides::metadata::Vector<fides::metadata::FieldInformation> fields;
+    fields.Data.push_back(fides::metadata::FieldInformation("f", fides::FieldAssociation::Points));
+    selections.Set(fides::keys::FIELDS(), fields);
+    auto ir = irtest::ReadStep(reader, UnitsPaths(), 1, selections);
+    const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
+    bool unread = parts.number_of_children() == 2;
+    for (conduit::index_t p = 0; unread && p < 2; ++p)
+    {
+      unread = irtest::FindField(parts[p], "g") == nullptr &&
+        irtest::FindField(parts[p], "absent") == nullptr;
+    }
+    auto all3 = irtest::ReadStep(reader, UnitsPaths(), 1);
+    return Check(unread, "custom types: the custom fields are not read") &&
+      Check(CustomTypesOf(FirstItem(*ir)) == all,
+            "custom types: the item lists the types of unselected fields") &&
+      Check(CustomTypesOf(FirstItem(*all3)) == all &&
+              std::set<std::string>(all.begin(), all.end()) == reader.GetCustomTypes(),
+            "custom types: and of a field absent from the step, as GetCustomTypes() does") &&
+      Check(FirstItem(*all3)["custom_types"].dtype().is_list() &&
+              FirstItem(*all3)["custom_types"][0].dtype().is_string(),
+            "custom types: a list of strings");
+  });
+
+  attempt("custom types, a collection", [&] {
+    const Paths paths = { { "source", GroupsFile } };
+    fides::io::DataSetReader reader(CollectionModel(),
+                                    fides::io::DataSetReader::DataModelInput::JSONString);
+    reader.ReadMetaData(paths);
+    auto ir = irtest::ReadStep(reader, paths, 1);
+    const conduit::Node* a = irtest::FindItem(*ir, "a");
+    const conduit::Node* b = irtest::FindItem(*ir, "b");
+    const conduit::Node* plain = irtest::FindItem(*ir, "plain");
+    return Check(a && CustomTypesOf(*a) == std::vector<std::string>{ "test/a" } && b &&
+                   CustomTypesOf(*b) == std::vector<std::string>{ "test/b" } && plain &&
+                   !plain->has_child("custom_types"),
+                 "custom types: each item of a collection lists its own, an ordinary one none");
+  });
+
+  attempt("custom types, groups read as items", [&] {
+    const Paths paths = { { "source", GroupsFile } };
+    fides::io::DataSetReader reader(R"({"groups": {
+      "data_sources": [{"name": "source", "filename_mode": "input"}],)" +
+                                      GroupBody("test/units", "group") + "}}",
+                                    fides::io::DataSetReader::DataModelInput::JSONString);
+    reader.ReadMetaData(paths, "a");
+    auto ir = irtest::ReadStep(reader, paths, 1);
+    bool listed = irtest::Items(*ir).number_of_children() == 2;
+    for (conduit::index_t i = 0; listed && i < 2; ++i)
+    {
+      listed = CustomTypesOf(irtest::Items(*ir)[i]) == std::vector<std::string>{ "test/units" };
+    }
+    return Check(listed, "custom types: every group read as an item lists them");
+  });
+
+  attempt("custom types, a data model without", [&] {
+    auto ir = ReadModel(SparseModel("", "", false), { { "source", SparseFile } }, 1);
+    auto plain = ReadModel(R"({"plain": {
+      "data_sources": [{"name": "source", "filename_mode": "input"}],
+      "coordinate_system": {"array": {"array_type": "basic", "data_source": "source",
+                                      "variable": "f"}},
+      "cell_set": {"cell_set_type": "single_type", "cell_type": "triangle",
+                   "data_source": "source", "variable": "conn", "static": true}}})",
+                           UnitsPaths(),
+                           1);
+    return Check(CustomTypesOf(FirstItem(*ir)) == std::vector<std::string>{ "test/units" } &&
+                   !FirstItem(*plain).has_child("custom_types"),
+                 "custom types: none recorded without custom types");
+  });
+
+  attempt("custom types, predefined XGC", [&] {
+    fides::io::DataSetReader reader(DataDir + "/xgc-attr.bp",
+                                    fides::io::DataSetReader::DataModelInput::BPFile);
+    const Paths paths = { { "3d", DataDir + "/" },
+                          { "mesh", DataDir + "/" },
+                          { "diag", DataDir + "/" } };
+    reader.ReadMetaData(paths);
+    auto ir = irtest::ReadStep(reader, paths, 0);
+    return Check(CustomTypesOf(FirstItem(*ir)) ==
+                   std::vector<std::string>{ "fides/xgc", "fides/xgc_field_following" },
+                 "custom types: the predefined XGC model lists its field-following type");
+  });
+  return ok;
+}
+
 /// A partitioning needs a custom coordinate system and a custom cell set:
 /// built-in ones would read BLOCK_SELECTION as ADIOS block ids. It is
 /// refused when the reader is built, in a data set, in a datasets[] item and
@@ -2230,6 +2360,7 @@ int main(int argc, char** argv)
     ok &= TestWildcardCustomRefused();
     ok &= TestCustomArrayRefused();
     ok &= TestPartitioningNeedsCustomTypes();
+    ok &= TestCustomTypesOnItems();
     ok &= TestWriterRefusesCustomField();
     ok &= TestGXOnIR();
   }

@@ -105,3 +105,6 @@ Rules of the new features (`docs/dev/ir.md`):
   `BLOCK_SELECTION` as ADIOS block ids, so their points and cells would not
   come from the selected unit groups), and in a cell grid, also in the items
   of a `datasets[]` collection.
+- Every item of the IR records the custom types its data model declares as
+  `items/[i]/custom_types` (a list of strings, present only when there are
+  some), including those of fields that were not selected or not read.

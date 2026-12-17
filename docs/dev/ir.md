@@ -165,6 +165,7 @@ than the one that defined a hint must ignore it.
 
 ```
 /items/[i]/name                       optional string; required when /assembly/ is present
+/items/[i]/custom_types/[t]           optional list of strings, see "Custom types and partitioning"
 /items/[i]/partitions/[j]/coordinate_system/...
                           cell_set/...
                           fields/[k]/...
@@ -343,6 +344,16 @@ its `dpot` comes from the file's field attributes, and is listed once
 `ReadMetaData` has read them (its `fides/xgc` is listed from the start).
 In a `datasets[]` collection, it lists the custom types of every item. The
 writer does not write custom types.
+
+Every item read records the custom types of its data model as
+`items/[i]/custom_types`, a list of strings (sorted, each once): the names
+`GetCustomTypes()` lists for that item's data model at the time of the read
+(its coordinate system, cell set and every field's custom block, including
+fields that were not selected or are not in the step, and for the
+predefined XGC model the field-following type once `ReadMetaData` has read
+the field attributes). So a consumer that has only the IR knows which custom
+types the data model declares, whether or not a partition carries them. An
+item without custom types has no `custom_types`.
 
 **Partitioning.** By default a partition is an ADIOS block. A data model
 may instead group units, the ADIOS blocks of its partitioned arrays (one

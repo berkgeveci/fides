@@ -612,6 +612,22 @@ public:
     return types;
   }
 
+  /// Records on \c item the custom types of \c model (docs/dev/ir.md,
+  /// "Custom types and partitioning"), as \c custom_types, when it has any.
+  static void RecordCustomTypes(const fides::datamodel::DataObjectModel& model, conduit::Node& item)
+  {
+    const auto types = model.GetCustomTypes();
+    if (types.empty())
+    {
+      return;
+    }
+    conduit::Node& list = item["custom_types"];
+    for (const auto& type : types)
+    {
+      list.append().set(type);
+    }
+  }
+
   /// Build a model for a schema body, dispatching on required members:
   /// `cell_attributes` → CellGridModel, `coordinate_system` → DataSetModel.
   /// Works for legacy bodies and `datasets[]` entry bodies alike.
@@ -1259,6 +1275,7 @@ public:
         perDataset.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(ds.Name));
         SelectItemBlocks(perDataset, ds.Name);
         this->ExpandWildcardFields(*ds.Model);
+        RecordCustomTypes(*ds.Model, item);
         this->FilterFieldsForModel(perDataset, *ds.Model);
         ds.Model->Read(paths, this->DataSources, perDataset, builder, item);
       }
@@ -1288,6 +1305,7 @@ public:
           }
           conduit::Node& item = builder.AddItem();
           item["name"] = g;
+          RecordCustomTypes(model, item);
           fides::metadata::MetaData perGroup = selections;
           perGroup.Remove(fides::keys::DATASET_SELECTION());
           perGroup.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(g));
@@ -1303,6 +1321,7 @@ public:
     // for the group read applies: the selected group, or the only group of
     // the source.
     conduit::Node& item = builder.AddItem();
+    RecordCustomTypes(model, item);
     if (selections.Has(fides::keys::DATASET_BLOCK_SELECTION()))
     {
       const auto groups = model.GetGroupNames(paths, this->DataSources);
