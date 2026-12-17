@@ -467,7 +467,14 @@ its data model groups every block of its arrays into a single partition,
 ```
 
 so that its `auto` arrays read the blocks of every unit as one buffer
-(data written as one block reads the same way).
+(data written as one block reads the same way). Its arrays and point fields
+are read as scalars (`"is_vector": "false"`; the importer flattens the
+coordinates anyway), and `BLOCK_SELECTION` `{0}` selects the whole mesh
+(other ids are refused). The importer refuses coordinates that are not
+`num_planes` x `num_pts_per_plane` points (x, y and z of the same length
+and type), a point field of another size, an `igrid` that is not at least
+two increasing 1-based point ids within a plane, and an `index_shift`
+without a shift in [0, contour size - 1] for each contour.
 
 | type | where | arrays | values |
 |---|---|---|---|

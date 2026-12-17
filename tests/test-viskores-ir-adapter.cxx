@@ -367,10 +367,8 @@ void AddFieldFollowing(fides::OutputBuilder& ir, conduit::Node& part)
   conduit::Node& field = part["fields"].append();
   field["name"] = "dpot";
   field["association"] = "points";
-  ir.BindBuffer(
-    field,
-    "values",
-    fides_test::WrapVec<double>(std::vector<double>(static_cast<size_t>(3 * planes), 1)));
+  const std::vector<double> values(static_cast<size_t>(3 * planes), 1);
+  ir.BindBuffer(field, "values", fides_test::WrapVec<double>(values));
   field["values_units/start"] = part["units/start"].to_int64();
   field["values_units/count"] = static_cast<conduit::int64>(planes);
   conduit::Node& custom = field["custom"];
@@ -741,6 +739,92 @@ bool TestFusionSizesAndTypes()
   return ok;
 }
 
+/// A hand-built fides/gtc partition: 2 planes of 7 points, two poloidal
+/// contours (igrid 1, 4, 8: points 0-1 and 3-5, each closed by a repeated
+/// first point), and a point field "b".
+std::shared_ptr<fides::OutputBuilder> GTCIR(
+  const std::function<void(fides::OutputBuilder& ir, conduit::Node& part)>& edit = {})
+{
+  auto ir = std::make_shared<fides::OutputBuilder>();
+  conduit::Node& part = ir->AddPartition(ir->AddItem());
+  std::vector<double> x, y, z;
+  const std::vector<double> radius{ 1, 1, 1, 2, 2, 2, 2 };
+  const std::vector<double> angle{ 0, 2, 0, 0, 1.5, 3, 0 };
+  for (int plane = 0; plane < 2; ++plane)
+  {
+    for (size_t i = 0; i < radius.size(); ++i)
+    {
+      x.push_back((3 + radius[i] * std::cos(angle[i])) * std::cos(plane * M_PI));
+      y.push_back((3 + radius[i] * std::cos(angle[i])) * std::sin(plane * M_PI));
+      z.push_back(radius[i] * std::sin(angle[i]));
+    }
+  }
+  conduit::Node& cs = part["coordinate_system"];
+  cs["type"] = "fides/gtc";
+  ir->BindBuffer(cs, "x_values", fides_test::WrapVec<double>(x));
+  ir->BindBuffer(cs, "y_values", fides_test::WrapVec<double>(y));
+  ir->BindBuffer(cs, "z_values", fides_test::WrapVec<double>(z));
+  conduit::Node& cells = part["cell_set"];
+  cells["type"] = "fides/gtc";
+  ir->BindBuffer(cells, "igrid", fides_test::WrapVec<int32_t>({ 1, 4, 8 }));
+  ir->BindBuffer(cells, "index_shift", fides_test::WrapVec<int32_t>({ 0, 1 }));
+  cells["num_planes"] = static_cast<conduit::int64>(2);
+  cells["num_pts_per_plane"] = static_cast<conduit::int64>(7);
+  conduit::Node& field = part["fields"].append();
+  field["name"] = "b";
+  field["association"] = "points";
+  ir->BindBuffer(field, "values", fides_test::WrapVec<double>(std::vector<double>(14, 1)));
+  if (edit)
+  {
+    edit(*ir, part);
+  }
+  return ir;
+}
+
+/// The GTC importer checks the sizes of what it reads before building the
+/// connectivity from it.
+bool TestGTCSizes()
+{
+  bool ok = true;
+  auto errorOf = [](const std::shared_ptr<fides::OutputBuilder>& ir) {
+    return ErrorOf([&] { fides::ToViskores(*ir); });
+  };
+  ok &= Check(errorOf(GTCIR()).empty(), "GTC: the hand-built partition is read");
+  using GTCEdit = std::function<void(fides::OutputBuilder&, conduit::Node&)>;
+  auto bind = [](const std::string& parent, const std::string& key, std::vector<int32_t> v) {
+    return [=](fides::OutputBuilder& ir, conduit::Node& part) {
+      ir.BindBuffer(part[parent], key, fides_test::WrapVec<int32_t>(v));
+    };
+  };
+  const std::vector<std::pair<GTCEdit, std::string>> cases{
+    { [](fides::OutputBuilder&, conduit::Node& part) { part["cell_set/num_planes"] = 3; },
+      "has 14 points, but num_planes (3) x num_pts_per_plane (7)" },
+    { [](fides::OutputBuilder&, conduit::Node& part) { part["cell_set/num_planes"] = "2"; },
+      "num_planes must be a single number" },
+    { [](fides::OutputBuilder& ir, conduit::Node& part) {
+       ir.BindBuffer(part["coordinate_system"], "y_values", fides_test::WrapVec<double>({ 1, 2 }));
+     },
+      "must have the same length and type" },
+    { bind("cell_set", "igrid", { 1 }), "igrid (1 values) must be at least two increasing" },
+    { bind("cell_set", "igrid", { 4, 1, 8 }), "igrid (3 values) must be at least two increasing" },
+    { bind("cell_set", "igrid", { 1, 4, 20 }), "within the 7 points of a plane" },
+    { bind("cell_set", "index_shift", { 0 }), "index_shift must have a shift" },
+    { bind("cell_set", "index_shift", { 0, 4 }), "index_shift must have a shift" },
+    { [](fides::OutputBuilder& ir, conduit::Node& part) {
+       ir.BindBuffer(
+         part["fields"][0], "values", fides_test::WrapVec<double>(std::vector<double>(13, 1)));
+     },
+      "point field 'b' of 13 values for 14 points" },
+  };
+  for (const auto& gtcCase : cases)
+  {
+    const std::string error = errorOf(GTCIR(gtcCase.first));
+    ok &= Check(Contains(error, gtcCase.second),
+                "GTC: expected '" + gtcCase.second + "', got: " + error);
+  }
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -769,6 +853,7 @@ int main(int argc, char** argv)
       ok &= TestXGCPlaneOffset();
       ok &= TestXGCUnitGroups();
       ok &= TestFusionSizesAndTypes();
+      ok &= TestGTCSizes();
     }
     catch (const std::exception& e)
     {

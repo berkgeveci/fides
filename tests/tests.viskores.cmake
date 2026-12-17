@@ -240,6 +240,7 @@ add_test(NAME test-gtc
   COMMAND test-gtc
     ${CMAKE_CURRENT_SOURCE_DIR}/test-gtc.json
 )
+fides_test_workdir(test-gtc)
 
 add_executable(test-gx test-gx.cxx)
 viskores_add_target_information(test-gx

@@ -10,6 +10,16 @@
     "step_information": {
       "data_source": "source"
     },
+    "partitioning": {
+      "type": "unit_groups",
+      "count": {
+        "source": "number_of_blocks",
+        "data_source": "source",
+        "variable": "x",
+        "static": true
+      },
+      "group_size": "all"
+    },
     "coordinate_system": {
       "array": {
         "array_type": "custom",
@@ -19,18 +29,21 @@
             "array_type": "basic",
             "data_source": "source",
             "variable": "x",
+            "is_vector": "false",
             "static": true
           },
           "y_values": {
             "array_type": "basic",
             "data_source": "source",
             "variable": "y",
+            "is_vector": "false",
             "static": true
           },
           "z_values": {
             "array_type": "basic",
             "data_source": "source",
             "variable": "z",
+            "is_vector": "false",
             "static": true
           }
         }
@@ -57,12 +70,14 @@
         "num_planes": {
           "source": "scalar",
           "data_source": "source",
-          "variable": "numPlanes"
+          "variable": "numPlanes",
+          "static": true
         },
         "num_pts_per_plane": {
           "source": "scalar",
           "data_source": "source",
-          "variable": "numPtsPerPlane"
+          "variable": "numPtsPerPlane",
+          "static": true
         }
       }
     },
@@ -74,6 +89,7 @@
           "array_type": "basic",
           "data_source": "source",
           "variable": "b",
+          "is_vector": "false",
           "static": true
         }
       },
@@ -83,7 +99,8 @@
         "array": {
           "array_type": "basic",
           "data_source": "source",
-          "variable": "phi"
+          "variable": "phi",
+          "is_vector": "false"
         }
       }
     ]

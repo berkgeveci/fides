@@ -36,8 +36,15 @@ one:
   `fides/xgc_field_following` custom block with the mapping tables.
 - GTC's `gtc_coordinates` and `gtc` cell set become `fides/gtc` custom types
   (arrays `x_values`, `y_values`, `z_values`; `igrid`, `index_shift`, and
-  the values `num_planes`, `num_pts_per_plane`, which were fields); GX's
-  `gx_coordinates` and `gx` cell set become `fides/gx` custom types.
+  the values `num_planes`, `num_pts_per_plane`, which were fields, marked
+  `"static": true` when they are written only in the first step), with the
+  partitioning `{"type": "unit_groups", "count": {"source":
+  "number_of_blocks", "data_source": ..., "variable": "x", "static": true},
+  "group_size": "all"}` so that data written as several ADIOS blocks still
+  reads as one mesh, and `"is_vector": "false"` on the 2-D arrays and
+  fields. `BLOCK_SELECTION` `{0}` then selects the whole mesh and other ids
+  are refused (they used to be ignored). GX's `gx_coordinates` and `gx`
+  cell set become `fides/gx` custom types.
 
 `tests/test-xgc.json`, `tests/test-gtc.json`, `tests/test-gx.json` and
 `examples/xgc/xgc-reader.json` are complete examples of the new form, and

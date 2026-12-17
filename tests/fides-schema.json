@@ -578,6 +578,9 @@
         "variable": {
           "type": "string"
         },
+        "static": {
+          "type": "boolean"
+        },
         "optional": {
           "type": "boolean"
         }

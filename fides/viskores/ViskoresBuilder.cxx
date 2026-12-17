@@ -371,10 +371,26 @@ void MaterializeCoordinateSystem(const OutputBuilder& ir,
   const std::string type = RequireChild(coordNode, "type").as_string();
   if (type == "fides/gtc")
   {
-    // GTC points are SOA x/y/z of one plane-stacked mesh; the cell set and
-    // any plane insertion follow in BuildGTC.
+    // GTC points are SOA x/y/z of one plane-stacked mesh, whatever
+    // component count the producer declared; the cell set and any plane
+    // insertion follow in BuildGTC.
     Buffer xBuf, yBuf, zBuf;
     ReadXYZBuffers(ir, coordNode, xBuf, yBuf, zBuf);
+    for (Buffer* buf : { &xBuf, &yBuf, &zBuf })
+    {
+      buf->NumValues *= static_cast<size_t>(buf->NumComponents);
+      buf->NumComponents = 1;
+    }
+    if (xBuf.NumValues != yBuf.NumValues || xBuf.NumValues != zBuf.NumValues ||
+        xBuf.Type != yBuf.Type || xBuf.Type != zBuf.Type)
+    {
+      throw std::runtime_error("ViskoresBuilder: the fides/gtc x_values, y_values and z_values "
+                               "of " +
+                               coordNode.path() + " must have the same length and type (" +
+                               std::to_string(xBuf.NumValues) + ", " +
+                               std::to_string(yBuf.NumValues) + " and " +
+                               std::to_string(zBuf.NumValues) + " values).");
+    }
     viskores::cont::UnknownArrayHandle result;
     if (xBuf.Type == DataType::Float32)
     {
@@ -933,12 +949,35 @@ void BuildGTC(const OutputBuilder& ir,
   const bool addR = SelectionFlag(selections, fides::keys::fusion::ADD_R_FIELD());
   const bool addPhi = SelectionFlag(selections, fides::keys::fusion::ADD_PHI_FIELD());
 
-  const auto origNumPlanes = static_cast<viskores::Id>(RequireChild(cs, "num_planes").to_int64());
+  const auto origNumPlanes = static_cast<viskores::Id>(RequireNumber(cs, "num_planes").to_int64());
   const auto numPtsPerPlane =
-    static_cast<viskores::Id>(RequireChild(cs, "num_pts_per_plane").to_int64());
+    static_cast<viskores::Id>(RequireNumber(cs, "num_pts_per_plane").to_int64());
   const viskores::Id numPlanes = origNumPlanes * static_cast<viskores::Id>(1 + numInsertPlanes);
+  const std::string where = "ViskoresBuilder: the fides/gtc partition " + partition.path();
+  if (origNumPlanes <= 0 || numPtsPerPlane <= 0 ||
+      ds.GetNumberOfPoints() != origNumPlanes * numPtsPerPlane)
+  {
+    throw std::runtime_error(where + " has " + std::to_string(ds.GetNumberOfPoints()) +
+                             " points, but num_planes (" + std::to_string(origNumPlanes) +
+                             ") x num_pts_per_plane (" + std::to_string(numPtsPerPlane) +
+                             ") must be the number of points, and positive.");
+  }
+  // Every point field holds a value per point (read as scalars).
+  for (viskores::IdComponent f = 0; f < ds.GetNumberOfFields(); ++f)
+  {
+    const auto& field = ds.GetField(f);
+    if (field.IsPointField() && field.GetNumberOfValues() != ds.GetNumberOfPoints())
+    {
+      throw std::runtime_error(where + " has the point field '" + field.GetName() + "' of " +
+                               std::to_string(field.GetNumberOfValues()) + " values for " +
+                               std::to_string(ds.GetNumberOfPoints()) +
+                               " points (read it with \"is_vector\": \"false\").");
+    }
+  }
 
-  // igrid is 1-based in the file.
+  // igrid is 1-based in the file: the first point of each poloidal contour
+  // and one past the last. The connectivity reads the points of each
+  // contour and, periodic, shifts each contour by its index_shift.
   viskores::cont::ArrayHandle<int> igrid;
   viskores::cont::ArrayCopy(ViskoresBuilder::MakeHandle(igridBuf), igrid);
   {
@@ -950,6 +989,28 @@ void BuildGTC(const OutputBuilder& ir,
   }
   viskores::cont::ArrayHandle<int> indexShift;
   viskores::cont::ArrayCopy(ViskoresBuilder::MakeHandle(idxShiftBuf), indexShift);
+  {
+    const auto contours = igrid.ReadPortal();
+    const auto shifts = indexShift.ReadPortal();
+    const viskores::Id n = contours.GetNumberOfValues();
+    bool fits = n >= 2 && contours.Get(0) >= 0 && contours.Get(n - 1) <= numPtsPerPlane &&
+      shifts.GetNumberOfValues() >= n - 1;
+    for (viskores::Id k = 0; fits && k + 1 < n; ++k)
+    {
+      const int size = contours.Get(k + 1) - contours.Get(k);
+      fits = size >= 1 && shifts.Get(k) >= 0 && shifts.Get(k) <= size - 1;
+    }
+    if (!fits)
+    {
+      throw std::runtime_error(where + ": igrid (" + std::to_string(n) +
+                               " values) must be at least two increasing 1-based point ids "
+                               "within the " +
+                               std::to_string(numPtsPerPlane) +
+                               " points of a plane, and index_shift must have a shift in [0, "
+                               "contour size - 1] for each of its contours (" +
+                               std::to_string(indexShift.GetNumberOfValues()) + " values).");
+    }
+  }
 
   auto coordData = ds.GetCoordinateSystem().GetData();
   if (numInsertPlanes > 0)
