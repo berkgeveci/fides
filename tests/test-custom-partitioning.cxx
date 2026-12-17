@@ -20,9 +20,10 @@
 // model and the GX data model read on the IR alone, and that the writer
 // refuses a field with a custom block.
 //
-// usage: test-custom-partitioning <tests/data directory> [sst]
+// usage: test-custom-partitioning <tests/data directory> [sst | mpi]
 // (run in a scratch directory; it writes its BP files there; with "sst",
-// it streams a partitioned data model over SST instead)
+// it streams a partitioned data model over SST instead, and with "mpi",
+// run on 2 ranks, each rank reads its own unit group)
 
 #include <fides/DataSetReader.h>
 #include <fides/ExternalDataRegistry.h>
@@ -3123,6 +3124,63 @@ bool TestSST()
   return ok;
 }
 
+#if FIDES_USE_MPI
+/// Each MPI rank reads its own unit group of a partitioned data model with
+/// BLOCK_SELECTION, through a reader on MPI_COMM_WORLD (2 ranks: one group
+/// each).
+bool TestMPI()
+{
+  const std::string filename = "custom-units-mpi.bp";
+  if (irtest::Rank() == 0)
+  {
+    WriteUnits(filename, { "" });
+  }
+  irtest::Barrier();
+  const int rank = irtest::Rank();
+  const size_t group = static_cast<size_t>(rank) % 2;
+  const std::string label = "mpi, rank " + std::to_string(rank);
+  bool ok = true;
+  try
+  {
+    fides::io::DataSetReader reader(
+      Model(), fides::io::DataSetReader::DataModelInput::JSONString, false, MPI_COMM_WORLD);
+    const Paths paths = { { "source", filename } };
+    reader.ReadMetaData(paths);
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>({ group }));
+    const std::vector<std::vector<size_t>> units{ { 0, 1, 2 }, { 2, 3, 0 } };
+    for (size_t step : { size_t{ 2 }, size_t{ 0 } })
+    {
+      const std::string where = label + ", step " + std::to_string(step);
+      auto ir = irtest::ReadStep(reader, paths, step, selections);
+      const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
+      if (!Check(parts.number_of_children() == 1, where + ": one partition"))
+      {
+        ok = false;
+        continue;
+      }
+      const conduit::Node& part = parts[0];
+      const auto& u = units[group];
+      const conduit::Node* f = irtest::FindField(part, "f");
+      ok &= Check(part["units/start"].to_int64() == static_cast<conduit::int64>(2 * group) &&
+                    part["units/count"].to_int64() == 3,
+                  where + ": the rank's unit group");
+      ok &= Check(ValuesOf(*ir, part["coordinate_system"], "geom_values") == Expected(u, GeomValue),
+                  where + ": the static partitioned array");
+      ok &= Check(f &&
+                    ValuesOf(*ir, *f, "values") ==
+                      Expected(u, [step](size_t unit, size_t i) { return FValue(step, unit, i); }),
+                  where + ": f of the step");
+    }
+  }
+  catch (const std::exception& e)
+  {
+    ok &= Check(false, label + ": " + e.what());
+  }
+  return irtest::AllRanks(ok);
+}
+#endif
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -3140,6 +3198,21 @@ int main(int argc, char** argv)
   }
   DataDir = argv[1];
   bool ok = true;
+#if FIDES_USE_MPI
+  if (argc > 2 && std::string(argv[2]) == "mpi")
+  {
+    // Registered separately, to run on 2 ranks.
+    ok = TestMPI();
+    if (irtest::Rank() == 0)
+    {
+      std::cout << (ok ? "test-custom-partitioning mpi passed"
+                       : "test-custom-partitioning mpi FAILED")
+                << std::endl;
+    }
+    MPI_Finalize();
+    return ok ? 0 : 1;
+  }
+#endif
   if (argc > 2 && std::string(argv[2]) == "sst")
   {
     // Registered separately, since it needs ADIOS2 with SST.

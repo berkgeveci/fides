@@ -209,6 +209,14 @@ if(ADIOS2_HAVE_SST)
   set_tests_properties(test-custom-partitioning-sst PROPERTIES TIMEOUT 120)
   fides_test_workdir(test-custom-partitioning-sst)
 endif()
+if(FIDES_USE_MPI)
+  add_test(NAME test-custom-partitioning-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 2 $<TARGET_FILE:test-custom-partitioning>
+      ${CMAKE_CURRENT_SOURCE_DIR}/data mpi)
+  set_tests_properties(test-custom-partitioning-mpi PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-custom-partitioning-mpi)
+endif()
 
 # Public IR container (fides::OutputBuilder) in isolation; no backend needed.
 add_executable(test-ir-builder test-ir-builder.cxx)
