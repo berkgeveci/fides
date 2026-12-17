@@ -1,0 +1,6 @@
+{"m": {"data_sources": [{"name": "source", "filename_mode": "input"}],
+  "coordinate_system": {"array": {"array_type": "basic", "data_source": "source", "variable": "v"}},
+  "cell_set": {"cell_set_type": "single_type", "cell_type": "triangle", "data_source": "source", "variable": "conn"},
+  "fields": [{"name": "f", "association": "points",
+              "array": {"array_type": "basic", "data_source": "source", "variable": "f",
+                        "optional": true}}]}}

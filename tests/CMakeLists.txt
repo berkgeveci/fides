@@ -346,7 +346,12 @@ add_test(NAME validate-gx-min-only
   COMMAND validate-schema
   ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
   ${CMAKE_CURRENT_SOURCE_DIR}/test-gx-min-only.json)
-# Data models the reader refuses must not validate either.
+add_test(NAME validate-xgc-reader-example
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${PROJECT_SOURCE_DIR}/examples/xgc/xgc-reader.json)
+# Data models the reader refuses (or whose keys it ignores, such as
+# "optional" outside a custom object) must not validate either.
 file(GLOB fides_invalid_schemas ${CMAKE_CURRENT_SOURCE_DIR}/schema-invalid/*.json)
 foreach(invalid IN LISTS fides_invalid_schemas)
   get_filename_component(invalid_name ${invalid} NAME_WE)

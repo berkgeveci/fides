@@ -167,7 +167,9 @@
       "properties": {
         "cell_set_type": {
           "type": "string",
-          "const": "structured"
+          "enum": [
+            "structured"
+          ]
         },
         "dimensions": {
           "$ref": "#/definitions/value_alltype"
@@ -188,7 +190,9 @@
       "properties": {
         "cell_set_type": {
           "type": "string",
-          "const": "single_type"
+          "enum": [
+            "single_type"
+          ]
         },
         "cell_type": {
           "type": "string",
@@ -223,16 +227,18 @@
       "properties": {
         "cell_set_type": {
           "type": "string",
-          "const": "explicit"
+          "enum": [
+            "explicit"
+          ]
         },
         "cell_types": {
-          "$ref": "#/definitions/array_alltype"
+          "$ref": "#/definitions/array_noncustom"
         },
         "number_of_vertices": {
-          "$ref": "#/definitions/array_alltype"
+          "$ref": "#/definitions/array_noncustom"
         },
         "connectivity": {
-          "$ref": "#/definitions/array_alltype"
+          "$ref": "#/definitions/array_noncustom"
         },
         "static": {
           "type": "boolean"
@@ -266,6 +272,60 @@
       "anyOf": [
         {
           "$ref": "#/definitions/array_basic"
+        },
+        {
+          "$ref": "#/definitions/array_placeholder"
+        }
+      ]
+    },
+    "array_placeholder": {
+      "description": "The array of a wildcard field, made from the file's attributes when read",
+      "type": "object",
+      "properties": {
+        "array_type": {
+          "type": "string",
+          "enum": [
+            ""
+          ]
+        },
+        "data_source": {
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "array_type",
+        "data_source"
+      ]
+    },
+    "array_noncustom": {
+      "description": "An array that is not custom: only a coordinate system's array can be",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/array_basic"
+        },
+        {
+          "$ref": "#/definitions/array_uniform_point"
+        },
+        {
+          "$ref": "#/definitions/array_cartesian_product"
+        }
+      ]
+    },
+    "array_custom_entry": {
+      "description": "An array of a custom object: not custom, and a basic one may be optional",
+      "anyOf": [
+        {
+          "$ref": "#/definitions/array_basic_optional"
+        },
+        {
+          "$ref": "#/definitions/array_uniform_point"
+        },
+        {
+          "$ref": "#/definitions/array_cartesian_product"
         }
       ]
     },
@@ -274,7 +334,58 @@
       "properties": {
         "array_type": {
           "type": "string",
-          "const": "basic"
+          "enum": [
+            "basic"
+          ]
+        },
+        "data_source": {
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
+        },
+        "static": {
+          "type": "boolean"
+        },
+        "is_vector": {
+          "type": "string",
+          "enum": [
+            "true",
+            "false",
+            "auto"
+          ]
+        },
+        "distribution": {
+          "description": "With a partitioning: how partitions read the array (default auto)",
+          "type": "string",
+          "enum": [
+            "auto",
+            "shared",
+            "partitioned"
+          ]
+        },
+        "extra_units": {
+          "description": "With a partitioning: units read after a partition's own",
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "data_source",
+        "variable",
+        "array_type"
+      ]
+    },
+    "array_basic_optional": {
+      "description": "A basic array of a custom object, which may be optional",
+      "type": "object",
+      "properties": {
+        "array_type": {
+          "type": "string",
+          "enum": [
+            "basic"
+          ]
         },
         "data_source": {
           "type": "string"
@@ -308,7 +419,7 @@
           "minimum": 0
         },
         "optional": {
-          "description": "In a custom object: leave the array out when it cannot be read",
+          "description": "Leave the array out when the source does not hold its variable",
           "type": "boolean"
         }
       },
@@ -324,7 +435,9 @@
       "properties": {
         "array_type": {
           "type": "string",
-          "const": "uniform_point_coordinates"
+          "enum": [
+            "uniform_point_coordinates"
+          ]
         },
         "dimensions": {
           "$ref": "#/definitions/value_alltype"
@@ -350,7 +463,9 @@
       "properties": {
         "array_type": {
           "type": "string",
-          "const": "cartesian_product"
+          "enum": [
+            "cartesian_product"
+          ]
         },
         "x_array": {
           "$ref": "#/definitions/array_basic"
@@ -392,7 +507,9 @@
       "properties": {
         "source": {
           "type": "string",
-          "const": "array_variable"
+          "enum": [
+            "array_variable"
+          ]
         },
         "data_source": {
           "type": "string"
@@ -414,7 +531,9 @@
       "properties": {
         "source": {
           "type": "string",
-          "const": "variable_dimensions"
+          "enum": [
+            "variable_dimensions"
+          ]
         },
         "data_source": {
           "type": "string"
@@ -449,7 +568,9 @@
       "properties": {
         "source": {
           "type": "string",
-          "const": "scalar"
+          "enum": [
+            "scalar"
+          ]
         },
         "data_source": {
           "type": "string"
@@ -474,7 +595,9 @@
       "properties": {
         "source": {
           "type": "string",
-          "const": "array"
+          "enum": [
+            "array"
+          ]
         },
         "values": {
           "type": "array",
@@ -540,6 +663,25 @@
       "required": [
         "type",
         "count"
+      ],
+      "anyOf": [
+        {
+          "properties": {
+            "group_size": {
+              "type": "integer"
+            }
+          }
+        },
+        {
+          "description": "A single group (group_size \"all\") has no overlap",
+          "properties": {
+            "overlap": {
+              "enum": [
+                0
+              ]
+            }
+          }
+        }
       ]
     },
     "count_number_of_blocks": {
@@ -577,7 +719,7 @@
     "custom_arrays": {
       "type": "object",
       "additionalProperties": {
-        "$ref": "#/definitions/array_alltype"
+        "$ref": "#/definitions/array_custom_entry"
       }
     },
     "custom_values": {
