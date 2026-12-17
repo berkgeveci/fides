@@ -85,3 +85,9 @@ Rules of the new features (`docs/dev/ir.md`):
 - An empty `BLOCK_SELECTION` (or an empty entry of `DATASET_BLOCK_SELECTION`)
   gives the item no partitions, with or without a partitioning, as it does
   for built-in types; it is not taken for a missing array.
+- A partitioned array honours `is_vector` as a shared one does: a partition
+  of N x 3 blocks reads as N tuples of 3 components with `"true"` or
+  `"auto"`, instead of 3N scalars. Without `is_vector` it still reads as
+  scalars. `DataSource::ReadMultiBlockVariable` has an overload that takes
+  an `IsVector` (the ADIOS2 and Conduit sources implement it; the default
+  implementation keeps the other overload's components, or makes scalars).

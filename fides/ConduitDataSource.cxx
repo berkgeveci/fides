@@ -833,9 +833,18 @@ std::vector<fides::RawArray> ConduitDataSource::ReadMultiBlockVariable(
   const fides::metadata::MetaData& selections,
   ReadMode mode)
 {
+  return this->ReadMultiBlockVariable(varName, selections, IsVector::Auto, mode);
+}
+
+std::vector<fides::RawArray> ConduitDataSource::ReadMultiBlockVariable(
+  const std::string& varName,
+  const fides::metadata::MetaData& selections,
+  IsVector isit,
+  ReadMode mode)
+{
   // Read the selected blocks and, like the ADIOS data source, return them as a
   // single contiguous array.
-  auto arrays = this->ReadVariable(varName, selections, IsVector::Auto, mode);
+  auto arrays = this->ReadVariable(varName, selections, isit, mode);
   if (arrays.size() <= 1)
   {
     return arrays;

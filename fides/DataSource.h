@@ -142,6 +142,32 @@ public:
     const fides::metadata::MetaData& selections,
     ReadMode mode = ReadMode::Deferred) = 0;
 
+  /// \c ReadMultiBlockVariable() with the number of components decided as
+  /// \c ReadVariable() decides it for a block: with \c IsVector::Auto, the
+  /// blocks of a 2-D variable are tuples of their last dimension; with
+  /// \c IsVector::Yes, the last dimension is the number of components
+  /// whatever the dimensions; with \c IsVector::No, the array is scalars.
+  /// The selected blocks must agree on it. The default implementation
+  /// returns the array of the other overload, as scalars with
+  /// \c IsVector::No.
+  virtual std::vector<fides::RawArray> ReadMultiBlockVariable(
+    const std::string& varName,
+    const fides::metadata::MetaData& selections,
+    IsVector isit,
+    ReadMode mode = ReadMode::Deferred)
+  {
+    auto arrays = this->ReadMultiBlockVariable(varName, selections, mode);
+    if (isit == IsVector::No)
+    {
+      for (auto& array : arrays)
+      {
+        array.NumValues *= static_cast<size_t>(array.NumComponents);
+        array.NumComponents = 1;
+      }
+    }
+    return arrays;
+  }
+
   /// Reads a scalar variable and can be used when when an
   /// actual value is needed immediately.
   virtual std::vector<fides::RawArray> GetScalarVariable(

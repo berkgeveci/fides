@@ -405,6 +405,7 @@ void ArrayBasic::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
 {
   this->ArrayBase::ProcessJSON(json, sources);
 
+  this->IsVectorGiven = json.HasMember("is_vector");
   if (json.HasMember("is_vector"))
   {
     const std::string& isVector = json["is_vector"].GetString();
@@ -652,11 +653,13 @@ std::vector<fides::RawArray> ArrayBasic::ReadUnits(
 {
   const auto& ds = sources[this->DataSourceName];
   ds->OpenSource(paths, this->DataSourceName);
+  // The units' blocks as one array, with the components is_vector gives a
+  // block (as for a shared array), or as scalars without it.
   if (!this->IsStatic)
   {
-    return ds->ReadMultiBlockVariable(this->VariableName, unitSelections);
+    return ds->ReadMultiBlockVariable(this->VariableName, unitSelections, this->UnitsIsVector());
   }
-  const DataModelBase::ReadCacheKey cacheKey(unitSelections, true, fides::io::IsVector::No);
+  const DataModelBase::ReadCacheKey cacheKey(unitSelections, true, this->UnitsIsVector());
   for (const auto& entry : this->UnitsCache)
   {
     if (entry.first == cacheKey)
@@ -666,7 +669,7 @@ std::vector<fides::RawArray> ArrayBasic::ReadUnits(
   }
   fides::metadata::MetaData firstStep = unitSelections;
   firstStep.Remove(fides::keys::STEP_SELECTION());
-  auto raw = ds->ReadMultiBlockVariable(this->VariableName, firstStep);
+  auto raw = ds->ReadMultiBlockVariable(this->VariableName, firstStep, this->UnitsIsVector());
   if (!raw.empty())
   {
     this->UnitsCache.emplace_back(cacheKey, raw);
@@ -715,7 +718,7 @@ bool ArrayBasic::HasCachedRead(const std::unordered_map<std::string, std::string
   {
     const auto units =
       this->Partitioning->UnitsToRead(entry.second, this->ExtraUnits, numberOfUnits);
-    const ReadCacheKey cacheKey(UnitSelections(selections, units), true, fides::io::IsVector::No);
+    const ReadCacheKey cacheKey(UnitSelections(selections, units), true, this->UnitsIsVector());
     if (std::none_of(this->UnitsCache.begin(),
                      this->UnitsCache.end(),
                      [&cacheKey](const auto& cached) { return cached.first == cacheKey; }))

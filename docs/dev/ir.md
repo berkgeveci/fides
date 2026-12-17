@@ -388,7 +388,12 @@ ADIOS block per unit; a partition reads the blocks of its units, plus
 `extra_units` more, as one buffer, and records `values_units: {start,
 count}`), `shared` (read whole once and bound in every partition) or `auto`
 (the default: partitioned when the array has as many blocks in the
-selected step as there are units). Partitioned arrays need block selection, which the ADIOS2 inline
+selected step as there are units). A partitioned array has the components
+its `is_vector` gives a block, as a shared array has (`"auto"`: a 2-D block
+is tuples of its last dimension); without `is_vector` it is scalars, since
+units are usually slabs of a global array (one plane per unit) rather than
+lists of tuples. The blocks of a partition's units must agree on the
+number of components. Partitioned arrays need block selection, which the ADIOS2 inline
 engine does not offer. A `"static": true` array, partitioned or shared, is
 read from the first step that holds it, whatever step is selected, as
 without a partitioning (with `auto`, whether it is partitioned is decided

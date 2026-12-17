@@ -73,6 +73,13 @@ public:
                                                       const fides::metadata::MetaData& selections,
                                                       ReadMode mode = ReadMode::Deferred) override;
 
+  /// The same, with the number of components \c isit decides (the overload
+  /// without it decides as \c IsVector::Auto).
+  std::vector<fides::RawArray> ReadMultiBlockVariable(const std::string& varName,
+                                                      const fides::metadata::MetaData& selections,
+                                                      IsVector isit,
+                                                      ReadMode mode = ReadMode::Deferred) override;
+
   // NOTE: Selections are currently ignored for data coming from Conduit
   std::vector<fides::RawArray> GetScalarVariable(
     const std::string& varName,

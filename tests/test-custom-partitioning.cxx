@@ -989,6 +989,136 @@ bool TestStaticAutoAtStep(const std::string& engine)
   return ok;
 }
 
+/// The value of component \c c of point \c i of unit \c unit of "vec".
+double VecValue(size_t unit, size_t i, size_t c)
+{
+  return 100.0 * static_cast<double>(unit) + 10.0 * static_cast<double>(i) + static_cast<double>(c);
+}
+
+/// A partitioned array whose blocks are NumPoints x 3 reads, like a shared
+/// one, with the components "is_vector" gives a block: "true" and "auto" (a
+/// 2-D block) give 3, "false" gives scalars, and so does leaving it out (a
+/// partitioned array's default). As a field and as a custom array.
+bool TestPartitionedComponents()
+{
+  bool ok = true;
+  const std::string filename = "custom-units-vector.bp";
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(filename, ec);
+    adios2::ADIOS adios;
+    auto io = adios.DeclareIO("write-vector");
+    io.SetEngine("BP5");
+    auto nunits = io.DefineVariable<std::int32_t>("nunits");
+    auto vec = io.DefineVariable<double>("vec", {}, {}, { NumPoints, 3 });
+    auto one = io.DefineVariable<double>("one", {}, {}, { NumPoints, 3 });
+    auto writer = io.Open(filename, adios2::Mode::Write);
+    writer.BeginStep();
+    writer.Put(nunits, static_cast<std::int32_t>(NumUnits), adios2::Mode::Sync);
+    for (size_t unit = 0; unit < NumUnits; ++unit)
+    {
+      std::vector<double> values;
+      for (size_t i = 0; i < NumPoints; ++i)
+      {
+        for (size_t c = 0; c < 3; ++c)
+        {
+          values.push_back(VecValue(unit, i, c));
+        }
+      }
+      writer.Put(vec, values.data(), adios2::Mode::Sync);
+      if (unit == 0)
+      {
+        writer.Put(one, values.data(), adios2::Mode::Sync);
+      }
+    }
+    writer.EndStep();
+    writer.Close();
+  }
+  auto array = [](const std::string& variable, const std::string& options) {
+    return R"({"array_type": "basic", "data_source": "source", "variable": ")" + variable + R"(")" +
+      options + "}";
+  };
+  const std::string model = R"({"vector": {
+    "data_sources": [{"name": "source", "filename_mode": "input"}],
+    "partitioning": {"type": "unit_groups",
+                     "count": {"source": "scalar", "data_source": "source", "variable": "nunits"},
+                     "group_size": 2, "overlap": 1, "wrap": true},
+    "coordinate_system": {"array": {"array_type": "custom", "name": "test/units",
+      "arrays": {"vec_true": )" +
+    array("vec", R"(, "is_vector": "true")") + R"(,
+                 "vec_auto": )" +
+    array("vec", R"(, "is_vector": "auto", "distribution": "partitioned")") + R"(,
+                 "vec_false": )" +
+    array("vec", R"(, "is_vector": "false")") + R"(,
+                 "vec_default": )" +
+    array("vec", "") + R"(,
+                 "vec_static": )" +
+    array("vec", R"(, "is_vector": "true", "static": true)") + R"(,
+                 "one_shared": )" +
+    array("one", R"(, "is_vector": "auto")") + R"(}}},
+    "cell_set": {"cell_set_type": "custom", "name": "test/units"},
+    "fields": [{"name": "vec", "association": "points",
+                "array": )" +
+    array("vec", R"(, "is_vector": "auto")") + R"(},
+               {"name": "vec_scalars", "association": "points",
+                "array": )" +
+    array("vec", R"(, "is_vector": "false")") + R"(}]}})";
+
+  const std::vector<std::vector<size_t>> units{ { 0, 1, 2 }, { 2, 3, 0 } };
+  try
+  {
+    auto ir = ReadModel(model, { { "source", filename } });
+    const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
+    if (!Check(parts.number_of_children() == 2, "components: two partitions"))
+    {
+      return false;
+    }
+    for (conduit::index_t p = 0; p < 2; ++p)
+    {
+      std::vector<double> expected;
+      for (size_t unit : units[static_cast<size_t>(p)])
+      {
+        for (size_t i = 0; i < NumPoints; ++i)
+        {
+          for (size_t c = 0; c < 3; ++c)
+          {
+            expected.push_back(VecValue(unit, i, c));
+          }
+        }
+      }
+      const std::string where = "components, partition " + std::to_string(p);
+      const conduit::Node& cs = parts[p]["coordinate_system"];
+      auto hasComponents = [&](const conduit::Node& node, const std::string& key, int n) {
+        const fides::Buffer b = fides::BufferFromNode(*ir, node, key);
+        return b.NumComponents == n && b.NumValues * static_cast<size_t>(n) == expected.size() &&
+          irtest::AsDoubles(b) == expected;
+      };
+      ok &= Check(hasComponents(cs, "vec_true", 3) && cs["vec_true_num_components"].to_int() == 3,
+                  where + ": is_vector true, 3 components");
+      ok &= Check(hasComponents(cs, "vec_auto", 3), where + ": is_vector auto, 3 components");
+      ok &= Check(hasComponents(cs, "vec_false", 1) && !cs.has_child("vec_false_num_components"),
+                  where + ": is_vector false, scalars");
+      ok &= Check(hasComponents(cs, "vec_default", 1), where + ": no is_vector, scalars");
+      ok &= Check(hasComponents(cs, "vec_static", 3), where + ": static, 3 components");
+      const fides::Buffer shared = fides::BufferFromNode(*ir, cs, "one_shared");
+      ok &= Check(shared.NumComponents == 3 && shared.NumValues == NumPoints,
+                  where + ": a shared array of one 2-D block, 3 components");
+      const conduit::Node* vecField = irtest::FindField(parts[p], "vec");
+      const conduit::Node* scalarField = irtest::FindField(parts[p], "vec_scalars");
+      ok &= Check(vecField && hasComponents(*vecField, "values", 3) &&
+                    (*vecField)["values_num_components"].to_int() == 3,
+                  where + ": a partitioned vector field");
+      ok &= Check(scalarField && hasComponents(*scalarField, "values", 1),
+                  where + ": a partitioned scalar field");
+    }
+  }
+  catch (const std::exception& e)
+  {
+    ok &= Check(false, std::string("components: ") + e.what());
+  }
+  return ok;
+}
+
 /// A custom type's values are one set for the whole read, bound in every
 /// partition: with a partitioning, BLOCK_SELECTION selects unit groups, and
 /// a value read from an array does not take them for ADIOS blocks.
@@ -1768,6 +1898,7 @@ int main(int argc, char** argv)
     ok &= TestStaticAutoAtStep("BP4");
     ok &= TestStaticAutoAtStep("BP5");
     ok &= TestValuesIgnoreBlockSelection();
+    ok &= TestPartitionedComponents();
     WriteGroups();
     ok &= TestGroups();
     ok &= TestCollection();
