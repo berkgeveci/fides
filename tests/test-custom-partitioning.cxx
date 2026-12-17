@@ -1489,6 +1489,87 @@ bool TestCollection()
   return ok;
 }
 
+/// An empty BLOCK_SELECTION reads no blocks and leaves the item without
+/// partitions (docs/dev/ir.md, "Top-level shape"), with a partitioning (no
+/// unit groups) and without one (no ADIOS blocks), and for an item of a
+/// collection through DATASET_BLOCK_SELECTION. An array that is not in the
+/// file is still an error when blocks are selected.
+bool TestEmptyBlockSelection()
+{
+  bool ok = true;
+  fides::metadata::MetaData none;
+  none.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>());
+  auto attempt = [&ok](const std::string& where, const std::function<bool()>& check) {
+    try
+    {
+      ok &= check();
+    }
+    catch (const std::exception& e)
+    {
+      ok &= Check(false, where + ": " + e.what());
+    }
+  };
+
+  attempt("empty selection, partitioned", [&] {
+    auto ir = ReadModel(Model(), UnitsPaths(), 1, none);
+    return Check(irtest::Items(*ir).number_of_children() == 1 &&
+                   irtest::Partitions(FirstItem(*ir)).number_of_children() == 0,
+                 "empty selection, partitioned: one item without partitions");
+  });
+
+  WriteSparse("BP5");
+  const Paths sparsePaths = { { "source", SparseFile } };
+  attempt("empty selection, not partitioned", [&] {
+    auto ir = ReadModel(SparseModel("", "", false), sparsePaths, 1, none);
+    return Check(irtest::Items(*ir).number_of_children() == 1 &&
+                   irtest::Partitions(FirstItem(*ir)).number_of_children() == 0,
+                 "empty selection, not partitioned: one item without partitions");
+  });
+
+  // A missing array that is not optional is still an error once blocks are
+  // selected, with a partitioning and without.
+  const std::string missing = R"(,
+        "absent": {"array_type": "basic", "data_source": "source",
+                   "variable": "no_such_variable"})";
+  attempt("empty selection, a missing array", [&] {
+    auto partitioned = ReadModel(Model("", missing), UnitsPaths(), 1, none);
+    auto plain = ReadModel(SparseModel(missing, "", false), sparsePaths, 1, none);
+    return Check(irtest::Partitions(FirstItem(*partitioned)).number_of_children() == 0 &&
+                   irtest::Partitions(FirstItem(*plain)).number_of_children() == 0,
+                 "empty selection: a missing array is not read");
+  });
+  fides::metadata::MetaData first;
+  first.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>({ 0 }));
+  const std::string partitionedError =
+    ErrorOf([&] { ReadModel(Model("", missing), UnitsPaths(), 1, first); });
+  const std::string plainError =
+    ErrorOf([&] { ReadModel(SparseModel(missing, "", false), sparsePaths, 1, first); });
+  ok &= Check(Contains(partitionedError, "array 'absent' could not be read") &&
+                Contains(plainError, "array 'absent' could not be read"),
+              "a selected block of a missing array is an error: " + partitionedError + " / " +
+                plainError);
+
+  attempt("empty selection, collection", [&] {
+    using BlockMap = fides::metadata::Map<std::string, std::vector<size_t>>;
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::DATASET_BLOCK_SELECTION(),
+                   BlockMap({ { "a", {} }, { "plain", {} } }));
+    const Paths paths = { { "source", GroupsFile } };
+    fides::io::DataSetReader reader(CollectionModel(),
+                                    fides::io::DataSetReader::DataModelInput::JSONString);
+    reader.ReadMetaData(paths);
+    auto ir = irtest::ReadStep(reader, paths, 1, selections);
+    const conduit::Node* a = irtest::FindItem(*ir, "a");
+    const conduit::Node* b = irtest::FindItem(*ir, "b");
+    const conduit::Node* plain = irtest::FindItem(*ir, "plain");
+    return Check(a && irtest::Partitions(*a).number_of_children() == 0 && b &&
+                   irtest::Partitions(*b).number_of_children() == 2 &&
+                   (!plain || irtest::Partitions(*plain).number_of_children() == 0),
+                 "empty selection, collection: the item selected with none has no partitions");
+  });
+  return ok;
+}
+
 /// GetCustomTypes() for the predefined XGC model, made from the attributes
 /// of a BP file. The field-following type of dpot comes from the wildcard
 /// field's expansion, which ReadMetaData does: before it, only the
@@ -1690,6 +1771,7 @@ int main(int argc, char** argv)
     WriteGroups();
     ok &= TestGroups();
     ok &= TestCollection();
+    ok &= TestEmptyBlockSelection();
     ok &= TestPredefinedXGCCustomTypes();
     ok &= TestWildcardCustomRefused();
     ok &= TestCustomArrayRefused();

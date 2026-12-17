@@ -82,3 +82,6 @@ Rules of the new features (`docs/dev/ir.md`):
   under its name, and `BLOCK_SELECTION` or the item's entry in
   `DATASET_BLOCK_SELECTION` selects its unit groups.
 - A custom block on a wildcard field is refused when the reader is built.
+- An empty `BLOCK_SELECTION` (or an empty entry of `DATASET_BLOCK_SELECTION`)
+  gives the item no partitions, with or without a partitioning, as it does
+  for built-in types; it is not taken for a missing array.

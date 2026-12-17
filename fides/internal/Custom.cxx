@@ -258,6 +258,24 @@ void CustomObject::Read(const std::unordered_map<std::string, std::string>& path
                         OutputBuilder& builder,
                         conduit::Node& blocks)
 {
+  // An empty selection reads no blocks (with a partitioning, no unit
+  // groups): the item has no partitions, and nothing is read.
+  size_t numberOfSelected = 0;
+  if (this->Partitioning)
+  {
+    numberOfSelected = this->Partitioning->Selected(paths, sources, selections).size();
+    if (numberOfSelected == 0)
+    {
+      return;
+    }
+  }
+  else if (selections.Has(fides::keys::BLOCK_SELECTION()) &&
+           selections.Get<fides::metadata::Vector<size_t>>(fides::keys::BLOCK_SELECTION())
+             .Data.empty())
+  {
+    return;
+  }
+
   // Each array's per-partition nodes ({values, values_num_components,
   // values_units}), or nothing for an optional array that is not there.
   std::vector<conduit::Node> arrayBlocks(this->Arrays.size());
@@ -284,7 +302,7 @@ void CustomObject::Read(const std::unordered_map<std::string, std::string>& path
   size_t numberOfPartitions = 1;
   if (this->Partitioning)
   {
-    numberOfPartitions = this->Partitioning->Selected(paths, sources, selections).size();
+    numberOfPartitions = numberOfSelected;
   }
   else
   {
