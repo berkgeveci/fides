@@ -322,8 +322,9 @@ bool CheckIRDataSet(fides::OutputBuilder& ir,
   {
     const std::string plabel = label + " partition " + std::to_string(part);
     const conduit::Node& p = (*parts)[part];
-    if (!Check(p.has_child("coordinate_system") && p.has_child("cell_set"),
-               plabel + ": coordinate_system or cell_set is missing"))
+    if (!Check(p.has_child("geometry") && p.has_child("cells") &&
+                 p["cells"].number_of_children() == 1,
+               plabel + ": geometry or the one cell entry is missing"))
     {
       ok = false;
       continue;
@@ -331,29 +332,30 @@ bool CheckIRDataSet(fides::OutputBuilder& ir,
     const auto points = testCase.Points(static_cast<size_t>(part));
     const auto cells = testCase.Cells(static_cast<size_t>(part));
     // The points: Nx3 float64, typed empty without points.
-    const conduit::Node& cs = p["coordinate_system"];
-    ok = Check(cs["type"].as_string() == "array", plabel + ": coordinate system type") && ok;
-    ok = CheckLeaf(ir, cs, "values", fides::DataType::Float64, 3 * points, plabel) && ok;
-    const fides::Buffer pts = fides::BufferFromNode(ir, cs, "values");
+    const conduit::Node& geometry = p["geometry"];
+    ok = Check(!fides::IsArrayDescriptor(geometry, "values"), plabel + ": stored points") && ok;
+    ok = CheckLeaf(ir, geometry, "values", fides::DataType::Float64, 3 * points, plabel) && ok;
+    const fides::Buffer pts = fides::BufferFromNode(ir, geometry, "values");
     ok = Check(pts.NumComponents == 3, plabel + ": points have 3 components") && ok;
     // The cells: typed empty arrays without cells.
-    const conduit::Node& cellSet = p["cell_set"];
+    const conduit::Node& entry = p["cells"][0];
     if (testCase.ExplicitCells)
     {
-      ok = Check(cellSet["type"].as_string() == "explicit", plabel + ": cell set type") && ok;
-      ok = CheckLeaf(ir, cellSet, "cell_types", fides::DataType::UInt8, cells, plabel) && ok;
-      ok =
-        CheckLeaf(ir, cellSet, "number_of_vertices", fides::DataType::Int32, cells, plabel) && ok;
+      ok = Check(entry.has_child("shape") && entry["shape"].as_string() == "mixed",
+                 plabel + ": a mixed cell entry") &&
+        ok;
+      ok = CheckLeaf(ir, entry, "cell_types", fides::DataType::UInt8, cells, plabel) && ok;
+      ok = CheckLeaf(ir, entry, "offsets", fides::DataType::Int64, cells + 1, plabel) && ok;
     }
     else
     {
-      ok = Check(cellSet["type"].as_string() == "single_type" &&
-                   cellSet["shape"].as_string() == "triangle" &&
-                   cellSet["verts_per_cell"].to_int32() == 3,
+      const fides::Buffer rows = fides::BufferFromNode(ir, entry, "connectivity");
+      ok = Check(entry.has_child("shape") && entry["shape"].as_string() == "triangle" &&
+                   rows.NumComponents == 3,
                  plabel + ": single-type triangles") &&
         ok;
     }
-    ok = CheckLeaf(ir, cellSet, "connectivity", fides::DataType::Int64, 3 * cells, plabel) && ok;
+    ok = CheckLeaf(ir, entry, "connectivity", fides::DataType::Int64, 3 * cells, plabel) && ok;
 
     // The field: an empty block of a point field reads back as absent.
     const conduit::Node* f = FindField(p, "f");
@@ -367,6 +369,7 @@ bool CheckIRDataSet(fides::OutputBuilder& ir,
       ok = false;
       continue;
     }
+    ok = Check((*f)["space/family"].as_string() == "H1", plabel + ": f is point data") && ok;
     const fides::Buffer values = fides::BufferFromNode(ir, *f, "values");
     if (!Check(values.IsValid() && values.Type == fides::DataType::Float64 &&
                  values.NumValues == points && values.NumComponents == 1,

@@ -22,6 +22,7 @@
 #include <fides/DataSetReader.h>
 #include <fides/ExternalDataRegistry.h>
 #include <fides/FidesTypes.h>
+#include <fides/IRDecode.h>
 #include <fides/Keys.h>
 #include <fides/OutputBuilder.h>
 
@@ -522,19 +523,23 @@ bool TestUnstructured()
     const std::string which = "unstructured partition " + std::to_string(p);
     const conduit::Node& part = (*Partitions(*ir))[static_cast<conduit::index_t>(p)];
     ok = ok &&
-      Check(part["coordinate_system/type"].as_string() == "array" &&
-              part["cell_set/type"].as_string() == "single_type",
+      Check(part.has_path("geometry/values") &&
+              !fides::IsArrayDescriptor(part["geometry"], "values") && part.has_child("cells") &&
+              part["cells"].number_of_children() == 1 && part["cells"][0].has_child("shape") &&
+              part["cells"][0]["shape"].as_string() == "hexahedron" &&
+              !part["cells"][0].has_child("offsets"),
             which + " should have array coordinates and single_type cells");
     if (!ok)
     {
       break;
     }
+    const fides::Buffer connectivity = fides::BufferFromNode(*ir, part["cells"][0], "connectivity");
     ok = ok &&
-      Check(TuplesAt(*ir, part["coordinate_system"], "values") == 8 &&
-              TuplesAt(*ir, part["cell_set"], "connectivity") == 8,
+      Check(TuplesAt(*ir, part["geometry"], "values") == 8 && connectivity.IsValid() &&
+              connectivity.NumValues == 1 && connectivity.NumComponents == 8,
             which + " should have 8 points and one hexahedron's connectivity");
     ok = ok &&
-      Check(ValueAt(*ir, part["coordinate_system"], "values", 0) == 2.0 * static_cast<double>(p),
+      Check(ValueAt(*ir, part["geometry"], "values", 0) == 2.0 * static_cast<double>(p),
             which + " has wrong x coordinates");
     const conduit::Node* temperature = FindChildNamed(part["fields"], "name", "temperature");
     ok = ok && Check(temperature != nullptr, which + " is missing temperature");
@@ -616,26 +621,34 @@ bool TestUniform()
     const std::string which = "uniform partition " + std::to_string(p);
     const conduit::Node& part = (*Partitions(*ir))[static_cast<conduit::index_t>(p)];
     ok = ok &&
-      Check(part["coordinate_system/type"].as_string() == "uniform" &&
-              part["cell_set/type"].as_string() == "structured",
+      Check(fides::IsArrayDescriptor(part["geometry"], "values") &&
+              part["geometry/values/kind"].as_string() == "uniform" && part.has_child("cells") &&
+              part["cells"].number_of_children() == 1 &&
+              part["cells"][0].has_path("structured/dims"),
             which + " should be a uniform structured grid");
     if (!ok)
     {
       break;
     }
     // The local extent is [start, start + dims - 1] along each axis.
-    const auto dims = part["cell_set/dims"].as_int64_array();
-    ok = ok && Check(part["cell_set"].has_child("start"), which + " should carry its block start");
+    const conduit::Node& structured = part["cells"][0]["structured"];
+    const auto dims = structured["dims"].as_int64_array();
+    ok = ok && Check(structured.has_child("start"), which + " should carry its block start");
     if (!ok)
     {
       break;
     }
-    const auto start = part["cell_set/start"].as_int64_array();
+    const auto start = structured["start"].as_int64_array();
     const std::int64_t x0 = 2 * static_cast<std::int64_t>(p);
     ok = ok &&
       Check(start[0] == x0 && start[1] == 0 && start[2] == 0 && dims[0] == 3 && dims[1] == 2 &&
               dims[2] == 2,
             which + " has the wrong extent");
+    // The partition's origin: the global origin (0) moved by start * spacing (1).
+    const auto origin = part["geometry/values/origin"].as_float64_array();
+    ok = ok &&
+      Check(origin[0] == static_cast<double>(x0) && origin[1] == 0.0 && origin[2] == 0.0,
+            which + " has the wrong origin");
     const conduit::Node* density = FindChildNamed(part["fields"], "name", "density");
     ok = ok &&
       Check(density != nullptr && TuplesAt(*ir, *density, "values") == 12,

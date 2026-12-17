@@ -32,6 +32,62 @@ def partition(node, item=0, part=0):
     return node.fetch("items").child(item).fetch("partitions").child(part)
 
 
+def geometry_kind(p):
+    """The kind of a partition's points (docs/dev/tack-layout.md): a
+    descriptor's kind, or "array" for stored points."""
+    return p["geometry/values/kind"] if p.has_path("geometry/values/kind") else "array"
+
+
+def cell_entry(p, b=0):
+    return p.fetch("cells").child(b)
+
+
+H1 = (("family", "H1"), ("order", 1))
+L2_0 = (("family", "L2"), ("order", 0))
+SPACES = {"points": H1, "cells": L2_0, "whole_dataset": (("family", "whole_dataset"),)}
+
+
+def set_space(field, association):
+    """A field's space in the tack layout's IR, for an association."""
+    for key, value in SPACES[association]:
+        field["space/" + key] = np.int32(value) if key == "order" else value
+
+
+def association_of(field):
+    """The association a field's space stands for."""
+    family = field["space/family"]
+    return {"H1": "points", "L2": "cells"}.get(family, family)
+
+
+def field_values(field):
+    """A field's values: its own, or its one cell block's."""
+    if field.has_child("cell_blocks"):
+        return field.fetch("cell_blocks").child(0)["values"]
+    return field["values"]
+
+
+def set_uniform(p, block, nx, ny, nz, origin=(0.0, 0.0, 0.0)):
+    """A block of a uniform grid stacked along z: a uniform descriptor (its
+    origin the partition's, the grid's origin moved by the start) and
+    structured cells."""
+    spacing = np.array([0.5, 1.0, 2.0])
+    start = np.array([0, 0, block * (nz - 1)], dtype=np.int64)
+    g = p["geometry"]
+    set_space(g, "points")
+    v = g["values"]
+    v["kind"] = "uniform"
+    v["dtype"] = "float64"
+    v["num_tuples"] = np.int64(nx * ny * nz)
+    v["num_components"] = np.int64(3)
+    v["dims"].set(np.array([nx, ny, nz], dtype=np.int64))
+    v["origin"].set(np.asarray(origin, dtype=np.float64) + start * spacing)
+    v["spacing"].set(spacing)
+    cell = p["cells"].append()
+    cell["shape"] = "hexahedron"
+    cell["structured/dims"].set(np.array([nx, ny, nz], dtype=np.int64))
+    cell["structured/start"].set(start)
+
+
 def test_read_structured(src):
     reader = fides.Reader(os.path.join(src, "structured.json"))
     meta = reader.read_metadata()
@@ -47,15 +103,16 @@ def test_read_structured(src):
     check(node.fetch("items").child(0).fetch("partitions").number_of_children() == 2, "2 partitions")
 
     p0 = partition(node)
-    check(p0["coordinate_system/type"] == "array", "explicit points")
-    check(p0["cell_set/type"] == "structured", "structured cells")
-    dims = p0["cell_set/dims"]
+    check(geometry_kind(p0) == "array", "explicit points")
+    check(p0.fetch("cells").number_of_children() == 1 and cell_entry(p0).has_child("structured"),
+          "structured cells")
+    dims = cell_entry(p0)["structured/dims"]
     npts = int(np.prod(dims))
-    pts = p0["coordinate_system/values"]
+    pts = p0["geometry/values"]
     check(pts.shape[0] == 3 * npts, f"points: {pts.shape} vs {npts}")
-    check(int(p0["coordinate_system/values_num_components"]) == 3, "3 components")
+    check(int(p0["geometry/values_num_components"]) == 3, "3 components")
     field = p0.fetch("fields").child(0)
-    check(field["name"] == "density" and field["association"] == "points", "field entry")
+    check(field["name"] == "density" and association_of(field) == "points", "field entry")
     density = field["values"]
     check(density.shape[0] == npts, "one density value per point")
     check(np.isfinite(density).all(), "density values are finite")
@@ -70,8 +127,7 @@ def test_read_structured(src):
     check(one.node.fetch("items").child(0).fetch("partitions").number_of_children() == 1,
           "block selection yields one partition")
     p1 = partition(one.node)
-    check(np.array_equal(p1["coordinate_system/values"],
-                         partition(node, 0, 1)["coordinate_system/values"]),
+    check(np.array_equal(p1["geometry/values"], partition(node, 0, 1)["geometry/values"]),
           "block 1 points match the full read's second partition")
     check(np.array_equal(p1.fetch("fields").child(0)["values"], partition(node, 0, 1).fetch("fields").child(0)["values"]),
           "block 1 field matches the full read's second partition")
@@ -88,8 +144,10 @@ def test_read_with_paths(src):
     check(names == ["dpot", "dpot2"], f"fields: {names}")
     data = reader.read({"fields": [("dpot", "points")]})
     p0 = partition(data.node)
-    check(p0["cell_set/type"] == "single_type", "single_type cells")
-    check(p0["cell_set/shape"] == "triangle", "triangles")
+    check(p0.fetch("cells").number_of_children() == 1 and
+          not cell_entry(p0).has_child("offsets"), "single_type cells")
+    check(cell_entry(p0)["shape"] == "triangle", "triangles")
+    check(int(cell_entry(p0)["connectivity_num_components"]) == 3, "rows of 3 corners")
     check(p0.fetch("fields").number_of_children() == 1, "field selection honoured")
 
 
@@ -109,9 +167,10 @@ def test_conduit_source(src):
     check(meta["number_of_blocks"] == 1, f"expected 1 block, got {meta}")
     data = reader.read()
     p0 = partition(data.node)
-    check(p0["coordinate_system/type"] == "uniform", "uniform coordinates")
-    check(list(p0["coordinate_system/dims"]) == [nx, ny, nz], f"dims {p0['coordinate_system/dims']}")
-    check(np.allclose(p0["coordinate_system/spacing"], [0.1, 0.1, 0.1]), "spacing from schema")
+    check(geometry_kind(p0) == "uniform", "uniform coordinates")
+    dims = p0["geometry/values/dims"]
+    check(list(dims) == [nx, ny, nz], f"dims {dims}")
+    check(np.allclose(p0["geometry/values/spacing"], [0.1, 0.1, 0.1]), "spacing from schema")
     got = p0.fetch("fields").child(0)["values"]
     check(np.array_equal(got, values), "field values served from the node")
 
@@ -124,26 +183,18 @@ def hand_built_ir():
     keep = []
     for block in range(2):
         p = item["partitions"].append()
-        cs = p["coordinate_system"]
-        cs["type"] = "uniform"
-        cs["dims"].set(np.array([nx, ny, nz], dtype=np.int64))
-        cs["origin"].set(np.array([0.0, 0.0, 0.0]))
-        cs["spacing"].set(np.array([0.5, 1.0, 2.0]))
-        cell = p["cell_set"]
-        cell["type"] = "structured"
-        cell["dims"].set(np.array([nx, ny, nz], dtype=np.int64))
-        cell["start"].set(np.array([0, 0, block * (nz - 1)], dtype=np.int64))
+        set_uniform(p, block, nx, ny, nz)
         temp = np.arange(nx * ny * nz, dtype=np.float64) + 100.0 * block
         pres = np.arange((nx - 1) * (ny - 1) * (nz - 1), dtype=np.float32) + 0.5
         keep += [temp, pres]
         f = p["fields"].append()
         f["name"] = "temperature"
-        f["association"] = "points"
+        set_space(f, "points")
         f["values"].set_external(temp)
         g = p["fields"].append()
         g["name"] = "pressure"
-        g["association"] = "cells"
-        g["values"].set_external(pres)
+        set_space(g, "cells")
+        g["cell_blocks"].append()["values"].set_external(pres)
     return ir, keep
 
 
@@ -177,14 +228,17 @@ def test_write_roundtrip():
     node = data.node
     check(node.fetch("items").child(0).fetch("partitions").number_of_children() == 2, "2 blocks")
     p1 = partition(node, 0, 1)
-    check(p1["coordinate_system/type"] == "uniform", "uniform round trip")
-    check(np.allclose(p1["coordinate_system/spacing"], [0.5, 1.0, 2.0]), "spacing")
-    check(list(p1["cell_set/start"]) == [0, 0, 1], f"start: {p1['cell_set/start']}")
+    check(geometry_kind(p1) == "uniform", "uniform round trip")
+    check(np.allclose(p1["geometry/values/spacing"], [0.5, 1.0, 2.0]), "spacing")
+    start = cell_entry(p1)["structured/start"]
+    check(list(start) == [0, 0, 1], f"start: {start}")
+    origin = p1["geometry/values/origin"]
+    check(np.allclose(origin, [0.0, 0.0, 2.0]), f"the partition's origin: {origin}")
     fields = {p1.fetch("fields").child(i)["name"]: p1.fetch("fields").child(i)
               for i in range(p1.fetch("fields").number_of_children())}
-    check(np.array_equal(fields["temperature"]["values"], keep[2]), "temperature block 1")
-    check(fields["pressure"]["association"] == "cells", "cell association kept")
-    check(np.array_equal(fields["pressure"]["values"], keep[3]), "pressure block 1")
+    check(np.array_equal(field_values(fields["temperature"]), keep[2]), "temperature block 1")
+    check(association_of(fields["pressure"]) == "cells", "cell association kept")
+    check(np.array_equal(field_values(fields["pressure"]), keep[3]), "pressure block 1")
     reader.close()
 
 
@@ -207,7 +261,7 @@ def test_write_from_data(src):
     again.set_data_source_path("source", filename)
     copy = again.read()
     p0 = partition(copy.node)
-    check(p0["coordinate_system/type"] == "array", "explicit points survive")
+    check(geometry_kind(p0) == "array", "explicit points survive")
     check(np.array_equal(p0.fetch("fields").child(0)["values"], before), "density survives")
 
 
@@ -316,13 +370,13 @@ def test_write_strided_arrays():
     for name, array in (("every_other", wide[::2]), ("column", xyz[:, 1])):
         f = p0["fields"].append()
         f["name"] = name
-        f["association"] = "points"
+        set_space(f, "points")
         f["values"].set_external(array)
     p1 = partition(ir, 0, 1)
     for name, array in (("every_other", wide[1::2]), ("column", xyz[:, 2])):
         f = p1["fields"].append()
         f["name"] = name
-        f["association"] = "points"
+        set_space(f, "points")
         f["values"].set_external(array)
 
     writer = fides.Writer(filename)
@@ -351,7 +405,7 @@ def test_write_rejects_mismatched_sizes():
     short = np.arange(7, dtype=np.float64)
     f = partition(ir)["fields"].append()
     f["name"] = "short"
-    f["association"] = "points"
+    set_space(f, "points")
     f["values"].set_external(short)
     filename = "python-short-field.bp"
     shutil.rmtree(filename, ignore_errors=True)
@@ -444,7 +498,7 @@ def test_write_whole_dataset_field():
     for block, summary in enumerate(summaries):
         f = partition(ir, 0, block)["fields"].append()
         f["name"] = "summary"
-        f["association"] = "whole_dataset"
+        set_space(f, "whole_dataset")
         f["values"].set_external(summary)
     writer = fides.Writer(filename)
     writer.begin_step()
@@ -460,7 +514,8 @@ def test_write_whole_dataset_field():
     data = reader.read({"fields": ["summary"]})
     for block, summary in enumerate(summaries):
         fields = partition(data.node, 0, block).fetch("fields")
-        check(fields.number_of_children() == 1 and fields.child(0)["association"] == "whole_dataset",
+        check(fields.number_of_children() == 1 and
+              fields.child(0)["space/family"] == "whole_dataset",
               f"block {block}: one whole-dataset field")
         # (Conduit hands a one-element leaf back as a scalar.)
         check(np.array_equal(np.atleast_1d(fields.child(0)["values"]), summary),
@@ -536,10 +591,12 @@ def test_write_strided_geometry_metadata():
     filename = "python-strided-origin.bp"
     shutil.rmtree(filename, ignore_errors=True)
     ir, keep = hand_built_ir()
-    wide = np.array([10.0, -99.0, 20.0, -99.0, 30.0, -99.0])
+    # The partitions' origins: [10, 20, 30] moved by each block's start.
+    wides = [np.array([10.0, -99.0, 20.0, -99.0, 30.0 + 2.0 * block, -99.0])
+             for block in range(2)]
     for block in range(2):
-        cs = partition(ir, 0, block)["coordinate_system"]
-        cs.fetch("origin").set_external(wide[::2])
+        values = partition(ir, 0, block)["geometry/values"]
+        values.fetch("origin").set_external(wides[block][::2])
     writer = fides.Writer(filename)
     writer.begin_step()
     writer.write(ir)
@@ -551,8 +608,8 @@ def test_write_strided_geometry_metadata():
     reader.read_metadata()
     data = reader.read()
     for block in range(2):
-        origin = partition(data.node, 0, block)["coordinate_system/origin"]
-        check(np.array_equal(origin, [10.0, 20.0, 30.0]),
+        origin = partition(data.node, 0, block)["geometry/values/origin"]
+        check(np.array_equal(origin, [10.0, 20.0, 30.0 + 2.0 * block]),
               f"block {block}: strided origin written by value, got {origin}")
 
 
@@ -565,20 +622,20 @@ def test_array_outlives_read(src):
     model = os.path.join(src, "structured.json")
     reference = fides.Reader(model).read()
     expected = partition(reference.node).fetch("fields").child(0)["values"].copy()
-    expected_points = partition(reference.node)["coordinate_system/values"].copy()
+    expected_points = partition(reference.node)["geometry/values"].copy()
 
     def read_arrays():
         data = fides.Reader(model).read()
         return (data.array(FIELD0),
-                data.array("items/[0]/partitions/[0]/coordinate_system/values"),
-                data.array("items/0/partitions/0/cell_set/dims"))
+                data.array("items/[0]/partitions/[0]/geometry/values"),
+                data.array("items/0/partitions/0/cells/0/structured/dims"))
 
     density, points, dims = read_arrays()
     churn(expected.nbytes)
     check(np.array_equal(density, expected), "Data.array stays valid after its Data and Reader")
     check(points.shape == (expected_points.size // 3, 3), f"points shaped (n, 3): {points.shape}")
     check(np.array_equal(points.ravel(), expected_points), "points values")
-    check(list(dims) == list(partition(reference.node)["cell_set/dims"]),
+    check(list(dims) == list(cell_entry(partition(reference.node))["structured/dims"]),
           "a small leaf stored in the node itself (dims) outlives the Data too")
     check(not density.flags.writeable, "IR arrays are read-only")
     check(density.base is not None, "the array's base holds its owner")
@@ -586,7 +643,7 @@ def test_array_outlives_read(src):
     data = fides.Reader(model).read()
     for path, error in (("items/0/partitions/9/fields", KeyError),
                         ("items/0/partitions/0/fields/0", KeyError),
-                        ("items/0/partitions/0/cell_set/type", TypeError),
+                        ("items/0/partitions/0/cells/0/shape", TypeError),
                         ("", KeyError)):
         try:
             data.array(path)
@@ -624,23 +681,15 @@ def test_array_pins_only_its_buffer(src):
 
 def uniform_partition(ir, item, block, nx=4, ny=3, nz=2):
     p = ir.add_partition(item)
-    cs = p["coordinate_system"]
-    cs["type"] = "uniform"
-    cs["dims"].set(np.array([nx, ny, nz], dtype=np.int64))
-    cs["origin"].set(np.array([0.0, 0.0, 0.0]))
-    cs["spacing"].set(np.array([0.5, 1.0, 2.0]))
-    cell = p["cell_set"]
-    cell["type"] = "structured"
-    cell["dims"].set(np.array([nx, ny, nz], dtype=np.int64))
-    cell["start"].set(np.array([0, 0, block * (nz - 1)], dtype=np.int64))
+    set_uniform(p, block, nx, ny, nz)
     return p
 
 
 def add_field(ir, p, name, association, values):
     f = p["fields"].append()
     f["name"] = name
-    f["association"] = association
-    ir.bind(f, "values", values)
+    set_space(f, association)
+    ir.bind(f["cell_blocks"].append() if association == "cells" else f, "values", values)
 
 
 def read_back(filename):
@@ -652,7 +701,8 @@ def read_back(filename):
 
 def fields_of(data, block):
     fields = partition(data.node, 0, block).fetch("fields")
-    return {fields.child(i)["name"]: f"items/0/partitions/{block}/fields/{i}/values"
+    return {fields.child(i)["name"]: f"items/0/partitions/{block}/fields/{i}/" +
+            ("cell_blocks/0/values" if fields.child(i).has_child("cell_blocks") else "values")
             for i in range(fields.number_of_children())}
 
 
@@ -750,8 +800,8 @@ def test_ir_bind_copies_other_layouts():
     # ir.array of a strided one is a compacted copy.
     p = partition(ir.node)
     origin = np.array([10.0, -99.0, 20.0, -99.0, 30.0, -99.0])
-    p["coordinate_system"].fetch("origin").set_external(origin[::2])
-    got = ir.array("items/0/partitions/0/coordinate_system/origin")
+    p["geometry/values"].fetch("origin").set_external(origin[::2])
+    got = ir.array("items/0/partitions/0/geometry/values/origin")
     check(np.array_equal(got, [10.0, 20.0, 30.0]) and not np.shares_memory(got, origin),
           f"a strided leaf comes back compacted: {got}")
 
@@ -801,10 +851,10 @@ def test_ir_array_bound_back_does_not_leak():
     ref = weakref.ref(big)
     add_field(ir, p0, "big", "points", big)
     del big
-    origin = ir.array("items/0/partitions/0/coordinate_system/origin")
+    origin = ir.array("items/0/partitions/0/geometry/values/origin")
     check(origin.base is None, "a leaf the IR does not own comes back as a copy")
-    ir.bind(p1["coordinate_system"], "origin", origin)
-    check(np.array_equal(ir.array("items/0/partitions/1/coordinate_system/origin"), [0, 0, 0]),
+    ir.bind(p1["geometry/values"], "origin", origin)
+    check(np.array_equal(ir.array("items/0/partitions/1/geometry/values/origin"), [0, 0, 0]),
           "the copied origin is bound")
     del origin, p0, p1, item, ir
     gc.collect()

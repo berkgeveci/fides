@@ -10,12 +10,13 @@
 
 // IR contract test: reads the standard fixtures through
 // DataSetReader::ReadDataSet and asserts the node layout documented in
-// docs/dev/ir.md. Backend-free; this is what external consumers (VTK's
-// IO/Fides module) code against.
+// docs/dev/ir.md and docs/dev/tack-layout.md. Backend-free; this is what
+// external consumers (VTK's IO/Fides module) code against.
 //
 // Usage: test-ir-read <fides/tests source dir>
 
 #include <fides/DataSetReader.h>
+#include <fides/IRDecode.h>
 #include <fides/Keys.h>
 #include <fides/MetaData.h>
 #include <fides/OutputBuilder.h>
@@ -51,35 +52,78 @@ int NumPartitions(const fides::OutputBuilder& ir, int item = 0)
   return it.has_child("partitions") ? static_cast<int>(it["partitions"].number_of_children()) : 0;
 }
 
+// A data-set partition in the tack layout's IR (docs/dev/tack-layout.md):
+// geometry (H1 of order 1) with values, a list of cell entries, and fields
+// with a name and a space; point and whole-data-set fields hold values,
+// cell fields one cell block with values per cell entry.
 bool CheckRegularPartition(const fides::OutputBuilder& ir,
                            const conduit::Node& part,
                            const std::string& label)
 {
   bool ok = true;
-  ok &= Check(part.has_child("coordinate_system"), label + ": has coordinate_system");
-  ok &= Check(part.has_child("cell_set"), label + ": has cell_set");
+  ok &= Check(part.has_child("geometry"), label + ": has geometry");
+  ok &= Check(part.has_child("cells"), label + ": has cells");
   ok &= Check(!part.has_child("cell_grid"), label + ": no cell_grid");
-  ok &= Check(part["coordinate_system"].has_child("type"), label + ": coordinate_system/type");
-  ok &= Check(part["cell_set"].has_child("type"), label + ": cell_set/type");
+  ok &= Check(!part.has_child("coordinate_system") && !part.has_child("cell_set"),
+              label + ": no coordinate_system or cell_set");
+  if (!ok)
+  {
+    return ok;
+  }
+  ok &= Check(part.has_path("geometry/space/family") &&
+                part["geometry/space/family"].as_string() == "H1",
+              label + ": geometry/space/family is H1");
+  ok &= Check(part["geometry"].has_child("values"), label + ": geometry/values");
+  ok &= Check(part["cells"].dtype().is_list(), label + ": cells is a list");
+  const conduit::index_t entries = part["cells"].number_of_children();
   if (part.has_child("fields"))
   {
     for (int k = 0; k < part["fields"].number_of_children(); ++k)
     {
       const conduit::Node& f = part["fields"][k];
-      ok &= Check(f.has_child("name") && f.has_child("association"),
-                  label + ": field has name + association");
-      // Must parse to a known association.
-      try
+      ok &= Check(f.has_child("name") && f.has_path("space/family"),
+                  label + ": field has name + space/family");
+      if (!f.has_child("name") || !f.has_path("space/family"))
       {
-        fides::FieldAssociationFromString(f["association"].as_string());
+        continue;
       }
-      catch (const std::exception&)
+      ok &= Check(!f.has_child("association"), label + ": field has no association");
+      const std::string name = f["name"].as_string();
+      const std::string family = f["space/family"].as_string();
+      if (family == "H1" || family == "whole_dataset")
       {
-        ok &= Check(false, label + ": unknown association " + f["association"].as_string());
+        ok &= Check(fides::BufferFromNode(ir, f, "values").IsValid(),
+                    label + ": field '" + name + "' values bound");
       }
-      ok &= Check(fides::BufferFromNode(ir, f, "values").IsValid(),
-                  label + ": field '" + f["name"].as_string() + "' values bound");
+      else if (family == "L2")
+      {
+        ok &= Check(f.has_child("cell_blocks") && f["cell_blocks"].number_of_children() == entries,
+                    label + ": field '" + name + "' has a cell block per cell entry");
+        for (conduit::index_t b = 0;
+             f.has_child("cell_blocks") && b < entries && b < f["cell_blocks"].number_of_children();
+             ++b)
+        {
+          ok &= Check(fides::BufferFromNode(ir, f["cell_blocks"][b], "values").IsValid(),
+                      label + ": field '" + name + "' cell block values bound");
+        }
+      }
+      else
+      {
+        ok &= Check(false, label + ": unknown space family " + family);
+      }
     }
+  }
+  return ok;
+}
+
+// The one cell entry of a partition with structured cells: its dims.
+bool StructuredDims(const conduit::Node& part, const std::string& label, int64_t dims[3])
+{
+  bool ok = Check(part["cells"].number_of_children() == 1, label + ": one cell entry");
+  ok = ok && Check(part["cells"][0].has_path("structured/dims"), label + ": structured cells");
+  if (ok)
+  {
+    fides::ReadInt64Triple(part["cells"][0]["structured/dims"], dims);
   }
   return ok;
 }
@@ -99,17 +143,23 @@ bool TestArrayCoordsStructured(const std::string& src)
   }
   const conduit::Node& p0 = Partition(*ir, 0, 0);
   ok &= CheckRegularPartition(*ir, p0, "structured p0");
-  ok &= Check(p0["coordinate_system/type"].as_string() == "array", "structured: array coords");
-  fides::Buffer pts = fides::BufferFromNode(*ir, p0["coordinate_system"], "values");
+  if (!ok)
+  {
+    return ok;
+  }
+  ok &= Check(!fides::IsArrayDescriptor(p0["geometry"], "values"), "structured: array coords");
+  fides::Buffer pts = fides::BufferFromNode(*ir, p0["geometry"], "values");
   ok &= Check(pts.IsValid() && pts.NumComponents == 3, "structured: Nx3 point buffer");
-  ok &= Check(p0["cell_set/type"].as_string() == "structured", "structured: structured cells");
-  const conduit::int64* dims = p0["cell_set/dims"].as_int64_ptr();
+  int64_t dims[3] = { 0, 0, 0 };
+  ok &= StructuredDims(p0, "structured", dims);
+  ok &= Check(p0["cells"][0]["shape"].as_string() == "hexahedron", "structured: hexahedra");
   ok &= Check(dims[0] == 6 && dims[1] == 6 && dims[2] == 9, "structured: dims 6 6 9");
   ok &= Check(pts.NumValues == static_cast<size_t>(dims[0] * dims[1] * dims[2]),
               "structured: one point per grid node");
   ok &= Check(p0["fields"].number_of_children() == 1 &&
                 p0["fields"][0]["name"].as_string() == "density" &&
-                p0["fields"][0]["association"].as_string() == "points",
+                p0["fields"][0]["space/family"].as_string() == "H1" &&
+                p0["fields"][0]["space/order"].to_int32() == 1,
               "structured: density point field");
   fides::Buffer density = fides::BufferFromNode(*ir, p0["fields"][0], "values");
   ok &= Check(density.NumValues == pts.NumValues && density.NumComponents == 1,
@@ -130,12 +180,30 @@ bool TestRectilinear(const std::string& src)
   }
   const conduit::Node& p0 = Partition(*ir, 0, 0);
   ok &= CheckRegularPartition(*ir, p0, "rectilinear p0");
-  ok &= Check(p0["coordinate_system/type"].as_string() == "rectilinear", "rectilinear: type");
-  fides::Buffer x = fides::BufferFromNode(*ir, p0["coordinate_system"], "x_values");
-  fides::Buffer y = fides::BufferFromNode(*ir, p0["coordinate_system"], "y_values");
-  fides::Buffer z = fides::BufferFromNode(*ir, p0["coordinate_system"], "z_values");
+  if (!ok)
+  {
+    return ok;
+  }
+  ok &= Check(fides::IsArrayDescriptor(p0["geometry"], "values") &&
+                p0["geometry/values/kind"].as_string() == "cartesian",
+              "rectilinear: a cartesian descriptor");
+  const conduit::Node& values = p0["geometry/values"];
+  ok &= Check(values.has_child("axes") && values["axes"].number_of_children() == 3,
+              "rectilinear: three axes");
+  if (!ok)
+  {
+    return ok;
+  }
+  fides::Buffer x = fides::BufferFromNode(*ir, values["axes"][0], "values");
+  fides::Buffer y = fides::BufferFromNode(*ir, values["axes"][1], "values");
+  fides::Buffer z = fides::BufferFromNode(*ir, values["axes"][2], "values");
   ok &= Check(x.IsValid() && y.IsValid() && z.IsValid(), "rectilinear: three axis buffers");
-  const conduit::int64* dims = p0["cell_set/dims"].as_int64_ptr();
+  ok &= Check(values["num_components"].to_int64() == 3 &&
+                values["num_tuples"].to_int64() ==
+                  static_cast<int64_t>(x.NumValues * y.NumValues * z.NumValues),
+              "rectilinear: one point per grid node");
+  int64_t dims[3] = { 0, 0, 0 };
+  ok &= StructuredDims(p0, "rectilinear", dims);
   ok &= Check(x.NumValues == static_cast<size_t>(dims[0]) &&
                 y.NumValues == static_cast<size_t>(dims[1]) &&
                 z.NumValues == static_cast<size_t>(dims[2]),
@@ -161,32 +229,53 @@ bool TestUniform(const std::string& src)
     const conduit::Node& p = Partition(*ir, 0, i);
     const std::string label = "uniform p" + std::to_string(i);
     ok &= CheckRegularPartition(*ir, p, label);
-    ok &= Check(p["coordinate_system/type"].as_string() == "uniform", label + ": type");
-    const conduit::Node& cs = p["coordinate_system"];
+    if (!ok)
+    {
+      return ok;
+    }
+    ok &= Check(fides::IsArrayDescriptor(p["geometry"], "values") &&
+                  p["geometry/values/kind"].as_string() == "uniform",
+                label + ": a uniform descriptor");
+    const conduit::Node& cs = p["geometry/values"];
     ok &= Check(cs.has_child("dims") && cs.has_child("origin") && cs.has_child("spacing"),
                 label + ": dims/origin/spacing present");
+    if (!ok)
+    {
+      return ok;
+    }
     ok &= Check(cs["dims"].dtype().number_of_elements() == 3 &&
                   cs["origin"].dtype().number_of_elements() == 3 &&
                   cs["spacing"].dtype().number_of_elements() == 3,
                 label + ": triples");
+    ok &= Check(cs["dtype"].as_string() == "float64" && cs["num_components"].to_int64() == 3,
+                label + ": float64 points of 3 components");
     const double* spacing = cs["spacing"].as_float64_ptr();
     ok &= Check(std::fabs(spacing[0] - 0.1) < 1e-12, label + ": spacing from schema");
+    int64_t dims[3] = { 0, 0, 0 };
+    ok &= StructuredDims(p, label, dims);
+    int64_t descriptorDims[3];
+    fides::ReadInt64Triple(cs["dims"], descriptorDims);
+    ok &= Check(std::equal(dims, dims + 3, descriptorDims), label + ": dims of the cells");
+    ok &= Check(cs["num_tuples"].to_int64() == dims[0] * dims[1] * dims[2],
+                label + ": one point per grid node");
+    const conduit::Node& st = p["cells"][0]["structured/start"];
+    ok &= Check(st.dtype().is_int64() && st.dtype().number_of_elements() == 3,
+                label + ": start is int64[3]");
+    const conduit::int64* s = st.as_int64_ptr();
+    sawNonZeroStart |= (s[0] != 0 || s[1] != 0 || s[2] != 0);
+    // The origin is the partition's: the schema's global origin is (0,0,0)
+    // for every block, moved by the block's start.
     const double* origin = cs["origin"].as_float64_ptr();
-    // Origin is global: the schema says (0,0,0) for every block.
-    ok &= Check(origin[0] == 0.0 && origin[1] == 0.0 && origin[2] == 0.0,
-                label + ": origin is the global origin");
-    if (p["cell_set"].has_child("start"))
+    for (int a = 0; a < 3; ++a)
     {
-      const conduit::Node& st = p["cell_set/start"];
-      ok &= Check(st.dtype().is_int64() && st.dtype().number_of_elements() == 3,
-                  label + ": start is int64[3]");
-      const conduit::int64* s = st.as_int64_ptr();
-      sawNonZeroStart |= (s[0] != 0 || s[1] != 0 || s[2] != 0);
+      ok &= Check(std::fabs(origin[a] - static_cast<double>(s[a]) * spacing[a]) < 1e-12,
+                  label + ": origin is the global origin moved by start");
     }
   }
   if (n > 1)
   {
-    ok &= Check(sawNonZeroStart, "uniform: multi-block file carries a non-zero cell_set/start");
+    ok &= Check(sawNonZeroStart,
+                "uniform: multi-block file carries a non-zero cells/0/structured/start");
   }
   return ok;
 }
@@ -209,12 +298,18 @@ bool TestSingleType(const std::string& src)
   }
   const conduit::Node& p0 = Partition(*ir, 0, 0);
   ok &= CheckRegularPartition(*ir, p0, "single_type p0");
-  ok &= Check(p0["cell_set/type"].as_string() == "single_type", "single_type: type");
-  ok &= Check(p0["cell_set/shape"].as_string() == "triangle", "single_type: shape");
-  ok &= Check(p0["cell_set/verts_per_cell"].to_int32() == 3, "single_type: verts_per_cell");
-  fides::Buffer conn = fides::BufferFromNode(*ir, p0["cell_set"], "connectivity");
-  ok &= Check(conn.IsValid() && (conn.NumValues * conn.NumComponents) % 3 == 0,
-              "single_type: connectivity is a multiple of 3");
+  if (!ok)
+  {
+    return ok;
+  }
+  ok &= Check(p0["cells"].number_of_children() == 1, "single_type: one cell entry");
+  const conduit::Node& entry = p0["cells"][0];
+  ok &= Check(!entry.has_child("structured") && !entry.has_child("offsets"),
+              "single_type: cells of one shape");
+  ok &= Check(entry["shape"].as_string() == "triangle", "single_type: shape");
+  fides::Buffer conn = fides::BufferFromNode(*ir, entry, "connectivity");
+  ok &= Check(conn.IsValid() && conn.NumComponents == 3,
+              "single_type: connectivity is rows of 3 corners");
   std::vector<std::string> names;
   for (int k = 0; k < p0["fields"].number_of_children(); ++k)
   {
@@ -241,8 +336,8 @@ bool TestCellGrid(const std::string& src)
   }
   const conduit::Node& p0 = Partition(*ir, 0, 0);
   ok &= Check(p0.has_child("cell_grid") && !p0.has_child("coordinate_system") &&
-                !p0.has_child("cell_set"),
-              "cellgrid: cell_grid replaces coordinate_system/cell_set");
+                !p0.has_child("cell_set") && !p0.has_child("geometry") && !p0.has_child("cells"),
+              "cellgrid: cell_grid replaces geometry/cells");
   const conduit::Node& cg = p0["cell_grid"];
   ok &= Check(cg["cell_types"].number_of_children() == 1 &&
                 cg["cell_types"][0]["cell_type_name"].as_string() == "vtkDGHex" &&

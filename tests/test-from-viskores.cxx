@@ -16,6 +16,7 @@
 
 #include <fides/DataSetReader.h>
 #include <fides/DataSetWriter.h>
+#include <fides/IRDecode.h>
 #include <fides/MetaData.h>
 #include <fides/OutputBuilder.h>
 #include <fides/viskores/Adapter.h>
@@ -77,19 +78,38 @@ bool TestUniform()
 
   const conduit::Node& p = OnePartition(builder);
   bool ok = true;
-  ok &= Check(p["coordinate_system/type"].as_string() == "uniform", "uniform type");
-  const int64_t* d = p["coordinate_system/dims"].as_int64_ptr();
+  ok &= Check(p["geometry/space/family"].as_string() == "H1" &&
+                p["geometry/space/order"].to_int32() == 1,
+              "geometry H1 of order 1");
+  if (!Check(fides::IsArrayDescriptor(p["geometry"], "values") &&
+               p["geometry/values/kind"].as_string() == "uniform",
+             "uniform type"))
+  {
+    return false;
+  }
+  const conduit::Node& geom = p["geometry/values"];
+  ok &= Check(geom["dtype"].as_string() == "float64" && geom["num_tuples"].to_int64() == 24 &&
+                geom["num_components"].to_int64() == 3,
+              "uniform: 24 float64 points");
+  const int64_t* d = geom["dims"].as_int64_ptr();
   ok &= Check(d[0] == 4 && d[1] == 3 && d[2] == 2, "uniform dims");
-  const double* o = p["coordinate_system/origin"].as_double_ptr();
+  const double* o = geom["origin"].as_double_ptr();
   ok &= Check(o[0] == 1.0 && o[1] == 2.0 && o[2] == 3.0, "uniform origin");
-  const double* s = p["coordinate_system/spacing"].as_double_ptr();
+  const double* s = geom["spacing"].as_double_ptr();
   ok &= Check(s[0] == 0.5 && s[1] == 0.75 && s[2] == 1.0, "uniform spacing");
-  ok &= Check(p["cell_set/type"].as_string() == "structured", "structured cells");
-  const int64_t* cd = p["cell_set/dims"].as_int64_ptr();
+  if (!Check(p["cells"].number_of_children() == 1 && p["cells"][0].has_child("structured"),
+             "structured cells"))
+  {
+    return false;
+  }
+  ok &= Check(p["cells"][0]["shape"].as_string() == "hexahedron", "structured: hexahedra");
+  const int64_t* cd = p["cells"][0]["structured/dims"].as_int64_ptr();
   ok &= Check(cd[0] == 4 && cd[1] == 3 && cd[2] == 2, "structured dims");
   ok &= Check(p.has_path("fields") && p["fields"].number_of_children() == 1, "one field");
   ok &= Check(p["fields"][0]["name"].as_string() == "rho", "field name");
-  ok &= Check(p["fields"][0]["association"].as_string() == "points", "field assoc");
+  ok &= Check(p["fields"][0]["space/family"].as_string() == "H1" &&
+                p["fields"][0]["space/order"].to_int32() == 1,
+              "field assoc");
   return ok;
 }
 
@@ -111,14 +131,28 @@ bool TestRectilinear()
 
   const conduit::Node& part = OnePartition(builder);
   bool ok = true;
-  ok &= Check(part["coordinate_system/type"].as_string() == "rectilinear", "rectilinear type");
-  ok &= Check(part["coordinate_system/x_values"].dtype().number_of_elements() == 5, "x len");
-  ok &= Check(part["coordinate_system/y_values"].dtype().number_of_elements() == 4, "y len");
-  ok &= Check(part["coordinate_system/z_values"].dtype().number_of_elements() == 3, "z len");
-  ok &= Check(part["cell_set/type"].as_string() == "structured", "structured cells");
-  ok &= Check(part["fields"].number_of_children() == 1 &&
-                part["fields"][0]["association"].as_string() == "cells",
-              "cell field");
+  if (!Check(fides::IsArrayDescriptor(part["geometry"], "values") &&
+               part["geometry/values/kind"].as_string() == "cartesian" &&
+               part["geometry/values/axes"].number_of_children() == 3,
+             "rectilinear type"))
+  {
+    return false;
+  }
+  const conduit::Node& axes = part["geometry/values/axes"];
+  ok &= Check(axes[0]["values"].dtype().number_of_elements() == 5, "x len");
+  ok &= Check(axes[1]["values"].dtype().number_of_elements() == 4, "y len");
+  ok &= Check(axes[2]["values"].dtype().number_of_elements() == 3, "z len");
+  ok &= Check(part["geometry/values/num_tuples"].to_int64() == 60, "rectilinear: 60 points");
+  ok &= Check(part["cells"].number_of_children() == 1 && part["cells"][0].has_child("structured"),
+              "structured cells");
+  ok &= Check(
+    part["fields"].number_of_children() == 1 &&
+      part["fields"][0]["space/family"].as_string() == "L2" &&
+      part["fields"][0]["space/order"].to_int32() == 0 &&
+      part["fields"][0]["cell_blocks"].number_of_children() == 1 &&
+      fides::BufferFromNode(builder, part["fields"][0]["cell_blocks"][0], "values").NumValues ==
+        nCells,
+    "cell field");
   return ok;
 }
 
@@ -148,17 +182,24 @@ bool TestSingleType()
 
   const conduit::Node& part = OnePartition(ob);
   bool ok = true;
-  ok &= Check(part["coordinate_system/type"].as_string() == "array", "explicit array coords");
-  ok &= Check(part["coordinate_system"].has_child("values_num_components") &&
-                part["coordinate_system/values_num_components"].to_int32() == 3,
+  ok &=
+    Check(part.has_path("geometry/values") && !fides::IsArrayDescriptor(part["geometry"], "values"),
+          "explicit array coords");
+  ok &= Check(part["geometry"].has_child("values_num_components") &&
+                part["geometry/values_num_components"].to_int32() == 3,
               "vec3 coords");
-  if (!Check(part["cell_set/type"].as_string() == "single_type", "single-type cells"))
+  if (!Check(part["cells"].number_of_children() == 1 && !part["cells"][0].has_child("structured") &&
+               !part["cells"][0].has_child("offsets"),
+             "single-type cells"))
   {
     return false;
   }
-  ok &= Check(part["cell_set/shape"].as_string() == "triangle", "triangle shape");
-  ok &= Check(part["cell_set/verts_per_cell"].to_int32() == 3, "3 verts/cell");
-  ok &= Check(part["cell_set/connectivity"].dtype().number_of_elements() == 6, "conn length");
+  const conduit::Node& entry = part["cells"][0];
+  ok &= Check(entry["shape"].as_string() == "triangle", "triangle shape");
+  ok &= Check(entry.has_child("connectivity_num_components") &&
+                entry["connectivity_num_components"].to_int32() == 3,
+              "3 verts/cell");
+  ok &= Check(entry["connectivity"].dtype().number_of_elements() == 6, "conn length");
   return ok;
 }
 
@@ -184,12 +225,21 @@ bool TestExplicitMixed()
 
   const conduit::Node& part = OnePartition(ob);
   bool ok = true;
-  ok &= Check(part["cell_set/type"].as_string() == "explicit", "explicit cells");
-  ok &= Check(part["cell_set/cell_types"].dtype().number_of_elements() == 2, "2 cell types");
-  ok &= Check(part["cell_set/number_of_vertices"].dtype().number_of_elements() == 2, "nverts");
-  // The schema stores nVerts per cell (3, 4).
-  const int32_t* nv = part["cell_set/number_of_vertices"].as_int32_ptr();
-  ok &= Check(nv[0] == 3 && nv[1] == 4, "nverts values");
+  if (!Check(part["cells"].number_of_children() == 1 &&
+               part["cells"][0]["shape"].as_string() == "mixed",
+             "explicit cells"))
+  {
+    return false;
+  }
+  const conduit::Node& entry = part["cells"][0];
+  ok &= Check(entry["cell_types"].dtype().number_of_elements() == 2, "2 cell types");
+  ok &= Check(entry["offsets"].dtype().number_of_elements() == 3, "offsets: one per cell, + 1");
+  // The offsets of cells of 3 and 4 points.
+  const fides::Buffer offsets = fides::BufferFromNode(ob, entry, "offsets");
+  ok &= Check(offsets.Type == fides::DataType::Int64 && offsets.GetValue<int64_t>(0) == 0 &&
+                offsets.GetValue<int64_t>(1) == 3 && offsets.GetValue<int64_t>(2) == 7,
+              "offsets values");
+  ok &= Check(entry["connectivity"].dtype().number_of_elements() == 7, "conn length");
   return ok;
 }
 
@@ -212,8 +262,8 @@ bool TestMultiplePartitions()
   ok &= Check(n.has_path("items") && n["items"].number_of_children() == 1, "one item");
   const conduit::Node& parts = n["items"][0]["partitions"];
   ok &= Check(parts.number_of_children() == 2, "two partitions");
-  const double* o0 = parts[0]["coordinate_system/origin"].as_double_ptr();
-  const double* o1 = parts[1]["coordinate_system/origin"].as_double_ptr();
+  const double* o0 = parts[0]["geometry/values/origin"].as_double_ptr();
+  const double* o1 = parts[1]["geometry/values/origin"].as_double_ptr();
   ok &= Check(o0[0] == 0.0 && o1[0] == 3.0, "distinct partition origins");
   return ok;
 }
@@ -293,10 +343,13 @@ bool TestUniformPointsUnstructuredCells()
 
   const conduit::Node& part = OnePartition(builder);
   bool ok = true;
-  ok &= Check(part["cell_set/type"].as_string() == "single_type", "implicit+unstructured: cells");
-  ok &= Check(part["coordinate_system/type"].as_string() == "array",
+  ok &= Check(part["cells"].number_of_children() == 1 &&
+                part["cells"][0]["shape"].as_string() == "hexahedron" &&
+                !part["cells"][0].has_child("structured"),
+              "implicit+unstructured: cells");
+  ok &= Check(!fides::IsArrayDescriptor(part["geometry"], "values"),
               "implicit+unstructured: points materialized as array");
-  fides::Buffer pts = fides::BufferFromNode(builder, part["coordinate_system"], "values");
+  fides::Buffer pts = fides::BufferFromNode(builder, part["geometry"], "values");
   ok &= Check(pts.IsValid() && pts.NumValues == 12 && pts.NumComponents == 3,
               "implicit+unstructured: 12 xyz points");
   if (ok)
@@ -312,8 +365,8 @@ bool TestUniformPointsUnstructuredCells()
   return ok;
 }
 
-// Whole-dataset fields are recorded with their association (and never an
-// error). Implicit-storage arrays are extracted by copying.
+// Whole-dataset fields are recorded with their space, whole_dataset (and
+// never an error). Implicit-storage arrays are extracted by copying.
 bool TestFieldAssociationsAndImplicitStorage()
 {
   auto ds = viskores::cont::DataSetBuilderUniform::Create(
@@ -364,7 +417,7 @@ bool TestFieldAssociationsAndImplicitStorage()
     }
   }
   ok &= Check(sawRho, "associations: point field kept");
-  ok &= Check(meta != nullptr && (*meta)["association"].as_string() == "whole_dataset",
+  ok &= Check(meta != nullptr && (*meta)["space/family"].as_string() == "whole_dataset",
               "associations: whole-dataset field recorded as whole_dataset");
   if (meta)
   {
@@ -386,8 +439,8 @@ bool TestFieldAssociationsAndImplicitStorage()
 }
 
 // A block of a larger grid: the cell set's global point index start goes to
-// cell_set/start and the uniform origin is recorded as the origin of the
-// whole grid, so that ToViskores gives back the block it was handed.
+// cells/0/structured/start and the uniform origin is the block's own, so
+// that ToViskores gives back the block it was handed.
 bool TestStructuredStart()
 {
   bool ok = true;
@@ -406,15 +459,16 @@ bool TestStructuredStart()
   fides::FromViskores(pds, builder);
 
   const conduit::Node& p = OnePartition(builder);
-  ok &= Check(p.has_path("cell_set/start"), "start: cell_set/start emitted");
-  if (p.has_path("cell_set/start"))
+  const bool hasStart =
+    p["cells"].number_of_children() == 1 && p["cells"][0].has_path("structured/start");
+  ok &= Check(hasStart, "start: cells/0/structured/start emitted");
+  if (hasStart)
   {
-    const int64_t* s = p["cell_set/start"].as_int64_ptr();
+    const int64_t* s = p["cells"][0]["structured/start"].as_int64_ptr();
     ok &= Check(s[0] == 4 && s[1] == 0 && s[2] == 6, "start: values");
   }
-  const double* o = p["coordinate_system/origin"].as_double_ptr();
-  ok &= Check(o[0] == 10.0 && o[1] == 2.0 && o[2] == -3.0,
-              "start: origin is the whole grid's (block origin - start * spacing)");
+  const double* o = p["geometry/values/origin"].as_double_ptr();
+  ok &= Check(o[0] == 12.0 && o[1] == 2.0 && o[2] == 3.0, "start: origin is the block's");
 
   // And back: the same block origin and start.
   auto back = fides::ToViskores(builder).GetPartition(0);
@@ -466,9 +520,15 @@ bool TestRectilinearDoubleAndFlatVectors()
   fides::FromViskores(pds, builder);
 
   const conduit::Node& p = OnePartition(builder);
-  ok &= Check(p["coordinate_system/type"].as_string() == "rectilinear",
-              "double rectilinear stays rectilinear");
-  fides::Buffer xs = fides::BufferFromNode(builder, p["coordinate_system"], "x_values");
+  if (!Check(fides::IsArrayDescriptor(p["geometry"], "values") &&
+               p["geometry/values/kind"].as_string() == "cartesian",
+             "double rectilinear stays rectilinear"))
+  {
+    return false;
+  }
+  ok &= Check(p["geometry/values/dtype"].as_string() == "float64",
+              "double rectilinear: float64 points");
+  fides::Buffer xs = fides::BufferFromNode(builder, p["geometry/values/axes"][0], "values");
   ok &= Check(xs.IsValid() && xs.Type == fides::DataType::Float64 && xs.NumValues == 3,
               "double rectilinear: float64 axis");
 
@@ -501,30 +561,40 @@ bool TestRectilinearDoubleAndFlatVectors()
 bool TestStridedTriplesToViskores()
 {
   bool ok = true;
-  std::vector<double> origin = { 10.0, -99.0, 20.0, -99.0, 30.0, -99.0 };
+  // The partition's own origin (the global origin + start * spacing).
+  std::vector<double> origin = { 12.0, -99.0, 20.0, -99.0, 42.0, -99.0 };
   std::vector<int64_t> dims = { 3, -1, 2, -1, 2, -1 };
   std::vector<int64_t> start = { -7, 4, -7, 0, -7, 6 };
 
   fides::OutputBuilder builder;
   conduit::Node& part = builder.AddPartition(builder.AddItem());
-  part["coordinate_system/type"] = "uniform";
-  part["coordinate_system/dims"].set_external(conduit::DataType::int64(3, 0, 2 * sizeof(int64_t)),
-                                              static_cast<void*>(dims.data()));
-  part["coordinate_system/origin"].set_external(
-    conduit::DataType::float64(3, 0, 2 * sizeof(double)), static_cast<void*>(origin.data()));
-  part["coordinate_system/spacing"].set(std::vector<double>{ 0.5, 1.0, 2.0 });
+  part["geometry/space/family"] = "H1";
+  part["geometry/space/order"] = static_cast<conduit::int32>(1);
+  conduit::Node& values = part["geometry/values"];
+  values["kind"] = "uniform";
+  values["dtype"] = "float64";
+  values["num_tuples"] = static_cast<conduit::int64>(12);
+  values["num_components"] = static_cast<conduit::int64>(3);
+  values["dims"].set_external(conduit::DataType::int64(3, 0, 2 * sizeof(int64_t)),
+                              static_cast<void*>(dims.data()));
+  values["origin"].set_external(conduit::DataType::float64(3, 0, 2 * sizeof(double)),
+                                static_cast<void*>(origin.data()));
+  values["spacing"].set(std::vector<double>{ 0.5, 1.0, 2.0 });
   if (conduit::Endianness::machine_is_little_endian())
   {
-    part["coordinate_system/spacing"].endian_swap_to_big();
+    values["spacing"].endian_swap_to_big();
   }
   else
   {
-    part["coordinate_system/spacing"].endian_swap_to_little();
+    values["spacing"].endian_swap_to_little();
   }
-  part["cell_set/type"] = "structured";
-  part["cell_set/dims"].set_external(conduit::DataType::int64(3, 0, 2 * sizeof(int64_t)),
-                                     static_cast<void*>(dims.data()));
-  part["cell_set/start"].set_external(
+  conduit::Node& list = part["cells"];
+  list.set(conduit::DataType::list());
+  conduit::Node& entry = list.append();
+  entry["shape"] = "hexahedron";
+  entry["structured/dims"].set_external(conduit::DataType::int64(3, 0, 2 * sizeof(int64_t)),
+                                        static_cast<void*>(dims.data()));
+  entry["structured/start"].set_external(
     conduit::DataType::int64(3, sizeof(int64_t), 2 * sizeof(int64_t)),
     static_cast<void*>(start.data()));
 
@@ -535,7 +605,7 @@ bool TestStridedTriplesToViskores()
   auto coords = ds.GetCoordinateSystem()
                   .GetData()
                   .AsArrayHandle<viskores::cont::ArrayHandleUniformPointCoordinates>();
-  // The block's own origin: the global origin + start * spacing.
+  // The block's own origin, as the IR gives it.
   ok &= Check(coords.ReadPortal().GetOrigin() == viskores::Vec3f(12.0f, 20.0f, 42.0f),
               "triples: origin");
   ok &= Check(coords.ReadPortal().GetSpacing() == viskores::Vec3f(0.5f, 1.0f, 2.0f),

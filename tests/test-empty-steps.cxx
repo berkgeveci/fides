@@ -424,7 +424,7 @@ bool CheckDataSet(const fides::OutputBuilder& ir,
   {
     const std::string plabel = label + " partition " + std::to_string(part);
     const conduit::Node& p = parts[static_cast<conduit::index_t>(part)];
-    if (!Check(p.has_path("cell_set/type") && p["cell_set/type"].as_string() == "single_type",
+    if (!Check(irtest::CellsKind(p) == "triangle",
                plabel + ": not a data set of single-type cells"))
     {
       ok = false;
@@ -748,8 +748,7 @@ bool CheckSelectedBlock(const fides::OutputBuilder& ir,
     return hasField ? CheckValues(values, step, 1, label + " attribute temp")
                     : Check(!values.IsValid(), label + ": attribute temp should have no values");
   }
-  if (!Check(p.has_path("cell_set/type") && p["cell_set/type"].as_string() == "single_type",
-             label + ": not a data set of single-type cells") ||
+  if (!Check(irtest::CellsKind(p) == "triangle", label + ": not a data set of single-type cells") ||
       !Check(irtest::NumberOfPoints(ir, p) == NumPoints && irtest::NumberOfCells(ir, p) == 1,
              label + ": wrong number of points or cells"))
   {

@@ -9,6 +9,7 @@
 //============================================================================
 
 #include <fides/DataSetReader.h>
+#include <fides/IRDecode.h>
 #include <fides/OutputBuilder.h>
 #include <fides/viskores/Adapter.h>
 
@@ -392,13 +393,15 @@ bool TestStructuredGrid()
     if (parts.number_of_children() == 1)
     {
       const conduit::Node& part = parts[0];
+      const bool structured = part.has_child("cells") && part["cells"].number_of_children() == 1 &&
+        part["cells"][0].has_path("structured/dims");
+      result = result && Check(structured, "structured: expected one structured cell entry");
       result = result &&
-        Check(part["cell_set/type"].as_string() == "structured",
-              "structured: expected cell_set/type structured");
-      result = result &&
-        Check(part["coordinate_system/type"].as_string() == "array",
-              "structured: expected coordinate_system/type array");
-      const conduit::int64* dimsPtr = part["cell_set/dims"].as_int64_ptr();
+        Check(part.has_path("geometry/values") &&
+                !fides::IsArrayDescriptor(part["geometry"], "values"),
+              "structured: expected stored points (geometry/values an array)");
+      const conduit::int64* dimsPtr =
+        structured ? part["cells"][0]["structured/dims"].as_int64_ptr() : nullptr;
       result = result &&
         Check(dimsPtr[0] == static_cast<conduit::int64>(nx) &&
                 dimsPtr[1] == static_cast<conduit::int64>(ny) &&
@@ -1179,10 +1182,15 @@ bool TestExtractionLifetime()
     return result;
   }
 
-  result = result &&
-    Check(parts[0]["cell_set/type"].as_string() == "single_type",
-          "lifetime: expected a single_type cell set");
-  fides::Buffer connectivity = fides::BufferFromNode(builder, parts[0]["cell_set"], "connectivity");
+  const bool singleType = parts[0].has_child("cells") &&
+    parts[0]["cells"].number_of_children() == 1 && parts[0]["cells"][0].has_child("shape") &&
+    parts[0]["cells"][0]["shape"].as_string() == "triangle";
+  result = result && Check(singleType, "lifetime: expected one cell entry of triangles");
+  if (!singleType)
+  {
+    return result;
+  }
+  fides::Buffer connectivity = fides::BufferFromNode(builder, parts[0]["cells"][0], "connectivity");
 
   // Connectivity is a direct WrapBasicArray call, so it must be zero-copy.
   result = result &&
@@ -1996,22 +2004,24 @@ bool TestTupleConnectivity()
   {
     fides::OutputBuilder builder;
     conduit::Node& part = builder.AddPartition(builder.AddItem());
-    part["coordinate_system/type"] = "array";
-    part["coordinate_system/values"].set(std::vector<double>{ 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0 });
-    part["coordinate_system/values_num_components"] = 3;
-    part["cell_set/connectivity"].set(std::vector<int64_t>{ 0, 1, 2, 1, 3, 2 });
-    part["cell_set/connectivity_num_components"] = 3;
+    part["geometry/space/family"] = "H1";
+    part["geometry/space/order"] = static_cast<conduit::int32>(1);
+    part["geometry/values"].set(std::vector<double>{ 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 1, 0 });
+    part["geometry/values_num_components"] = 3;
+    conduit::Node& cells = part["cells"];
+    cells.set(conduit::DataType::list());
+    conduit::Node& entry = cells.append();
+    entry["connectivity"].set(std::vector<int64_t>{ 0, 1, 2, 1, 3, 2 });
+    entry["connectivity_num_components"] = 3;
     if (explicitCells)
     {
-      part["cell_set/type"] = "explicit";
-      part["cell_set/cell_types"].set(std::vector<uint8_t>{ 5, 5 });
-      part["cell_set/number_of_vertices"].set(std::vector<int32_t>{ 3, 3 });
+      entry["shape"] = "mixed";
+      entry["cell_types"].set(std::vector<uint8_t>{ 5, 5 });
+      entry["offsets"].set(std::vector<int64_t>{ 0, 3, 6 });
     }
     else
     {
-      part["cell_set/type"] = "single_type";
-      part["cell_set/shape"] = "triangle";
-      part["cell_set/verts_per_cell"] = 3;
+      entry["shape"] = "triangle";
     }
     const std::string label =
       explicitCells ? "tuple connectivity (explicit)" : "tuple connectivity (single type)";
