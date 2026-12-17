@@ -393,6 +393,11 @@ in Python) computes its values for a consumer that does not handle the kind.
 
 ## The IR (a partition)
 
+Every data model's data sets have this shape: the regular schema
+(`coordinate_system`, `cell_set`, `fields`) is read into it too (`ir.md`,
+"Data sets"), so a consumer reads one IR. The fusion types and cell grids
+keep their own.
+
 ```
 geometry/space/family                    "H1"
 geometry/space/order                     int32 (absent when not given)
@@ -448,10 +453,9 @@ where its values are.
 
 ## Not done
 
-- Consumers: Tack's reader (`tack.interop.fides`) reads this IR; VTK's reader
-  and `fides::ToViskores` read only the regular IR.
-- The writer, and a front end rewriting the regular schema into this layout
-  (after VTK's reader reads this IR).
+- Consumers: Tack's reader (`tack.interop.fides`), `fides::ToViskores` and
+  the writer read this IR (the last two its point and cell data, without
+  higher orders, AMR or octrees); VTK's reader does not yet.
 - AMR's and octrees' open points (above).
 - Datasets described in ADIOS2 attributes cannot hold an empty list (an
   attribute has a value): a dataset without cells has no way to say so yet.

@@ -8,8 +8,10 @@ Changing a key here is an API change and needs a changelog entry.
 
 ## Principles
 
-1. A user who understands the JSON data model understands the IR.
-   `cell_set/type: "single_type"` means the same thing in both.
+1. One IR for every data model: a data set is the tack layout's
+   (`tack-layout.md`, "The IR"): a geometry, cell entries and fields in
+   spaces, whichever schema described it. The regular schema's
+   `coordinate_system` / `cell_set` / `fields` are read into that shape.
 2. The reader's output and the writer's input are structurally
    identical: a tree of partitions with concrete buffers, not a graph of
    token references.
@@ -164,12 +166,14 @@ through `conduit::Node::data_ptr()` or the `as_*_ptr()` accessors:
   per cell]` tuples). All three tell absent and typed empty leaves apart
   (see "Typed zero-length leaves").
 - `ReadInt64Triple` / `ReadFloat64Triple` for `dims`, `start`, `origin`
-  and `spacing`; `ReadCellSetStart` for `cell_set/start`.
+  and `spacing`.
+- `IsArrayDescriptor` / `MaterializeArray` for slots that may hold an array
+  descriptor (a uniform or cartesian geometry, a constant array).
 - `RequireChild` for mandatory children; `IsFusionType` for the
   `fides/...` types.
 
 They accept any Conduit layout and report errors with the Conduit path of
-the offending node (`items/[0]/partitions/[1]/coordinate_system`):
+the offending node (`items/[0]/partitions/[1]/geometry`):
 
 - A leaf may start at a dtype offset into a larger allocation (the leaves
   of a compacted Conduit tree, such as one adopted with
@@ -191,23 +195,26 @@ than the one that defined a hint must ignore it.
 
 ```
 /items/[i]/name                       optional string; required when /assembly/ is present
-/items/[i]/partitions/[j]/coordinate_system/...
-                          cell_set/...
+/items/[i]/partitions/[j]/geometry/...
+                          cells/[b]/...
                           fields/[k]/...
-                          cell_grid/...       (alternative to the three above)
+                          sets/[k]/...        optional
+                          cell_grid/...       (alternative to the above)
+                          coordinate_system/..., cell_set/...  (the fusion types only)
+/items/[i]/hierarchy/...              AMR, see tack-layout.md
 /assembly/                            optional, see "Assembly"
 ```
 
 Items are positional. One item is a `vtkPartitionedDataSet` /
 `viskores::cont::PartitionedDataSet`; several items are a
-`vtkPartitionedDataSetCollection`. A partition carries exactly one of
-`{coordinate_system + cell_set + fields}` or `cell_grid`. Mixing the two
-kinds inside one item is rejected by consumers.
+`vtkPartitionedDataSetCollection`. A partition carries a data set
+(`geometry`, `cells`, `fields`), a `cell_grid`, or a fusion type's
+`coordinate_system` and `cell_set` (below). Mixing data sets and cell grids
+inside one item is rejected by consumers.
 
-A schema body with `geometry`, `cells` and `fields` (the tack layout) gives
-partitions of another shape: `geometry`, a list of `cells` entries and fields
-in spaces. They are described in `tack-layout.md`. Consumers that read only
-the shape above refuse a partition without a `coordinate_system`.
+Every data model gives data sets in one shape, the tack layout's, described
+in `tack-layout.md` ("The IR"). How the regular schema's parts are read
+into it is under "Data sets" below.
 
 The reader emits one item per entry of a `datasets[]` schema (named), one
 item per selected group, or a single unnamed item for a plain schema.
@@ -237,12 +244,12 @@ cells of a cell type, see "Writer constraints"). The reader reads an empty
 block as a typed zero-length leaf, so a partition keeps the children of its
 siblings. What each one means:
 
-- **Points without cells**: a `single_type` cell set keeps `shape` and
-  `verts_per_cell` (from the schema) and has a typed empty `connectivity`;
-  an `explicit` one has typed empty `cell_types`, `number_of_vertices` and
-  `connectivity`. Consumers build a cell set with no cells.
-- **No points**: the coordinate system has typed empty values (a partition
-  of the Fides writer always has points; other files may not).
+- **Points without cells**: an entry of one shape keeps its `shape` (from
+  the schema) and has a typed empty `connectivity`; a `mixed` one has typed
+  empty `cell_types` and `connectivity` and `offsets` `[0]`. Consumers build
+  cells with no cells. An entry without cells may leave out its `shape`.
+- **No points**: the geometry has typed empty values (a partition of the
+  Fides writer always has points; other files may not).
 - **Fields**: an empty block of a field reads back as **absent**: the
   writer puts one for a partition without a field that other partitions
   have, so the partition has no such field. The one exception is a cell
@@ -252,41 +259,56 @@ siblings. What each one means:
   field that no partition of a step has values of (for instance a cell
   field when no partition has cells) has no variable in that step and
   reads back as absent on every partition.
-- **Polydata**: a kind whose connectivity block is empty is absent from the
-  partition (the writer puts offsets `[0]` and empty connectivity for a
+- **Polydata**: a kind whose connectivity block is empty has no entry in
+  the partition (the writer puts offsets `[0]` and empty connectivity for a
   partition without cells of a kind), so polydata cells without vertices do
   not read back.
 - **Cell grids**: a cell type with an empty block in any role is left out
   of the partition with its attribute entries (a cell type registered
   without cells is written the same way).
 
-## Coordinate systems (`coordinate_system/type`)
+## Data sets
 
-| type | children |
+A data set's partition is the tack layout's (`tack-layout.md`, "The IR"):
+`geometry` (an `H1` field: its values the points, or an array descriptor),
+`cells` (a list of entries) and `fields` (each in a space). The regular
+schema's parts are read into it, every array bound as before (nothing
+copied but explicit cells' offsets):
+
+| regular schema | IR |
 |---|---|
-| `uniform` | `dims: int64[3]`, `origin: float64[3]`, `spacing: float64[3]`. `origin` is the **global** origin; the per-block offset lives in `cell_set/start`. |
-| `rectilinear` | `x_values`, `y_values`, `z_values` (1-D buffers, per axis) |
-| `composite` | `x_values`, `y_values`, `z_values` (SOA point components, equal length) |
-| `array` | `values` (interleaved points, `values_num_components: 3`) |
+| `uniform_point_coordinates` | `geometry/values`: a `uniform` descriptor (`dims`, `origin`, `spacing`); `origin` is the partition's: the whole grid's moved by the block's `start` |
+| `rectilinear` coordinates | a `cartesian` descriptor over the three axis arrays (`axes/[a]/values`) |
+| `composite` coordinates | an `soa` descriptor over the three component arrays (`components/[c]/values`) |
+| `array` coordinates | `geometry/values`, the points |
+| `structured` cells | an entry `{shape, structured: {dims, start}}`: dims the points per axis, start the block's first point in the whole grid; `shape` `hexahedron`, `quad`, `line` or `vertex` by how many axes have cells |
+| `single_type` cells | an entry `{shape, connectivity}`, the connectivity a row of corners per cell |
+| `explicit` cells | an entry `{shape: "mixed", cell_types, offsets, connectivity}`: offsets (one more than the cells) made from the file's counts; constant cell types a `constant` descriptor |
+| `polydata` cells | an entry for each kind with cells, in VTK's order: `poly_vertex`, `polyline`, `polygon`, `triangle_strip`, each `{shape, offsets, connectivity}` |
+| point fields | `space: {family: H1, order: 1}`, `values` |
+| cell fields | `space: {family: L2, order: 0}`, `cell_blocks/[b]/values` (one array over polydata's entries is a view per entry) |
+| whole-dataset fields (`field_data`) | `space: {family: whole_dataset}`, `values` of any length |
+| `vtkGhostType` | the points' `geometry/ghosts` or each entry's `cells/[b]/ghosts` |
+
+`shape` uses the Fides cell-shape strings accepted by
+`ConvertStringToCellShape` (`vertex`, `line`, `triangle`, `quad`,
+`tetrahedron`, `hexahedron`, `wedge`, `pyramid`), `mixed`, and polydata's
+four kinds.
+
+## Fusion types (`coordinate_system`, `cell_set`)
+
+The fusion data models keep a shape of their own, consumed only by the
+Viskores importer: `coordinate_system/type` and `cell_set/type` are
+`fides/xgc`, `fides/gtc` or `fides/gx`, and fields carry `association`.
+
+| `coordinate_system/type` | children |
+|---|---|
 | `fides/xgc` | `rz_values` (flat interleaved R,Z of one plane, shared by every block), `num_planes_owned` (planes this block holds, see below), `num_stored_planes` (planes in the file), `num_total_planes` (planes in a full turn; more than stored for a wedge), `num_blocks`, `plane_start_id` (int64), `is_cylindrical` (uint8), `plane_offset` (float64, 0 or 0.5 for field-following meshes) |
 | `fides/gtc` | `x_values`, `y_values`, `z_values` |
 | `fides/gx` | `xm_values`, `xn_values`, `nfp_values`, `rmnc_values`, `zmns_values`, `lmns_values`, `phi_values`, `num_theta`, `num_zeta` (int64), `full_torus`, `theta_zero_mid`, `zeta_zero_mid` (uint8), `surface_min_idx`, `surface_max_idx` (int64, -1 = default) |
 
-## Cell sets (`cell_set/type`)
-
-Every cell set may carry `start: int64[3]`, the global index of this
-partition's first point along each axis. Structured consumers use it for
-extents (VTK `SetExtent`, Viskores `SetGlobalPointIndexStart`); with a
-`uniform` coordinate system it is also what offsets the local origin. The
-writer stores it for every structured partition (uniform, rectilinear and
-curvilinear), so extents survive a write.
-
-| type | children |
+| `cell_set/type` | children |
 |---|---|
-| `structured` | `dims: int64[3]` (point dimensions), optional `start` |
-| `single_type` | `shape` (string, see below), `verts_per_cell` (int32), `connectivity` |
-| `explicit` | `cell_types` (uint8 buffer, or the constant form below), `number_of_vertices` (int32 buffer), `connectivity` |
-| `polydata` | up to four children `verts`, `lines`, `polys`, `strips`, each `{offsets, connectivity}` in vtkCellArray layout; a child is absent when that role is empty |
 | `fides/xgc` | `connectivity` (int32 triangles of one plane), `num_planes` (int64, the coordinate system's `num_planes_owned`), `periodic` (uint8, as the data model declares it) |
 | `fides/gtc` | `igrid`, `index_shift` |
 | `fides/gx` | no children; the backend reads `num_theta`/`num_zeta`/`nfp` from the coordinate system |
@@ -303,29 +325,6 @@ next one, and the last block holds plane 0 again. The importer keeps that
 last plane only when the data is periodic (the `FUSION_PERIODIC_CELLSET`
 option, or by default `periodic` with `num_stored_planes ==
 num_total_planes`), and only a single block's cells wrap around the torus.
-
-`shape` uses the Fides cell-shape strings accepted by
-`ConvertStringToCellShape` (`vertex`, `line`, `triangle`, `quad`,
-`tetrahedron`, `hexahedron`, `wedge`, `pyramid`, ...).
-
-Constant explicit cell types: an `explicit` cell set may replace the
-`cell_types` buffer with `cell_types/constant: uint8(1)` plus
-`cell_types/value: uint8`, meaning every cell has that type. Consumers must
-accept both forms.
-
-## Fields
-
-```
-fields/[k]/name: string
-fields/[k]/association: "points" | "cells" | "whole_dataset" | "cellgrid"
-fields/[k]/values            (bound buffer; values_num_components when > 1)
-```
-
-`fides::FieldAssociationFromString` also accepts the schema spelling
-`cell_set` for `cells`. Producers emit only the canonical spellings.
-
-SOA fields (`fields/[k]/components/[c]/values`) are reserved for a later
-additive change; consumers may reject them today.
 
 XGC fields carry raw inputs; the Viskores adapter (`fides::ToViskores`) completes them:
 
@@ -396,15 +395,15 @@ The first step fixes the file:
 - The schema is written with the first step, so the first step fixes the
   kind of the file (data sets, cell grids or a collection), the names and
   order of collection items, and the structure of each data set or cell
-  grid: coordinate and cell types, the single-type cell shape (taken from
-  the partitions with cells; some partition must have cells in the first
-  step), the polydata kinds, the element types of the coordinate and cell
+  grid: the kinds of geometry and cells, the shape of cells of one shape
+  (taken from the partitions with cells; some partition must have cells in
+  the first step), the polydata kinds, the element types of the coordinate and cell
   arrays, and the fields. A later step cannot add or change any of it, and
   a step that differs is refused. A first step in which nothing has data is
   refused; later steps, and single ranks, may be empty (rules 1, 2, 4, 5,
   7).
 - The structure is the same on every partition and every MPI rank: every
-  partition of an item has the same coordinate-system and cell-set type,
+  partition of an item has the same kind of geometry and cells,
   and a field has one element type and component count everywhere.
 - The fields of a data set are the point, cell and whole-dataset fields
   that the field filter (`SetWriteFields`) lets through, of all its
@@ -415,20 +414,19 @@ The first step fixes the file:
 Partitions without data, fields or cells (rule 3, rule 7):
 
 - A data-set partition has data when it has at least one point; one
-  without points is dropped (a partition with no `coordinate_system`, or
-  one whose coordinates hold no points, is passed through as such and
-  dropped). A partition with a `cell_set` or fields but no
-  `coordinate_system` is refused: it is taken for a producer that left its
-  coordinates out. A cell-grid partition has data when it has cells.
-- A `single_type`, `explicit` or `polydata` partition with points but no
-  cells is written with an empty block of each of its cell variables and
-  cell fields, and reads back with its points and no cells. In the IR its
-  connectivity (and cell types and vertex counts) are typed zero-length
-  leaves or absent; a `single_type` cell set without cells may leave out
-  `shape` and `verts_per_cell`.
+  without points is dropped (a partition with no `geometry`, or one whose
+  geometry holds no points, is passed through as such and dropped). A
+  partition with cells or fields but no `geometry` is refused: it is taken
+  for a producer that left its points out. A cell-grid partition has data
+  when it has cells.
+- A partition of cells of one shape, mixed cells or polydata with points
+  but no cells is written with an empty block of each of its cell variables
+  and cell fields, and reads back with its points and no cells. In the IR
+  its connectivity (and cell types) are typed zero-length leaves or absent;
+  an entry of one shape without cells may leave out its `shape`.
 - A polydata partition without cells of a kind that other partitions have
-  puts an empty block of that kind's variables; a kind child with fewer
-  than two offsets is taken for an absent kind. Polydata cells without
+  puts an empty block of that kind's variables; an entry with fewer than
+  two offsets is taken for an absent kind. Polydata cells without
   vertices do not read back (see "Empty blocks").
 - A partition with points (with cells, for a cell field; any partition,
   for a whole-dataset field) without a field that other partitions have
@@ -466,11 +464,10 @@ writer refuses an array with values but no data, explicit coordinates
 without 3 components, a point (cell) field with values that does not have
 one tuple per point (cell), a single-type cell shape the schema has no
 name for, single-type connectivity that is not a whole number of cells,
-explicit cells with not as many vertex counts as cell types, `array`
-coordinates under `structured` cells with other than `dims[0] * dims[1] *
-dims[2]` points, and `uniform` or `rectilinear` coordinates with cells that
-are not `structured` (`fides::FromViskores` materializes such points as an
-`array` coordinate system).
+mixed cells with not as many offsets (less one) as cell types, stored
+points under `structured` cells with other than `dims[0] * dims[1] *
+dims[2]` points, and a `uniform` or `cartesian` geometry with cells that
+are not `structured` (`fides::FromViskores` stores such points).
 
 MPI (rules 9 to 12): every write is collective. Every rank calls
 `DataSetWriter::Write` in a step, a rank without partitions with an item
@@ -487,16 +484,20 @@ Also:
 
 - The `dims` / `origin` / `spacing` / `start` triples, like buffers, may be
   strided, offset or in the other byte order.
-- `structured` cells keep each block's `cell_set/start` (the global index
-  of its first point; zeros when absent) over every coordinate type.
-  `uniform` coordinates write it with the coordinate system, as before;
-  over `rectilinear` and `array` coordinates it is written to the variable
+- `structured` cells keep each block's `structured/start` (the global index
+  of its first point; zeros when absent) over every kind of geometry. A
+  `uniform` geometry writes it with the coordinate system, as before (the
+  file holds the whole grid's origin: the partition's moved back by the
+  start); over `cartesian` and stored points it is written to the variable
   `start` (`<item>/start` in a collection), which the schema names as
   `cell_set.start`. Readers that predate it ignore it, and files written
   without it read as before (every block starts at zero).
-- Explicit `cell_types` and `number_of_vertices` may be any integer type.
-  The file stores them as uint8 and int32, so other types are converted
-  (copied), and values that do not fit are rejected.
+- Mixed `cell_types` and `offsets` may be any integer type. The file stores
+  the cell types as uint8 and each cell's count of points (from the offsets)
+  as int32, so other types are converted (copied), and values that do not
+  fit are rejected. Several cell entries are written as one explicit cell
+  set (their cell types and counts made); ghosts are written as
+  `vtkGhostType` fields.
 - An item holds data set or cell-grid partitions, not both.
 - Cell-grid items of a collection share the file-scope (unprefixed) ADIOS2
   attributes that describe their structure; only their variables carry the
@@ -506,15 +507,15 @@ Also:
   (`DataSetWriter::SetStaticCellAttributes`); static attributes require
   every rank to keep its partition count between steps, and every partition
   the cell types it had cells of in the first step (rule 8).
-- `composite` coordinates, the `cell_types/{constant, value}` form, SOA
-  fields and the fusion types are not written today and throw. A partition
-  with points but no `cell_set` is refused.
+- An `soa` geometry, fields other than point, cell and whole-dataset data
+  (spaces of higher order), AMR boxes, octrees and the fusion types are not
+  written today and throw. A partition with points but no `cells` is
+  refused.
 
 ## Reserved for later additive work
 
-- SOA fields (`fields/[k]/components/[c]/values`).
-- `composite` coordinates on the write side.
-- Per-partition ghost/blanking metadata.
+- `soa` geometry on the write side.
+- Higher-order fields, AMR and octrees on the write side.
 
 Consumers should ignore unknown children rather than fail, so that
 additive extensions do not break older backends.
@@ -524,21 +525,26 @@ additive extensions do not break older backends.
 ```yaml
 items:
   - partitions:
-      - coordinate_system:
-          type: "uniform"
-          dims: [10, 10, 10]
-          origin: [0.0, 0.0, 0.0]
-          spacing: [1.0, 1.0, 1.0]
-        cell_set:
-          type: "structured"
-          dims: [10, 10, 10]
-          start: [0, 0, 0]
+      - geometry:
+          space: {family: "H1", order: 1}
+          values:
+            kind: "uniform"
+            dtype: "float64"
+            num_tuples: 1000
+            num_components: 3
+            dims: [10, 10, 10]
+            origin: [0.0, 0.0, 0.0]
+            spacing: [1.0, 1.0, 1.0]
+        cells:
+          - shape: "hexahedron"
+            structured: {dims: [10, 10, 10], start: [0, 0, 0]}
         fields:
           - name: "temperature"
-            association: "points"
+            space: {family: "H1", order: 1}
             values: <external float32[1000]>
           - name: "velocity"
-            association: "cells"
-            values: <external float64[2187]>
-            values_num_components: 3
+            space: {family: "L2", order: 0}
+            cell_blocks:
+              - values: <external float64[2187]>
+                values_num_components: 3
 ```
