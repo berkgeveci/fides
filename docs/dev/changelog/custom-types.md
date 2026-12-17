@@ -78,7 +78,10 @@ Rules of the new features (`docs/dev/ir.md`):
 - A `BLOCK_SELECTION` id that is not a unit group is refused. A custom
   type's values are the same in every partition, and with a partitioning
   `BLOCK_SELECTION` does not apply to them.
-- The Viskores importer refuses custom types it does not know, naming them.
+- The Viskores importer refuses custom types it does not know, naming them,
+  and a coordinate system and cell set of different types when either is a
+  fusion type (`fides/xgc` coordinates with a `fides/gtc` cell set, or with a
+  built-in one), naming both.
 - Custom types and a partitioning may be used in the items of a
   `datasets[]` collection: each item reads its count, arrays and values
   under its name, and `BLOCK_SELECTION` or the item's entry in

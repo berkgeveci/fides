@@ -281,6 +281,23 @@ bool TestUnknownCustomTypes()
     errorOf(*build("array", "single_type", "fides/xgc_field_following"));
   ok &= Check(following.find("fides/xgc") != std::string::npos,
               "custom types: a field-following field needs XGC coordinates: " + following);
+
+  // A fusion type needs the same type for the coordinate system and the
+  // cell set (an XGC cell set completes itself from XGC coordinates).
+  const std::vector<std::pair<std::string, std::string>> mismatched{
+    { "array", "fides/xgc" },    { "fides/xgc", "single_type" }, { "fides/gtc", "fides/gx" },
+    { "fides/gx", "fides/gtc" }, { "fides/xgc", "fides/gtc" },   { "fides/gtc", "fides/xgc" },
+    { "array", "fides/gtc" },    { "fides/gx", "explicit" },
+  };
+  for (const auto& pair : mismatched)
+  {
+    const std::string error = errorOf(*build(pair.first, pair.second, ""));
+    ok &= Check(error.find("'" + pair.first + "'") != std::string::npos &&
+                  error.find("'" + pair.second + "'") != std::string::npos &&
+                  error.find("needs the same type for both") != std::string::npos,
+                "custom types: coordinates " + pair.first + " with cells " + pair.second +
+                  " are refused: " + error);
+  }
   return ok;
 }
 

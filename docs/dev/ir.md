@@ -450,8 +450,11 @@ synthesis, field-following interpolation, the `R` / `Phi` / `Psi` fields),
 driven by its `fides::keys::fusion` options. The reader ignores those
 options, and the IR does not depend on them. The importer refuses every
 other custom type, of a coordinate system, a cell set or a field's custom
-block, and a `fides/xgc_field_following` field outside a `fides/xgc`
-partition. `tests/test-xgc*.json`, `tests/test-gtc.json` and
+block, a `fides/xgc_field_following` field outside a `fides/xgc`
+partition, and a partition whose coordinate system and cell set do not have
+the same fusion type (each is completed from the other, so `fides/xgc`
+coordinates need a `fides/xgc` cell set and the reverse, and a fusion type
+is never paired with a built-in one). `tests/test-xgc*.json`, `tests/test-gtc.json` and
 `tests/test-gx.json` are complete data models.
 
 GTC data may be written as several ADIOS blocks, which make one partition:

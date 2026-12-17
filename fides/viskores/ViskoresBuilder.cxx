@@ -1370,6 +1370,21 @@ void CheckCustomTypes(const conduit::Node& partition)
                                "', which the Viskores importer does not know.");
     }
   }
+  // A fusion type describes the coordinate system and the cell set together:
+  // each is completed from the other's arrays and values.
+  const std::string cellType =
+    partition.has_path("cell_set/type") ? partition["cell_set/type"].as_string() : std::string();
+  if ((IsCustomType(coordType) || IsCustomType(cellType)) && coordType != cellType)
+  {
+    auto quoted = [](const std::string& type) {
+      return type.empty() ? std::string("none") : "'" + type + "'";
+    };
+    throw std::runtime_error("ViskoresBuilder: the coordinate_system of " + partition.path() +
+                             " has the type " + quoted(coordType) + " and its cell_set the type " +
+                             quoted(cellType) +
+                             ": a fusion type (fides/xgc, fides/gtc, fides/gx) needs the same "
+                             "type for both.");
+  }
   if (!partition.has_child("fields"))
   {
     return;
