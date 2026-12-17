@@ -1600,6 +1600,169 @@ bool TestMalformed()
   return ok;
 }
 
+/// Arrays whose blocks do not fit the units are refused: an auto array with
+/// neither one block nor one per unit (it is taken for shared, and reads as
+/// several arrays), and a partitioned array with fewer blocks than units.
+bool TestBlocksDoNotFitUnits()
+{
+  bool ok = true;
+  const std::string file4 = "custom-units-4.bp";
+  WriteNUnits(file4, 4);
+  const Paths paths = { { "source", file4 } };
+  auto model = [](const std::string& count, const std::string& distribution) {
+    return RawModel(R"({"type": "unit_groups", "count": )" + count + "}",
+                    R"({"array_type": "custom", "name": "test/units", "arrays": {
+                        "f_values": {"array_type": "basic", "data_source": "source",
+                                     "variable": "f")" +
+                      distribution + "}}}");
+  };
+  // 4 blocks for 2 units.
+  const std::string autoError = ErrorOf([&] { ReadModel(model("2", ""), paths); });
+  ok &= Check(Contains(autoError,
+                       "coordinate_system array 'f_values' ('f') is shared by every "
+                       "partition and must read as one array, but it reads as 4"),
+              "an auto array with 4 blocks for 2 units is refused: " + autoError);
+  // 4 blocks for 5 units: the fifth unit's block does not exist.
+  const std::string partitionedError =
+    ErrorOf([&] { ReadModel(model("5", R"(, "distribution": "partitioned")"), paths); });
+  ok &= Check(Contains(partitionedError, "Cannot read block 4 for variable f") &&
+                Contains(partitionedError, "there are only 4 blocks"),
+              "a partitioned array with 4 blocks for 5 units is refused: " + partitionedError);
+  return ok;
+}
+
+/// A field's custom block on the IR with a partitioning: its shared and
+/// partitioned arrays (with their units) and its values, per partition, next
+/// to the field's values; GetCustomTypes lists its type.
+bool TestFieldCustomBlock()
+{
+  bool ok = true;
+  const std::string file4 = "custom-units-4.bp";
+  WriteNUnits(file4, 4);
+  const std::string model = NUnitsModel(R"({"type": "unit_groups",
+      "count": {"source": "scalar", "data_source": "source", "variable": "nunits"},
+      "group_size": 2, "overlap": 1, "wrap": true})",
+                                        "",
+                                        R"(,
+      {"name": "g", "association": "points",
+       "array": {"array_type": "basic", "data_source": "source", "variable": "f"},
+       "custom": {"name": "test/field",
+                  "arrays": {"shared": {"array_type": "basic", "data_source": "source",
+                                        "variable": "one"},
+                             "part": {"array_type": "basic", "data_source": "source",
+                                      "variable": "f", "distribution": "partitioned",
+                                      "extra_units": 1}},
+                  "values": {"k": 3, "label": "g",
+                             "n": {"source": "scalar", "data_source": "source",
+                                   "variable": "nunits"}}}})");
+  try
+  {
+    fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+    ok &= Check(reader.GetCustomTypes() == std::set<std::string>{ "test/field", "test/units" },
+                "field custom block: GetCustomTypes lists its type");
+    const Paths paths = { { "source", file4 } };
+    reader.ReadMetaData(paths);
+    auto ir = irtest::ReadStep(reader, paths, 0);
+    const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
+    if (!Check(parts.number_of_children() == 2, "field custom block: two partitions"))
+    {
+      return false;
+    }
+    const std::vector<std::vector<size_t>> units{ { 0, 1, 2 }, { 2, 3, 0 } };
+    const std::vector<std::vector<size_t>> withExtra{ { 0, 1, 2, 3 }, { 2, 3, 0, 1 } };
+    const auto f = [](size_t unit, size_t i) { return FValue(0, unit, i); };
+    for (conduit::index_t p = 0; p < 2; ++p)
+    {
+      const std::string where = "field custom block, partition " + std::to_string(p);
+      const conduit::Node* g = irtest::FindField(parts[p], "g");
+      if (!Check(g && g->has_child("custom"), where + ": the field has its custom block"))
+      {
+        ok = false;
+        continue;
+      }
+      const conduit::Node& custom = (*g)["custom"];
+      ok &= Check(ValuesOf(*ir, *g, "values") == Expected(units[static_cast<size_t>(p)], f),
+                  where + ": the field's own values");
+      ok &= Check(custom["type"].as_string() == "test/field", where + ": the type");
+      ok &= Check(ValuesOf(*ir, custom, "shared") == Expected({ 0 }, GeomValue) &&
+                    !custom.has_child("shared_units"),
+                  where + ": the shared array");
+      ok &= Check(ValuesOf(*ir, custom, "part") == Expected(withExtra[static_cast<size_t>(p)], f) &&
+                    custom["part_units/start"].to_int64() == 2 * p &&
+                    custom["part_units/count"].to_int64() == 4,
+                  where + ": the partitioned array, with its units");
+      ok &= Check(custom["k"].to_int64() == 3 && custom["label"].as_string() == "g" &&
+                    custom["n"].to_int64() == 4,
+                  where + ": the values");
+    }
+  }
+  catch (const std::exception& e)
+  {
+    ok &= Check(false, std::string("field custom block: ") + e.what());
+  }
+  return ok;
+}
+
+/// A count of 1 makes a single group, which records no overlap whatever the
+/// data model says: an auto array with its one block is partitioned, and
+/// with wrap an extra unit closes the ring on unit 0. A count read from an
+/// array variable reads like one from a scalar.
+bool TestCountEdges()
+{
+  bool ok = true;
+  const std::string file1 = "custom-units-1.bp";
+  const std::string file4 = "custom-units-4.bp";
+  WriteNUnits(file1, 1);
+  WriteNUnits(file4, 4);
+  const std::string extraField = R"(,
+      {"name": "f_extra", "association": "points",
+       "array": {"array_type": "basic", "data_source": "source", "variable": "f",
+                 "distribution": "partitioned", "extra_units": 1}})";
+  try
+  {
+    auto ir = ReadModel(NUnitsModel(R"({"type": "unit_groups",
+        "count": {"source": "scalar", "data_source": "source", "variable": "nunits"},
+        "group_size": 2, "overlap": 1, "wrap": true})",
+                                    "",
+                                    extraField),
+                        { { "source", file1 } });
+    ok &= CheckUnitsRead(*ir, { { 0, 1 } }, { { 0 } }, "f_values", false, "count 1") &&
+      CheckUnitsRead(*ir, { { 0, 1 } }, { { 0, 0 } }, "f_extra", true, "count 1, extra unit");
+    const conduit::Node& part = irtest::Partitions(FirstItem(*ir))[0];
+    const conduit::Node& cs = part["coordinate_system"];
+    ok &= Check(part["units/total"].to_int64() == 1 && part["units/partitions"].to_int64() == 1 &&
+                  part["units/overlap"].to_int64() == 0 && part["units/wrap"].to_int64() == 1,
+                "count 1: a single group, without overlap");
+    ok &= Check(ValuesOf(*ir, cs, "one_values") == Expected({ 0 }, GeomValue) &&
+                  cs["one_values_units/start"].to_int64() == 0 &&
+                  cs["one_values_units/count"].to_int64() == 1,
+                "count 1: an auto array of one block is partitioned");
+  }
+  catch (const std::exception& e)
+  {
+    ok &= Check(false, std::string("count 1: ") + e.what());
+  }
+  try
+  {
+    auto ir = ReadModel(NUnitsModel(R"({"type": "unit_groups",
+        "count": {"source": "array_variable", "data_source": "source",
+                  "variable": "nunits_array"},
+        "group_size": 2})"),
+                        { { "source", file4 } });
+    ok &= CheckUnitsRead(*ir,
+                         { { 0, 2 }, { 2, 2 } },
+                         { { 0, 1 }, { 2, 3 } },
+                         "f_values",
+                         false,
+                         "count from an array variable");
+  }
+  catch (const std::exception& e)
+  {
+    ok &= Check(false, std::string("count from an array variable: ") + e.what());
+  }
+  return ok;
+}
+
 /// The value of component \c c of point \c i of unit \c unit of "vec".
 double VecValue(size_t unit, size_t i, size_t c)
 {
@@ -2917,6 +3080,9 @@ int main(int argc, char** argv)
     ok &= TestOverlapBounds();
     ok &= TestRemainderGroups();
     ok &= TestMalformed();
+    ok &= TestBlocksDoNotFitUnits();
+    ok &= TestFieldCustomBlock();
+    ok &= TestCountEdges();
     WriteGroups();
     ok &= TestGroups();
     ok &= TestCollection();
