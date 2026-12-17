@@ -904,8 +904,13 @@ std::vector<fides::RawArray> GetDimensionsInternal(adios2::IO& adiosIO,
     shape.insert(shape.end(), start.begin(), start.end());
 
     // Store the shape/start data as a RawArray of size_t
+    // A scalar has no dimensions: nothing to copy (memcpy must not get the
+    // null data() of an empty vector).
     auto raw = fides::AllocateRawArray<size_t>(shape.size());
-    std::memcpy(raw.GetWritePointer<size_t>(), shape.data(), shape.size() * sizeof(size_t));
+    if (!shape.empty())
+    {
+      std::memcpy(raw.GetWritePointer<size_t>(), shape.data(), shape.size() * sizeof(size_t));
+    }
     arrays.push_back(std::move(raw));
   }
 

@@ -868,7 +868,11 @@ std::vector<fides::RawArray> ConduitDataSource::ReadMultiBlockVariable(
   char* dest = static_cast<char*>(buffer.get());
   for (const auto& array : arrays)
   {
-    std::memcpy(dest, array.Data.get(), array.GetNumberOfBytes());
+    // An empty block has no data to copy.
+    if (array.GetNumberOfBytes() > 0)
+    {
+      std::memcpy(dest, array.Data.get(), array.GetNumberOfBytes());
+    }
     dest += array.GetNumberOfBytes();
   }
   return std::vector<fides::RawArray>{ fides::RawArray(

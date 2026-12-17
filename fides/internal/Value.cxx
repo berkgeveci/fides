@@ -209,8 +209,11 @@ std::vector<fides::RawArray> ValueArray::Read(
   fides::io::ReadMode /*mode*/)
 {
   auto raw = fides::AllocateRawArray<double>(this->Values.size());
-  std::memcpy(
-    raw.GetWritePointer<double>(), this->Values.data(), this->Values.size() * sizeof(double));
+  if (!this->Values.empty())
+  {
+    std::memcpy(
+      raw.GetWritePointer<double>(), this->Values.data(), this->Values.size() * sizeof(double));
+  }
 
   std::vector<fides::RawArray> retVal;
   retVal.push_back(std::move(raw));
