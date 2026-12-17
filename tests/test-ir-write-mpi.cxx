@@ -8,7 +8,8 @@
 //
 //============================================================================
 
-// Parallel writer-engine tests driven from hand-built IRs. Run under
+// Parallel writer-engine tests driven from hand-built IRs in the tack layout
+// (docs/dev/tack-layout.md). Run under
 // mpiexec with 3 ranks (any number from 2 works). A rank that has no
 // partition must still take part in the collective write without
 // corrupting the block layout: rank 0 alone
@@ -23,6 +24,7 @@
 #include <fides/OutputBuilder.h>
 #include <fides/fides_mpi.h>
 
+#include "IRTestUtils.h"
 #include "TestUtilities.h"
 
 #include <conduit.hpp>
@@ -102,10 +104,33 @@ void AddField(fides::OutputBuilder& b,
               fides::FieldAssociation assoc,
               std::vector<double> values)
 {
-  conduit::Node& field = part["fields"].append();
-  field["name"] = name;
-  field["association"] = fides::FieldAssociationToString(assoc);
-  b.BindBuffer(field, "values", WrapVec(std::move(values)));
+  // Point data H1, cell data L2 (add the cells first), whole_dataset.
+  irtest::AddField(b, part, name, assoc, std::move(values));
+}
+
+/// A partition's one cell entry (an empty node when it has not one).
+const conduit::Node& CellEntry(const conduit::Node& part)
+{
+  static const conduit::Node none;
+  return part.has_child("cells") && part["cells"].number_of_children() == 1 ? part["cells"].child(0)
+                                                                            : none;
+}
+
+/// A partition's cell entry of \c shape, or nullptr.
+const conduit::Node* EntryOfShape(const conduit::Node& part, const std::string& shape)
+{
+  if (!part.has_child("cells"))
+  {
+    return nullptr;
+  }
+  for (conduit::index_t b = 0; b < part["cells"].number_of_children(); ++b)
+  {
+    if (irtest::EntryShape(part["cells"].child(b)) == shape)
+    {
+      return &part["cells"].child(b);
+    }
+  }
+  return nullptr;
 }
 
 bool FieldEquals(const fides::OutputBuilder& ir,
@@ -120,7 +145,16 @@ bool FieldEquals(const fides::OutputBuilder& ir,
   {
     return false;
   }
-  fides::Buffer buf = fides::BufferFromNode(ir, *f, "values");
+  // Its own values, or its one cell entry's.
+  fides::Buffer buf;
+  if (!f->has_child("cell_blocks"))
+  {
+    buf = fides::BufferFromNode(ir, *f, "values");
+  }
+  else if ((*f)["cell_blocks"].number_of_children() == 1)
+  {
+    buf = fides::BufferFromNode(ir, (*f)["cell_blocks"].child(0), "values");
+  }
   ok &= Check(buf.IsValid() && buf.Type == fides::DataType::Float64 &&
                 buf.NumValues * buf.NumComponents == expected.size(),
               label + ": " + name + " size/type");
@@ -144,17 +178,7 @@ bool FieldEquals(const fides::OutputBuilder& ir,
 void AddUniformBlock(fides::OutputBuilder& b, conduit::Node& item, double xShift, double base)
 {
   conduit::Node& part = b.AddPartition(item);
-  const int64_t dims[3] = { 4, 3, 2 };
-  const double origin[3] = { 1.0 + xShift, 2.0, 3.0 };
-  const double spacing[3] = { 0.5, 0.75, 1.0 };
-  const int64_t start[3] = { 0, 0, 0 };
-  part["coordinate_system/type"] = "uniform";
-  part["coordinate_system/dims"].set(dims, 3);
-  part["coordinate_system/origin"].set(origin, 3);
-  part["coordinate_system/spacing"].set(spacing, 3);
-  part["cell_set/type"] = "structured";
-  part["cell_set/dims"].set(dims, 3);
-  part["cell_set/start"].set(start, 3);
+  irtest::SetUniform(b, part, { 4, 3, 2 }, { 1.0 + xShift, 2.0, 3.0 }, { 0.5, 0.75, 1.0 });
   AddField(b, part, "temperature", fides::FieldAssociation::Points, Ramp(24, base, 1.5));
   AddField(b, part, "pressure", fides::FieldAssociation::Cells, Ramp(6, base, 2.5));
 }
@@ -166,12 +190,8 @@ conduit::Node& AddTriangleBlock(fides::OutputBuilder& b, conduit::Node& item, do
   conduit::Node& part = b.AddPartition(item);
   std::vector<float> coords = { 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 1.f, 0.f, 0.f, 1.f, 0.f };
   std::vector<int64_t> conn = { 0, 1, 2, 0, 2, 3 };
-  part["coordinate_system/type"] = "array";
-  b.BindBuffer(part["coordinate_system"], "values", WrapVec(coords, 3));
-  part["cell_set/type"] = "single_type";
-  part["cell_set/shape"] = "triangle";
-  part["cell_set/verts_per_cell"] = static_cast<conduit::int32>(3);
-  b.BindBuffer(part["cell_set"], "connectivity", WrapVec(conn));
+  irtest::SetExplicitPoints(b, part, std::move(coords));
+  irtest::SetSingleTypeCells(b, part, "triangle", std::move(conn));
   AddField(b, part, "velocity", fides::FieldAssociation::Points, Ramp(4, base, 10.0));
   return part;
 }
@@ -235,10 +255,12 @@ bool TestEmptyRankUniform()
     if (NumPartitions(*ir) == 1)
     {
       const conduit::Node& p = Part(*ir, 0);
-      ok &=
-        Check(p["coordinate_system/type"].as_string() == "uniform", "empty-rank-uniform: uniform");
-      const conduit::int64* d = p["coordinate_system/dims"].as_int64_ptr();
-      ok &= Check(d[0] == 4 && d[1] == 3 && d[2] == 2, "empty-rank-uniform: dims");
+      ok &= Check(irtest::GeometryKind(p) == "uniform", "empty-rank-uniform: uniform");
+      if (ok)
+      {
+        const conduit::int64* d = p["geometry/values/dims"].as_int64_ptr();
+        ok &= Check(d[0] == 4 && d[1] == 3 && d[2] == 2, "empty-rank-uniform: dims");
+      }
       ok &= FieldEquals(*ir, p, "temperature", Ramp(24, 0.0, 1.5), "empty-rank-uniform");
       ok &= FieldEquals(*ir, p, "pressure", Ramp(6, 0.0, 2.5), "empty-rank-uniform");
     }
@@ -272,12 +294,10 @@ bool TestEmptyRankUnstructured()
     if (NumPartitions(*ir) == 1)
     {
       const conduit::Node& p = Part(*ir, 0);
-      fides::Buffer pts = fides::BufferFromNode(*ir, p["coordinate_system"], "values");
+      fides::Buffer pts = fides::BufferFromNode(*ir, p["geometry"], "values");
       ok &= Check(pts.IsValid() && pts.NumValues == 4, "empty-rank-uns: 4 points");
-      ok &= Check(p["cell_set/type"].as_string() == "single_type" &&
-                    p["cell_set/shape"].as_string() == "triangle",
-                  "empty-rank-uns: triangle single_type");
-      fides::Buffer conn = fides::BufferFromNode(*ir, p["cell_set"], "connectivity");
+      ok &= Check(irtest::CellsKind(p) == "triangle", "empty-rank-uns: triangle single_type");
+      fides::Buffer conn = fides::BufferFromNode(*ir, CellEntry(p), "connectivity");
       ok &= Check(conn.IsValid() && conn.NumValues * conn.NumComponents == 6,
                   "empty-rank-uns: 2 triangles");
       ok &= FieldEquals(*ir, p, "velocity", Ramp(4, 0.0, 10.0), "empty-rank-uns");
@@ -314,7 +334,13 @@ bool TestAllRanksWithData()
       {
         const conduit::Node& p = Part(*ir, r);
         const std::string label = "all-ranks block " + std::to_string(r);
-        const double* o = p["coordinate_system/origin"].as_float64_ptr();
+        // The partition's origin (start is 0).
+        ok &= Check(irtest::GeometryKind(p) == "uniform", label + ": uniform");
+        if (!ok)
+        {
+          break;
+        }
+        const double* o = p["geometry/values/origin"].as_float64_ptr();
         ok &= Check(o[0] == 1.0 + 10.0 * r, label + ": origin");
         ok &= FieldEquals(*ir, p, "temperature", Ramp(24, 100.0 * r, 1.5), label);
         ok &= FieldEquals(*ir, p, "pressure", Ramp(6, 100.0 * r, 2.5), label);
@@ -414,18 +440,19 @@ bool TestPolyDataRolesDifferAcrossRanks()
   PrepareFile(fname);
   fides::OutputBuilder b;
   conduit::Node& part = b.AddPartition(b.AddItem());
-  part["coordinate_system/type"] = "array";
-  b.BindBuffer(part["coordinate_system"],
-               "values",
-               WrapVec(std::vector<double>{ 0, 0, 0, 1, 0, 0, 0, 1, 0 }, 3));
-  conduit::Node& cells = part["cell_set"];
-  cells["type"] = "polydata";
-  b.BindBuffer(cells["lines"], "offsets", WrapVec(std::vector<int64_t>{ 0, 2 }));
-  b.BindBuffer(cells["lines"], "connectivity", WrapVec(std::vector<int64_t>{ Rank(), 1 }));
+  irtest::SetExplicitPoints(b, part, std::vector<double>{ 0, 0, 0, 1, 0, 0, 0, 1, 0 });
+  conduit::Node& cells = part["cells"];
+  cells.set(conduit::DataType::list());
+  conduit::Node& lines = cells.append();
+  lines["shape"] = "polyline";
+  b.BindBuffer(lines, "offsets", WrapVec(std::vector<int64_t>{ 0, 2 }));
+  b.BindBuffer(lines, "connectivity", WrapVec(std::vector<int64_t>{ Rank(), 1 }));
   if (Rank() != 0)
   {
-    b.BindBuffer(cells["polys"], "offsets", WrapVec(std::vector<int32_t>{ 0, 3 }));
-    b.BindBuffer(cells["polys"], "connectivity", WrapVec(std::vector<int32_t>{ 0, 1, 2 }));
+    conduit::Node& polys = cells.append();
+    polys["shape"] = "polygon";
+    b.BindBuffer(polys, "offsets", WrapVec(std::vector<int32_t>{ 0, 3 }));
+    b.BindBuffer(polys, "connectivity", WrapVec(std::vector<int32_t>{ 0, 1, 2 }));
   }
   CollectiveWrite(fname, b);
 
@@ -438,11 +465,13 @@ bool TestPolyDataRolesDifferAcrossRanks()
     {
       const conduit::Node& p = Part(*ir, r);
       const std::string label = "polydata ranks: partition " + std::to_string(r);
-      ok &= Check(p.has_path("cell_set/lines"), label + ": line");
-      ok &= Check(p.has_path("cell_set/polys") == (r != 0), label + ": triangle where written");
-      if (p.has_path("cell_set/lines"))
+      const conduit::Node* lines = EntryOfShape(p, "polyline");
+      ok &= Check(lines != nullptr, label + ": line");
+      ok &= Check((EntryOfShape(p, "polygon") != nullptr) == (r != 0),
+                  label + ": triangle where written");
+      if (lines)
       {
-        fides::Buffer conn = fides::BufferFromNode(*ir, p["cell_set/lines"], "connectivity");
+        fides::Buffer conn = fides::BufferFromNode(*ir, *lines, "connectivity");
         ok &= Check(conn.IsValid() && conn.GetValue<int64_t>(0) == r, label + ": its own line");
       }
     }
@@ -545,15 +574,12 @@ bool TestRanksMustAgree()
     fides::OutputBuilder b;
     conduit::Node& part = b.AddPartition(b.AddItem());
     std::vector<float> coords = { 0.f, 0.f, 0.f, 1.f, 0.f, 0.f, 1.f, 1.f, 0.f };
-    part["coordinate_system/type"] = "array";
-    b.BindBuffer(part["coordinate_system"], "values", WrapVec(coords, 3));
-    part["cell_set/type"] = "single_type";
-    part["cell_set/shape"] = "triangle";
-    part["cell_set/verts_per_cell"] = static_cast<conduit::int32>(3);
-    b.BindBuffer(part["cell_set"], "connectivity", WrapVec(std::vector<int64_t>{ 0, 1, 2 }));
+    irtest::SetExplicitPoints(b, part, std::move(coords));
+    irtest::SetSingleTypeCells(b, part, "triangle", { 0, 1, 2 });
     conduit::Node& field = part["fields"].append();
     field["name"] = "mixed";
-    field["association"] = "points";
+    field["space/family"] = "H1";
+    field["space/order"] = static_cast<conduit::int32>(1);
     if (Rank() == 0)
     {
       b.BindBuffer(field, "values", WrapVec(std::vector<double>{ 1.0, 2.0, 3.0 }));
@@ -586,8 +612,9 @@ bool TestRanksMustAgree()
     conduit::Node& part = AddTriangleBlock(b, b.AddItem(), 0.0);
     if (Rank() == 1)
     {
+      // Flat, as rows of 3 would drop the last two ids.
       b.BindBuffer(
-        part["cell_set"], "connectivity", WrapVec(std::vector<int64_t>{ 0, 1, 2, 0, 2 }));
+        part["cells"].child(0), "connectivity", WrapVec(std::vector<int64_t>{ 0, 1, 2, 0, 2 }));
     }
     ok &= Check(throwsOnEveryRank("ir-write-mpi-ragged-connectivity.bp", b),
                 "sizes: ragged connectivity on one rank rejected on every rank");
@@ -601,21 +628,17 @@ bool TestRanksMustAgree()
 }
 
 /// A rectilinear block of 3x2x2 points starting at x = 2 * rank, with
-/// cell_set/start { 2 * rank, step, -1 } and a point field "temperature".
+/// structured/start { 2 * rank, step, -1 } and a point field "temperature".
 void AddRectilinearBlock(fides::OutputBuilder& b, conduit::Node& item, int step)
 {
   conduit::Node& part = b.AddPartition(item);
   const double x0 = 2.0 * Rank();
-  part["coordinate_system/type"] = "rectilinear";
-  b.BindBuffer(
-    part["coordinate_system"], "x_values", WrapVec(std::vector<double>{ x0, x0 + 1, x0 + 2 }));
-  b.BindBuffer(part["coordinate_system"], "y_values", WrapVec(std::vector<double>{ 0, 1 }));
-  b.BindBuffer(part["coordinate_system"], "z_values", WrapVec(std::vector<double>{ 0, 1 }));
-  part["cell_set/type"] = "structured";
-  const int64_t dims[3] = { 3, 2, 2 };
-  part["cell_set/dims"].set(dims, 3);
-  const int64_t start[3] = { 2 * Rank(), step, -1 };
-  part["cell_set/start"].set(start, 3);
+  irtest::SetRectilinear(b,
+                         part,
+                         std::vector<double>{ x0, x0 + 1, x0 + 2 },
+                         std::vector<double>{ 0, 1 },
+                         std::vector<double>{ 0, 1 },
+                         { 2 * Rank(), step, -1 });
   AddField(
     b, part, "temperature", fides::FieldAssociation::Points, Ramp(12, 100.0 * step + Rank(), 1.0));
 }
@@ -666,10 +689,11 @@ bool TestStructuredStartAcrossRanks()
       {
         const conduit::Node& p = Part(*ir, r);
         const std::string blockLabel = label + ", block " + std::to_string(r);
-        ok &= Check(p.has_path("cell_set/start"), blockLabel + ": start present");
-        if (p.has_path("cell_set/start"))
+        const conduit::Node& entry = CellEntry(p);
+        ok &= Check(entry.has_path("structured/start"), blockLabel + ": start present");
+        if (entry.has_path("structured/start"))
         {
-          const conduit::int64* s = p["cell_set/start"].as_int64_ptr();
+          const conduit::int64* s = entry["structured/start"].as_int64_ptr();
           ok &= Check(s[0] == 2 * r && s[1] == step && s[2] == -1, blockLabel + ": start values");
         }
         ok &= FieldEquals(*ir, p, "temperature", Ramp(12, 100.0 * step + r, 1.0), blockLabel);

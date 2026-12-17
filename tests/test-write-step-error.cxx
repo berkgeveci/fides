@@ -18,7 +18,7 @@
 // cannot translate (ItemsFromIR, AssemblyFromIR) and a producer that reports
 // its failure with FailWrite. The step rules themselves are covered by
 // test-write-step-rules. Like vtkFidesWriter, the writes here do not call
-// EndStep after a refused write. The IR is built by hand (docs/dev/ir.md)
+// EndStep after a refused write. The IR is built by hand (docs/dev/tack-layout.md)
 // and written with fides::io::DataSetWriter; some cases drive the writer
 // engine (fides::FidesWriter) directly. Runs serially and on 3 MPI ranks.
 
@@ -338,8 +338,7 @@ std::vector<double> FieldValues(const fides::OutputBuilder& ir,
                                 const std::string& association = "points")
 {
   const conduit::Node* field = irtest::FindField(part, name, association);
-  return field ? irtest::AsDoubles(fides::BufferFromNode(ir, *field, "values"))
-               : std::vector<double>{};
+  return field ? irtest::FieldValues(ir, *field) : std::vector<double>{};
 }
 
 /// The x coordinate of the first point of a partition, or NaN.
@@ -364,8 +363,7 @@ bool CheckTets(const fides::OutputBuilder& ir,
   for (conduit::index_t p = 0; p < irtest::NumberOfPartitions(*item); ++p)
   {
     const conduit::Node& part = (*item)["partitions"][p];
-    const bool grid =
-      part.has_path("cell_set/type") && part["cell_set/type"].as_string() == "explicit";
+    const bool grid = irtest::CellsKind(part) == "mixed";
     const auto temp = FieldValues(ir, part, "temp");
     ok = Check(grid && irtest::NumberOfCells(ir, part) == 1 && temp.size() == 4 &&
                  std::abs(temp[3] - (base + 10.0 * static_cast<double>(p) + 3.0)) < 1e-12,
@@ -392,8 +390,7 @@ bool CheckImages(const fides::OutputBuilder& ir,
   for (conduit::index_t p = 0; p < irtest::NumberOfPartitions(*item); ++p)
   {
     const conduit::Node& part = (*item)["partitions"][p];
-    const bool image = part.has_path("coordinate_system/type") &&
-      part["coordinate_system/type"].as_string() == "uniform";
+    const bool image = irtest::GeometryKind(part) == "uniform";
     const auto density = FieldValues(ir, part, "density");
     ok = Check(image && density.size() == 27 &&
                  std::abs(density[26] - (base + 10.0 * static_cast<double>(p) + 26.0)) < 1e-12,
@@ -1490,8 +1487,12 @@ bool TestPolyDataConnectivityType()
       {
         const bool triangle = (p == 1) != swap;
         const conduit::Node& part = (*item)["partitions"][p];
-        const bool poly =
-          part.has_path("cell_set/type") && part["cell_set/type"].as_string() == "polydata";
+        // Polydata cells: an entry of each kind the partition has.
+        bool poly = part.has_child("cells");
+        for (conduit::index_t b = 0; poly && b < part["cells"].number_of_children(); ++b)
+        {
+          poly = irtest::VariableShape(irtest::EntryShape(part["cells"].child(b)));
+        }
         const auto cells = irtest::Cells(ir, part);
         result = Check(poly && irtest::NumberOfPoints(ir, part) == 3 &&
                          (!triangle || (cells.size() == 1 && cells[0].Ids.size() == 3)),
@@ -1626,22 +1627,14 @@ bool TestStaticOnSomeRanks(const std::string& engine)
   return ok;
 }
 
-/// A tetrahedron with composite (SOA) coordinates, which DataSetWriter
-/// cannot translate (ItemsFromIR throws).
-Part CompositeTet()
+/// A tetrahedron whose geometry is of order 2 (a curved mesh), which
+/// DataSetWriter cannot translate (ItemsFromIR throws).
+Part CurvedTet()
 {
   return [](fides::OutputBuilder& b, conduit::Node& item) {
     conduit::Node& part = b.AddPartition(item);
-    part["coordinate_system/type"] = "composite";
-    b.BindBuffer(part["coordinate_system"],
-                 "x_values",
-                 fides_test::WrapVec(std::vector<double>{ 0, 1, 0, 0 }));
-    b.BindBuffer(part["coordinate_system"],
-                 "y_values",
-                 fides_test::WrapVec(std::vector<double>{ 0, 0, 1, 0 }));
-    b.BindBuffer(part["coordinate_system"],
-                 "z_values",
-                 fides_test::WrapVec(std::vector<double>{ 0, 0, 0, 1 }));
+    irtest::SetExplicitPoints(b, part, std::vector<double>{ 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1 });
+    part["geometry/space/order"] = static_cast<conduit::int32>(2);
     irtest::SetExplicitCells(
       b, part, { { static_cast<int>(fides::CellShape::Tetra), { 0, 1, 2, 3 } } });
   };
@@ -1686,7 +1679,7 @@ bool ThrowsFromOddOneOut(const std::function<void()>& fn,
 bool TestFrontEndFailures(const std::string& engine)
 {
   bool ok = true;
-  const std::string composite = "composite (SOA) coordinates are not supported by the writer yet";
+  const std::string curved = "a geometry of order above 1 (a curved mesh) cannot be written yet";
   const std::string producer = "the producer of this rank's IR failed";
 
   // A data set: FailWrite in the first step, an untranslatable partition
@@ -1720,8 +1713,8 @@ bool TestFrontEndFailures(const std::string& engine)
     }
     writer->BeginStep();
     ok = ThrowsFromOddOneOut(
-           [&]() { WriteParts(*writer, { OddOneOut() ? CompositeTet() : Tet(200.0, false) }); },
-           composite,
+           [&]() { WriteParts(*writer, { OddOneOut() ? CurvedTet() : Tet(200.0, false) }); },
+           curved,
            label + ": ItemsFromIR") &&
       ok;
     ok = Check(!writer->IsStepOpen(), label + ": the refused step is still open") && ok;
@@ -1779,8 +1772,8 @@ bool TestFrontEndFailures(const std::string& engine)
     };
     auto writer = MakeWriter(filename, engine);
     writer->BeginStep();
-    ok = ThrowsFromOddOneOut([&]() { write(*writer, 0.0, CompositeTet(), false); },
-                             composite,
+    ok = ThrowsFromOddOneOut([&]() { write(*writer, 0.0, CurvedTet(), false); },
+                             curved,
                              label + ": ItemsFromIR in the first step") &&
       ok;
     ok = Check(!writer->IsStepOpen(), label + ": the refused step is still open") && ok;

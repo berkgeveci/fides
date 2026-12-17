@@ -8,7 +8,8 @@
 //
 //============================================================================
 
-// Writer-engine semantics driven from hand-built IRs (docs/dev/ir.md):
+// Writer-engine semantics driven from hand-built IRs in the tack layout
+// (docs/dev/tack-layout.md):
 // non-zero / negative block extents, multi-step writes with per-step time
 // and step selection on read, multi-block outputs with partitions of
 // different sizes, point and cell fields side by side, the field-filter
@@ -24,6 +25,11 @@
 #include <fides/MetaData.h>
 #include <fides/OutputBuilder.h>
 
+#if FIDES_USE_MPI
+#include <fides/fides_mpi.h>
+#endif
+
+#include "IRTestUtils.h"
 #include "TestUtilities.h"
 
 #include <conduit.hpp>
@@ -36,10 +42,6 @@
 #include <string>
 #include <unordered_map>
 #include <vector>
-
-#if FIDES_USE_MPI
-#include <fides/fides_mpi.h>
-#endif
 
 using fides_test::Check;
 using fides_test::RemoveBP;
@@ -133,16 +135,43 @@ bool SameDoubles(const fides::Buffer& a,
   return true;
 }
 
+/// Add a field (point data H1, cell data L2, whole_dataset); add the cells
+/// first.
 void AddField(fides::OutputBuilder& b,
               conduit::Node& part,
               const std::string& name,
               fides::FieldAssociation assoc,
               std::vector<double> values)
 {
-  conduit::Node& field = part["fields"].append();
-  field["name"] = name;
-  field["association"] = fides::FieldAssociationToString(assoc);
-  b.BindBuffer(field, "values", WrapVec(std::move(values)));
+  irtest::AddField(b, part, name, assoc, std::move(values));
+}
+
+/// The array of a field's values: its own (point data, whole_dataset), or
+/// its one cell entry's (cell data).
+fides::Buffer FieldBuffer(const fides::OutputBuilder& ir, const conduit::Node& field)
+{
+  if (field.has_child("cell_blocks"))
+  {
+    return field["cell_blocks"].number_of_children() == 1
+      ? fides::BufferFromNode(ir, field["cell_blocks"].child(0), "values")
+      : fides::Buffer();
+  }
+  return fides::BufferFromNode(ir, field, "values");
+}
+
+/// A partition's one cell entry (an empty node when it has not one).
+const conduit::Node& CellEntry(const conduit::Node& part)
+{
+  static const conduit::Node none;
+  return part.has_child("cells") && part["cells"].number_of_children() == 1 ? part["cells"].child(0)
+                                                                            : none;
+}
+
+/// The partition's uniform geometry (dims, origin, spacing), or an empty node.
+const conduit::Node& UniformGeometry(const conduit::Node& part)
+{
+  static const conduit::Node none;
+  return irtest::GeometryKind(part) == "uniform" ? part["geometry/values"] : none;
 }
 
 std::vector<double> Ramp(size_t n, double base, double step = 1.0)
@@ -164,15 +193,13 @@ conduit::Node& AddUniformBlock(fides::OutputBuilder& b,
                                double base)
 {
   conduit::Node& part = b.AddPartition(item);
-  const double origin[3] = { 1.0, 2.0, 3.0 };
-  const double spacing[3] = { 0.5, 0.75, 1.0 };
-  part["coordinate_system/type"] = "uniform";
-  part["coordinate_system/dims"].set(dims, 3);
-  part["coordinate_system/origin"].set(origin, 3);
-  part["coordinate_system/spacing"].set(spacing, 3);
-  part["cell_set/type"] = "structured";
-  part["cell_set/dims"].set(dims, 3);
-  part["cell_set/start"].set(start, 3);
+  // The whole grid's origin; the partition's is origin + start * spacing.
+  irtest::SetUniform(b,
+                     part,
+                     { dims[0], dims[1], dims[2] },
+                     { 1.0, 2.0, 3.0 },
+                     { 0.5, 0.75, 1.0 },
+                     { start[0], start[1], start[2] });
   const size_t nPts = static_cast<size_t>(dims[0] * dims[1] * dims[2]);
   const size_t nCells =
     static_cast<size_t>(std::max<int64_t>(dims[0] - 1, 1) * std::max<int64_t>(dims[1] - 1, 1) *
@@ -206,12 +233,8 @@ conduit::Node& AddTriangleBlock(fides::OutputBuilder& b,
     conn.push_back(t + 1);
     conn.push_back(t + 2);
   }
-  part["coordinate_system/type"] = "array";
-  b.BindBuffer(part["coordinate_system"], "values", WrapVec(coords, 3));
-  part["cell_set/type"] = "single_type";
-  part["cell_set/shape"] = "triangle";
-  part["cell_set/verts_per_cell"] = static_cast<conduit::int32>(3);
-  b.BindBuffer(part["cell_set"], "connectivity", WrapVec(conn));
+  irtest::SetExplicitPoints(b, part, std::move(coords));
+  irtest::SetSingleTypeCells(b, part, "triangle", std::move(conn));
   AddField(b, part, "value", fides::FieldAssociation::Points, Ramp(nPts, base, 10.0));
   AddField(b,
            part,
@@ -255,8 +278,8 @@ void WriteOneStep(const std::string& fname,
 
 // --------------------------------------------------------------------------
 // Uniform block whose global index start is negative on two axes: start
-// and the global origin must come back unchanged and the field values must
-// still line up.
+// and the partition's origin (the global origin moved by start) must come
+// back unchanged and the field values must still line up.
 // --------------------------------------------------------------------------
 bool TestUniformNonZeroExtent()
 {
@@ -276,15 +299,21 @@ bool TestUniformNonZeroExtent()
     return false;
   }
   const conduit::Node& p = Part(*rb.IR, 0, 0);
-  ok &= Check(p["coordinate_system/type"].as_string() == "uniform", "extent: uniform");
-  const conduit::int64* d = p["coordinate_system/dims"].as_int64_ptr();
-  ok &= Check(d[0] == 4 && d[1] == 4 && d[2] == 3, "extent: dims");
-  const double* o = p["coordinate_system/origin"].as_float64_ptr();
-  ok &= Check(o[0] == 1.0 && o[1] == 2.0 && o[2] == 3.0, "extent: global origin unchanged");
-  ok &= Check(p.has_path("cell_set/start"), "extent: start present");
-  if (p.has_path("cell_set/start"))
+  ok &= Check(irtest::GeometryKind(p) == "uniform", "extent: uniform");
+  if (!ok)
   {
-    const conduit::int64* s = p["cell_set/start"].as_int64_ptr();
+    return false;
+  }
+  const conduit::int64* d = UniformGeometry(p)["dims"].as_int64_ptr();
+  ok &= Check(d[0] == 4 && d[1] == 4 && d[2] == 3, "extent: dims");
+  // The global origin (1, 2, 3) moved by start * spacing (0.5, 0.75, 1).
+  const double* o = UniformGeometry(p)["origin"].as_float64_ptr();
+  ok &= Check(o[0] == 0.0 && o[1] == -0.25 && o[2] == 4.0, "extent: the partition's origin");
+  const conduit::Node& entry = CellEntry(p);
+  ok &= Check(entry.has_path("structured/start"), "extent: start present");
+  if (entry.has_path("structured/start"))
+  {
+    const conduit::int64* s = entry["structured/start"].as_int64_ptr();
     ok &= Check(s[0] == -2 && s[1] == -3 && s[2] == 1, "extent: negative start round-tripped");
   }
   const conduit::Node* temp = FindField(p, "temperature");
@@ -292,12 +321,10 @@ bool TestUniformNonZeroExtent()
   ok &= Check(temp != nullptr && pres != nullptr, "extent: both fields present");
   if (temp && pres)
   {
-    ok &= Check((*temp)["association"].as_string() == "points", "extent: point association");
-    ok &= Check((*pres)["association"].as_string() == "cells", "extent: cell association");
-    ok &= SameDoubles(
-      fides::BufferFromNode(*rb.IR, *temp, "values"), Ramp(48, 0.0), "extent: temperature");
-    ok &= SameDoubles(
-      fides::BufferFromNode(*rb.IR, *pres, "values"), Ramp(18, 1000.0), "extent: pressure");
+    ok &= Check(irtest::AssociationOf(*temp) == "points", "extent: point association");
+    ok &= Check(irtest::AssociationOf(*pres) == "cells", "extent: cell association");
+    ok &= SameDoubles(FieldBuffer(*rb.IR, *temp), Ramp(48, 0.0), "extent: temperature");
+    ok &= SameDoubles(FieldBuffer(*rb.IR, *pres), Ramp(18, 1000.0), "extent: pressure");
   }
   return ok;
 }
@@ -362,8 +389,7 @@ bool TestMultiStep()
     ok &= Check(temp != nullptr, label + ": temperature");
     if (temp)
     {
-      ok &= SameDoubles(
-        fides::BufferFromNode(*ir, *temp, "values"), Ramp(9, 100.0 * step), label + ": values");
+      ok &= SameDoubles(FieldBuffer(*ir, *temp), Ramp(9, 100.0 * step), label + ": values");
     }
   }
   return ok;
@@ -411,24 +437,27 @@ bool TestMultiBlock()
   {
     const conduit::Node& p = Part(*rb.IR, 0, blk);
     const std::string label = "multiblock blk" + std::to_string(blk);
-    ok &= Check(p["coordinate_system/type"].as_string() == "uniform", label + ": uniform");
-    const conduit::int64* d = p["coordinate_system/dims"].as_int64_ptr();
+    if (!Check(irtest::GeometryKind(p) == "uniform", label + ": uniform"))
+    {
+      ok = false;
+      continue;
+    }
+    const conduit::int64* d = UniformGeometry(p)["dims"].as_int64_ptr();
     ok &= Check(d[0] == expectedDims[blk][0] && d[1] == expectedDims[blk][1] &&
                   d[2] == expectedDims[blk][2],
                 label + ": dims");
-    ok &= Check(p.has_path("cell_set/start") &&
-                  p["cell_set/start"].as_int64_ptr()[0] == expectedStart[blk],
+    ok &= Check(CellEntry(p).has_path("structured/start") &&
+                  CellEntry(p)["structured/start"].as_int64_ptr()[0] == expectedStart[blk],
                 label + ": start");
     const conduit::Node* t = FindField(p, "temperature");
     const conduit::Node* c = FindField(p, "pressure");
     ok &= Check(t && c, label + ": fields present");
     if (t && c)
     {
-      ok &= SameDoubles(fides::BufferFromNode(*rb.IR, *t, "values"),
-                        Ramp(expectedPts[blk], 200.0 * blk),
-                        label + ": temperature");
-      ok &= Check((*c)["association"].as_string() == "cells", label + ": pressure on cells");
-      ok &= SameDoubles(fides::BufferFromNode(*rb.IR, *c, "values"),
+      ok &= SameDoubles(
+        FieldBuffer(*rb.IR, *t), Ramp(expectedPts[blk], 200.0 * blk), label + ": temperature");
+      ok &= Check(irtest::AssociationOf(*c) == "cells", label + ": pressure on cells");
+      ok &= SameDoubles(FieldBuffer(*rb.IR, *c),
                         Ramp(expectedCells[blk], 1000.0 + 200.0 * blk),
                         label + ": pressure");
     }
@@ -452,10 +481,10 @@ bool TestMultiBlock()
     {
       const conduit::Node& p = Part(*rb2.IR, 0, blk);
       const std::string label = "multiblock-tri blk" + std::to_string(blk);
-      fides::Buffer pts = fides::BufferFromNode(*rb2.IR, p["coordinate_system"], "values");
+      fides::Buffer pts = fides::BufferFromNode(*rb2.IR, p["geometry"], "values");
       ok &= Check(pts.IsValid() && pts.NumValues == nTris[blk] + 2 && pts.NumComponents == 3,
                   label + ": points");
-      fides::Buffer conn = fides::BufferFromNode(*rb2.IR, p["cell_set"], "connectivity");
+      fides::Buffer conn = fides::BufferFromNode(*rb2.IR, CellEntry(p), "connectivity");
       ok &= Check(conn.IsValid() && conn.NumValues * conn.NumComponents == 3 * nTris[blk],
                   label + ": connectivity");
       const conduit::Node* v = FindField(p, "value");
@@ -463,12 +492,10 @@ bool TestMultiBlock()
       ok &= Check(v && cv, label + ": fields present");
       if (v && cv)
       {
-        ok &= SameDoubles(fides::BufferFromNode(*rb2.IR, *v, "values"),
-                          Ramp(nTris[blk] + 2, 300.0 * blk, 10.0),
-                          label + ": value");
-        ok &= SameDoubles(fides::BufferFromNode(*rb2.IR, *cv, "values"),
-                          Ramp(nTris[blk], 500.0 + 300.0 * blk),
-                          label + ": cell_value");
+        ok &= SameDoubles(
+          FieldBuffer(*rb2.IR, *v), Ramp(nTris[blk] + 2, 300.0 * blk, 10.0), label + ": value");
+        ok &= SameDoubles(
+          FieldBuffer(*rb2.IR, *cv), Ramp(nTris[blk], 500.0 + 300.0 * blk), label + ": cell_value");
       }
     }
   }
@@ -519,16 +546,11 @@ bool TestEmptyPartitionRejected()
   conduit::Node& item = b.AddItem();
   AddTriangleBlock(b, item, 1, 0.0, 0.0);
   conduit::Node& empty = b.AddPartition(item);
-  empty["coordinate_system/type"] = "array";
-  b.BindBuffer(empty["coordinate_system"], "values", WrapVec(std::vector<float>{}, 3));
-  empty["cell_set/type"] = "single_type";
-  empty["cell_set/shape"] = "triangle";
-  empty["cell_set/verts_per_cell"] = static_cast<conduit::int32>(3);
-  b.BindBuffer(empty["cell_set"], "connectivity", WrapVec(std::vector<int64_t>{}));
+  irtest::SetExplicitPoints(b, empty, std::vector<float>{});
+  irtest::SetSingleTypeCells(b, empty, "triangle", {});
   AddField(b, empty, "value", fides::FieldAssociation::Points, {});
   AddTriangleBlock(b, item, 2, 5.0, 100.0);
-  ok &= Check(empty["coordinate_system"].has_child("values") &&
-                empty["cell_set"].has_child("connectivity"),
+  ok &= Check(empty["geometry"].has_child("values") && CellEntry(empty).has_child("connectivity"),
               "empty: the empty arrays are typed zero-length leaves of the IR");
 
   const std::string fname = "ir-write-empty-partition.bp";
@@ -561,20 +583,18 @@ bool TestEmptyPartitionRejected()
       ok = false;
       continue;
     }
-    ok &=
-      SameDoubles(fides::BufferFromNode(*rb.IR, *FindField(Part(*rb.IR, 0, 0), "value"), "values"),
-                  Ramp(3, 0.0, 10.0),
-                  label + "first partition's values");
-    ok &=
-      SameDoubles(fides::BufferFromNode(*rb.IR, *FindField(Part(*rb.IR, 0, 1), "value"), "values"),
-                  Ramp(4, 100.0, 10.0),
-                  label + "the partition after the dropped one keeps its values");
+    ok &= SameDoubles(FieldBuffer(*rb.IR, *FindField(Part(*rb.IR, 0, 0), "value")),
+                      Ramp(3, 0.0, 10.0),
+                      label + "first partition's values");
+    ok &= SameDoubles(FieldBuffer(*rb.IR, *FindField(Part(*rb.IR, 0, 1), "value")),
+                      Ramp(4, 100.0, 10.0),
+                      label + "the partition after the dropped one keeps its values");
   }
   RemoveBP(fname);
 
-  // So is a partition with no coordinate_system and nothing else. One with
-  // a cell_set or fields but no coordinate_system is refused instead: its
-  // producer left the coordinates out.
+  // So is a partition with no geometry and nothing else. One with cells or
+  // fields but no geometry is refused instead: its producer left the points
+  // out.
   const auto writeWithout = [&](bool cells, bool field) {
     fides::OutputBuilder ir;
     conduit::Node& irItem = ir.AddItem();
@@ -582,10 +602,7 @@ bool TestEmptyPartitionRejected()
     conduit::Node& part = ir.AddPartition(irItem);
     if (cells)
     {
-      part["cell_set/type"] = "single_type";
-      part["cell_set/shape"] = "triangle";
-      part["cell_set/verts_per_cell"] = static_cast<conduit::int32>(3);
-      ir.BindBuffer(part["cell_set"], "connectivity", WrapVec(std::vector<int64_t>{ 0, 1, 2 }));
+      irtest::SetSingleTypeCells(ir, part, "triangle", { 0, 1, 2 });
     }
     if (field)
     {
@@ -602,7 +619,7 @@ bool TestEmptyPartitionRejected()
     }
     return error;
   };
-  const std::string noCoordinates = "partition has a cell_set or fields but no coordinate_system";
+  const std::string noCoordinates = "partition has cells or fields but no geometry";
   std::string error = writeWithout(false, false);
   if (Check(error.empty(), "empty: a partition with nothing in it is dropped: " + error))
   {
@@ -616,11 +633,11 @@ bool TestEmptyPartitionRejected()
   RemoveBP(fname);
   error = writeWithout(true, false);
   ok &= Check(error.find(noCoordinates) != std::string::npos,
-              "empty: a cell_set without a coordinate_system is refused: " + error);
+              "empty: cells without a geometry are refused: " + error);
   RemoveBP(fname);
   error = writeWithout(false, true);
   ok &= Check(error.find(noCoordinates) != std::string::npos,
-              "empty: fields without a coordinate_system are refused: " + error);
+              "empty: fields without a geometry are refused: " + error);
   RemoveBP(fname);
   return ok;
 }
@@ -675,7 +692,8 @@ bool TestMismatchedSizesRejected()
     conduit::Node& p1 = AddTriangleBlock(b, item, 2, 5.0, 100.0);
     conduit::Node& empty = p0["fields"].append();
     empty["name"] = "sparse";
-    empty["association"] = "points";
+    empty["space/family"] = "H1";
+    empty["space/order"] = static_cast<conduit::int32>(1);
     AddField(b, p1, "sparse", fides::FieldAssociation::Points, Ramp(4, 0.0));
     ok &= Check(WriteThrows(fname, b), "sizes: field without values in one partition rejected");
   }
@@ -693,23 +711,18 @@ bool TestMismatchedSizesRejected()
   {
     fides::OutputBuilder b;
     conduit::Node& part = b.AddPartition(b.AddItem());
-    part["coordinate_system/type"] = "array";
-    b.BindBuffer(part["coordinate_system"], "values", WrapVec(std::vector<float>(12, 0.f), 3));
-    part["cell_set/type"] = "single_type";
-    part["cell_set/shape"] = "triangle";
-    part["cell_set/verts_per_cell"] = static_cast<conduit::int32>(3);
-    b.BindBuffer(part["cell_set"], "connectivity", WrapVec(std::vector<int64_t>{ 0, 1, 2, 3 }));
+    irtest::SetExplicitPoints(b, part, std::vector<float>(12, 0.f));
+    // Flat, as rows of 3 would drop the fourth id.
+    conduit::Node& entry = part["cells"].append();
+    entry["shape"] = "triangle";
+    b.BindBuffer(entry, "connectivity", WrapVec(std::vector<int64_t>{ 0, 1, 2, 3 }));
     ok &= Check(WriteThrows(fname, b), "sizes: ragged single_type connectivity rejected");
   }
   // Structured cells whose dims disagree with the number of points.
   {
     fides::OutputBuilder b;
     conduit::Node& part = b.AddPartition(b.AddItem());
-    part["coordinate_system/type"] = "array";
-    b.BindBuffer(part["coordinate_system"], "values", WrapVec(std::vector<float>(12, 0.f), 3));
-    const int64_t dims[3] = { 2, 2, 2 };
-    part["cell_set/type"] = "structured";
-    part["cell_set/dims"].set(dims, 3);
+    irtest::SetStructuredPoints(b, part, { 2, 2, 2 }, std::vector<float>(12, 0.f));
     ok &= Check(WriteThrows(fname, b), "sizes: structured dims vs point count rejected");
   }
   return ok;
@@ -724,35 +737,27 @@ bool TestImplicitCoordsWithUnstructuredCellsRejected()
 {
   bool ok = true;
   const std::string fname = "ir-write-implicit-unstructured.bp";
-  const int64_t dims[3] = { 2, 2, 2 };
-  const double origin[3] = { 0.0, 0.0, 0.0 };
-  const double spacing[3] = { 1.0, 1.0, 1.0 };
   {
+    // A uniform geometry, its structured entry replaced by a hexahedron.
     fides::OutputBuilder b;
     conduit::Node& part = b.AddPartition(b.AddItem());
-    part["coordinate_system/type"] = "uniform";
-    part["coordinate_system/dims"].set(dims, 3);
-    part["coordinate_system/origin"].set(origin, 3);
-    part["coordinate_system/spacing"].set(spacing, 3);
-    part["cell_set/type"] = "single_type";
-    part["cell_set/shape"] = "hexahedron";
-    part["cell_set/verts_per_cell"] = static_cast<conduit::int32>(8);
-    b.BindBuffer(
-      part["cell_set"], "connectivity", WrapVec(std::vector<int64_t>{ 0, 1, 3, 2, 4, 5, 7, 6 }));
+    irtest::SetUniform(b, part, { 2, 2, 2 }, { 0.0, 0.0, 0.0 }, { 1.0, 1.0, 1.0 });
+    part.remove_child("cells");
+    irtest::SetSingleTypeCells(b, part, "hexahedron", { 0, 1, 3, 2, 4, 5, 7, 6 });
     ok &= Check(WriteThrows(fname, b), "implicit: uniform + single_type rejected");
   }
   {
+    // A cartesian geometry, its structured entry replaced by a mixed one.
     fides::OutputBuilder b;
     conduit::Node& part = b.AddPartition(b.AddItem());
-    part["coordinate_system/type"] = "rectilinear";
-    b.BindBuffer(part["coordinate_system"], "x_values", WrapVec(std::vector<double>{ 0, 1 }));
-    b.BindBuffer(part["coordinate_system"], "y_values", WrapVec(std::vector<double>{ 0, 1 }));
-    b.BindBuffer(part["coordinate_system"], "z_values", WrapVec(std::vector<double>{ 0, 1 }));
-    part["cell_set/type"] = "explicit";
-    b.BindBuffer(part["cell_set"], "cell_types", WrapVec(std::vector<uint8_t>{ 12 }));
-    b.BindBuffer(part["cell_set"], "number_of_vertices", WrapVec(std::vector<int32_t>{ 8 }));
-    b.BindBuffer(
-      part["cell_set"], "connectivity", WrapVec(std::vector<int64_t>{ 0, 1, 3, 2, 4, 5, 7, 6 }));
+    irtest::SetRectilinear(b,
+                           part,
+                           std::vector<double>{ 0, 1 },
+                           std::vector<double>{ 0, 1 },
+                           std::vector<double>{ 0, 1 });
+    part.remove_child("cells");
+    irtest::SetExplicitCells(
+      b, part, { { static_cast<int>(fides::CellShape::Hexahedron), { 0, 1, 3, 2, 4, 5, 7, 6 } } });
     ok &= Check(WriteThrows(fname, b), "implicit: rectilinear + explicit rejected");
   }
   return ok;
@@ -778,9 +783,9 @@ bool TestForeignLeavesWritten()
       return false;
     }
     const conduit::Node& p = Part(*rb.IR, 0, 0);
-    good &= SameDoubles(
-      fides::BufferFromNode(*rb.IR, p["coordinate_system"], "values"), pts, label + ": points");
-    fides::Buffer c = fides::BufferFromNode(*rb.IR, p["cell_set"], "connectivity");
+    good &=
+      SameDoubles(fides::BufferFromNode(*rb.IR, p["geometry"], "values"), pts, label + ": points");
+    fides::Buffer c = fides::BufferFromNode(*rb.IR, CellEntry(p), "connectivity");
     good &= Check(c.IsValid() && c.Type == fides::DataType::Int64 &&
                     c.NumValues * static_cast<size_t>(c.NumComponents) == conn.size(),
                   label + ": connectivity present");
@@ -792,23 +797,25 @@ bool TestForeignLeavesWritten()
     good &= Check(f != nullptr, label + ": field present");
     if (f)
     {
-      good &= SameDoubles(fides::BufferFromNode(*rb.IR, *f, "values"), vals, label + ": field");
+      good &= SameDoubles(FieldBuffer(*rb.IR, *f), vals, label + ": field");
     }
     RemoveBP(fname);
     return good;
   };
 
   auto fill = [&](conduit::Node& part) {
-    part["coordinate_system/type"] = "array";
-    part["coordinate_system/values"].set(pts);
-    part["coordinate_system/values_num_components"] = 3;
-    part["cell_set/type"] = "single_type";
-    part["cell_set/shape"] = "triangle";
-    part["cell_set/verts_per_cell"] = static_cast<conduit::int32>(3);
-    part["cell_set/connectivity"].set(conn);
+    part["geometry/space/family"] = "H1";
+    part["geometry/space/order"] = static_cast<conduit::int32>(1);
+    part["geometry/values"].set(pts);
+    part["geometry/values_num_components"] = 3;
+    conduit::Node& entry = part["cells"].append();
+    entry["shape"] = "triangle";
+    entry["connectivity"].set(conn);
+    entry["connectivity_num_components"] = 3;
     conduit::Node& f = part["fields"].append();
     f["name"] = "v";
-    f["association"] = "points";
+    f["space/family"] = "H1";
+    f["space/order"] = static_cast<conduit::int32>(1);
     f["values"].set(vals);
   };
 
@@ -866,12 +873,12 @@ bool TestForeignLeavesWritten()
 
 // --------------------------------------------------------------------------
 // Structured cells over rectilinear or array ("curvilinear") points keep
-// the global index of each block's first point (cell_set/start), which the
+// the global index of each block's first point (structured/start), which the
 // writer puts in the variable "start", as it does for uniform points.
 // --------------------------------------------------------------------------
 
 /// A structured block over rectilinear (3x2x2 points, x from x0) or array
-/// (2x2x2 points) coordinates, with cell_set/start and a point field
+/// (2x2x2 points) coordinates, with structured/start and a point field
 /// "temperature" (base + i).
 conduit::Node& AddStructuredBlock(fides::OutputBuilder& b,
                                   conduit::Node& item,
@@ -882,15 +889,15 @@ conduit::Node& AddStructuredBlock(fides::OutputBuilder& b,
   conduit::Node& part = b.AddPartition(item);
   const double x0 = static_cast<double>(start[0]);
   size_t nPts = 0;
+  const std::vector<int64_t> first = { start[0], start[1], start[2] };
   if (rectilinear)
   {
-    part["coordinate_system/type"] = "rectilinear";
-    b.BindBuffer(
-      part["coordinate_system"], "x_values", WrapVec(std::vector<double>{ x0, x0 + 1, x0 + 2 }));
-    b.BindBuffer(part["coordinate_system"], "y_values", WrapVec(std::vector<double>{ 0, 1 }));
-    b.BindBuffer(part["coordinate_system"], "z_values", WrapVec(std::vector<double>{ 0, 1 }));
-    const int64_t dims[3] = { 3, 2, 2 };
-    part["cell_set/dims"].set(dims, 3);
+    irtest::SetRectilinear(b,
+                           part,
+                           std::vector<double>{ x0, x0 + 1, x0 + 2 },
+                           std::vector<double>{ 0, 1 },
+                           std::vector<double>{ 0, 1 },
+                           first);
     nPts = 12;
   }
   else
@@ -908,19 +915,14 @@ conduit::Node& AddStructuredBlock(fides::OutputBuilder& b,
         }
       }
     }
-    part["coordinate_system/type"] = "array";
-    b.BindBuffer(part["coordinate_system"], "values", WrapVec(std::move(pts), 3));
-    const int64_t dims[3] = { 2, 2, 2 };
-    part["cell_set/dims"].set(dims, 3);
+    irtest::SetStructuredPoints(b, part, { 2, 2, 2 }, std::move(pts), first);
     nPts = 8;
   }
-  part["cell_set/type"] = "structured";
-  part["cell_set/start"].set(start, 3);
   AddField(b, part, "temperature", fides::FieldAssociation::Points, Ramp(nPts, base));
   return part;
 }
 
-/// Whether \c part has cell_set/start \c start and its "temperature".
+/// Whether \c part has structured/start \c start and its "temperature".
 bool CheckStructuredBlock(const fides::OutputBuilder& ir,
                           const conduit::Node& part,
                           bool rectilinear,
@@ -928,23 +930,22 @@ bool CheckStructuredBlock(const fides::OutputBuilder& ir,
                           double base,
                           const std::string& label)
 {
-  bool ok =
-    Check(part["coordinate_system/type"].as_string() == (rectilinear ? "rectilinear" : "array"),
-          label + ": coordinate system");
-  ok &= Check(part.has_path("cell_set/start"), label + ": cell_set/start present");
-  if (part.has_path("cell_set/start"))
+  bool ok = Check(irtest::GeometryKind(part) == (rectilinear ? "cartesian" : "array"),
+                  label + ": geometry");
+  const conduit::Node& entry = CellEntry(part);
+  ok &= Check(entry.has_path("structured/start"), label + ": structured/start present");
+  if (entry.has_path("structured/start"))
   {
-    const conduit::int64* s = part["cell_set/start"].as_int64_ptr();
+    const conduit::int64* s = entry["structured/start"].as_int64_ptr();
     ok &= Check(s[0] == start[0] && s[1] == start[1] && s[2] == start[2],
-                label + ": cell_set/start values");
+                label + ": structured/start values");
   }
   const conduit::Node* t = FindField(part, "temperature");
   ok &= Check(t != nullptr, label + ": temperature present");
   if (t)
   {
-    ok &= SameDoubles(fides::BufferFromNode(ir, *t, "values"),
-                      Ramp(rectilinear ? 12 : 8, base),
-                      label + ": temperature");
+    ok &=
+      SameDoubles(FieldBuffer(ir, *t), Ramp(rectilinear ? 12 : 8, base), label + ": temperature");
   }
   return ok;
 }
@@ -1069,7 +1070,7 @@ bool TestWholeDataSetFields()
     AddField(b, part, "summary", fides::FieldAssociation::WholeDataSet, scalars[blk]);
     conduit::Node& field = part["fields"].append();
     field["name"] = "moments";
-    field["association"] = fides::FieldAssociationToString(fides::FieldAssociation::WholeDataSet);
+    field["space/family"] = "whole_dataset";
     b.BindBuffer(field, "values", WrapVec(vectors[blk], 3));
   }
   const std::string fname = "ir-write-whole-dataset.bp";
@@ -1091,8 +1092,8 @@ bool TestWholeDataSetFields()
     {
       continue;
     }
-    ok &= Check((*summary)["association"].as_string() == "whole_dataset" &&
-                  (*moments)["association"].as_string() == "whole_dataset",
+    ok &= Check(irtest::AssociationOf(*summary) == "whole_dataset" &&
+                  irtest::AssociationOf(*moments) == "whole_dataset",
                 label + ": association");
     ok &= SameDoubles(
       fides::BufferFromNode(*rb.IR, *summary, "values"), scalars[blk], label + ": scalars");
@@ -1212,7 +1213,7 @@ bool TestWholeDataSetFieldRules()
           {
             x += 100.0 * static_cast<double>(step);
           }
-          ok &= SameDoubles(fides::BufferFromNode(*rb.IR, *f, "values"), v, blockLabel);
+          ok &= SameDoubles(FieldBuffer(*rb.IR, *f), v, blockLabel);
         }
       }
     }
@@ -1261,9 +1262,8 @@ bool TestWholeDataSetFieldRules()
       ok &= Check((f != nullptr) == isAlpha, "whole-dataset collection: only alpha has summary");
       if (f)
       {
-        ok &= SameDoubles(fides::BufferFromNode(*rb.IR, *f, "values"),
-                          { 1.0, 2.0 },
-                          "whole-dataset collection: alpha's summary");
+        ok &= SameDoubles(
+          FieldBuffer(*rb.IR, *f), { 1.0, 2.0 }, "whole-dataset collection: alpha's summary");
       }
     }
     RemoveBP(fname);
@@ -1298,18 +1298,18 @@ bool TestWholeDataSetFieldRules()
       {
         const conduit::Node& f = p["fields"][k];
         const std::string name = f["name"].as_string();
-        const bool whole = f["association"].as_string() == "whole_dataset";
+        const bool whole = irtest::AssociationOf(f) == "whole_dataset";
         if (name == "value")
         {
           ++values;
-          ok &= SameDoubles(fides::BufferFromNode(*rb.IR, f, "values"),
+          ok &= SameDoubles(FieldBuffer(*rb.IR, f),
                             whole ? std::vector<double>{ 3.0 } : Ramp(4, 0.0, 10.0),
                             "whole-dataset names: value, whole " + std::to_string(whole));
         }
         else if (name == "coordinates" || name == "connectivity")
         {
           ok &= Check(whole, "whole-dataset names: " + name + " is whole-dataset");
-          ok &= SameDoubles(fides::BufferFromNode(*rb.IR, f, "values"),
+          ok &= SameDoubles(FieldBuffer(*rb.IR, f),
                             name == "coordinates" ? std::vector<double>{ 4.0, 5.0 }
                                                   : std::vector<double>{ 6.0 },
                             "whole-dataset names: " + name);
@@ -1364,15 +1364,14 @@ bool TestInconsistentFieldsRejected()
     {
       const conduit::Node* first = FindField(Part(*rb.IR, 0, 0), "only_first");
       ok &= Check(first != nullptr, "consistency: field missing: the first partition has it") &&
-        SameDoubles(fides::BufferFromNode(*rb.IR, *first, "values"),
-                    Ramp(4, 0.0),
-                    "consistency: field missing: its values");
+        SameDoubles(
+              FieldBuffer(*rb.IR, *first), Ramp(4, 0.0), "consistency: field missing: its values");
       ok &= Check(FindField(Part(*rb.IR, 0, 1), "only_first") == nullptr,
                   "consistency: field missing: the second partition reads back without it");
-      ok &= SameDoubles(
-        fides::BufferFromNode(*rb.IR, *FindField(Part(*rb.IR, 0, 1), "value"), "values"),
-        Ramp(4, 100.0, 10.0),
-        "consistency: field missing: the second partition's other fields are its own");
+      ok &=
+        SameDoubles(FieldBuffer(*rb.IR, *FindField(Part(*rb.IR, 0, 1), "value")),
+                    Ramp(4, 100.0, 10.0),
+                    "consistency: field missing: the second partition's other fields are its own");
     }
     else
     {
@@ -1388,7 +1387,8 @@ bool TestInconsistentFieldsRejected()
     AddField(b, p0, "mixed", fides::FieldAssociation::Points, Ramp(4, 0.0));
     conduit::Node& f = p1["fields"].append();
     f["name"] = "mixed";
-    f["association"] = "points";
+    f["space/family"] = "H1";
+    f["space/order"] = static_cast<conduit::int32>(1);
     b.BindBuffer(f, "values", WrapVec(std::vector<float>(4, 1.f)));
     ok &= Check(WriteThrows(fname, b), "consistency: field type differs between partitions");
   }
@@ -1491,10 +1491,10 @@ bool TestCollectionFieldsPerItemAcrossSteps()
     ok &= Check(a != nullptr && z != nullptr, label + ": each item has its own field");
     if (a && z)
     {
-      ok &= SameDoubles(fides::BufferFromNode(*rb.IR, *a, "values"),
+      ok &= SameDoubles(FieldBuffer(*rb.IR, *a),
                         Ramp(4, 10.0 * static_cast<double>(step)),
                         label + ": alpha's field");
-      ok &= SameDoubles(fides::BufferFromNode(*rb.IR, *z, "values"),
+      ok &= SameDoubles(FieldBuffer(*rb.IR, *z),
                         Ramp(3, 20.0 * static_cast<double>(step)),
                         label + ": zeta's field");
     }
@@ -1543,9 +1543,9 @@ bool TestFieldNameCollisions()
     for (conduit::index_t k = 0; k < p["fields"].number_of_children(); ++k)
     {
       const conduit::Node& f = p["fields"][k];
-      if (f["name"].as_string() == name && f["association"].as_string() == association)
+      if (f["name"].as_string() == name && irtest::AssociationOf(f) == association)
       {
-        fides::Buffer buf = fides::BufferFromNode(*rb.IR, f, "values");
+        fides::Buffer buf = FieldBuffer(*rb.IR, f);
         if (buf.IsValid() && buf.Type == fides::DataType::Float64)
         {
           return std::vector<double>(buf.GetPointer<double>(),
@@ -1566,10 +1566,10 @@ bool TestFieldNameCollisions()
   ok &= Check(fieldValues("time", "points") == std::vector<double>{ 9.0, 9.5, 10.0, 10.5 },
               "collisions: field named time");
   // The mesh and the time value are what they were.
-  fides::Buffer pts = fides::BufferFromNode(*rb.IR, p["coordinate_system"], "values");
+  fides::Buffer pts = fides::BufferFromNode(*rb.IR, p["geometry"], "values");
   ok &= Check(pts.IsValid() && pts.NumValues == 4 && pts.NumComponents == 3,
               "collisions: points intact");
-  fides::Buffer conn = fides::BufferFromNode(*rb.IR, p["cell_set"], "connectivity");
+  fides::Buffer conn = fides::BufferFromNode(*rb.IR, CellEntry(p), "connectivity");
   ok &= Check(conn.IsValid() && conn.NumValues * static_cast<size_t>(conn.NumComponents) == 6,
               "collisions: connectivity intact");
   ok &= Check(rb.MetaData.Has(fides::keys::TIME_ARRAY()) &&
@@ -1627,8 +1627,14 @@ bool TestCollectionItemsKeepTheirGeometry()
     for (int i = 0; i < 2; ++i)
     {
       const conduit::Node& p = Part(*rb.IR, i, 0);
-      const conduit::int64* d = p["coordinate_system/dims"].as_int64_ptr();
-      const conduit::int64* st = p["cell_set/start"].as_int64_ptr();
+      if (!Check(irtest::GeometryKind(p) == "uniform" && CellEntry(p).has_path("structured/start"),
+                 label + ": item " + std::to_string(i) + " is an image"))
+      {
+        ok = false;
+        continue;
+      }
+      const conduit::int64* d = UniformGeometry(p)["dims"].as_int64_ptr();
+      const conduit::int64* st = CellEntry(p)["structured/start"].as_int64_ptr();
       ok &= Check(d[0] == dimsOf[i][0] && d[1] == dimsOf[i][1] && d[2] == dimsOf[i][2],
                   label + ": dims of item " + std::to_string(i));
       ok &= Check(st[0] == 10 * (i + 1), label + ": start of item " + std::to_string(i));
@@ -1667,9 +1673,10 @@ bool TestCollectionFieldFilter()
 }
 
 // --------------------------------------------------------------------------
-// Explicit cells: the file stores uint8 cell types and int32 vertex counts.
-// Any integer type is accepted and converted (int64 used to be written as
-// if it were int32); values the format cannot hold are rejected.
+// Explicit cells: the file stores uint8 cell types and int32 vertex counts
+// (made from the offsets). Any integer type is accepted and converted (int64
+// used to be written as if it were int32); values the format cannot hold are
+// rejected.
 // --------------------------------------------------------------------------
 bool TestExplicitCellIntegerTypes()
 {
@@ -1677,29 +1684,26 @@ bool TestExplicitCellIntegerTypes()
   const std::string fname = "ir-write-explicit-types.bp";
   auto build = [](fides::OutputBuilder& b, std::vector<int32_t> types) {
     conduit::Node& part = b.AddPartition(b.AddItem());
-    part["coordinate_system/type"] = "array";
-    b.BindBuffer(part["coordinate_system"], "values", WrapVec(std::vector<double>(15, 0.0), 3));
-    part["cell_set/type"] = "explicit";
-    b.BindBuffer(part["cell_set"], "cell_types", WrapVec(std::move(types)));
-    b.BindBuffer(part["cell_set"], "number_of_vertices", WrapVec(std::vector<int64_t>{ 3, 4 }));
-    b.BindBuffer(
-      part["cell_set"], "connectivity", WrapVec(std::vector<int64_t>{ 0, 1, 2, 1, 2, 3, 4 }));
+    irtest::SetExplicitPoints(b, part, std::vector<double>(15, 0.0));
+    conduit::Node& entry = part["cells"].append();
+    entry["shape"] = "mixed";
+    b.BindBuffer(entry, "cell_types", WrapVec(std::move(types)));
+    b.BindBuffer(entry, "offsets", WrapVec(std::vector<int32_t>{ 0, 3, 7 }));
+    b.BindBuffer(entry, "connectivity", WrapVec(std::vector<int64_t>{ 0, 1, 2, 1, 2, 3, 4 }));
   };
   {
     fides::OutputBuilder b;
     build(b, { 5, 9 });
     WriteOneStep(fname, b);
     auto rb = Read(fname);
-    const conduit::Node& cells = Part(*rb.IR, 0, 0)["cell_set"];
+    const conduit::Node& cells = CellEntry(Part(*rb.IR, 0, 0));
+    ok &= Check(irtest::EntryShape(cells) == "mixed", "explicit types: one mixed cell entry");
     fides::Buffer types = fides::BufferFromNode(*rb.IR, cells, "cell_types");
-    fides::Buffer counts = fides::BufferFromNode(*rb.IR, cells, "number_of_vertices");
     ok &= Check(types.IsValid() && types.Type == fides::DataType::UInt8 && types.NumValues == 2 &&
                   types.GetValue<uint8_t>(0) == 5 && types.GetValue<uint8_t>(1) == 9,
                 "explicit types: cell types converted to uint8");
-    ok &=
-      Check(counts.IsValid() && counts.Type == fides::DataType::Int32 && counts.NumValues == 2 &&
-              counts.GetValue<int32_t>(0) == 3 && counts.GetValue<int32_t>(1) == 4,
-            "explicit types: vertex counts converted to int32");
+    ok &= Check(irtest::LeafValues(*rb.IR, cells, "offsets") == std::vector<double>{ 0, 3, 7 },
+                "explicit types: int32 offsets written as vertex counts and read back");
     RemoveBP(fname);
   }
   {
@@ -1711,9 +1715,10 @@ bool TestExplicitCellIntegerTypes()
 }
 
 // --------------------------------------------------------------------------
-// The dims / origin / spacing / start triples are read with the layout the
-// Conduit leaf declares. A strided origin (a numpy slice) used to be read as
-// if it were contiguous: [10, 20, 30] came out as [10, -99, 20].
+// The dims / origin / spacing / start triples (of the uniform geometry and
+// of its structured cell entry) are read with the layout the Conduit leaf
+// declares. A strided origin (a numpy slice) used to be read as if it were
+// contiguous: [10, 20, 30] came out as [10, -99, 20].
 // --------------------------------------------------------------------------
 bool TestStridedAndByteSwappedTriples()
 {
@@ -1726,25 +1731,32 @@ bool TestStridedAndByteSwappedTriples()
 
   fides::OutputBuilder b;
   conduit::Node& part = b.AddPartition(b.AddItem());
-  part["coordinate_system/type"] = "uniform";
-  part["coordinate_system/dims"].set_external(conduit::DataType::int64(3, 0, 2 * sizeof(int64_t)),
-                                              static_cast<void*>(dims.data()));
-  part["coordinate_system/origin"].set_external(
-    conduit::DataType::float64(3, 0, 2 * sizeof(double)), static_cast<void*>(origin.data()));
+  // The partition's origin (the writer moves it back by start * spacing to
+  // the whole grid's, which the reader moves forward again).
+  conduit::Node& geometry = irtest::Geometry(part)["values"];
+  geometry["kind"] = "uniform";
+  geometry["dtype"] = "float64";
+  geometry["num_tuples"] = static_cast<conduit::int64>(12);
+  geometry["num_components"] = static_cast<conduit::int64>(3);
+  geometry["dims"].set_external(conduit::DataType::int64(3, 0, 2 * sizeof(int64_t)),
+                                static_cast<void*>(dims.data()));
+  geometry["origin"].set_external(conduit::DataType::float64(3, 0, 2 * sizeof(double)),
+                                  static_cast<void*>(origin.data()));
   // Spacing in the other byte order.
-  part["coordinate_system/spacing"].set(std::vector<double>{ 0.5, 1.0, 2.0 });
+  geometry["spacing"].set(std::vector<double>{ 0.5, 1.0, 2.0 });
   if (conduit::Endianness::machine_is_little_endian())
   {
-    part["coordinate_system/spacing"].endian_swap_to_big();
+    geometry["spacing"].endian_swap_to_big();
   }
   else
   {
-    part["coordinate_system/spacing"].endian_swap_to_little();
+    geometry["spacing"].endian_swap_to_little();
   }
-  part["cell_set/type"] = "structured";
-  part["cell_set/dims"].set_external(conduit::DataType::int64(3, 0, 2 * sizeof(int64_t)),
-                                     static_cast<void*>(dims.data()));
-  part["cell_set/start"].set_external(
+  conduit::Node& entry = part["cells"].append();
+  entry["shape"] = "hexahedron";
+  entry["structured/dims"].set_external(conduit::DataType::int64(3, 0, 2 * sizeof(int64_t)),
+                                        static_cast<void*>(dims.data()));
+  entry["structured/start"].set_external(
     conduit::DataType::int64(3, sizeof(int64_t), 2 * sizeof(int64_t)),
     static_cast<void*>(start.data()));
   AddField(b, part, "temperature", fides::FieldAssociation::Points, Ramp(12, 0.0));
@@ -1764,13 +1776,18 @@ bool TestStridedAndByteSwappedTriples()
     const double* v = values.as_float64_ptr();
     return { v[0], v[1], v[2] };
   };
-  ok &= Check(triple(p["coordinate_system/origin"]) == std::vector<double>{ 10.0, 20.0, 30.0 },
+  if (!Check(irtest::GeometryKind(p) == "uniform" && CellEntry(p).has_path("structured/start"),
+             "triples: an image"))
+  {
+    return false;
+  }
+  const conduit::Node& g = UniformGeometry(p);
+  ok &= Check(triple(g["origin"]) == std::vector<double>{ 10.0, 20.0, 30.0 },
               "triples: strided origin");
-  ok &= Check(triple(p["coordinate_system/spacing"]) == std::vector<double>{ 0.5, 1.0, 2.0 },
+  ok &= Check(triple(g["spacing"]) == std::vector<double>{ 0.5, 1.0, 2.0 },
               "triples: byte-swapped spacing");
-  ok &= Check(triple(p["coordinate_system/dims"]) == std::vector<double>{ 3.0, 2.0, 2.0 },
-              "triples: strided dims");
-  ok &= Check(triple(p["cell_set/start"]) == std::vector<double>{ 4.0, 0.0, 6.0 },
+  ok &= Check(triple(g["dims"]) == std::vector<double>{ 3.0, 2.0, 2.0 }, "triples: strided dims");
+  ok &= Check(triple(CellEntry(p)["structured/start"]) == std::vector<double>{ 4.0, 0.0, 6.0 },
               "triples: strided start with an offset");
   RemoveBP(fname);
   return ok;
@@ -1785,40 +1802,48 @@ conduit::Node& AddPolyDataBlock(fides::OutputBuilder& b,
                                 bool withPolys)
 {
   conduit::Node& part = b.AddPartition(item);
-  part["coordinate_system/type"] = "array";
-  b.BindBuffer(part["coordinate_system"],
-               "values",
-               WrapVec(std::vector<double>{ 0, 0, 0, 1, 0, 0, 0, 1, 0 }, 3));
-  conduit::Node& cells = part["cell_set"];
-  cells["type"] = "polydata";
+  irtest::SetExplicitPoints(b, part, std::vector<double>{ 0, 0, 0, 1, 0, 0, 0, 1, 0 });
+  conduit::Node& cells = part["cells"];
+  cells.set(conduit::DataType::list());
   if (withLines)
   {
-    b.BindBuffer(cells["lines"], "offsets", WrapVec(std::vector<int64_t>{ 0, 2 }));
-    b.BindBuffer(cells["lines"], "connectivity", WrapVec(std::vector<int64_t>{ firstPoint, 1 }));
+    conduit::Node& lines = cells.append();
+    lines["shape"] = "polyline";
+    b.BindBuffer(lines, "offsets", WrapVec(std::vector<int64_t>{ 0, 2 }));
+    b.BindBuffer(lines, "connectivity", WrapVec(std::vector<int64_t>{ firstPoint, 1 }));
   }
   if (withPolys)
   {
-    b.BindBuffer(cells["polys"], "offsets", WrapVec(std::vector<int32_t>{ 0, 3 }));
-    b.BindBuffer(cells["polys"], "connectivity", WrapVec(std::vector<int32_t>{ 0, 1, 2 }));
+    conduit::Node& polys = cells.append();
+    polys["shape"] = "polygon";
+    b.BindBuffer(polys, "offsets", WrapVec(std::vector<int32_t>{ 0, 3 }));
+    b.BindBuffer(polys, "connectivity", WrapVec(std::vector<int32_t>{ 0, 1, 2 }));
   }
   return part;
 }
 
-/// The connectivity of one role of a polydata partition, empty when absent.
+/// The connectivity of one kind ("lines", "polys") of a polydata partition:
+/// of its cell entry of that kind's shape, empty when it has none.
 std::vector<int64_t> RoleConnectivity(const fides::OutputBuilder& ir,
                                       const conduit::Node& part,
                                       const char* role)
 {
   std::vector<int64_t> out;
-  if (!part.has_path(std::string("cell_set/") + role))
+  if (!part.has_child("cells"))
   {
     return out;
   }
-  fides::Buffer conn = fides::BufferFromNode(ir, part["cell_set"][role], "connectivity");
-  for (size_t i = 0; i < conn.NumValues; ++i)
+  const std::string shape = irtest::PolyDataShape(role);
+  for (conduit::index_t b = 0; b < part["cells"].number_of_children(); ++b)
   {
-    out.push_back(conn.Type == fides::DataType::Int32 ? conn.GetValue<int32_t>(i)
-                                                      : conn.GetValue<int64_t>(i));
+    const conduit::Node& entry = part["cells"].child(b);
+    if (irtest::EntryShape(entry) == shape)
+    {
+      for (double id : irtest::LeafValues(ir, entry, "connectivity"))
+      {
+        out.push_back(static_cast<int64_t>(id));
+      }
+    }
   }
   return out;
 }
@@ -1864,8 +1889,10 @@ bool TestPolyDataRolesDifferBetweenPartitions()
     conduit::Node& item = b.AddItem();
     AddPolyDataBlock(b, item, 0, false, true);
     conduit::Node& part = AddPolyDataBlock(b, item, 0, false, false);
-    b.BindBuffer(part["cell_set/polys"], "offsets", WrapVec(std::vector<int64_t>{ 0, 3 }));
-    b.BindBuffer(part["cell_set/polys"], "connectivity", WrapVec(std::vector<int32_t>{ 0, 1, 2 }));
+    conduit::Node& polys = part["cells"].append();
+    polys["shape"] = "polygon";
+    b.BindBuffer(polys, "offsets", WrapVec(std::vector<int64_t>{ 0, 3 }));
+    b.BindBuffer(polys, "connectivity", WrapVec(std::vector<int32_t>{ 0, 1, 2 }));
     ok &= Check(WriteThrows(fname, b), "polydata roles: element types must agree");
   }
   {
@@ -1940,9 +1967,8 @@ bool TestFieldFilters()
       ok &= Check(temp != nullptr, "filter one: temperature readable");
       if (temp)
       {
-        ok &= SameDoubles(fides::BufferFromNode(*rb.IR, *temp, "values"),
-                          Ramp(18, 0.0),
-                          "filter one: temperature values");
+        ok &=
+          SameDoubles(FieldBuffer(*rb.IR, *temp), Ramp(18, 0.0), "filter one: temperature values");
       }
     }
   }

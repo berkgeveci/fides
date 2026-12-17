@@ -6,7 +6,7 @@
 // such a step). Runs serially
 // and under MPI (partition i of a step goes to rank i % size), for each
 // data-set type, as a partitioned dataset and as a collection item. The
-// partitions are built in the IR (docs/dev/ir.md) and written with
+// partitions are built in the IR (docs/dev/tack-layout.md) and written with
 // fides::io::DataSetWriter; what is read back is compared, partition by
 // partition, with the signature (irtest::Signature) of what was written.
 
@@ -125,12 +125,14 @@ std::pair<size_t, size_t> BuildGeometry(fides::OutputBuilder& b,
         }
       }
     }
-    setPoints();
-    part["cell_set/type"] = "structured";
-    const int64_t dims[3] = { 3, 2, 2 };
-    const int64_t start[3] = { 0, 0, 0 };
-    part["cell_set/dims"].set(dims, 3);
-    part["cell_set/start"].set(start, 3);
+    if (floatPoints)
+    {
+      irtest::SetStructuredPoints(b, part, { 3, 2, 2 }, Converted<float>(points));
+    }
+    else
+    {
+      irtest::SetStructuredPoints(b, part, { 3, 2, 2 }, points);
+    }
     return { 12, 2 };
   }
   for (int i = 0; i < 5; ++i)

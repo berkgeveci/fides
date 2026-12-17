@@ -1,7 +1,7 @@
 // Unstructured partitions whose cells differ: one partition with only tets
 // next to one with tets and hexes, or with only hexes, in one step or from
 // step to step, and partitions with points but no cells. The partitions are
-// built in the IR (docs/dev/ir.md) with explicit cells, the layout in which
+// built in the IR (docs/dev/tack-layout.md) with explicit cells, the layout in which
 // VTK's IO/Fides module writes every vtkUnstructuredGrid, and written with
 // fides::io::DataSetWriter, so all of these read back as written. A
 // partition without cells writes empty blocks, which only BP5 and SST can
@@ -240,9 +240,24 @@ bool CheckGrid(const fides::OutputBuilder& ir,
                const Spec& spec,
                const std::string& label)
 {
+  // Explicit cells are one mixed entry; polydata's an entry of each kind
+  // it has (none without cells).
   const std::string cellSetType = spec.PolyData ? "polydata" : "explicit";
-  if (!Check(part.has_path("cell_set/type") && part["cell_set/type"].as_string() == cellSetType,
-             label + ": not a data set of " + cellSetType + " cells"))
+  bool shaped = part.has_child("cells");
+  if (shaped && spec.PolyData)
+  {
+    const conduit::Node& entries = part["cells"];
+    for (conduit::index_t b = 0; b < entries.number_of_children(); ++b)
+    {
+      shaped = shaped && irtest::VariableShape(irtest::EntryShape(entries.child(b)));
+    }
+  }
+  else if (shaped)
+  {
+    shaped = part["cells"].number_of_children() == 1 &&
+      irtest::EntryShape(part["cells"].child(0)) == "mixed";
+  }
+  if (!Check(shaped, label + ": not a data set of " + cellSetType + " cells"))
   {
     return false;
   }
@@ -302,20 +317,19 @@ bool CheckGrid(const fides::OutputBuilder& ir,
       ok;
   }
   const conduit::Node* cellField = irtest::FindField(part, "cell_val", "cells");
-  const fides::Buffer cellValues =
-    cellField ? fides::BufferFromNode(ir, *cellField, "values") : fides::Buffer();
+  int cellComponents = 0;
+  const auto values =
+    cellField ? irtest::FieldValues(ir, *cellField, &cellComponents) : std::vector<double>();
   if (spec.Cells.empty())
   {
-    ok = Check(!cellValues.IsValid(), label + ": cell_val should be empty") && ok;
+    ok = Check(values.empty(), label + ": cell_val should be empty") && ok;
     return ok;
   }
-  ok = Check(cellValues.IsValid() && cellValues.NumValues == spec.Cells.size() &&
-               cellValues.NumComponents == 2,
+  ok = Check(cellComponents == 2 && values.size() == 2 * spec.Cells.size(),
              label + ": missing or wrong cell_val") &&
     ok;
   if (ok)
   {
-    const auto values = irtest::AsDoubles(cellValues);
     for (size_t c = 0; ok && c < spec.Cells.size(); ++c)
     {
       ok = Check(values[2 * c] == spec.Offset + static_cast<double>(c) &&

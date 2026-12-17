@@ -10,7 +10,7 @@
 
 // The writer's step rules (see fides/internal/FidesWriter.h): which steps
 // without data a target may have, which steps are refused, and what reads
-// back. Each scenario writes a few steps of hand-built IR (docs/dev/ir.md)
+// back. Each scenario writes a few steps of hand-built IR (docs/dev/tack-layout.md)
 // through fides::io::DataSetWriter, with a pattern per MPI rank and step
 // saying what the rank has, and reads the file back on rank 0, by streaming
 // and by random access (STEP_SELECTION), as IR and, for some scenarios when
@@ -366,7 +366,7 @@ std::vector<const conduit::Node*> FieldsOf(const conduit::Node& part,
   {
     for (conduit::index_t k = 0; k < part["fields"].number_of_children(); ++k)
     {
-      if (part["fields"][k]["association"].as_string() == association)
+      if (irtest::AssociationOf(part["fields"][k]) == association)
       {
         out.push_back(&part["fields"][k]);
       }
@@ -384,12 +384,13 @@ bool AllValues(const fides::OutputBuilder& ir,
 {
   for (const conduit::Node* field : FieldsOf(part, association))
   {
-    const fides::Buffer values = fides::BufferFromNode(ir, *field, "values");
-    if (values.NumValues != n)
+    int components = 1;
+    const auto values = irtest::FieldValues(ir, *field, &components);
+    if (values.size() != n * static_cast<size_t>(std::max(components, 1)))
     {
       return false;
     }
-    for (double value : irtest::AsDoubles(values))
+    for (double value : values)
     {
       if (value != v)
       {
@@ -414,7 +415,7 @@ std::string Describe(const fides::OutputBuilder& ir, const conduit::Node* item)
     {
       os << "c" << irtest::NumberOfCells(ir, part);
     }
-    else if (part.has_child("coordinate_system"))
+    else if (part.has_child("geometry"))
     {
       const conduit::Node* first = nullptr;
       for (const char* name : { "density", "temp", "time" })
@@ -1457,8 +1458,7 @@ bool TestFieldNameClash()
                    label + ": partition " + std::to_string(i) + " has no point field 'f' of 3") &&
           ok;
         const conduit::Node* g = irtest::FindField(part, "f", "cells");
-        const auto gv =
-          g ? irtest::AsDoubles(fides::BufferFromNode(*ir, *g, "values")) : std::vector<double>{};
+        const auto gv = g ? irtest::FieldValues(*ir, *g) : std::vector<double>{};
         ok = Check(gv.size() == 1 && gv[0] == 4.0,
                    label + ": partition " + std::to_string(i) + " has no cell field 'f' of 4") &&
           ok;
