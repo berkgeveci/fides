@@ -989,9 +989,10 @@ bool TestStaticAutoAtStep(const std::string& engine)
   return ok;
 }
 
-/// Writes \c filename with one step: "nunits" = \c units, "f" (one block of
-/// NumPoints values per unit, FValue(0, unit, i)) and "one" (a single block
-/// of NumPoints values, GeomValue(0, i)).
+/// Writes \c filename with one step: "nunits" = \c units (and the same as
+/// the one-value array "nunits_array"), "f" (one block of NumPoints values
+/// per unit, FValue(0, unit, i)) and "one" (a single block of NumPoints
+/// values, GeomValue(0, i)).
 void WriteNUnits(const std::string& filename, size_t units)
 {
   std::error_code ec;
@@ -1002,9 +1003,12 @@ void WriteNUnits(const std::string& filename, size_t units)
   auto nunits = io.DefineVariable<std::int32_t>("nunits");
   auto f = io.DefineVariable<double>("f", {}, {}, { NumPoints });
   auto one = io.DefineVariable<double>("one", {}, {}, { NumPoints });
+  auto unitsArray = io.DefineVariable<std::int32_t>("nunits_array", {}, {}, { 1 });
   auto writer = io.Open(filename, adios2::Mode::Write);
   writer.BeginStep();
   writer.Put(nunits, static_cast<std::int32_t>(units), adios2::Mode::Sync);
+  const std::int32_t unitsValue = static_cast<std::int32_t>(units);
+  writer.Put(unitsArray, &unitsValue, adios2::Mode::Sync);
   for (size_t unit = 0; unit < units; ++unit)
   {
     std::vector<double> values(NumPoints);
@@ -1234,6 +1238,365 @@ bool TestOverlapBounds()
     }
     return Check(same, "extra_units on an auto array that turns out shared is ignored");
   });
+  return ok;
+}
+
+/// The groups of a partitioning whose units do not divide evenly
+/// (docs/dev/ir.md: count / group_size groups, the first count % groups of
+/// which hold one more unit; each also holds the first overlap units of the
+/// next, wrapped to unit 0 or cut at the end), with the values of the units
+/// of a partitioned array, of an array with extra units and of a shared
+/// array, with and without BLOCK_SELECTION.
+bool TestRemainderGroups()
+{
+  bool ok = true;
+  const std::string file5 = "custom-units-5.bp";
+  const std::string file9 = "custom-units-9.bp";
+  WriteNUnits(file5, 5);
+  WriteNUnits(file9, 9);
+  auto partitioning = [](const std::string& rest) {
+    return R"({"type": "unit_groups",
+               "count": {"source": "scalar", "data_source": "source", "variable": "nunits"}, )" +
+      rest + "}";
+  };
+  const std::string extraField = R"(,
+      {"name": "f_extra", "association": "points",
+       "array": {"array_type": "basic", "data_source": "source", "variable": "f",
+                 "distribution": "partitioned", "extra_units": 1}})";
+  struct Case
+  {
+    std::string Label;
+    std::string File;
+    std::string Partitioning;
+    std::vector<std::pair<int64_t, int64_t>> Groups;
+    std::vector<std::vector<size_t>> Units;
+    std::vector<std::vector<size_t>> ExtraUnits;
+  };
+  const std::vector<Case> cases{
+    { "5 units, groups of 2, overlap 1, wrap",
+      file5,
+      partitioning(R"("group_size": 2, "overlap": 1, "wrap": true)"),
+      { { 0, 4 }, { 3, 3 } },
+      { { 0, 1, 2, 3 }, { 3, 4, 0 } },
+      { { 0, 1, 2, 3, 4 }, { 3, 4, 0, 1 } } },
+    { "5 units, groups of 2, overlap 1, no wrap",
+      file5,
+      partitioning(R"("group_size": 2, "overlap": 1)"),
+      { { 0, 4 }, { 3, 2 } },
+      { { 0, 1, 2, 3 }, { 3, 4 } },
+      { { 0, 1, 2, 3, 4 }, { 3, 4 } } },
+    { "9 units, groups of 4",
+      file9,
+      partitioning(R"("group_size": 4)"),
+      { { 0, 5 }, { 5, 4 } },
+      { { 0, 1, 2, 3, 4 }, { 5, 6, 7, 8 } },
+      { { 0, 1, 2, 3, 4, 5 }, { 5, 6, 7, 8 } } },
+  };
+  for (const auto& c : cases)
+  {
+    const Paths paths = { { "source", c.File } };
+    try
+    {
+      const std::string model = NUnitsModel(c.Partitioning, "", extraField);
+      auto ir = ReadModel(model, paths);
+      ok &= CheckUnitsRead(*ir, c.Groups, c.Units, "f_values", false, c.Label);
+      ok &= CheckUnitsRead(*ir, c.Groups, c.ExtraUnits, "f_extra", true, c.Label + ", extra");
+      const conduit::Node& parts = irtest::Partitions(FirstItem(*ir));
+      bool shared = parts.number_of_children() == 2;
+      for (conduit::index_t p = 0; shared && p < 2; ++p)
+      {
+        const conduit::Node& cs = parts[p]["coordinate_system"];
+        shared = ValuesOf(*ir, cs, "one_values") == Expected({ 0 }, GeomValue) &&
+          !cs.has_child("one_values_units");
+      }
+      ok &= Check(shared, c.Label + ": the shared array in every partition");
+
+      // Each group alone, and both in the other order.
+      for (const std::vector<size_t>& ids :
+           { std::vector<size_t>{ 1 }, std::vector<size_t>{ 0 }, std::vector<size_t>{ 1, 0 } })
+      {
+        fides::metadata::MetaData selections;
+        selections.Set(fides::keys::BLOCK_SELECTION(), fides::metadata::Vector<size_t>(ids));
+        std::vector<std::pair<int64_t, int64_t>> groups;
+        std::vector<std::vector<size_t>> units;
+        std::vector<std::vector<size_t>> extra;
+        std::string label = c.Label + ", BLOCK_SELECTION {";
+        for (size_t id : ids)
+        {
+          groups.push_back(c.Groups[id]);
+          units.push_back(c.Units[id]);
+          extra.push_back(c.ExtraUnits[id]);
+          label += " " + std::to_string(id);
+        }
+        label += " }";
+        auto selected = ReadModel(model, paths, 0, selections);
+        ok &= CheckUnitsRead(*selected, groups, units, "f_values", false, label) &&
+          CheckUnitsRead(*selected, groups, extra, "f_extra", true, label + ", extra");
+      }
+    }
+    catch (const std::exception& e)
+    {
+      ok &= Check(false, c.Label + ": " + e.what());
+    }
+  }
+  return ok;
+}
+
+/// A data set over a WriteNUnits file (data source "source") with
+/// \c partitioning (left out when empty), a coordinate system \c coordinates,
+/// a cell set \c cells and \c fields.
+std::string RawModel(
+  const std::string& partitioning,
+  const std::string& coordinates,
+  const std::string& cells = R"({"cell_set_type": "custom", "name": "test/units"})",
+  const std::string& fields = "",
+  const std::string& sources = R"({"name": "source", "filename_mode": "input"})")
+{
+  return R"({"m": {"data_sources": [)" + sources + "]," +
+    (partitioning.empty() ? std::string() : R"("partitioning": )" + partitioning + ",") +
+    R"("coordinate_system": {"array": )" + coordinates + R"(}, "cell_set": )" + cells +
+    R"(, "fields": [)" + fields + "]}}";
+}
+
+/// Malformed data models are refused with a message that names the
+/// problem: the partitioning, its count (read from the data too), custom
+/// objects, distributed arrays, fields and cell sets.
+bool TestMalformed()
+{
+  bool ok = true;
+  const std::string file4 = "custom-units-4.bp";
+  const std::string file5 = "custom-units-5.bp";
+  const std::string file0 = "custom-units-0.bp";
+  WriteNUnits(file4, 4);
+  WriteNUnits(file5, 5);
+  WriteNUnits(file0, 0);
+  const std::string custom = R"({"array_type": "custom", "name": "test/units",
+      "arrays": {"f_values": {"array_type": "basic", "data_source": "source", "variable": "f"}}})";
+  auto withArray = [](const std::string& array) {
+    return R"({"array_type": "custom", "name": "test/units", "arrays": {"a": )" + array + "}}";
+  };
+  auto withValue = [](const std::string& value) {
+    return R"({"array_type": "custom", "name": "test/units", "values": {"v": )" + value + "}}";
+  };
+  const std::string units = R"({"type": "unit_groups", "count": 4})";
+  auto counted = [](const std::string& count) {
+    return R"({"type": "unit_groups", "count": )" + count + "}";
+  };
+  auto field = [](const std::string& rest) { return R"({"name": "f", )" + rest + "}"; };
+  const std::string fArray =
+    R"("array": {"array_type": "basic", "data_source": "source", "variable": "f"})";
+  struct Case
+  {
+    std::string Label;
+    std::string Model;
+    std::string Expected;
+    std::string File; // read from this file; empty: refused when built
+  };
+  const std::vector<Case> cases{
+    // The partitioning.
+    { "partitioning not an object", RawModel("4", custom), "partitioning must be an object", "" },
+    { "partitioning type",
+      RawModel(R"({"type": "groups", "count": 4})", custom),
+      "partitioning: type must be \"unit_groups\"",
+      "" },
+    { "no count",
+      RawModel(R"({"type": "unit_groups"})", custom),
+      "partitioning: count (an integer or a value object) is required",
+      "" },
+    { "count 0", RawModel(counted("0"), custom), "partitioning: count must be positive", "" },
+    { "count a string",
+      RawModel(counted(R"("4")"), custom),
+      "partitioning: count must be an integer or a value object",
+      "" },
+    { "group_size 0",
+      RawModel(R"({"type": "unit_groups", "count": 4, "group_size": 0})", custom),
+      "partitioning: group_size must be an integer >= 1 or \"all\"",
+      "" },
+    { "group_size a word",
+      RawModel(R"({"type": "unit_groups", "count": 4, "group_size": "some"})", custom),
+      "partitioning: group_size must be an integer >= 1 or \"all\"",
+      "" },
+    { "overlap -1",
+      RawModel(R"({"type": "unit_groups", "count": 4, "overlap": -1})", custom),
+      "partitioning: overlap must be an integer >= 0",
+      "" },
+    { "wrap a string",
+      RawModel(R"({"type": "unit_groups", "count": 4, "wrap": "yes"})", custom),
+      "partitioning: wrap must be a boolean",
+      "" },
+    { "number_of_blocks with an unknown key",
+      RawModel(counted(R"({"source": "number_of_blocks", "data_source": "source",
+                           "variable": "f", "step": 0})"),
+               custom),
+      "count from number_of_blocks has an unknown key 'step'",
+      "" },
+    { "number_of_blocks without a variable",
+      RawModel(counted(R"({"source": "number_of_blocks", "data_source": "source"})"), custom),
+      "count from number_of_blocks needs a data_source and a variable",
+      "" },
+    { "number_of_blocks of an unknown data source",
+      RawModel(counted(R"({"source": "number_of_blocks", "data_source": "nope",
+                           "variable": "f"})"),
+               custom),
+      "partitioning: count: data_source.nope was not found",
+      "" },
+    { "number_of_blocks static not a boolean",
+      RawModel(counted(R"({"source": "number_of_blocks", "data_source": "source",
+                           "variable": "f", "static": 1})"),
+               custom),
+      "partitioning: count: static must be a boolean",
+      "" },
+    // The count read from the data.
+    { "count of a missing variable",
+      RawModel(counted(R"({"source": "scalar", "data_source": "source",
+                           "variable": "no_such_variable"})"),
+               custom),
+      "partitioning: the count value is empty",
+      file4 },
+    { "count 0 in the data",
+      RawModel(counted(R"({"source": "scalar", "data_source": "source", "variable": "nunits"})"),
+               custom),
+      "partitioning: the count read from the data is 0; it must be positive",
+      file0 },
+    { "number_of_blocks of a missing variable",
+      RawModel(counted(R"({"source": "number_of_blocks", "data_source": "source",
+                           "variable": "no_such_variable"})"),
+               custom),
+      "the number of blocks of 'no_such_variable', which has none in the step read",
+      file4 },
+    // Custom objects.
+    { "custom type without a name",
+      RawModel(units, R"({"array_type": "custom"})"),
+      "coordinate_system: a custom type needs a name",
+      "" },
+    { "custom name /x",
+      RawModel(units, R"({"array_type": "custom", "name": "/x"})"),
+      "the custom type name '/x' must be namespaced",
+      "" },
+    { "custom name x/",
+      RawModel(units, R"({"array_type": "custom", "name": "x/"})"),
+      "the custom type name 'x/' must be namespaced",
+      "" },
+    { "custom arrays not an object",
+      RawModel(units, R"({"array_type": "custom", "name": "test/units", "arrays": []})"),
+      "coordinate_system: arrays must be an object",
+      "" },
+    { "custom array not an object",
+      RawModel(units, withArray("1")),
+      "coordinate_system array 'a' must be an array object",
+      "" },
+    { "custom array optional not a boolean",
+      RawModel(units, withArray(R"({"array_type": "basic", "data_source": "source",
+                                    "variable": "f", "optional": "yes"})")),
+      "coordinate_system array 'a': optional must be a boolean",
+      "" },
+    { "custom values not an object",
+      RawModel(units, R"({"array_type": "custom", "name": "test/units", "values": [1]})"),
+      "coordinate_system: values must be an object",
+      "" },
+    { "custom value null",
+      RawModel(units, withValue("null")),
+      "coordinate_system value 'v' must be a boolean, a number, a string or a value object",
+      "" },
+    { "custom value list",
+      RawModel(units, withValue("[1, 2]")),
+      "coordinate_system value 'v' must be a boolean, a number, a string or a value object",
+      "" },
+    { "custom value optional not a boolean",
+      RawModel(units,
+               withValue(R"({"source": "scalar", "data_source": "source", "variable": "nunits",
+                             "optional": 1})")),
+      "coordinate_system value 'v': optional must be a boolean",
+      "" },
+    { "custom value read empty",
+      RawModel(units, withValue(R"({"source": "array", "values": []})")),
+      "coordinate_system value 'v' is empty",
+      file4 },
+    { "custom cell set without a name",
+      RawModel(units, custom, R"({"cell_set_type": "custom"})"),
+      "cell_set: a custom type needs a name",
+      "" },
+    { "custom arrays with different numbers of blocks",
+      RawModel("",
+               R"({"array_type": "custom", "name": "test/units", "arrays": {
+                  "four": {"array_type": "basic", "data_source": "source", "variable": "f"},
+                  "five": {"array_type": "basic", "data_source": "other", "variable": "f"}}})",
+               R"({"cell_set_type": "custom", "name": "test/units"})",
+               "",
+               R"({"name": "source", "filename_mode": "input"},
+                  {"name": "other", "filename_mode": "input"})"),
+      "coordinate_system array 'four' has 4 blocks for 5 partitions: an array needs one block, "
+      "or one per partition",
+      file4 },
+    // Distributed arrays.
+    { "distribution unknown",
+      RawModel(units, withArray(R"({"array_type": "basic", "data_source": "source",
+                                    "variable": "f", "distribution": "sometimes"})")),
+      "coordinate_system array 'a': distribution must be \"auto\", \"shared\" or \"partitioned\"",
+      "" },
+    { "extra_units negative",
+      RawModel(units, withArray(R"({"array_type": "basic", "data_source": "source",
+                                    "variable": "f", "extra_units": -1})")),
+      "coordinate_system array 'a': extra_units must be an integer >= 0",
+      "" },
+    { "extra_units a string",
+      RawModel(units, withArray(R"({"array_type": "basic", "data_source": "source",
+                                    "variable": "f", "extra_units": "1"})")),
+      "coordinate_system array 'a': extra_units must be an integer >= 0",
+      "" },
+    { "is_vector unknown",
+      RawModel(units, withArray(R"({"array_type": "basic", "data_source": "source",
+                                    "variable": "f", "is_vector": "maybe"})")),
+      "Unrecognized value for is_vector: maybe",
+      "" },
+    // Fields and cell sets.
+    { "field without an association",
+      RawModel(
+        units, custom, R"({"cell_set_type": "custom", "name": "test/units"})", field(fArray)),
+      "must provide a valid association (points or cell_set)",
+      "" },
+    { "field without an array",
+      RawModel(units,
+               custom,
+               R"({"cell_set_type": "custom", "name": "test/units"})",
+               field(R"("association": "points")")),
+      "must provide an array object",
+      "" },
+    { "field custom not an object",
+      RawModel(units,
+               custom,
+               R"({"cell_set_type": "custom", "name": "test/units"})",
+               field(R"("association": "points", )" + fArray + R"(, "custom": "test/f")")),
+      "field 'f': custom must be an object",
+      "" },
+    { "field custom without a name",
+      RawModel(units,
+               custom,
+               R"({"cell_set_type": "custom", "name": "test/units"})",
+               field(R"("association": "points", )" + fArray + R"(, "custom": {})")),
+      "field 'f' custom: a custom type needs a name",
+      "" },
+    { "removed cell set type",
+      RawModel("", custom, R"({"cell_set_type": "xgc"})"),
+      "cell_set_type 'xgc' was removed: describe XGC, GTC and GX data with custom types",
+      "" },
+  };
+  for (const auto& c : cases)
+  {
+    const std::string error = ErrorOf([&] {
+      fides::io::DataSetReader reader(c.Model,
+                                      fides::io::DataSetReader::DataModelInput::JSONString);
+      if (!c.File.empty())
+      {
+        const Paths paths = { { "source", c.File }, { "other", file5 } };
+        reader.ReadMetaData(paths);
+        irtest::ReadStep(reader, paths, 0);
+      }
+    });
+    ok &=
+      Check(Contains(error, c.Expected),
+            "malformed, " + c.Label + ": expected \"" + c.Expected + "\", got \"" + error + "\"");
+  }
   return ok;
 }
 
@@ -2552,6 +2915,8 @@ int main(int argc, char** argv)
     ok &= TestValuesIgnoreBlockSelection();
     ok &= TestPartitionedComponents();
     ok &= TestOverlapBounds();
+    ok &= TestRemainderGroups();
+    ok &= TestMalformed();
     WriteGroups();
     ok &= TestGroups();
     ok &= TestCollection();
