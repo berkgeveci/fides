@@ -100,6 +100,13 @@ if(NOT DEFINED CMAKE_INSTALL_RPATH_USE_LINK_PATH)
   set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 endif()
 
+# fides_ir: the intermediate representation, on Conduit only (ir/). Its
+# CMake package installs next to Fides' unless told otherwise.
+if (NOT DEFINED FIDES_IR_INSTALL_CMAKE_DIR)
+  set(FIDES_IR_INSTALL_CMAKE_DIR "lib/cmake/fides_ir")
+endif()
+add_subdirectory(ir)
+
 add_subdirectory(fides)
 
 # add third party

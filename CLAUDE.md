@@ -106,17 +106,18 @@ The data model layer records the raw inputs of the XGC, GTC and GX fusion models
 
 ### Library layout
 
-- `fides_core` (`fides::fides_core`): everything under `fides/` except `fides/viskores/`; depends on ADIOS2, Conduit, RapidJSON only. Gate: `nm libfides_core.dylib | grep viskores` is empty.
+- `fides_ir` (`fides::fides_ir`, `ir/`, CMake package `FidesIR`): the IR itself (`OutputBuilder.h`, `IRTypes.h` with `Buffer`, `IRDecode.h`); depends on Conduit only and builds on its own with `cmake -S ir`. `test-ir-builder` and `test-ir-decode` link it alone.
+- `fides_core` (`fides::fides_core`): everything under `fides/` except `fides/viskores/`; links `fides_ir` publicly; depends on ADIOS2, Conduit, RapidJSON only. Gate: `nm libfides_core.dylib | grep viskores` is empty.
 - `fides_viskores` (`fides::fides_viskores`, `FIDES_USE_VISKORES=ON`): `fides/viskores/Adapter.h` and its internals.
 - `fides` (`fides::fides`): INTERFACE umbrella linking both.
 - `python/` (`FIDES_ENABLE_PYTHON`): pybind11 module `fides._fides` + package `fides` (`Reader`, `Writer`, `Data`, `InputType`, `StepStatus`); the IR is exchanged as `conduit.Node` via Conduit's Python C API (`conduit_python.hpp`). Test: `tests/python/test_fides.py` (`ctest -R test-python`), env needs `PYTHONPATH=<build>/python:<conduit>/python-modules`. Local setup: venv `~/Work/uv-venvs/3.13`, Conduit at `/usr/local/scratch/installs/conduit/develop` was built against that interpreter.
 
-### Key Types (`FidesTypes.h`)
+### Key Types (`FidesTypes.h`, which includes `IRTypes.h`)
 
 - `Params` — maps data source names to engine parameter maps
 - `DataSourceParams` — key-value parameter map for a single data source
 - `StepStatus` — streaming step status (OK, NotReady, EndOfStream)
-- `Buffer` - zero-copy array view (`Data`, `NumValues`, `NumComponents`, `Type`, `Space`) used by the IR
+- `Buffer` (`IRTypes.h`) - zero-copy array view (`Data`, `NumValues`, `NumComponents`, `Type`, `Space`) used by the IR
 
 ## Git Workflow
 

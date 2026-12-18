@@ -189,14 +189,15 @@ add_test(NAME test-partition-info
   COMMAND test-partition-info)
 
 # IR decoding helpers (fides/IRDecode.h) shared by every consumer of the IR.
+# test-ir-decode and test-ir-builder use fides_ir alone: the IR library must
+# not need the rest of Fides (ADIOS2, MPI, JSON).
 add_executable(test-ir-decode test-ir-decode.cxx)
-target_link_libraries(test-ir-decode PRIVATE fides conduit::conduit ${MPI_LIBS})
+target_link_libraries(test-ir-decode PRIVATE fides_ir)
 add_test(NAME test-ir-decode COMMAND test-ir-decode)
 
 # Public IR container (fides::OutputBuilder) in isolation; no backend needed.
 add_executable(test-ir-builder test-ir-builder.cxx)
-target_compile_definitions(test-ir-builder PRIVATE ${MPI_DEFS})
-target_link_libraries(test-ir-builder PRIVATE fides adios2::adios2 ${MPI_LIBS})
+target_link_libraries(test-ir-builder PRIVATE fides_ir)
 add_test(NAME test-ir-builder
   COMMAND test-ir-builder)
 

@@ -1,0 +1,51 @@
+# Fides IR CMake Configuration File
+#
+# Imported targets:
+#   fides::fides_ir - the Fides intermediate representation: OutputBuilder,
+#                     Buffer, IRTypes.h, IRDecode.h. Depends on Conduit only.
+#
+# Example usage:
+#   find_package(FidesIR REQUIRED)
+#   target_link_libraries(my_producer PRIVATE fides::fides_ir)
+
+cmake_minimum_required(VERSION 3.21 FATAL_ERROR)
+
+@PACKAGE_INIT@
+
+set(FIDES_IR_VERSION_MAJOR "@Fides_VERSION_MAJOR@")
+set(FIDES_IR_VERSION_MINOR "@Fides_VERSION_MINOR@")
+set(FIDES_IR_VERSION_PATCH "@Fides_VERSION_PATCH@")
+
+# True when the package is still in the build directory (not installed).
+if(CMAKE_CURRENT_LIST_DIR STREQUAL "@FIDES_IR_BINARY_DIR@")
+  set(FIDES_IR_PACKAGE_IN_BUILD TRUE)
+endif()
+
+if(FIDES_IR_PACKAGE_IN_BUILD)
+  set(Conduit_DIR "@Conduit_DIR@")
+else()
+  # Installed in a python site-packages directory (the fides-ir-libs wheel):
+  # Conduit is the sibling conduit-libs wheel (conduit_libs/).
+  get_filename_component(_fides_ir_site_dir "${PACKAGE_PREFIX_DIR}" DIRECTORY)
+  if(NOT Conduit_DIR AND EXISTS "${_fides_ir_site_dir}/conduit_libs/lib/cmake/conduit/ConduitConfig.cmake")
+    set(Conduit_DIR "${_fides_ir_site_dir}/conduit_libs/lib/cmake/conduit")
+  endif()
+  unset(_fides_ir_site_dir)
+  # Else the Conduit fides_ir was built against, if it is on this machine.
+  if(NOT Conduit_DIR AND NOT CMAKE_PREFIX_PATH AND EXISTS "@Conduit_DIR@/ConduitConfig.cmake")
+    set(Conduit_DIR "@Conduit_DIR@")
+  endif()
+endif()
+
+include(CMakeFindDependencyMacro)
+find_dependency(Conduit)
+
+if(NOT TARGET fides::fides_ir)
+  if(FIDES_IR_PACKAGE_IN_BUILD)
+    include("${CMAKE_CURRENT_LIST_DIR}/fides/FidesIRTargets.cmake")
+  else()
+    include("${CMAKE_CURRENT_LIST_DIR}/FidesIRTargets.cmake")
+  endif()
+endif()
+
+check_required_components(FidesIR)

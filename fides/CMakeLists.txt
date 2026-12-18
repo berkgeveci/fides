@@ -2,9 +2,10 @@
 # fides_core: the backend-agnostic library.
 #
 # JSON data model parsing, the ADIOS2 and Conduit data sources, the reader
-# that produces the Conduit intermediate representation (fides::OutputBuilder,
-# docs/dev/ir.md) and the writer that consumes it. Depends on ADIOS2, Conduit
-# and RapidJSON only.
+# that produces the Conduit intermediate representation (docs/dev/ir.md) and
+# the writer that consumes it. The IR itself (fides::OutputBuilder, Buffer,
+# IRDecode.h) is fides_ir (ir/), which fides_core links publicly. Depends on
+# fides_ir, ADIOS2, Conduit and RapidJSON only.
 # ============================================================================
 
 set(fides_core_srcs
@@ -37,10 +38,8 @@ set(fides_core_srcs
   DataSourceFactory.cxx
   ExternalDataRegistry.cxx
   FidesTypes.cxx
-  IRDecode.cxx
   Keys.cxx
   MetaData.cxx
-  OutputBuilder.cxx
 )
 
 # These headers are private and are not installed.
@@ -83,10 +82,8 @@ set(fides_core_public_headers
   Deprecated.h
   ExternalDataRegistry.h
   FidesTypes.h
-  IRDecode.h
   Keys.h
   MetaData.h
-  OutputBuilder.h
   fides_mpi.h
 )
 
@@ -102,8 +99,11 @@ add_library(fides_core ${fides_core_srcs} ${fides_core_private_headers})
 include(${FIDES_SOURCE_DIR}/cmake/fides_generate_export_header.cmake)
 fides_generate_export_header(fides_core BASE_NAME fides)
 
-# Conduit is PUBLIC: conduit::Node appears in public Fides headers.
-target_link_libraries(fides_core PUBLIC adios2::adios2 conduit::conduit PRIVATE fides_rapidjson)
+# fides_ir and Conduit are PUBLIC: the IR and conduit::Node appear in public
+# Fides headers.
+target_link_libraries(fides_core
+  PUBLIC fides_ir adios2::adios2 conduit::conduit
+  PRIVATE fides_rapidjson)
 
 if(FIDES_USE_MPI)
   # Fides directly includes <mpi.h>, so we need to explicitly link MPI to make sure

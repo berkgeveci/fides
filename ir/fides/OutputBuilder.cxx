@@ -16,48 +16,6 @@
 namespace fides
 {
 
-std::string FieldAssociationToString(FieldAssociation a)
-{
-  switch (a)
-  {
-    case FieldAssociation::Points:
-      return "points";
-    case FieldAssociation::Cells:
-      return "cells";
-    case FieldAssociation::WholeDataSet:
-      return "whole_dataset";
-    case FieldAssociation::CellGrid:
-      return "cellgrid";
-  }
-  return "";
-}
-
-FieldAssociation FieldAssociationFromString(const std::string& s)
-{
-  if (s == "points")
-  {
-    return FieldAssociation::Points;
-  }
-  // The IR layer canonically uses "cells", but the schema layer has
-  // historically used "cell_set" for the same association. Accept both
-  // so code crossing the two layers (e.g. reading an association out of
-  // the schema JSON and feeding it to the IR) works without a separate
-  // translator. FieldAssociationToString emits only "cells".
-  if (s == "cells" || s == "cell_set")
-  {
-    return FieldAssociation::Cells;
-  }
-  if (s == "whole_dataset")
-  {
-    return FieldAssociation::WholeDataSet;
-  }
-  if (s == "cellgrid")
-  {
-    return FieldAssociation::CellGrid;
-  }
-  throw std::runtime_error("FieldAssociationFromString: unknown association: " + s);
-}
-
 namespace
 {
 

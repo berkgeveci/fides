@@ -10,77 +10,8 @@
 
 #include <fides/FidesTypes.h>
 
-#include <conduit/conduit.hpp>
-
 namespace fides
 {
-
-const char* const kAutoNamesAssemblySubtree = "__fides_auto_names";
-
-CellShape ConvertStringToCellShape(const std::string& cellShapeName)
-{
-  if (cellShapeName == "vertex")
-  {
-    return CellShape::Vertex;
-  }
-  else if (cellShapeName == "line")
-  {
-    return CellShape::Line;
-  }
-  else if (cellShapeName == "triangle")
-  {
-    return CellShape::Triangle;
-  }
-  else if (cellShapeName == "quad")
-  {
-    return CellShape::Quad;
-  }
-  else if (cellShapeName == "tetrahedron")
-  {
-    return CellShape::Tetra;
-  }
-  else if (cellShapeName == "hexahedron")
-  {
-    return CellShape::Hexahedron;
-  }
-  else if (cellShapeName == "wedge")
-  {
-    return CellShape::Wedge;
-  }
-  else if (cellShapeName == "pyramid")
-  {
-    return CellShape::Pyramid;
-  }
-  else
-  {
-    throw std::runtime_error("Unsupported cell shape: " + cellShapeName);
-  }
-}
-
-std::string ConvertCellShapeToString(CellShape shape)
-{
-  switch (shape)
-  {
-    case CellShape::Vertex:
-      return "vertex";
-    case CellShape::Line:
-      return "line";
-    case CellShape::Triangle:
-      return "triangle";
-    case CellShape::Quad:
-      return "quad";
-    case CellShape::Tetra:
-      return "tetrahedron";
-    case CellShape::Hexahedron:
-      return "hexahedron";
-    case CellShape::Wedge:
-      return "wedge";
-    case CellShape::Pyramid:
-      return "pyramid";
-    default:
-      throw std::runtime_error("Unknown CellShape for string conversion");
-  }
-}
 
 std::string ConvertDataTypeToString(DataType type)
 {
@@ -108,31 +39,6 @@ std::string ConvertDataTypeToString(DataType type)
       return "uint64_t";
     default:
       throw std::runtime_error("Unknown DataType for string conversion");
-  }
-}
-
-int GetCellShapeNumberOfPoints(CellShape shape)
-{
-  switch (shape)
-  {
-    case CellShape::Vertex:
-      return 1;
-    case CellShape::Line:
-      return 2;
-    case CellShape::Triangle:
-      return 3;
-    case CellShape::Quad:
-      return 4;
-    case CellShape::Tetra:
-      return 4;
-    case CellShape::Hexahedron:
-      return 8;
-    case CellShape::Wedge:
-      return 6;
-    case CellShape::Pyramid:
-      return 5;
-    default:
-      throw std::runtime_error("Unknown CellShape");
   }
 }
 }

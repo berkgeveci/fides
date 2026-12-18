@@ -31,9 +31,18 @@ for it, and read the tree's leaves through Fides's decoding helpers
 rather than through Conduit's pointer accessors, so that every consumer
 interprets a leaf the same way.
 
+That API is its own library, `fides_ir` (`ir/` in the repository;
+`fides::fides_ir`, CMake package `FidesIR`), which depends on Conduit only:
+`fides/OutputBuilder.h`, `fides/IRTypes.h` (`Buffer`, `DataType`, cell
+shapes, field associations) and `fides/IRDecode.h`. A producer or consumer
+that neither reads nor writes files links `fides_ir` alone, without ADIOS2,
+MPI or the rest of Fides; `fides_core` links it publicly, so code linking
+Fides has it too. It builds as part of Fides, or on its own with
+`cmake -S ir`.
+
 ### Buffers
 
-Bulk data is carried as `fides::Buffer` (`fides/FidesTypes.h`):
+Bulk data is carried as `fides::Buffer` (`fides/IRTypes.h`):
 
 ```cpp
 struct Buffer {
@@ -152,7 +161,7 @@ is a heap-allocated `std::shared_ptr<fides::OutputBuilder>` that the capsule
 deletes. `fides.Data.from_capsule(c)` wraps one without copying, and
 `Data.capsule()` / `IR.capsule()` produce one. The receiver copies the
 `shared_ptr`, so ownership is shared, not transferred. Both modules must
-link the same `libfides_core`.
+link the same `libfides_ir`.
 
 ### Decoding
 

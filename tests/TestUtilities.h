@@ -16,7 +16,7 @@
 #ifndef fides_tests_TestUtilities_H_
 #define fides_tests_TestUtilities_H_
 
-#include <fides/FidesTypes.h>
+#include <fides/IRTypes.h>
 
 #include <cstddef>
 #include <filesystem>

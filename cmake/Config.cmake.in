@@ -1,6 +1,8 @@
 # Fides CMake Configuration File
 #
 # Imported targets:
+#   fides::fides_ir        - the intermediate representation, on Conduit only
+#                            (found through its own package, FidesIR)
 #   fides::fides_core      - the backend-agnostic reader / writer (always)
 #   fides::fides_viskores  - the Viskores adapter (when built with FIDES_USE_VISKORES)
 #   fides::fides           - umbrella: fides_core plus fides_viskores when built
@@ -31,6 +33,7 @@ if(FIDES_PACKAGE_IN_BUILD)
   # build tree
   set(ADIOS2_DIR "@ADIOS2_DIR@")
   set(Conduit_DIR "@Conduit_DIR@")
+  set(FidesIR_DIR "@FIDES_BINARY_DIR@/ir")
   if(@FIDES_USE_VISKORES@) # FIDES_USE_VISKORES
     set(Viskores_DIR "@Viskores_DIR@")
   endif()
@@ -56,6 +59,10 @@ if(NOT FIDES_PACKAGE_IN_BUILD)
   endif()
   unset(_fides_adios2_pkg)
   unset(_fides_site_dir)
+  # fides_ir's package, installed with Fides
+  if(NOT FidesIR_DIR AND EXISTS "${PACKAGE_PREFIX_DIR}/@FIDES_IR_INSTALL_CMAKE_DIR@/FidesIRConfig.cmake")
+    set(FidesIR_DIR "${PACKAGE_PREFIX_DIR}/@FIDES_IR_INSTALL_CMAKE_DIR@")
+  endif()
 endif()
 
 # Use the modern dependency forwarder to respect user's REQUIRED/QUIET flags
@@ -69,6 +76,7 @@ if(@FIDES_USE_VISKORES@) # FIDES_USE_VISKORES
   find_dependency(Viskores)
 endif()
 find_dependency(Conduit)
+find_dependency(FidesIR)
 
 # fides_core links MPI::MPI_C when built against an MPI-enabled ADIOS2
 set(FIDES_USE_MPI @FIDES_USE_MPI@)

@@ -11,7 +11,7 @@
 #ifndef fides_OutputBuilder_H_
 #define fides_OutputBuilder_H_
 
-#include <fides/FidesTypes.h>
+#include <fides/IRTypes.h>
 
 #include <conduit.hpp>
 
@@ -19,7 +19,7 @@
 #include <string>
 #include <unordered_map>
 
-#include <fides/fides_export.h>
+#include <fides/fides_ir_export.h>
 
 namespace fides
 {
@@ -48,7 +48,7 @@ namespace fides
 /// sibling "<key>_num_components" when the buffer is multi-component.
 /// An array of zero tuples is a typed zero-length leaf, which keeps its
 /// element type and component count; an absent array has no leaf.
-class FIDES_EXPORT OutputBuilder
+class FIDES_IR_EXPORT OutputBuilder
 {
 public:
   OutputBuilder() = default;
@@ -177,15 +177,6 @@ private:
   std::unordered_map<void*, std::shared_ptr<void>> BufferLifetimes;
 };
 
-/// Stable string form of a FieldAssociation, used as the
-/// /items/[*]/partitions/[*]/fields/[*]/association value in the IR.
-FIDES_EXPORT std::string FieldAssociationToString(FieldAssociation a);
-
-/// Inverse of \c FieldAssociationToString. Also accepts the schema
-/// spelling "cell_set" for FieldAssociation::Cells. Throws on unknown
-/// strings.
-FIDES_EXPORT FieldAssociation FieldAssociationFromString(const std::string& s);
-
 /// Reconstruct a Buffer from the IR node \c parent[key]. Reads the
 /// node's dtype + length and the optional sibling
 /// \c parent[key+"_num_components"] for multi-component buffers, and
@@ -208,9 +199,9 @@ FIDES_EXPORT FieldAssociation FieldAssociationFromString(const std::string& s);
 /// then owns a compacted copy. Throws if the leaf is not numeric, if
 /// \c _num_components is less than 1 or does not divide the element
 /// count.
-FIDES_EXPORT Buffer BufferFromNode(const OutputBuilder& builder,
-                                   const conduit::Node& parent,
-                                   const std::string& key);
+FIDES_IR_EXPORT Buffer BufferFromNode(const OutputBuilder& builder,
+                                      const conduit::Node& parent,
+                                      const std::string& key);
 
 } // namespace fides
 
