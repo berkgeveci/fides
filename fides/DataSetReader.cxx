@@ -804,6 +804,14 @@ public:
       {
         throw std::runtime_error("Schema 'datasets' member must be an array.");
       }
+      // Each item reads its own units: a partitioning next to datasets[]
+      // would apply to none of them.
+      if (obj.HasMember("partitioning"))
+      {
+        throw std::runtime_error(
+          "Schema 'partitioning' must be inside each 'datasets' entry that uses it, not next "
+          "to 'datasets'.");
+      }
       this->Datasets.reserve(datasets.Size());
       std::set<std::string> seenNames;
       for (rapidjson::SizeType i = 0; i < datasets.Size(); ++i)

@@ -1585,6 +1585,13 @@ bool TestMalformed()
                field(R"("association": "points", )" + fArray + R"(, "custom": {})")),
       "field 'f' custom: a custom type needs a name",
       "" },
+    { "partitioning next to datasets",
+      R"({"m": {"data_sources": [{"name": "source", "filename_mode": "input"}],
+                "partitioning": {"type": "unit_groups", "count": 4},
+                "datasets": [{"name": "a", "coordinate_system": {"array": )" +
+        custom + R"(}, "cell_set": {"cell_set_type": "custom", "name": "test/units"}}]}})",
+      "Schema 'partitioning' must be inside each 'datasets' entry that uses it",
+      "" },
     { "removed cell set type",
       RawModel("", custom, R"({"cell_set_type": "xgc"})"),
       "cell_set_type 'xgc' was removed: describe XGC, GTC and GX data with custom types",

@@ -96,7 +96,8 @@ Rules of the new features (`docs/dev/ir.md`):
 - Custom types and a partitioning may be used in the items of a
   `datasets[]` collection: each item reads its count, arrays and values
   under its name, and `BLOCK_SELECTION` or the item's entry in
-  `DATASET_BLOCK_SELECTION` selects its unit groups.
+  `DATASET_BLOCK_SELECTION` selects its unit groups. A `partitioning` next
+  to `datasets[]`, which no item would use, is refused.
 - A custom block on a wildcard field is refused when the reader is built.
 - The Viskores importer checks the fusion arrays and values it reads (sizes
   of XGC point fields, connectivity and `psi_values`; GX sample counts,

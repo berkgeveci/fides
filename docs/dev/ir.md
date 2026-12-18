@@ -410,7 +410,8 @@ assume them (the XGC importer does, see "The fusion types").
 
 The items of a `datasets[]` collection (or the groups of a file read as
 one item each) may have custom types and a partitioning, the same or their
-own. Each item reads its count, like its arrays and values, under its name
+own; a collection's partitioning goes in each item that uses it, and one
+next to `datasets[]` is refused. Each item reads its count, like its arrays and values, under its name
 (`GROUP_SELECTION`), so items may have different numbers of units. Block
 selection applies per item: the item's entry in `DATASET_BLOCK_SELECTION`,
 or else `BLOCK_SELECTION`, selects its unit groups; an item without either
