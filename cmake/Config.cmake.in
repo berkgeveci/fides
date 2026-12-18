@@ -33,15 +33,16 @@ if(FIDES_PACKAGE_IN_BUILD)
   # build tree
   set(ADIOS2_DIR "@ADIOS2_DIR@")
   set(Conduit_DIR "@Conduit_DIR@")
-  set(FidesIR_DIR "@FIDES_BINARY_DIR@/ir")
+  set(FidesIR_DIR "@FIDES_IR_CONFIG_DIR@")
   if(@FIDES_USE_VISKORES@) # FIDES_USE_VISKORES
     set(Viskores_DIR "@Viskores_DIR@")
   endif()
 endif()
 
 # When Fides is installed inside a python site-packages directory (the
-# fides-io wheel), its dependencies are sibling packages: the conduit-libs
-# wheel (conduit_libs/) and the adios2 wheel (adios2/). Hint at them unless
+# fides-io-libs wheel), its dependencies are sibling packages: the
+# conduit-libs wheel (conduit_libs/), the adios2 wheel (adios2/) and the
+# fides-ir-libs wheel (fides_ir_libs/). Hint at them unless
 # the consumer already pointed at specific installs.
 if(NOT FIDES_PACKAGE_IN_BUILD)
   get_filename_component(_fides_site_dir "${PACKAGE_PREFIX_DIR}" DIRECTORY)
@@ -56,6 +57,10 @@ if(NOT FIDES_PACKAGE_IN_BUILD)
   endif()
   if(NOT Conduit_DIR AND EXISTS "${_fides_site_dir}/conduit_libs/lib/cmake/conduit/ConduitConfig.cmake")
     set(Conduit_DIR "${_fides_site_dir}/conduit_libs/lib/cmake/conduit")
+  endif()
+  # the fides-ir-libs wheel (fides_ir_libs/)
+  if(NOT FidesIR_DIR AND EXISTS "${_fides_site_dir}/fides_ir_libs/lib/cmake/fides_ir/FidesIRConfig.cmake")
+    set(FidesIR_DIR "${_fides_site_dir}/fides_ir_libs/lib/cmake/fides_ir")
   endif()
   unset(_fides_adios2_pkg)
   unset(_fides_site_dir)

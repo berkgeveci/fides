@@ -105,10 +105,23 @@ option(FIDES_ENABLE_PYTHON "Build the Python bindings (needs pybind11 and a Pyth
 # fides_ir: the intermediate representation, on Conduit only (ir/). Its
 # CMake package installs next to Fides' unless told otherwise. With
 # FIDES_ENABLE_PYTHON it also builds the fides_ir Python package.
+#
+# FIDES_USE_EXTERNAL_FIDES_IR builds Fides on an installed fides_ir instead
+# (find_package(FidesIR), the same version), which then provides the fides_ir
+# Python package too: so the fides-io wheels build on the fides-ir ones.
+option(FIDES_USE_EXTERNAL_FIDES_IR "Build on an installed fides_ir (FidesIR_DIR) instead of ir/" OFF)
+mark_as_advanced(FIDES_USE_EXTERNAL_FIDES_IR)
 if (NOT DEFINED FIDES_IR_INSTALL_CMAKE_DIR)
   set(FIDES_IR_INSTALL_CMAKE_DIR "lib/cmake/fides_ir")
 endif()
-add_subdirectory(ir)
+if (FIDES_USE_EXTERNAL_FIDES_IR)
+  find_package(FidesIR "${Fides_VERSION_MAJOR}.${Fides_VERSION_MINOR}.${Fides_VERSION_PATCH}"
+    EXACT REQUIRED)
+  set(FIDES_IR_CONFIG_DIR "${FidesIR_DIR}")
+else()
+  add_subdirectory(ir)
+  set(FIDES_IR_CONFIG_DIR "${FIDES_BINARY_DIR}/ir")
+endif()
 
 add_subdirectory(fides)
 

@@ -21,3 +21,9 @@ and `fides.Reader.read()` returns a `fides_ir.Data`. `IR.materialize(path)`
 joins `Data.materialize(path)`. Extension modules exchange IRs as
 `"fides.OutputBuilder"` capsules as before; `fides/OutputBuilderCapsule.h`
 (header-only, installed with `fides_ir`) makes and takes them in C++.
+
+`FIDES_USE_EXTERNAL_FIDES_IR` builds Fides on an installed `fides_ir`
+(`FidesIR_DIR`, the same version) instead of `ir/`.
+`scripts/wheels/build_wheels.py` builds the wheels (prototype, macOS):
+`fides-ir-libs` and `fides-ir`, `fides-io-libs` and `fides-io`, and the MPI
+add-on `fides-io-mpi`; see `scripts/wheels/README.md`.

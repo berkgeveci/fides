@@ -102,7 +102,7 @@ fides_generate_export_header(fides_core BASE_NAME fides)
 # fides_ir and Conduit are PUBLIC: the IR and conduit::Node appear in public
 # Fides headers.
 target_link_libraries(fides_core
-  PUBLIC fides_ir adios2::adios2 conduit::conduit
+  PUBLIC fides::fides_ir adios2::adios2 conduit::conduit
   PRIVATE fides_rapidjson)
 
 if(FIDES_USE_MPI)

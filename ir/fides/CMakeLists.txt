@@ -18,6 +18,8 @@ set(fides_ir_python_headers
 )
 
 add_library(fides_ir ${fides_ir_srcs} ${fides_ir_public_headers})
+# The name consumers use, here and with an installed fides_ir alike.
+add_library(fides::fides_ir ALIAS fides_ir)
 
 # fides_ir_export.h / FIDES_IR_EXPORT
 include(${FIDES_IR_SOURCE_DIR}/../cmake/fides_generate_export_header.cmake)
