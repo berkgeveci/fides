@@ -31,7 +31,7 @@ cmake -DFIDES_ENABLE_SANITIZER=ON -DFIDES_SANITIZER=address  # ASan
 cmake -DFIDES_ENABLE_SANITIZER=ON -DFIDES_SANITIZER=undefined  # UBSan
 cmake -DFIDES_ENABLE_COVERAGE=ON      # code coverage
 cmake -DFIDES_USE_EXTERNAL_RAPIDJSON=ON  # use system RapidJSON
-cmake -DFIDES_ENABLE_PYTHON=ON -DPython3_EXECUTABLE=... -Dpybind11_DIR=$(python -m pybind11 --cmakedir)  # Python bindings (needs a Python-enabled Conduit)
+cmake -DFIDES_ENABLE_PYTHON=ON -DPython_EXECUTABLE=...  # Python bindings: nanobind (found via python -m nanobind), a Python-enabled Conduit; abi3 with Python >= 3.12
 ```
 
 ## Code Formatting
@@ -110,8 +110,8 @@ The data model layer records the raw inputs of the XGC, GTC and GX fusion models
 - `fides_core` (`fides::fides_core`): everything under `fides/` except `fides/viskores/`; links `fides_ir` publicly; depends on ADIOS2, Conduit, RapidJSON only. Gate: `nm libfides_core.dylib | grep viskores` is empty.
 - `fides_viskores` (`fides::fides_viskores`, `FIDES_USE_VISKORES=ON`): `fides/viskores/Adapter.h` and its internals.
 - `fides` (`fides::fides`): INTERFACE umbrella linking both.
-- `ir/python/` (`FIDES_ENABLE_PYTHON`, or `FIDES_IR_ENABLE_PYTHON` for `cmake -S ir`): pybind11 module `fides_ir._fides_ir` + package `fides_ir` (`IR`, `Data`), on `fides_ir` only; the IR crosses modules as a `"fides.OutputBuilder"` capsule (`fides/OutputBuilderCapsule.h`). Test: `tests/python/test_fides_ir.py` (`ctest -R test-python-ir`), which fails if `fides` gets imported.
-- `python/` (`FIDES_ENABLE_PYTHON`): pybind11 module `fides._fides` + package `fides` (`Reader`, `Writer`, `InputType`, `StepStatus`, and `IR`/`Data` re-exported from `fides_ir`); the IR is exchanged as `conduit.Node` via Conduit's Python C API (`conduit_python.hpp`). Test: `tests/python/test_fides.py` (`ctest -R test-python`), env needs `PYTHONPATH=<build>/python:<conduit>/python-modules`. Local setup: venv `~/Work/uv-venvs/3.13`, Conduit at `/usr/local/scratch/installs/conduit/develop` was built against that interpreter.
+- `ir/python/` (`FIDES_ENABLE_PYTHON`, or `FIDES_IR_ENABLE_PYTHON` for `cmake -S ir`): nanobind module `fides_ir._fides_ir` (abi3 with Python >= 3.12) + package `fides_ir` (`IR`, `Data`), on `fides_ir` only; the IR crosses modules as a `"fides.OutputBuilder"` capsule (`fides/OutputBuilderCapsule.h`). Test: `tests/python/test_fides_ir.py` (`ctest -R test-python-ir`), which fails if `fides` gets imported.
+- `python/` (`FIDES_ENABLE_PYTHON`): nanobind module `fides._fides` (abi3 with Python >= 3.12) + package `fides` (`Reader`, `Writer`, `InputType`, `StepStatus`, and `IR`/`Data` re-exported from `fides_ir`); the IR is exchanged as `conduit.Node` via Conduit's Python C API (`conduit_python.hpp`). Test: `tests/python/test_fides.py` (`ctest -R test-python`), env needs `PYTHONPATH=<build>/python:<conduit>/python-modules`. Local setup: venv `~/Work/uv-venvs/3.13`, Conduit at `/usr/local/scratch/installs/conduit/develop` was built against that interpreter.
 
 ### Key Types (`FidesTypes.h`, which includes `IRTypes.h`)
 

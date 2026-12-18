@@ -457,7 +457,7 @@ if(FIDES_ENABLE_PYTHON)
   # Python bindings: read the fixtures, round-trip a hand-built IR, serve a
   # Conduit node. Needs the build-tree package and Conduit's Python modules.
   add_test(NAME test-python
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/test_fides.py
+    COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/test_fides.py
       ${CMAKE_CURRENT_SOURCE_DIR})
   # MallocScribble (macOS) / MALLOC_PERTURB_ (glibc) overwrite freed memory,
   # so that the lifetime tests cannot pass by reading stale values.
@@ -473,7 +473,7 @@ if(FIDES_ENABLE_PYTHON)
   # fides_ir on its own: the test fails if anything imports fides.
   if(NOT FIDES_USE_EXTERNAL_FIDES_IR)
   add_test(NAME test-python-ir
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/test_fides_ir.py)
+    COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/test_fides_ir.py)
   set_tests_properties(test-python-ir PROPERTIES
     ENVIRONMENT "PYTHONPATH=${FIDES_BINARY_DIR}/python:${FIDES_CONDUIT_PYTHONPATH};MallocScribble=1;MALLOC_PERTURB_=165")
   endif()
@@ -488,7 +488,7 @@ if(FIDES_ENABLE_PYTHON)
     endif()
   endforeach()
   add_test(NAME test-python-tack-layout
-    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/test_tack_layout.py)
+    COMMAND ${Python_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/test_tack_layout.py)
   set_tests_properties(test-python-tack-layout PROPERTIES
     ENVIRONMENT "PYTHONPATH=${_tack_layout_pythonpath}")
   fides_test_workdir(test-python-tack-layout)

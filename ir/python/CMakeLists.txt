@@ -4,13 +4,14 @@
 # The IR crosses the language boundary as conduit.Node objects, so Conduit
 # must have been built with Python support against the same interpreter.
 
-find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter Development.Module)
-find_package(pybind11 CONFIG REQUIRED)
+include(${FIDES_IR_SOURCE_DIR}/../cmake/FidesNanobind.cmake)
+fides_find_python_nanobind()
 
 include(${FIDES_IR_SOURCE_DIR}/../cmake/FidesConduitPython.cmake)
 fides_find_conduit_python()
 
-pybind11_add_module(_fides_ir fides_ir_python.cxx fides_ir_python_common.h)
+# abi3 with Python 3.12 or later (cmake/FidesNanobind.cmake)
+nanobind_add_module(_fides_ir STABLE_ABI fides_ir_python.cxx fides_ir_python_common.h)
 target_link_libraries(_fides_ir PRIVATE fides_ir)
 target_include_directories(_fides_ir PRIVATE "${FIDES_CONDUIT_PYTHON_DIR}")
 target_compile_definitions(_fides_ir PRIVATE

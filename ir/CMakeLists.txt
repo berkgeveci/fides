@@ -28,7 +28,7 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
 
   option(BUILD_SHARED_LIBS "Build fides_ir as a shared library" ON)
   option(FIDES_IR_ENABLE_PYTHON
-    "Build the fides_ir Python package (needs pybind11 and a Python-enabled Conduit)" OFF)
+    "Build the fides_ir Python package (needs nanobind and a Python-enabled Conduit)" OFF)
   if(NOT DEFINED CMAKE_INSTALL_RPATH_USE_LINK_PATH)
     set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
   endif()

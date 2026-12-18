@@ -2,7 +2,8 @@
 # Conduit's Python support. Sets, in the cache, FIDES_CONDUIT_PYTHON_DIR (the
 # directory holding conduit_python.hpp, Conduit's Python C API) and
 # FIDES_CONDUIT_PYTHONPATH (the PYTHONPATH entry that makes `import conduit`
-# work from the build tree). Needs Python3_EXECUTABLE and a found Conduit.
+# work from the build tree). Needs Python3_EXECUTABLE (set by
+# fides_find_python_nanobind) and a found Conduit.
 include_guard(GLOBAL)
 
 macro(fides_find_conduit_python)

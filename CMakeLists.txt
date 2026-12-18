@@ -100,7 +100,7 @@ if(NOT DEFINED CMAKE_INSTALL_RPATH_USE_LINK_PATH)
   set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 endif()
 
-option(FIDES_ENABLE_PYTHON "Build the Python bindings (needs pybind11 and a Python-enabled Conduit)" OFF)
+option(FIDES_ENABLE_PYTHON "Build the Python bindings (needs nanobind and a Python-enabled Conduit)" OFF)
 
 # fides_ir: the intermediate representation, on Conduit only (ir/). Its
 # CMake package installs next to Fides' unless told otherwise. With

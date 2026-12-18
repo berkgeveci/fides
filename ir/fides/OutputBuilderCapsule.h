@@ -23,7 +23,7 @@
 /// functions below to do the same. Both sides must use the same libfides_ir.
 ///
 /// Header-only, for code that includes Python.h: libfides_ir itself does not
-/// depend on Python. Call these with the GIL held.
+/// depend on Python. Call these with the GIL held. Limited-API (abi3) safe.
 
 #include <Python.h>
 
@@ -89,10 +89,11 @@ inline std::shared_ptr<OutputBuilder> OutputBuilderFromPython(PyObject* obj)
   }
   if (!PyObject_HasAttrString(obj, "capsule"))
   {
+    // %R of the type: its fields are not part of the limited API
     PyErr_Format(PyExc_TypeError,
-                 "expected a fides_ir.IR, a fides_ir.Data or a '%s' capsule, got %s",
+                 "expected a fides_ir.IR, a fides_ir.Data or a '%s' capsule, got %R",
                  OutputBuilderCapsuleName,
-                 Py_TYPE(obj)->tp_name);
+                 reinterpret_cast<PyObject*>(Py_TYPE(obj)));
     return {};
   }
   PyObject* capsule = PyObject_CallMethod(obj, "capsule", nullptr);

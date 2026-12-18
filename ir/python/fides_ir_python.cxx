@@ -15,8 +15,9 @@
 // hands out one buffer that keeps only its own memory alive, IR.bind() makes
 // the IR keep a bound array alive (OutputBuilder::BindBuffer).
 
-#include <pybind11/numpy.h>
-#include <pybind11/pybind11.h>
+#include <nanobind/nanobind.h>
+#include <nanobind/ndarray.h>
+#include <nanobind/stl/string.h>
 
 #include <fides/IRDecode.h>
 #include <fides/IRTypes.h>
@@ -31,12 +32,21 @@
 #include <utility>
 #include <vector>
 
-namespace py = pybind11;
+namespace nb = nanobind;
+using namespace nb::literals;
 
 namespace
 {
 
 using namespace fides_python;
+
+/// A capsule holding a reference to \c owner, which it drops when Python
+/// frees it.
+nb::capsule OwnerCapsule(std::shared_ptr<void> owner)
+{
+  auto* held = new std::shared_ptr<void>(std::move(owner));
+  return nb::capsule(held, [](void* p) noexcept { delete static_cast<std::shared_ptr<void>*>(p); });
+}
 
 // --- IR views as conduit.Node ----------------------------------------------
 
@@ -44,34 +54,32 @@ using namespace fides_python;
 /// accepted wherever a conduit.Node is, whose instances have a __dict__
 /// in which the view can hold a reference to the owner of the memory it
 /// aliases (plain conduit.Node objects cannot carry attributes).
-py::object ViewNodeType()
+nb::object ViewNodeType()
 {
   static PyObject* type = nullptr; // immortal: kept for the life of the interpreter
   if (type == nullptr)
   {
-    py::object base = py::module_::import("conduit").attr("Node");
-    py::dict ns;
-    ns["__doc__"] = "conduit.Node view of a Fides intermediate representation; keeps the "
-                    "data it aliases alive.";
-    ns["__module__"] = "fides_ir";
-    py::object cls =
-      py::module_::import("builtins").attr("type")("IRNode", py::make_tuple(base), ns);
+    nb::object base = nb::module_::import_("conduit").attr("Node");
+    nb::dict ns;
+    ns["__doc__"] = nb::str("conduit.Node view of a Fides intermediate representation; keeps "
+                            "the data it aliases alive.");
+    ns["__module__"] = nb::str("fides_ir");
+    nb::object cls =
+      nb::module_::import_("builtins").attr("type")("IRNode", nb::make_tuple(base), ns);
     type = cls.release().ptr();
   }
-  return py::reinterpret_borrow<py::object>(type);
+  return nb::borrow<nb::object>(type);
 }
 
 /// A new conduit.Node owned by Python whose leaves alias \c src. The node
 /// holds \c owner, which keeps the aliased memory valid, for as long as
 /// the Python object lives.
-py::object ViewNodeToPython(const conduit::Node& src, std::shared_ptr<void> owner)
+nb::object ViewNodeToPython(const conduit::Node& src, std::shared_ptr<void> owner)
 {
   EnsureConduitApi();
-  py::object view = ViewNodeType()();
+  nb::object view = ViewNodeType()();
   PyConduit_Node_Get_Node_Ptr(view.ptr())->set_external(src);
-  auto* held = new std::shared_ptr<void>(std::move(owner));
-  py::capsule capsule(held, [](void* p) { delete static_cast<std::shared_ptr<void>*>(p); });
-  py::setattr(view, "_fides_owner", capsule);
+  nb::setattr(view, "_fides_owner", OwnerCapsule(std::move(owner)));
   return view;
 }
 
@@ -107,7 +115,7 @@ const conduit::Node& ChildAt(const conduit::Node& node, const std::string& segme
       return node.child(index);
     }
   }
-  throw py::key_error("Fides IR: " + Where(node) + " has no child '" + segment + "'");
+  throw nb::key_error(("Fides IR: " + Where(node) + " has no child '" + segment + "'").c_str());
 }
 
 /// The node at \c path ("items/0/partitions/1/fields/0/values", or the
@@ -133,7 +141,7 @@ std::pair<const conduit::Node*, std::string> ResolveLeaf(const conduit::Node& ro
   }
   if (segments.empty())
   {
-    throw py::key_error("Fides IR: an empty path names no array");
+    throw nb::key_error("Fides IR: an empty path names no array");
   }
   const conduit::Node* parent = &root;
   for (size_t i = 0; i + 1 < segments.size(); ++i)
@@ -146,50 +154,50 @@ std::pair<const conduit::Node*, std::string> ResolveLeaf(const conduit::Node& ro
     // A list entry is reached with ChildAt for the message, which also
     // covers a key that does not exist.
     const conduit::Node& child = ChildAt(*parent, key);
-    throw py::key_error("Fides IR: " + Where(child) +
-                        " is a list entry, not an array: name the array below it");
+    throw nb::key_error(
+      ("Fides IR: " + Where(child) + " is a list entry, not an array: name the array below it")
+        .c_str());
   }
   return { parent, key };
 }
 
-py::dtype DtypeOf(fides::DataType type)
+nb::dlpack::dtype DtypeOf(fides::DataType type)
 {
   switch (type)
   {
     case fides::DataType::Float32:
-      return py::dtype("float32");
+      return nb::dtype<float>();
     case fides::DataType::Float64:
-      return py::dtype("float64");
+      return nb::dtype<double>();
     case fides::DataType::Int8:
-      return py::dtype("int8");
+      return nb::dtype<int8_t>();
     case fides::DataType::Int16:
-      return py::dtype("int16");
+      return nb::dtype<int16_t>();
     case fides::DataType::Int32:
-      return py::dtype("int32");
+      return nb::dtype<int32_t>();
     case fides::DataType::Int64:
-      return py::dtype("int64");
+      return nb::dtype<int64_t>();
     case fides::DataType::UInt8:
-      return py::dtype("uint8");
+      return nb::dtype<uint8_t>();
     case fides::DataType::UInt16:
-      return py::dtype("uint16");
+      return nb::dtype<uint16_t>();
     case fides::DataType::UInt32:
-      return py::dtype("uint32");
+      return nb::dtype<uint32_t>();
     case fides::DataType::UInt64:
-      return py::dtype("uint64");
+      return nb::dtype<uint64_t>();
   }
   throw std::runtime_error("unknown fides::DataType");
 }
 
-/// The fides::DataType of a numpy element type in the machine's byte order,
-/// or false for one the IR does not hold (bool, complex, object, ...).
-bool DataTypeOf(const py::dtype& dtype, fides::DataType& type)
+/// The fides::DataType of a numpy element type (its kind and itemsize) in
+/// the machine's byte order, or false for one the IR does not hold (bool,
+/// complex, object, ...).
+bool DataTypeOf(char kind, long size, fides::DataType& type)
 {
-  const char kind = dtype.kind();
-  const auto size = dtype.itemsize();
   struct Entry
   {
     char Kind;
-    py::ssize_t Size;
+    long Size;
     fides::DataType Type;
   };
   static const Entry entries[] = {
@@ -210,6 +218,35 @@ bool DataTypeOf(const py::dtype& dtype, fides::DataType& type)
   return false;
 }
 
+/// A numpy array of \c numValues tuples of \c numComponents values of
+/// \c type at \c data, shaped (n,) or (n, components), read-only. With an
+/// \c owner it is a view whose base keeps the owner alive; without one it is
+/// a copy (the array then owns its data).
+nb::object NumpyArray(void* data,
+                      size_t numValues,
+                      int numComponents,
+                      fides::DataType type,
+                      std::shared_ptr<void> owner)
+{
+  const size_t shape[2] = { numValues, static_cast<size_t>(numComponents) };
+  const size_t ndim = numComponents != 1 ? 2 : 1;
+  nb::object array;
+  if (owner)
+  {
+    nb::ndarray<nb::numpy, nb::ro> view(
+      data, ndim, shape, OwnerCapsule(std::move(owner)), nullptr, DtypeOf(type));
+    array = view.cast(nb::rv_policy::reference);
+  }
+  else
+  {
+    nb::ndarray<nb::numpy, nb::ro> view(data, ndim, shape, nb::handle(), nullptr, DtypeOf(type));
+    array = view.cast(nb::rv_policy::copy);
+  }
+  // IR buffers are read-only views (docs/dev/ir.md); copies are kept so too.
+  array.attr("setflags")("write"_a = false);
+  return array;
+}
+
 /// The bulk leaf at \c path of \c builder's IR as a read-only numpy array
 /// over fides::BufferFromNode's Buffer, shaped (n,) or (n, components).
 /// Its base holds that Buffer's owner only, as a Buffer does in C++: the
@@ -220,7 +257,7 @@ bool DataTypeOf(const py::dtype& dtype, fides::DataType& type)
 /// bare set_external) comes back as a copy too. A view of it would have to
 /// keep the whole tree alive, and binding such a view into the same IR
 /// would then make the IR keep itself alive forever.
-py::array ArrayFromIR(const fides::OutputBuilder& builder, const std::string& path)
+nb::object ArrayFromIR(const fides::OutputBuilder& builder, const std::string& path)
 {
   const auto leafRef = ResolveLeaf(builder.GetOutputNode(), path);
   const conduit::Node& parent = *leafRef.first;
@@ -229,52 +266,32 @@ py::array ArrayFromIR(const fides::OutputBuilder& builder, const std::string& pa
   const conduit::DataType& dt = leaf.dtype();
   if (!dt.is_number())
   {
-    throw py::type_error("Fides IR: " + Where(leaf) + " is not a numeric array (it holds " +
-                         dt.name() + ")");
+    throw nb::type_error(
+      ("Fides IR: " + Where(leaf) + " is not a numeric array (it holds " + dt.name() + ")")
+        .c_str());
   }
-  py::array array;
   if (dt.number_of_elements() == 0)
   {
-    array = py::array(py::dtype(conduit::DataType::id_to_name(dt.id())), 0);
+    nb::object array = nb::module_::import_("numpy").attr("zeros")(
+      0, "dtype"_a = conduit::DataType::id_to_name(dt.id()));
+    array.attr("setflags")("write"_a = false);
+    return array;
   }
-  else
-  {
-    fides::Buffer buffer = fides::BufferFromNode(builder, parent, key);
-    const void* first = leaf.element_ptr(0);
-    const bool owned = buffer.Data.get() != first ||
-      builder.LookupBufferLifetime(const_cast<void*>(first)) != nullptr;
-
-    const auto n = static_cast<py::ssize_t>(buffer.NumValues);
-    const auto c = static_cast<py::ssize_t>(buffer.NumComponents);
-    const auto item = static_cast<py::ssize_t>(fides::SizeOfDataType(buffer.Type));
-    std::vector<py::ssize_t> shape = { n };
-    std::vector<py::ssize_t> strides = { item };
-    if (c != 1)
-    {
-      shape = { n, c };
-      strides = { c * item, item };
-    }
-    if (owned)
-    {
-      auto* owner = new std::shared_ptr<void>(buffer.Data);
-      py::capsule base(owner, [](void* p) { delete static_cast<std::shared_ptr<void>*>(p); });
-      array = py::array(DtypeOf(buffer.Type), shape, strides, buffer.Data.get(), base);
-    }
-    else
-    {
-      // Without a base, numpy copies the data.
-      array = py::array(DtypeOf(buffer.Type), shape, strides, buffer.Data.get());
-    }
-  }
-  // IR buffers are read-only views (docs/dev/ir.md).
-  array.attr("setflags")(py::arg("write") = false);
-  return array;
+  fides::Buffer buffer = fides::BufferFromNode(builder, parent, key);
+  const void* first = leaf.element_ptr(0);
+  const bool owned =
+    buffer.Data.get() != first || builder.LookupBufferLifetime(const_cast<void*>(first)) != nullptr;
+  return NumpyArray(buffer.Data.get(),
+                    buffer.NumValues,
+                    buffer.NumComponents,
+                    buffer.Type,
+                    owned ? buffer.Data : std::shared_ptr<void>());
 }
 
 /// The array at \c path as fides::MaterializeArray gives it: a bulk leaf as
 /// ArrayFromIR returns it, an array descriptor computed into a new array
 /// that the numpy array owns.
-py::array MaterializeFromIR(const fides::OutputBuilder& builder, const std::string& path)
+nb::object MaterializeFromIR(const fides::OutputBuilder& builder, const std::string& path)
 {
   const auto leafRef = ResolveLeaf(builder.GetOutputNode(), path);
   if (!fides::IsArrayDescriptor(*leafRef.first, leafRef.second))
@@ -282,51 +299,41 @@ py::array MaterializeFromIR(const fides::OutputBuilder& builder, const std::stri
     return ArrayFromIR(builder, path);
   }
   const fides::Buffer buffer = fides::MaterializeArray(builder, *leafRef.first, leafRef.second);
-  const auto n = static_cast<py::ssize_t>(buffer.NumValues);
-  const auto c = static_cast<py::ssize_t>(buffer.NumComponents);
-  const auto item = static_cast<py::ssize_t>(fides::SizeOfDataType(buffer.Type));
-  std::vector<py::ssize_t> shape = { n };
-  std::vector<py::ssize_t> strides = { item };
-  if (c != 1)
-  {
-    shape = { n, c };
-    strides = { c * item, item };
-  }
-  py::array array;
   if (!buffer.Data)
   {
-    array = py::array(DtypeOf(buffer.Type), shape, strides);
+    const size_t shape0 = buffer.NumValues;
+    nb::object shape = buffer.NumComponents != 1
+      ? nb::object(nb::make_tuple(shape0, buffer.NumComponents))
+      : nb::object(nb::make_tuple(shape0));
+    nb::object array = nb::module_::import_("numpy").attr("zeros")(
+      shape, "dtype"_a = fides::DataTypeName(buffer.Type));
+    array.attr("setflags")("write"_a = false);
+    return array;
   }
-  else
-  {
-    auto* owner = new std::shared_ptr<void>(buffer.Data);
-    py::capsule base(owner, [](void* p) { delete static_cast<std::shared_ptr<void>*>(p); });
-    array = py::array(DtypeOf(buffer.Type), shape, strides, buffer.Data.get(), base);
-  }
-  array.attr("setflags")(py::arg("write") = false);
-  return array;
+  return NumpyArray(
+    buffer.Data.get(), buffer.NumValues, buffer.NumComponents, buffer.Type, buffer.Data);
 }
 
 // --- Capsules: the IR across extension modules ------------------------------
 
 /// The IR of \c builder as a "fides.OutputBuilder" capsule
 /// (fides/OutputBuilderCapsule.h).
-py::capsule BuilderToCapsule(std::shared_ptr<fides::OutputBuilder> builder)
+nb::object BuilderToCapsule(std::shared_ptr<fides::OutputBuilder> builder)
 {
   PyObject* capsule = fides::OutputBuilderToCapsule(std::move(builder));
   if (capsule == nullptr)
   {
-    throw py::error_already_set();
+    throw nb::python_error();
   }
-  return py::reinterpret_steal<py::capsule>(capsule);
+  return nb::steal<nb::object>(capsule);
 }
 
-std::shared_ptr<fides::OutputBuilder> BuilderFromCapsule(const py::capsule& capsule)
+std::shared_ptr<fides::OutputBuilder> BuilderFromCapsule(nb::handle capsule)
 {
   auto builder = fides::OutputBuilderFromCapsule(capsule.ptr());
   if (!builder)
   {
-    throw py::error_already_set();
+    throw nb::python_error();
   }
   return builder;
 }
@@ -349,7 +356,7 @@ public:
   /// The view is created once and kept for the lifetime of this object so
   /// that children fetched from it (Conduit's Python API returns
   /// non-owning wrappers into the parent) stay valid as long as the Data.
-  py::object Node()
+  nb::object Node()
   {
     if (this->View.is_none())
     {
@@ -359,11 +366,11 @@ public:
   }
   /// An independent conduit.Node: structure and arrays are copied, nothing
   /// refers back to the reader's buffers.
-  py::object Copy() const { return CopyNodeToPython(this->Builder->GetOutputNode()); }
+  nb::object Copy() const { return CopyNodeToPython(this->Builder->GetOutputNode()); }
   std::string ToYaml() const { return this->Builder->DumpAsYaml(); }
   size_t NumberOfItems() const { return NumberOfItemsOf(*this->Builder); }
-  py::array Array(const std::string& path) const { return ArrayFromIR(*this->Builder, path); }
-  py::array Materialize(const std::string& path) const
+  nb::object Array(const std::string& path) const { return ArrayFromIR(*this->Builder, path); }
+  nb::object Materialize(const std::string& path) const
   {
     return MaterializeFromIR(*this->Builder, path);
   }
@@ -377,7 +384,7 @@ public:
 
 private:
   std::shared_ptr<fides::OutputBuilder> Builder;
-  py::object View = py::none();
+  nb::object View = nb::none();
 };
 
 // --- IR: an IR built in Python ---------------------------------------------
@@ -397,63 +404,75 @@ public:
   /// The root of the IR. Like the nodes add_item and add_partition return,
   /// and like every child Conduit's Python API returns, it does not own
   /// the tree: it is valid while this IR is.
-  py::object Node() const { return WrapNode(this->Root()); }
+  nb::object Node() const { return WrapNode(this->Root()); }
 
-  py::object AddItem(const py::object& name)
+  nb::object AddItem(nb::handle name)
   {
     conduit::Node& item = this->Builder->AddItem();
     if (!name.is_none())
     {
-      item["name"] = py::str(name).cast<std::string>();
+      item["name"] = ToString(name);
     }
     return WrapNode(item);
   }
 
-  py::object AddPartition(const py::object& item)
+  nb::object AddPartition(nb::handle item)
   {
     return WrapNode(this->Builder->AddPartition(this->Own(item, "item")));
   }
 
-  void Bind(const py::object& parent, const std::string& key, const py::object& values)
+  void Bind(nb::handle parent, const std::string& key, nb::handle values)
   {
     conduit::Node& node = this->Own(parent, "parent");
-    py::array array = py::array::ensure(values);
-    if (!array)
+    nb::module_ np = nb::module_::import_("numpy");
+    nb::object array;
+    try
     {
-      throw py::type_error("bind: expected a numpy array (or anything numpy.asarray accepts)");
+      array = np.attr("asarray")(values);
     }
-    if (array.ndim() != 1 && array.ndim() != 2)
+    catch (nb::python_error&)
     {
-      throw py::value_error("bind: expected an (n,) or an (n, components) array, got " +
-                            std::to_string(array.ndim()) + " dimensions");
+      throw nb::type_error("bind: expected a numpy array (or anything numpy.asarray accepts)");
     }
+    const auto ndim = nb::cast<long>(array.attr("ndim"));
+    if (ndim != 1 && ndim != 2)
+    {
+      throw nb::value_error(("bind: expected an (n,) or an (n, components) array, got " +
+                             std::to_string(ndim) + " dimensions")
+                              .c_str());
+    }
+    nb::object dtype = array.attr("dtype");
+    const std::string kind = nb::cast<std::string>(dtype.attr("kind"));
     fides::DataType type;
-    if (!DataTypeOf(array.dtype(), type))
+    if (kind.size() != 1 || !DataTypeOf(kind[0], nb::cast<long>(dtype.attr("itemsize")), type))
     {
-      throw py::type_error("bind: the IR holds float32/64 and (u)int8/16/32/64 arrays, got " +
-                           std::string(py::str(array.dtype())));
+      throw nb::type_error(
+        ("bind: the IR holds float32/64 and (u)int8/16/32/64 arrays, got " + ToString(dtype))
+          .c_str());
     }
     // A Buffer is contiguous and in the machine's byte order: any other
     // array (a slice, a column, a byte-swapped array) is bound as such a
     // copy, which the IR then keeps alive. A suitable array is bound as is.
-    py::object native = array.dtype().attr("newbyteorder")("=");
-    array = py::array::ensure(
-      py::module_::import("numpy").attr("ascontiguousarray")(array, py::arg("dtype") = native));
-    const auto numValues = static_cast<size_t>(array.shape(0));
-    const int numComponents = array.ndim() == 2 ? static_cast<int>(array.shape(1)) : 1;
+    nb::object native = dtype.attr("newbyteorder")("=");
+    array = np.attr("ascontiguousarray")(array, "dtype"_a = native);
+    nb::tuple shape = nb::borrow<nb::tuple>(array.attr("shape"));
+    const auto numValues = nb::cast<size_t>(shape[0]);
+    const int numComponents = ndim == 2 ? nb::cast<int>(shape[1]) : 1;
     if (numComponents < 1)
     {
-      throw py::value_error("bind: an (n, components) array needs at least one component");
+      throw nb::value_error("bind: an (n, components) array needs at least one component");
     }
-    void* data = const_cast<void*>(array.data());
+    nb::dict iface = nb::borrow<nb::dict>(array.attr("__array_interface__"));
+    void* data =
+      reinterpret_cast<void*>(nb::cast<uintptr_t>(nb::borrow<nb::tuple>(iface["data"])[0]));
     fides::Buffer buffer(PinPython(std::move(array), data), numValues, numComponents, type);
     this->Builder->BindBuffer(node, key, buffer);
   }
 
-  void SetAssembly(const py::object& tree) { this->Builder->SetAssembly(*NodeFromPython(tree)); }
+  void SetAssembly(nb::handle tree) { this->Builder->SetAssembly(*NodeFromPython(tree)); }
 
-  py::array Array(const std::string& path) const { return ArrayFromIR(*this->Builder, path); }
-  py::array Materialize(const std::string& path) const
+  nb::object Array(const std::string& path) const { return ArrayFromIR(*this->Builder, path); }
+  nb::object Materialize(const std::string& path) const
   {
     return MaterializeFromIR(*this->Builder, path);
   }
@@ -472,7 +491,7 @@ private:
   }
 
   /// The conduit::Node behind \c obj, which must be a node of this IR.
-  conduit::Node& Own(const py::object& obj, const std::string& what) const
+  conduit::Node& Own(nb::handle obj, const std::string& what) const
   {
     conduit::Node* node = NodeFromPython(obj);
     const conduit::Node* root = node;
@@ -482,9 +501,10 @@ private:
     }
     if (root != &this->Root())
     {
-      throw py::value_error(what +
-                            " is not a node of this IR: use the nodes its add_item, "
-                            "add_partition and node return, or nodes below them");
+      throw nb::value_error((what +
+                             " is not a node of this IR: use the nodes its add_item, "
+                             "add_partition and node return, or nodes below them")
+                              .c_str());
     }
     return *node;
   }
@@ -494,30 +514,30 @@ private:
 
 } // anonymous namespace
 
-PYBIND11_MODULE(_fides_ir, m)
+NB_MODULE(_fides_ir, m)
 {
   m.doc() = "The Fides intermediate representation: build, read and hand over an IR";
-  m.attr("__version__") = FIDES_PY_VERSION;
-  m.attr("capsule_name") = fides::OutputBuilderCapsuleName;
+  m.attr("__version__") = nb::str(FIDES_PY_VERSION);
+  m.attr("capsule_name") = nb::str(fides::OutputBuilderCapsuleName);
 
-  py::class_<Data>(m,
+  nb::class_<Data>(m,
                    "Data",
                    "An intermediate representation handed to Python, read-only: what "
                    "fides.Reader.read() returns, or an IR another extension module produced "
                    "(Data.from_capsule).")
-    .def_property_readonly("node",
-                           &Data::Node,
-                           "Zero-copy conduit.Node view of the IR (docs/dev/ir.md). The node "
-                           "keeps the data it views alive, so it may outlive this Data (and "
-                           "the Reader that read it). Children and numpy arrays fetched from "
-                           "it are views too: keep the node (or this Data) alive while using "
-                           "them, or use copy().")
+    .def_prop_ro("node",
+                 &Data::Node,
+                 "Zero-copy conduit.Node view of the IR (docs/dev/ir.md). The node "
+                 "keeps the data it views alive, so it may outlive this Data (and "
+                 "the Reader that read it). Children and numpy arrays fetched from "
+                 "it are views too: keep the node (or this Data) alive while using "
+                 "them, or use copy().")
     .def("copy",
          &Data::Copy,
          "An independent conduit.Node holding a deep copy of the IR (arrays included).")
     .def("array",
          &Data::Array,
-         py::arg("path"),
+         nb::arg("path"),
          "The array at `path` (\"items/0/partitions/1/fields/0/values\"; positions may "
          "also be written [0]) as a read-only numpy array, shaped (n,) or (n, components). "
          "Zero-copy: its base keeps that array's memory alive and nothing else, so it may "
@@ -526,18 +546,18 @@ PYBIND11_MODULE(_fides_ir, m)
          "(stored in the Conduit node itself, such as dims).")
     .def("materialize",
          &Data::Materialize,
-         py::arg("path"),
+         nb::arg("path"),
          "The values of the array at `path`, as array() gives them for a stored array. An "
          "array descriptor (a node with a `kind`: soa, constant, counting, uniform, cartesian, "
          "view, strided, permutation, concatenate; docs/dev/tack-layout.md) is computed "
          "into a new read-only numpy array shaped (num_tuples,) or (num_tuples, "
          "num_components).")
-    .def_property_readonly("number_of_items", &Data::NumberOfItems)
+    .def_prop_ro("number_of_items", &Data::NumberOfItems)
     .def("to_yaml", &Data::ToYaml)
     .def_static(
       "from_capsule",
-      [](const py::capsule& capsule) { return Data(BuilderFromCapsule(capsule)); },
-      py::arg("capsule"),
+      [](nb::handle capsule) { return Data(BuilderFromCapsule(capsule)); },
+      nb::arg("capsule"),
       "Wrap an IR another extension module produced in C++, handed over as a "
       "'fides.OutputBuilder' capsule (see capsule()). Zero-copy: the Data shares "
       "ownership of the builder.")
@@ -552,32 +572,32 @@ PYBIND11_MODULE(_fides_ir, m)
       return "<fides_ir.Data with " + std::to_string(d.NumberOfItems()) + " item(s)>";
     });
 
-  py::class_<IR>(m,
+  nb::class_<IR>(m,
                  "IR",
                  "An intermediate representation built in Python, for fides.Writer.write() "
                  "or any other consumer. Build the structure with Conduit's API on the nodes "
                  "add_item and add_partition return and attach bulk arrays with bind(), "
                  "which keeps them alive.")
-    .def(py::init<>())
-    .def_property_readonly("node",
-                           &IR::Node,
-                           "The root conduit.Node of the IR. Like the nodes add_item and "
-                           "add_partition return (and every child Conduit hands out), it does "
-                           "not own the tree: keep this IR alive while using it.")
+    .def(nb::init<>())
+    .def_prop_ro("node",
+                 &IR::Node,
+                 "The root conduit.Node of the IR. Like the nodes add_item and "
+                 "add_partition return (and every child Conduit hands out), it does "
+                 "not own the tree: keep this IR alive while using it.")
     .def("add_item",
          &IR::AddItem,
-         py::arg("name") = py::none(),
+         nb::arg("name") = nb::none(),
          "Append a collection item (items/[i]), named for the assembly when `name` is given, "
          "and return its node.")
     .def("add_partition",
          &IR::AddPartition,
-         py::arg("item"),
+         nb::arg("item"),
          "Append a partition to `item` (a node add_item returned) and return its node.")
     .def("bind",
          &IR::Bind,
-         py::arg("parent"),
-         py::arg("key"),
-         py::arg("values"),
+         nb::arg("parent"),
+         nb::arg("key"),
+         nb::arg("values"),
          "Attach `values` as parent[key] without copying, and keep it alive as long as the "
          "IR or any array read from it. An (n, components) array also writes "
          "parent[key + '_num_components']. An array that is not contiguous or not in the "
@@ -586,18 +606,18 @@ PYBIND11_MODULE(_fides_ir, m)
          "of this IR.")
     .def("set_assembly",
          &IR::SetAssembly,
-         py::arg("tree"),
+         nb::arg("tree"),
          "Copy an assembly tree ({name, children[], datasets[]}) into the IR's /assembly.")
-    .def("array", &IR::Array, py::arg("path"), "The array at `path` as Data.array returns it.")
+    .def("array", &IR::Array, nb::arg("path"), "The array at `path` as Data.array returns it.")
     .def("materialize",
          &IR::Materialize,
-         py::arg("path"),
+         nb::arg("path"),
          "The values of the array at `path` as Data.materialize returns them.")
     .def(
       "capsule",
       [](const IR& ir) { return BuilderToCapsule(ir.GetBuilder()); },
       "This IR as a 'fides.OutputBuilder' capsule, as Data.capsule().")
-    .def_property_readonly("number_of_items", &IR::NumberOfItems)
+    .def_prop_ro("number_of_items", &IR::NumberOfItems)
     .def("to_yaml", &IR::ToYaml)
     .def("__repr__", [](const IR& ir) {
       return "<fides_ir.IR with " + std::to_string(ir.NumberOfItems()) + " item(s)>";

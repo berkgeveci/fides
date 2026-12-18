@@ -3,13 +3,14 @@
 # boundary as conduit.Node objects (Conduit's own Python module), so Conduit
 # must have been built with Python support against the same interpreter.
 
-find_package(Python3 3.8 REQUIRED COMPONENTS Interpreter Development.Module)
-find_package(pybind11 CONFIG REQUIRED)
+include(${FIDES_SOURCE_DIR}/cmake/FidesNanobind.cmake)
+fides_find_python_nanobind()
 
 include(${FIDES_SOURCE_DIR}/cmake/FidesConduitPython.cmake)
 fides_find_conduit_python()
 
-pybind11_add_module(_fides fides_python.cxx)
+# abi3 with Python 3.12 or later (cmake/FidesNanobind.cmake)
+nanobind_add_module(_fides STABLE_ABI fides_python.cxx)
 target_link_libraries(_fides PRIVATE fides_core ${MPI_LIBS})
 # fides_ir_python_common.h: the helpers fides_ir's Python module shares.
 target_include_directories(_fides PRIVATE "${FIDES_CONDUIT_PYTHON_DIR}" "${FIDES_SOURCE_DIR}/ir/python")
