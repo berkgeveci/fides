@@ -407,7 +407,12 @@ void ArrayBasic::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
 
   if (json.HasMember("is_vector"))
   {
-    const std::string& isVector = json["is_vector"].GetString();
+    if (!json["is_vector"].IsString())
+    {
+      throw std::runtime_error(this->ObjectName +
+                               ": is_vector must be the string \"true\", \"false\" or \"auto\".");
+    }
+    const std::string isVector = json["is_vector"].GetString();
     if (isVector == "true")
     {
       this->IsVector = fides::io::IsVector::Yes;

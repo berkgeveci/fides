@@ -1552,6 +1552,12 @@ bool TestMalformed()
                                     "variable": "f", "is_vector": "maybe"})")),
       "Unrecognized value for is_vector: maybe",
       "" },
+    { "is_vector a boolean",
+      RawModel(units, withArray(R"({"array_type": "basic", "data_source": "source",
+                                    "variable": "f", "is_vector": true})")),
+      "coordinate_system array 'a': is_vector must be the string \"true\", \"false\" or "
+      "\"auto\"",
+      "" },
     // Fields and cell sets.
     { "field without an association",
       RawModel(
