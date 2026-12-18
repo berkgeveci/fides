@@ -25,6 +25,7 @@
 
 #include <viskores/cont/ArrayHandleUniformPointCoordinates.h>
 #include <viskores/cont/ArrayHandleXGCCoordinates.h>
+#include <viskores/cont/CellSetExtrude.h>
 #include <viskores/cont/CellSetSingleType.h>
 #include <viskores/cont/CellSetStructured.h>
 #include <viskores/cont/DataSet.h>
@@ -825,6 +826,79 @@ bool TestGTCSizes()
   return ok;
 }
 
+/// A simulation wedge: delta_phi gives the planes of a full turn, of which
+/// the IR stores fewer. Such data is not periodic (unless the option says
+/// so), and its planes keep their angles instead of being spread around
+/// the torus. A delta_phi that does not divide a turn, is not positive, or
+/// gives fewer planes than are stored is refused, as is an XGC partition
+/// without units.
+bool TestXGCWedge()
+{
+  bool ok = true;
+  auto withDeltaPhi = [](double deltaPhi) {
+    return [=](fides::OutputBuilder&, conduit::Node&, conduit::Node& part) {
+      part["coordinate_system/delta_phi"] = deltaPhi;
+    };
+  };
+  fides::metadata::MetaData phi;
+  phi.Set(fides::keys::fusion::ADD_PHI_FIELD(), fides::metadata::Bool(true));
+  const auto wedge = fides::ToViskores(*XGCIR(4, { { 0, 4 } }, withDeltaPhi(2 * M_PI / 8)), phi);
+  const auto& ds = wedge.GetPartition(0);
+  ok &= Check(Near(PlaneAngles(ds, 8), { 0, 1, 2, 3 }),
+              "XGC wedge: 4 of 8 planes, at their own angles");
+  ok &=
+    Check(ds.GetCellSet().AsCellSet<viskores::cont::CellSetExtrude>().GetIsPeriodic() == false &&
+            ds.GetNumberOfCells() == 3,
+          "XGC wedge: not periodic, 3 cell layers");
+  const auto phiValues = ds.GetField("Phi")
+                           .GetData()
+                           .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                           .ReadPortal();
+  bool phiOk = phiValues.GetNumberOfValues() == 12;
+  for (viskores::Id i = 0; phiOk && i < phiValues.GetNumberOfValues(); ++i)
+  {
+    phiOk = std::abs(phiValues.Get(i) - static_cast<double>(i / 3) * 2 * M_PI / 8) < 1e-12;
+  }
+  ok &= Check(phiOk, "XGC wedge: Phi spans 0 to 3/8 of a turn");
+
+  // A full torus told not to be periodic, and a wedge whose delta_phi is a
+  // full torus of its stored planes.
+  fides::metadata::MetaData open;
+  open.Set(fides::keys::fusion::FUSION_PERIODIC_CELLSET(), fides::metadata::Bool(false));
+  const auto opened = fides::ToViskores(*XGCIR(4, { { 0, 4 } }), open);
+  ok &= Check(opened.GetPartition(0).GetNumberOfCells() == 3,
+              "XGC: FUSION_PERIODIC_CELLSET false opens a full torus");
+  const auto turn = fides::ToViskores(*XGCIR(4, { { 0, 4 } }, withDeltaPhi(2 * M_PI / 4)));
+  ok &= Check(turn.GetPartition(0).GetNumberOfCells() == 4,
+              "XGC: a delta_phi of a turn over the stored planes is periodic");
+
+  auto errorOf = [](const std::shared_ptr<fides::OutputBuilder>& ir) {
+    return ErrorOf([&] { fides::ToViskores(*ir); });
+  };
+  for (const double deltaPhi : { 2 * M_PI / 7.5, 1.0 })
+  {
+    const std::string error = errorOf(XGCIR(4, { { 0, 4 } }, withDeltaPhi(deltaPhi)));
+    ok &= Check(Contains(error, "integral number of planes"),
+                "XGC: a delta_phi that does not divide a turn is refused: " + error);
+  }
+  for (const double deltaPhi : { 0.0, -2 * M_PI / 8 })
+  {
+    const std::string error = errorOf(XGCIR(4, { { 0, 4 } }, withDeltaPhi(deltaPhi)));
+    ok &= Check(Contains(error, "delta_phi must be positive"),
+                "XGC: a delta_phi <= 0 is refused: " + error);
+  }
+  const std::string fewer = errorOf(XGCIR(4, { { 0, 4 } }, withDeltaPhi(2 * M_PI / 3)));
+  ok &= Check(Contains(fewer, "integral number of planes"),
+              "XGC: a turn of fewer planes than are stored is refused: " + fewer);
+  const std::string noUnits =
+    errorOf(XGCIR(4, { { 0, 4 } }, [](fides::OutputBuilder&, conduit::Node&, conduit::Node& part) {
+      part.remove_child("units");
+    }));
+  ok &= Check(Contains(noUnits, "has no units") && Contains(noUnits, "partitioning"),
+              "XGC: a partition without units is refused: " + noUnits);
+  return ok;
+}
+
 } // anonymous namespace
 
 int main(int argc, char** argv)
@@ -854,6 +928,7 @@ int main(int argc, char** argv)
       ok &= TestXGCUnitGroups();
       ok &= TestFusionSizesAndTypes();
       ok &= TestGTCSizes();
+      ok &= TestXGCWedge();
     }
     catch (const std::exception& e)
     {
