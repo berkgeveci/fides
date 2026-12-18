@@ -405,7 +405,6 @@ void ArrayBasic::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sour
 {
   this->ArrayBase::ProcessJSON(json, sources);
 
-  this->IsVectorGiven = json.HasMember("is_vector");
   if (json.HasMember("is_vector"))
   {
     const std::string& isVector = json["is_vector"].GetString();
@@ -662,7 +661,7 @@ std::vector<fides::RawArray> ArrayBasic::ReadUnits(
   const auto& ds = sources[this->DataSourceName];
   ds->OpenSource(paths, this->DataSourceName);
   // The units' blocks as one array, with the components is_vector gives a
-  // block (as for a shared array), or as scalars without it.
+  // block, as for a shared array ("auto" by default).
   if (!this->IsStatic)
   {
     return ds->ReadMultiBlockVariable(this->VariableName, unitSelections, this->UnitsIsVector());

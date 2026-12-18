@@ -53,8 +53,9 @@ with correct partition offsets and non-periodic reverse connectivity.
 
 #### Fields
 Fields are plain `basic` arrays. A variable with one ADIOS block per plane is split among
-the partitions; any other (data for a single plane, such as `psi` or `pot0`) is shared by
-all of them, and the importer repeats a one-plane point field for every plane.
+the partitions (give it `"is_vector": "false"`: a 1 x N plane would otherwise read as one
+tuple of N components); any other (data for a single plane, such as `psi` or `pot0`) is
+shared by all of them, and the importer repeats a one-plane point field for every plane.
 
 The perturbed potential `dpot` is stored on the real toroidal planes. To put it on the
 field-following mesh, provide the XGC half-plane projection files as data sources, read
@@ -63,7 +64,8 @@ one more plane per partition, and attach the mapping tables in a custom block:
 ```json
 {
   "name": "dpot", "association": "points",
-  "array": { "array_type": "basic", "data_source": "3d", "variable": "dpot", "extra_units": 1 },
+  "array": { "array_type": "basic", "data_source": "3d", "variable": "dpot", "is_vector": "false",
+             "extra_units": 1 },
   "custom": {
     "name": "fides/xgc_field_following",
     "arrays": {

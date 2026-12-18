@@ -74,7 +74,8 @@ std::string XGCModel(const std::string& partitioning,
                                   "is_vector": "false"}}},
     "fields": [
       {"name": "dpot", "association": "points",
-       "array": {"array_type": "basic", "data_source": "3d", "variable": "dpot")" +
+       "array": {"array_type": "basic", "data_source": "3d", "variable": "dpot",
+                 "is_vector": "false")" +
     dpotOptions + R"(}},
       {"name": "psi", "association": "points",
        "array": {"array_type": "basic", "data_source": "mesh", "variable": "psi", "static": true}}
@@ -323,9 +324,12 @@ bool TestGTCValues()
   const std::string model =
     R"({"gtc": {"data_sources": [{"name": "source", "filename_mode": "input"}],
       "coordinate_system": {"array": {"array_type": "custom", "name": "fides/gtc", "arrays": {
-        "x_values": {"array_type": "basic", "data_source": "source", "variable": "x"},
-        "y_values": {"array_type": "basic", "data_source": "source", "variable": "y"},
-        "z_values": {"array_type": "basic", "data_source": "source", "variable": "z"}}}},
+        "x_values": {"array_type": "basic", "data_source": "source", "variable": "x",
+                     "is_vector": "false"},
+        "y_values": {"array_type": "basic", "data_source": "source", "variable": "y",
+                     "is_vector": "false"},
+        "z_values": {"array_type": "basic", "data_source": "source", "variable": "z",
+                     "is_vector": "false"}}}},
       "cell_set": {"cell_set_type": "custom", "name": "fides/gtc",
         "arrays": {"igrid": {"array_type": "basic", "data_source": "source", "variable": "igrid"}},
         "values": {"num_planes": {"source": "scalar", "data_source": "source",

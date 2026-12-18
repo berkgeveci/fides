@@ -31,7 +31,9 @@ one:
   `xgc` cell set becomes `{"cell_set_type": "custom", "name": "fides/xgc",
   "arrays": {"connectivity": <the old cells array>}}`.
 - `xgc_field` and `gtc_field` arrays become `basic` arrays; a partitioned
-  data model splits those with a block per plane among the partitions.
+  data model splits those with a block per plane among the partitions
+  (give them `"is_vector": "false"`: a 1 x N plane would otherwise read as
+  one tuple).
   XGC's field-following `dpot` gets `"extra_units": 1` and a
   `fides/xgc_field_following` custom block with the mapping tables.
 - GTC's `gtc_coordinates` and `gtc` cell set become `fides/gtc` custom types
@@ -105,10 +107,12 @@ Rules of the new features (`docs/dev/ir.md`):
 - An empty `BLOCK_SELECTION` (or an empty entry of `DATASET_BLOCK_SELECTION`)
   gives the item no partitions, with or without a partitioning, as it does
   for built-in types; it is not taken for a missing array.
-- A partitioned array honours `is_vector` as a shared one does: a partition
-  of N x 3 blocks reads as N tuples of 3 components with `"true"` or
-  `"auto"`, instead of 3N scalars. Without `is_vector` it still reads as
-  scalars. `DataSource::ReadMultiBlockVariable` has an overload that takes
+- A partitioned array honours `is_vector` as a shared one does, with the
+  same default (`"auto"`): a partition of N x 3 blocks reads as N tuples of
+  3 components with `"true"`, `"auto"` or without `is_vector`, instead of
+  3N scalars. Units that are 1 x N slabs, such as XGC planes, need
+  `"is_vector": "false"`; the fixtures and the predefined XGC model (for
+  every `xgc_field` variable) say so. `DataSource::ReadMultiBlockVariable` has an overload that takes
   an `IsVector` (the ADIOS2 and Conduit sources implement it; the default
   implementation keeps the other overload's components, or makes scalars).
 - With `"wrap": true`, an `overlap` that would make a unit group hold a unit

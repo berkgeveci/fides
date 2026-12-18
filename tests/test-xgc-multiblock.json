@@ -86,6 +86,7 @@
           "array_type": "basic",
           "data_source": "3d",
           "variable": "dpot",
+          "is_vector": "false",
           "extra_units": 1
         },
         "custom": {

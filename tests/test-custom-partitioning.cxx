@@ -1774,8 +1774,8 @@ double VecValue(size_t unit, size_t i, size_t c)
 
 /// A partitioned array whose blocks are NumPoints x 3 reads, like a shared
 /// one, with the components "is_vector" gives a block: "true" and "auto" (a
-/// 2-D block) give 3, "false" gives scalars, and so does leaving it out (a
-/// partitioned array's default). As a field and as a custom array.
+/// 2-D block, also the default when it is left out) give 3, "false" gives
+/// scalars. As a field and as a custom array.
 bool TestPartitionedComponents()
 {
   bool ok = true;
@@ -1875,7 +1875,8 @@ bool TestPartitionedComponents()
       ok &= Check(hasComponents(cs, "vec_auto", 3), where + ": is_vector auto, 3 components");
       ok &= Check(hasComponents(cs, "vec_false", 1) && !cs.has_child("vec_false_num_components"),
                   where + ": is_vector false, scalars");
-      ok &= Check(hasComponents(cs, "vec_default", 1), where + ": no is_vector, scalars");
+      ok &=
+        Check(hasComponents(cs, "vec_default", 3), where + ": no is_vector (auto), 3 components");
       ok &= Check(hasComponents(cs, "vec_static", 3), where + ": static, 3 components");
       const fides::Buffer shared = fides::BufferFromNode(*ir, cs, "one_shared");
       ok &= Check(shared.NumComponents == 3 && shared.NumValues == NumPoints,
@@ -2776,7 +2777,7 @@ std::string BlocksModel(bool shared)
                      "group_size": "all"},
     "coordinate_system": {"array": {"array_type": "custom", "name": "test/gtc",
       "arrays": {"x_values": {"array_type": "basic", "data_source": "source", "variable": "x",
-                              "static": true})" +
+                              "static": true, "is_vector": "false"})" +
     sharedArray + R"(}}},
     "cell_set": {"cell_set_type": "custom", "name": "test/gtc",
       "arrays": {"igrid": {"array_type": "basic", "data_source": "source", "variable": "igrid",

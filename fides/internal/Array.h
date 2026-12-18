@@ -321,16 +321,10 @@ private:
   };
 
   fides::io::IsVector IsVector = fides::io::IsVector::Auto;
-  /// Whether \c is_vector is in the JSON. A partitioned array without it
-  /// reads as scalars (see \c UnitsIsVector).
-  bool IsVectorGiven = false;
 
-  /// How a partition's units are read: as \c is_vector says when given,
-  /// as scalars otherwise.
-  fides::io::IsVector UnitsIsVector() const
-  {
-    return this->IsVectorGiven ? this->IsVector : fides::io::IsVector::No;
-  }
+  /// How a partition's units are read: as \c is_vector says ("auto" by
+  /// default), as a shared array is.
+  fides::io::IsVector UnitsIsVector() const { return this->IsVector; }
 
   std::vector<std::optional<fides::metadata::SpatialBounds>> SpatialBoundsCache;
   std::optional<ReadCacheKey> SpatialBoundsCacheKey;

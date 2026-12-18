@@ -209,10 +209,14 @@ rapidjson::Document CreateFieldArrayDoc(const std::string& variable,
   // XGC files list their per-plane variables with the array type
   // "xgc_field" (and GTC files with "gtc_field"). Those are plain arrays
   // now, which a partitioned data model reads per unit group (distribution
-  // "auto").
+  // "auto"). Their blocks are 1 x N slabs of planes, which "auto" would
+  // take for one tuple of N components: they are read as scalars unless
+  // the file says otherwise.
   const bool fusionField = arrayType == "xgc_field" || arrayType == "gtc_field";
+  const std::string fieldIsVector =
+    fusionField && (isVector.empty() || isVector == "auto") ? "false" : isVector;
   CreateArrayBasic(
-    allocator, arrObj, source, variable, false, fusionField ? "basic" : arrayType, isVector);
+    allocator, arrObj, source, variable, false, fusionField ? "basic" : arrayType, fieldIsVector);
   if (arrayType == "xgc_field" && variable == "dpot")
   {
     // XGC's dpot is interpolated along the field lines with the mapping

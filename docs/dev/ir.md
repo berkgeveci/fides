@@ -429,10 +429,10 @@ units may end with the partition's first unit again, closing the ring (a
 single group of a periodic model ends with unit 0 again), but no further:
 larger `extra_units` are refused. Without `wrap`, the extra units, like the
 overlap, are cut at the last unit. A partitioned array has the components
-its `is_vector` gives a block, as a shared array has (`"auto"`: a 2-D block
-is tuples of its last dimension); without `is_vector` it is scalars, since
-units are usually slabs of a global array (one plane per unit) rather than
-lists of tuples. The blocks of a partition's units must agree on the
+its `is_vector` gives a block, as a shared array has (`"auto"`, the
+default: a 2-D block is tuples of its last dimension). Units that are slabs
+of a global array, such as XGC's 1 x N planes, need `"is_vector":
+"false"` to read as scalars. The blocks of a partition's units must agree on the
 number of components. Partitioned arrays need block selection, which the ADIOS2 inline
 engine does not offer. A `"static": true` array, partitioned or shared, is
 read from the first step that holds it, whatever step is selected, as

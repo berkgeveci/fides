@@ -372,7 +372,8 @@ file and ``eq_x_psi`` from ``xgc.units.bp``).
 
 The following JSON shows an example of what Fides generates for this data model. Each
 partition is a group of 8 planes plus the next group's first plane (the last one wrapping
-around the torus to plane 0). The ``dpot`` variable additionally gets ``"extra_units": 1``
+around the torus to plane 0). Every ``xgc_field`` variable is read with ``"is_vector": "false"``
+(its blocks are 1 x N planes). The ``dpot`` variable additionally gets ``"extra_units": 1``
 and a ``fides/xgc_field_following`` custom block with the mapping tables of the
 ``ff_hdp_fwd`` and ``ff_hdp_rev`` sources.
 
