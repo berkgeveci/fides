@@ -1,0 +1,200 @@
+# Builds the Linux fides-ir-libs, fides-ir, fides-io-libs and fides-io wheels
+# (packaging/README.md) with cibuildwheel, tests them, and keeps them as
+# artifacts; run by hand, publishes them with the macOS wheels attached to a
+# GitHub release (built with packaging/build_macos.sh).
+name: wheels
+
+on:
+  workflow_dispatch:
+    inputs:
+      version-suffix:
+        description: "Appended to Fides' version, e.g. .dev1 (empty: version.txt's)"
+        type: string
+        default: ""
+      publish:
+        description: "Publish the wheels (trusted publishing; PyPI needs a pre-release suffix)"
+        type: choice
+        options: [none, testpypi, pypi]
+        default: none
+      macos-release:
+        description: "Tag of a release of this repository whose .whl assets (the macOS wheels) are published too"
+        type: string
+        default: ""
+  push:
+    branches: [python-wheels]
+    paths: ["packaging/**", "ir/**", "fides/**", "python/**", "cmake/**", "CMakeLists.txt", "version.txt", ".github/workflows/wheels.yml"]
+
+env:
+  # The Conduit wheels (llnl-conduit, llnl-conduit-libs) are on TestPyPI only
+  # for now; adios2 and numpy come from PyPI. Each wheel builds on the ones
+  # before it, found in wheelhouse/.
+  CIBW_ENVIRONMENT_LINUX: >-
+    PIP_FIND_LINKS=/project/wheelhouse
+    PIP_EXTRA_INDEX_URL=https://test.pypi.org/simple/
+    UV_FIND_LINKS=/project/wheelhouse
+    UV_INDEX=https://test.pypi.org/simple/
+    UV_INDEX_STRATEGY=unsafe-best-match
+
+jobs:
+  wheels:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      # every wheel gets the same version, and the pins between them follow
+      - name: version suffix
+        if: inputs.version-suffix != ''
+        shell: bash
+        env:
+          SUFFIX: ${{ inputs.version-suffix }}
+        run: |
+          [[ "$SUFFIX" =~ ^(\.dev[0-9]+|(a|b|rc)[0-9]+(\.dev[0-9]+)?)$ ]] || \
+            { echo "version-suffix must be a pre-release such as .dev1, a1, rc1"; exit 1; }
+          for p in packaging/fides-*/pyproject.toml; do
+            sed -i "s/^result = \"{value}\"$/result = \"{value}$SUFFIX\"/" "$p"
+            grep -q "{value}$SUFFIX" "$p"
+          done
+
+      - name: fides-ir-libs
+        uses: pypa/cibuildwheel@v4.4.0
+        with: { package-dir: packaging/fides-ir-libs, output-dir: wheelhouse }
+      - name: fides-ir
+        uses: pypa/cibuildwheel@v4.4.0
+        with: { package-dir: packaging/fides-ir, output-dir: wheelhouse }
+      - name: fides-io-libs
+        uses: pypa/cibuildwheel@v4.4.0
+        with: { package-dir: packaging/fides-io-libs, output-dir: wheelhouse }
+      - name: fides-io
+        uses: pypa/cibuildwheel@v4.4.0
+        with: { package-dir: packaging/fides-io, output-dir: wheelhouse }
+
+      # as a user would: install from the wheels, use them from Python and,
+      # through the -libs wheels' CMake packages, from C++
+      - name: downstream
+        shell: bash
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --pre --find-links wheelhouse \
+              --extra-index-url https://test.pypi.org/simple/ fides-io
+          cd "$RUNNER_TEMP"
+          P="$GITHUB_WORKSPACE/packaging/tests"
+          venv/bin/python "$P/check_libs.py" fides_ir_libs fides_ir
+          venv/bin/python "$P/check_libs.py" fides_io_libs fides_core
+          venv/bin/python "$GITHUB_WORKSPACE/tests/python/test_fides_ir.py"
+          venv/bin/python "$P/test_fides_io.py"
+          cmake -S "$P/ir_consumer" -B ir_consumer \
+                -DFidesIR_DIR="$(venv/bin/python -m fides_ir_libs --cmake-dir)"
+          cmake --build ir_consumer && ./ir_consumer/produce
+          cmake -S "$GITHUB_WORKSPACE/tests/install_test" -B install_test \
+                -DFides_DIR="$(venv/bin/python -m fides_io_libs --cmake-dir)"
+          cmake --build install_test && ./install_test/install_test
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.os }}
+          path: wheelhouse/*.whl
+
+  # One job per project: PyPI takes one pending trusted publisher per
+  # repository, workflow and environment, so each project publishes from its
+  # own environment, "<index>-ir-libs", "<index>-ir", "<index>-io-libs" and
+  # "<index>-io", in dependency order.
+  publish-ir-libs:
+    needs: wheels
+    if: github.event_name == 'workflow_dispatch' && inputs.publish != 'none'
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.publish }}-ir-libs
+    permissions:
+      id-token: write
+      contents: read
+    steps: &publish_steps
+      - name: only pre-releases on PyPI
+        if: inputs.publish == 'pypi' && inputs.version-suffix == ''
+        run: |
+          echo "PyPI never accepts a version twice: publish prototypes with a version-suffix"
+          exit 1
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheels-*
+          merge-multiple: true
+          path: dist
+
+      - name: macOS wheels
+        if: inputs.macos-release != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.macos-release }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --pattern '*.whl' --dir dist
+
+      # every wheel of one version, that of this run; then this job's project only
+      - name: check versions, select the project
+        env:
+          SUFFIX: ${{ inputs.version-suffix }}
+          JOB: ${{ github.job }}
+        run: |
+          base=$(curl -fsSL "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$GITHUB_SHA/version.txt" \
+                 | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' | head -1)
+          want="$base$SUFFIX"
+          for w in dist/*.whl; do
+            v=$(basename "$w" | cut -d- -f2)
+            [ "$v" = "$want" ] || { echo "$w: version $v, expected $want"; exit 1; }
+          done
+          case "$JOB" in
+            publish-ir-libs) keep='fides_ir_libs-*' ;;
+            publish-ir)      keep='fides_ir-[0-9]*' ;;
+            publish-io-libs) keep='fides_io_libs-*' ;;
+            publish-io)      keep='fides_io-[0-9]*' ;;
+          esac
+          find dist -name '*.whl' ! -name "$keep" -delete
+          ls -l dist
+          [ -n "$(ls dist/*.whl 2>/dev/null)" ] || { echo "no wheels for $JOB"; exit 1; }
+          echo "publishing $(ls dist/*.whl | wc -l) wheels of $want"
+
+      - name: TestPyPI
+        if: inputs.publish == 'testpypi'
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+
+      - name: PyPI
+        if: inputs.publish == 'pypi'
+        uses: pypa/gh-action-pypi-publish@release/v1
+
+  publish-ir:
+    needs: publish-ir-libs
+    if: github.event_name == 'workflow_dispatch' && inputs.publish != 'none'
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.publish }}-ir
+    permissions:
+      id-token: write
+      contents: read
+    steps: *publish_steps
+
+  publish-io-libs:
+    needs: publish-ir-libs
+    if: github.event_name == 'workflow_dispatch' && inputs.publish != 'none'
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.publish }}-io-libs
+    permissions:
+      id-token: write
+      contents: read
+    steps: *publish_steps
+
+  publish-io:
+    needs: [publish-ir, publish-io-libs]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish != 'none'
+    runs-on: ubuntu-24.04
+    environment: ${{ inputs.publish }}-io
+    permissions:
+      id-token: write
+      contents: read
+    steps: *publish_steps

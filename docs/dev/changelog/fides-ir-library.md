@@ -24,6 +24,7 @@ joins `Data.materialize(path)`. Extension modules exchange IRs as
 
 `FIDES_USE_EXTERNAL_FIDES_IR` builds Fides on an installed `fides_ir`
 (`FidesIR_DIR`, the same version) instead of `ir/`.
-`scripts/wheels/build_wheels.py` builds the wheels (prototype, macOS):
-`fides-ir-libs` and `fides-ir`, `fides-io-libs` and `fides-io`, and the MPI
-add-on `fides-io-mpi`; see `scripts/wheels/README.md`.
+`packaging/` builds the wheels with scikit-build-core (prototype):
+`fides-ir-libs` and `fides-ir`, `fides-io-libs` and `fides-io`, on the
+`llnl-conduit` and `adios2` wheels, the Python ones for the stable ABI; see
+`packaging/README.md`.

@@ -1,0 +1,58 @@
+# The fides-ir-libs wheel: the Fides intermediate representation's C++ library
+# (libfides_ir: OutputBuilder, Buffer, IRDecode), headers and CMake package
+# FidesIR, as a relocatable install prefix in the fides_ir_libs package:
+#   cmake -DFidesIR_DIR=$(python -m fides_ir_libs --cmake-dir) ...
+# Depends on Conduit only (llnl-conduit-libs). One py3-none wheel per platform.
+
+[build-system]
+requires = ["scikit-build-core>=0.11", "llnl-conduit-libs==0.9.10.dev1"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "fides-ir-libs"
+dynamic = ["version"]
+description = "Fides intermediate representation: C++ library, headers and CMake package"
+readme = "../README.md"
+license = "BSD-3-Clause"
+requires-python = ">=3.8"
+authors = [{ name = "Kitware, Inc." }]
+dependencies = ["llnl-conduit-libs==0.9.10.dev1"]
+classifiers = ["Programming Language :: C++", "Operating System :: POSIX :: Linux", "Operating System :: MacOS"]
+
+[project.urls]
+Homepage = "https://gitlab.kitware.com/vtk/fides"
+
+[tool.scikit-build]
+cmake.source-dir = "../../ir"
+cmake.build-type = "Release"
+wheel.py-api = "py3"
+wheel.install-dir = "fides_ir_libs"
+wheel.packages = ["fides_ir_libs"]
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "../../version.txt"
+regex = '(?P<value>\d+\.\d+\.\d+)'
+# the wheels workflow appends a pre-release suffix here for prototype uploads
+result = "{value}"
+
+[tool.scikit-build.cmake.define]
+BUILD_SHARED_LIBS = "ON"
+FIDES_IR_ENABLE_PYTHON = "OFF"
+
+[tool.cibuildwheel]
+build = "cp312-*"
+skip = "*-musllinux_*"
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+test-command = "python {package}/../tests/check_libs.py fides_ir_libs fides_ir"
+build-verbosity = 1
+
+[tool.cibuildwheel.linux]
+repair-wheel-command = "auditwheel repair --exclude 'libconduit*' -w {dest_dir} {wheel}"
+
+[tool.cibuildwheel.macos]
+repair-wheel-command = "delocate-wheel --require-archs {delocate_archs} --exclude libconduit --ignore-missing-dependencies --no-sanitize-rpaths -w {dest_dir} -v {wheel}"
+
+[tool.cibuildwheel.macos.environment]
+MACOSX_DEPLOYMENT_TARGET = "11.0"

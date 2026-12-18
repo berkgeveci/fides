@@ -1,0 +1,72 @@
+# The fides-io-libs wheel: Fides' C++ library (libfides_core: the data models,
+# the ADIOS2 and Conduit data sources, the reader and the writer), headers and
+# CMake package Fides, as a relocatable install prefix in the fides_io_libs
+# package:
+#   cmake -DFides_DIR=$(python -m fides_io_libs --cmake-dir) ...
+# Built on fides-ir-libs (FIDES_USE_EXTERNAL_FIDES_IR), llnl-conduit-libs and
+# the adios2 wheel. No MPI, no Viskores adapter. One py3-none wheel per
+# platform; macOS 15 or later, as the adios2 wheel.
+
+[build-system]
+requires = [
+    "scikit-build-core>=0.11",
+    "fides-ir-libs",
+    "llnl-conduit-libs==0.9.10.dev1",
+    "adios2>=2.13,<2.14",
+]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "fides-io-libs"
+dynamic = ["version", "dependencies"]
+description = "Fides: C++ library, headers and CMake package of the ADIOS2 / Conduit reader and writer"
+readme = "../README.md"
+license = "BSD-3-Clause"
+requires-python = ">=3.8"
+authors = [{ name = "Kitware, Inc." }]
+classifiers = ["Programming Language :: C++", "Operating System :: POSIX :: Linux", "Operating System :: MacOS"]
+
+[project.urls]
+Homepage = "https://gitlab.kitware.com/vtk/fides"
+
+[tool.scikit-build]
+cmake.source-dir = "../.."
+cmake.build-type = "Release"
+wheel.py-api = "py3"
+wheel.install-dir = "fides_io_libs"
+wheel.packages = ["fides_io_libs"]
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "../../version.txt"
+regex = '(?P<value>\d+\.\d+\.\d+)'
+result = "{value}"
+
+[tool.scikit-build.metadata.dependencies]
+provider = "scikit_build_core.metadata.template"
+result = ["fides-ir-libs=={project[version]}", "llnl-conduit-libs==0.9.10.dev1", "adios2>=2.13,<2.14"]
+
+[tool.scikit-build.cmake.define]
+BUILD_SHARED_LIBS = "ON"
+FIDES_USE_EXTERNAL_FIDES_IR = "ON"
+FIDES_ENABLE_PYTHON = "OFF"
+FIDES_USE_VISKORES = "OFF"
+FIDES_ENABLE_TESTING = "OFF"
+FIDES_ENABLE_EXAMPLES = "OFF"
+
+[tool.cibuildwheel]
+build = "cp312-*"
+skip = "*-musllinux_*"
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+test-command = "python {package}/../tests/check_libs.py fides_io_libs fides_core"
+build-verbosity = 1
+
+[tool.cibuildwheel.linux]
+repair-wheel-command = "auditwheel repair --exclude 'libconduit*' --exclude 'libfides_ir*' --exclude 'libadios2*' -w {dest_dir} {wheel}"
+
+[tool.cibuildwheel.macos]
+repair-wheel-command = "delocate-wheel --require-archs {delocate_archs} --exclude libconduit --exclude libfides_ir --exclude libadios2 --ignore-missing-dependencies --no-sanitize-rpaths -w {dest_dir} -v {wheel}"
+
+[tool.cibuildwheel.macos.environment]
+MACOSX_DEPLOYMENT_TARGET = "15.0"

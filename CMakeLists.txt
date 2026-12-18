@@ -6,6 +6,9 @@ set(CMAKE_CXX_STANDARD 17)
 
 list(INSERT CMAKE_MODULE_PATH 0 "${PROJECT_SOURCE_DIR}/cmake")
 
+# Wheel builds (scikit-build-core, packaging/): dependency wheels, layout, RPATHs
+include(FidesWheelBuild)
+
 # Determine Fides version
 include(Utilities/Git/Git.cmake)
 include(FidesDetermineVersion)

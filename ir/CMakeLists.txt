@@ -24,6 +24,9 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   extract_version_components("${version_txt}" "Fides")
   determine_version(${CMAKE_CURRENT_SOURCE_DIR}/.. ${GIT_EXECUTABLE} "Fides")
 
+  # Wheel builds (scikit-build-core, packaging/): dependency wheels, layout, RPATHs
+  include(FidesWheelBuild)
+
   find_package(Conduit REQUIRED)
 
   option(BUILD_SHARED_LIBS "Build fides_ir as a shared library" ON)

@@ -7,12 +7,9 @@
 include_guard(GLOBAL)
 
 macro(fides_find_conduit_python)
-  if(NOT CONDUIT_PYTHON_ENABLED)
-    message(FATAL_ERROR
-      "FIDES_ENABLE_PYTHON requires a Conduit built with Python support "
-      "(CONDUIT_PYTHON_ENABLED is not set by ${Conduit_DIR}).")
-  endif()
-
+  # A Conduit install built with Python support has conduit_python.hpp; so
+  # does an installed conduit Python package (the llnl-conduit wheel, whose
+  # libraries are the llnl-conduit-libs wheel's, built without Python).
   # conduit_python.hpp (Conduit's Python C API) ships next to the conduit Python
   # module, and newer Conduits also install it with the regular headers. Look in
   # both places, then fall back to asking the interpreter where the conduit
@@ -38,7 +35,9 @@ macro(fides_find_conduit_python)
   endforeach()
   if(NOT _conduit_python_dir)
     message(FATAL_ERROR
-      "Could not find conduit_python.hpp; looked in: ${_conduit_python_header_dirs}")
+      "The Fides Python modules need Conduit's Python support (conduit_python.hpp): "
+      "a Conduit built with Python, or an importable conduit package. Looked in: "
+      "${_conduit_python_header_dirs}")
   endif()
   message(STATUS "Fides Python: conduit_python.hpp found in ${_conduit_python_dir}")
   set(FIDES_CONDUIT_PYTHON_DIR "${_conduit_python_dir}" CACHE INTERNAL

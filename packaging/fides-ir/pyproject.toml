@@ -1,0 +1,67 @@
+# The fides-ir wheel: the fides_ir Python package (IR, Data), a nanobind
+# module for Python's stable ABI (one cp312-abi3 wheel per platform for Python
+# 3.12 and later). It links libfides_ir from fides-ir-libs of the same version
+# and Conduit from llnl-conduit-libs, and exchanges conduit.Node objects with
+# llnl-conduit's Python package.
+
+[build-system]
+requires = [
+    "scikit-build-core>=0.11",
+    "nanobind>=2.4",
+    "llnl-conduit-libs==0.9.10.dev1",
+    "llnl-conduit==0.9.10.dev1",
+]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "fides-ir"
+dynamic = ["version", "dependencies"]
+description = "Fides intermediate representation: Python package (fides_ir)"
+readme = "../README.md"
+license = "BSD-3-Clause"
+requires-python = ">=3.12"
+authors = [{ name = "Kitware, Inc." }]
+classifiers = ["Programming Language :: Python :: 3", "Operating System :: POSIX :: Linux", "Operating System :: MacOS"]
+
+[project.urls]
+Homepage = "https://gitlab.kitware.com/vtk/fides"
+
+[tool.scikit-build]
+cmake.source-dir = "../../ir"
+cmake.build-type = "Release"
+wheel.py-api = "cp312"
+# libfides_ir installs where fides-ir-libs puts it, so that the module's
+# RPATH points there, and is left out: fides-ir-libs provides it
+wheel.install-dir = "fides_ir_libs"
+wheel.exclude = ["fides_ir_libs/**"]
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "../../version.txt"
+regex = '(?P<value>\d+\.\d+\.\d+)'
+result = "{value}"
+
+[tool.scikit-build.metadata.dependencies]
+provider = "scikit_build_core.metadata.template"
+result = ["fides-ir-libs=={project[version]}", "llnl-conduit==0.9.10.dev1", "numpy"]
+
+[tool.scikit-build.cmake.define]
+BUILD_SHARED_LIBS = "ON"
+FIDES_IR_ENABLE_PYTHON = "ON"
+
+[tool.cibuildwheel]
+build = "cp312-*"
+skip = "*-musllinux_*"
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+test-command = "python {package}/../../tests/python/test_fides_ir.py"
+build-verbosity = 1
+
+[tool.cibuildwheel.linux]
+repair-wheel-command = "auditwheel repair --exclude 'libconduit*' --exclude 'libfides_ir*' -w {dest_dir} {wheel}"
+
+[tool.cibuildwheel.macos]
+repair-wheel-command = "delocate-wheel --require-archs {delocate_archs} --exclude libconduit --exclude libfides_ir --ignore-missing-dependencies --no-sanitize-rpaths -w {dest_dir} -v {wheel}"
+
+[tool.cibuildwheel.macos.environment]
+MACOSX_DEPLOYMENT_TARGET = "11.0"

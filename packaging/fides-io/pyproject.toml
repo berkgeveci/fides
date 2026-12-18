@@ -1,0 +1,72 @@
+# The fides-io wheel: the fides Python package (Reader, Writer), a nanobind
+# module for Python's stable ABI (one cp312-abi3 wheel per platform for Python
+# 3.12 and later). It links libfides_core from fides-io-libs of the same
+# version, and gives and takes IRs as fides_ir objects (fides-ir).
+
+[build-system]
+requires = [
+    "scikit-build-core>=0.11",
+    "nanobind>=2.4",
+    "fides-ir-libs",
+    "llnl-conduit-libs==0.9.10.dev1",
+    "llnl-conduit==0.9.10.dev1",
+    "adios2>=2.13,<2.14",
+]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "fides-io"
+dynamic = ["version", "dependencies"]
+description = "Fides: read and write ADIOS2 and Conduit data through a Conduit-based intermediate representation (Python)"
+readme = "../README.md"
+license = "BSD-3-Clause"
+requires-python = ">=3.12"
+authors = [{ name = "Kitware, Inc." }]
+classifiers = ["Programming Language :: Python :: 3", "Operating System :: POSIX :: Linux", "Operating System :: MacOS"]
+
+[project.urls]
+Homepage = "https://gitlab.kitware.com/vtk/fides"
+
+[tool.scikit-build]
+cmake.source-dir = "../.."
+cmake.build-type = "Release"
+wheel.py-api = "cp312"
+# libfides_core installs where fides-io-libs puts it, so that the module's
+# RPATH points there, and is left out with the rest of fides_io_libs
+wheel.install-dir = "fides_io_libs"
+wheel.exclude = ["fides_io_libs/**"]
+
+[tool.scikit-build.metadata.version]
+provider = "scikit_build_core.metadata.regex"
+input = "../../version.txt"
+regex = '(?P<value>\d+\.\d+\.\d+)'
+result = "{value}"
+
+[tool.scikit-build.metadata.dependencies]
+provider = "scikit_build_core.metadata.template"
+result = ["fides-io-libs=={project[version]}", "fides-ir=={project[version]}", "llnl-conduit==0.9.10.dev1", "adios2>=2.13,<2.14", "numpy"]
+
+[tool.scikit-build.cmake.define]
+BUILD_SHARED_LIBS = "ON"
+FIDES_USE_EXTERNAL_FIDES_IR = "ON"
+FIDES_ENABLE_PYTHON = "ON"
+FIDES_USE_VISKORES = "OFF"
+FIDES_ENABLE_TESTING = "OFF"
+FIDES_ENABLE_EXAMPLES = "OFF"
+
+[tool.cibuildwheel]
+build = "cp312-*"
+skip = "*-musllinux_*"
+manylinux-x86_64-image = "manylinux_2_28"
+manylinux-aarch64-image = "manylinux_2_28"
+test-command = "python {package}/../tests/test_fides_io.py"
+build-verbosity = 1
+
+[tool.cibuildwheel.linux]
+repair-wheel-command = "auditwheel repair --exclude 'libconduit*' --exclude 'libfides_ir*' --exclude 'libfides_core*' --exclude 'libadios2*' -w {dest_dir} {wheel}"
+
+[tool.cibuildwheel.macos]
+repair-wheel-command = "delocate-wheel --require-archs {delocate_archs} --exclude libconduit --exclude libfides --exclude libadios2 --ignore-missing-dependencies --no-sanitize-rpaths -w {dest_dir} -v {wheel}"
+
+[tool.cibuildwheel.macos.environment]
+MACOSX_DEPLOYMENT_TARGET = "15.0"
