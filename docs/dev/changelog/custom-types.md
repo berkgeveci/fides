@@ -58,7 +58,9 @@ The fusion types (`fides/xgc`, `fides/xgc_field_following`, `fides/gtc`,
 Some inputs that it used to find by field name are now explicit values:
 GTC's `num_planes` and `num_pts_per_plane` are cell set values, and XGC's
 `Psi` field uses the coordinate system's `psi_values` array and `psi_x`
-value. XGC's mesh rotation for field-following data (half a plane) applies
+value; the predefined XGC model has neither, so `ADD_PSI_FIELD` is refused
+for it, with an error naming what is missing (`ADD_PSI_FIELD` is for XGC
+only: GTC ignores it). XGC's mesh rotation for field-following data (half a plane) applies
 when the data model declares a field-following field, as before, whether or
 not that field is selected or in the step: the importer reads it from the
 item's `custom_types`.

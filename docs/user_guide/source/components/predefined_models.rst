@@ -361,6 +361,13 @@ XGC data is read only by the Viskores importer (``fides::ToViskores``): the mode
 custom types, which VTK and ParaView refuse. Fides itself only reads the arrays; the importer
 builds the mesh. See "Custom types and partitioning" in ``docs/dev/ir.md``.
 
+The importer's ``fides::keys::fusion::ADD_R_FIELD`` and ``ADD_PHI_FIELD`` options work with
+this model. ``ADD_PSI_FIELD`` does not: the normalized ``Psi`` field needs the ``psi_values``
+array (one plane of psi) and the ``psi_x`` value of the ``fides/xgc`` coordinate system, which
+the predefined model does not generate, so the option is refused with an error naming them.
+Write the data model by hand to use it (``tests/test-xgc.json`` reads ``psi`` from the mesh
+file and ``eq_x_psi`` from ``xgc.units.bp``).
+
 **Example JSON**
 
 The following JSON shows an example of what Fides generates for this data model. Each

@@ -1411,11 +1411,20 @@ void BuildXGC(const OutputBuilder& ir,
   if (addPsi)
   {
     Buffer psiBuf = BufferFromNode(ir, cs, "psi_values");
-    if (!psiBuf.IsValid() || !cs.has_child("psi_x"))
+    std::string missing;
+    if (!psiBuf.IsValid())
     {
-      throw std::runtime_error("ADD_PSI_FIELD needs psi_values and psi_x in the fides/xgc "
-                               "coordinate system of " +
-                               partition.path() + ".");
+      missing = "the array psi_values (one plane of psi)";
+    }
+    if (!cs.has_child("psi_x"))
+    {
+      missing += std::string(missing.empty() ? "" : " and ") + "the value psi_x";
+    }
+    if (!missing.empty())
+    {
+      throw std::runtime_error("ADD_PSI_FIELD needs " + missing +
+                               " in the fides/xgc coordinate system, which " + cs.path() +
+                               " does not have; the predefined XGC data model has neither.");
     }
     if (static_cast<viskores::Id>(psiBuf.NumValues) * psiBuf.NumComponents != ptsPerPlane)
     {

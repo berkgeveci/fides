@@ -95,7 +95,8 @@ FIDES_EXPORT KeyType READ_AS_MULTIBLOCK();
 namespace fusion
 {
 /// Key used for specifying planes to be inserted
-/// for GTC and XGC data.
+/// for GTC data. XGC data refuses a nonzero count (its field-following
+/// interpolation cannot synthesize planes yet).
 /// Uses fides::metadata::Size
 FIDES_EXPORT KeyType PLANE_INSERTION();
 
@@ -115,8 +116,12 @@ FIDES_EXPORT KeyType FUSION_PERIODIC_CELLSET();
 /// Uses fides::metadata::Bool
 FIDES_EXPORT KeyType ADD_PHI_FIELD();
 
-/// Key used for specifying that the Psi field should be added.
-/// for GTC and XGC data.
+/// Key used for specifying that the Psi field (normalized poloidal flux)
+/// should be added, for XGC data only (GTC ignores it). It needs the
+/// optional psi_values array (one plane of psi) and psi_x value of the
+/// fides/xgc coordinate system, which a hand-written data model gives
+/// (see tests/test-xgc.json); the predefined XGC model has neither, so
+/// the option is refused for it.
 /// Uses fides::metadata::Bool
 FIDES_EXPORT KeyType ADD_PSI_FIELD();
 }

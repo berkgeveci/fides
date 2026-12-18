@@ -68,6 +68,30 @@ void testReader(const std::string& dir, const std::string& dataModelStr)
   fides::metadata::MetaData selections;
   auto output = reader.ReadDataSet(paths, selections);
 
+  // The predefined XGC model has no psi_values or psi_x, which the Psi
+  // field needs: ADD_PSI_FIELD is refused, naming them.
+  if (dataModel == fides::predefined::DataModelTypes::XGC)
+  {
+    fides::metadata::MetaData psi;
+    psi.Set(fides::keys::fusion::ADD_PSI_FIELD(), fides::metadata::Bool(true));
+    std::string error;
+    try
+    {
+      fides::ToViskores(*output, psi);
+    }
+    catch (const std::exception& e)
+    {
+      error = e.what();
+    }
+    if (error.find("ADD_PSI_FIELD needs the array psi_values") == std::string::npos ||
+        error.find("and the value psi_x") == std::string::npos)
+    {
+      throw std::runtime_error("xgc: ADD_PSI_FIELD should be refused for want of psi_values and "
+                               "psi_x: " +
+                               error);
+    }
+  }
+
   // A mesh written only in the first step must still be read in a later
   // one: the predefined model marks it static.
   const auto& nSteps = metadata.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_STEPS());
