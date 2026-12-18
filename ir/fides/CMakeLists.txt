@@ -10,6 +10,13 @@ set(fides_ir_public_headers
   OutputBuilder.h
 )
 
+# Header-only, for Python extension modules (includes Python.h): the IR
+# across modules as a "fides.OutputBuilder" capsule. Installed, not compiled
+# into fides_ir, which does not depend on Python.
+set(fides_ir_python_headers
+  OutputBuilderCapsule.h
+)
+
 add_library(fides_ir ${fides_ir_srcs} ${fides_ir_public_headers})
 
 # fides_ir_export.h / FIDES_IR_EXPORT
@@ -44,4 +51,5 @@ export(EXPORT ${FIDES_IR_EXPORT_NAME}
   FILE FidesIRTargets.cmake
 )
 
-install(FILES ${fides_ir_public_headers} DESTINATION ${FIDES_INSTALL_INCLUDE_DIR})
+install(FILES ${fides_ir_public_headers} ${fides_ir_python_headers}
+  DESTINATION ${FIDES_INSTALL_INCLUDE_DIR})

@@ -110,7 +110,8 @@ The data model layer records the raw inputs of the XGC, GTC and GX fusion models
 - `fides_core` (`fides::fides_core`): everything under `fides/` except `fides/viskores/`; links `fides_ir` publicly; depends on ADIOS2, Conduit, RapidJSON only. Gate: `nm libfides_core.dylib | grep viskores` is empty.
 - `fides_viskores` (`fides::fides_viskores`, `FIDES_USE_VISKORES=ON`): `fides/viskores/Adapter.h` and its internals.
 - `fides` (`fides::fides`): INTERFACE umbrella linking both.
-- `python/` (`FIDES_ENABLE_PYTHON`): pybind11 module `fides._fides` + package `fides` (`Reader`, `Writer`, `Data`, `InputType`, `StepStatus`); the IR is exchanged as `conduit.Node` via Conduit's Python C API (`conduit_python.hpp`). Test: `tests/python/test_fides.py` (`ctest -R test-python`), env needs `PYTHONPATH=<build>/python:<conduit>/python-modules`. Local setup: venv `~/Work/uv-venvs/3.13`, Conduit at `/usr/local/scratch/installs/conduit/develop` was built against that interpreter.
+- `ir/python/` (`FIDES_ENABLE_PYTHON`, or `FIDES_IR_ENABLE_PYTHON` for `cmake -S ir`): pybind11 module `fides_ir._fides_ir` + package `fides_ir` (`IR`, `Data`), on `fides_ir` only; the IR crosses modules as a `"fides.OutputBuilder"` capsule (`fides/OutputBuilderCapsule.h`). Test: `tests/python/test_fides_ir.py` (`ctest -R test-python-ir`), which fails if `fides` gets imported.
+- `python/` (`FIDES_ENABLE_PYTHON`): pybind11 module `fides._fides` + package `fides` (`Reader`, `Writer`, `InputType`, `StepStatus`, and `IR`/`Data` re-exported from `fides_ir`); the IR is exchanged as `conduit.Node` via Conduit's Python C API (`conduit_python.hpp`). Test: `tests/python/test_fides.py` (`ctest -R test-python`), env needs `PYTHONPATH=<build>/python:<conduit>/python-modules`. Local setup: venv `~/Work/uv-venvs/3.13`, Conduit at `/usr/local/scratch/installs/conduit/develop` was built against that interpreter.
 
 ### Key Types (`FidesTypes.h`, which includes `IRTypes.h`)
 

@@ -100,8 +100,11 @@ if(NOT DEFINED CMAKE_INSTALL_RPATH_USE_LINK_PATH)
   set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
 endif()
 
+option(FIDES_ENABLE_PYTHON "Build the Python bindings (needs pybind11 and a Python-enabled Conduit)" OFF)
+
 # fides_ir: the intermediate representation, on Conduit only (ir/). Its
-# CMake package installs next to Fides' unless told otherwise.
+# CMake package installs next to Fides' unless told otherwise. With
+# FIDES_ENABLE_PYTHON it also builds the fides_ir Python package.
 if (NOT DEFINED FIDES_IR_INSTALL_CMAKE_DIR)
   set(FIDES_IR_INSTALL_CMAKE_DIR "lib/cmake/fides_ir")
 endif()
@@ -112,7 +115,6 @@ add_subdirectory(fides)
 # add third party
 add_subdirectory(thirdparty/rapidjson)
 
-option(FIDES_ENABLE_PYTHON "Build the Python bindings (needs pybind11 and a Python-enabled Conduit)" OFF)
 if (FIDES_ENABLE_PYTHON)
   add_subdirectory(python)
 endif()

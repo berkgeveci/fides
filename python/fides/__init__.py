@@ -28,6 +28,10 @@ writes such trees back to ADIOS2.
     writer.end_step()
     writer.close()
 
+``fides.IR`` and ``fides.Data`` are the ``fides_ir`` package's ``IR`` and
+``Data``: the IR is its own package, which code that builds or reads IRs
+without reading or writing files can use alone.
+
 Ownership follows the C++ rules of ``docs/dev/ir.md``. ``data.array(path)``
 is a read-only numpy array whose base keeps that one array's memory alive,
 so it may outlive ``data``, ``reader`` and the rest of the read.
@@ -54,6 +58,9 @@ import importlib
 # use Conduit's Python C API to accept them.
 import conduit  # noqa: F401
 
+# The IR's types: the reader returns fides_ir.Data, the writer takes them.
+import fides_ir
+
 
 def _load():
     try:
@@ -76,8 +83,8 @@ _fides = _load()
 # per-ABI builds of the fides-io-mpi wheel.
 is_built_with_mpi = _fides.is_built_with_mpi
 
-Data = _fides.Data
-IR = _fides.IR
+Data = fides_ir.Data
+IR = fides_ir.IR
 InputType = _fides.InputType
 Reader = _fides.Reader
 StepStatus = _fides.StepStatus

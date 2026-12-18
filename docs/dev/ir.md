@@ -140,28 +140,34 @@ Binding the same raw pointer twice is idempotent when both `Buffer`s share
 a control block. Sub-views made with the `shared_ptr` aliasing constructor
 are fine. Two independent owners of one allocation are a programmer error.
 
-**Python.** The bindings (`python/`) apply the same rules through the same
-API:
+**Python.** The `fides_ir` package (`ir/python/`; `fides_ir.IR`,
+`fides_ir.Data`) applies the same rules through the same API. It needs
+Conduit and numpy only; Fides' bindings (`python/`) use it, and `fides.IR`
+and `fides.Data` are its types:
 
 | C++ | Python |
 |---|---|
-| `BufferFromNode(builder, parent, key)` | `data.array(path)`, `ir.array(path)`: a read-only numpy array over the `Buffer`, shaped `(n,)` or `(n, components)`, whose `base` holds the `Buffer`'s owner and nothing else (rule 4). A strided or byte-swapped leaf comes back as a compacted copy. So does a leaf without an owner (rule 3): a view of it would have to keep the whole tree alive, and bound back into the same IR it would keep the IR alive forever. |
-| `OutputBuilder` with `AddItem`, `AddPartition`, `BindBuffer`, `SetAssembly` | `fides.IR` with `add_item`, `add_partition`, `bind`, `set_assembly`. `bind` uses the numpy array as the owner (rule 6), so the caller need not keep it; an array that is not contiguous or not in the machine's byte order is bound as a contiguous copy. |
-| `SetExternal(tree)` without an owner | `Writer.write(node)` with a plain `conduit.Node`: its `set_external` leaves are borrowed (rule 3). The writer keeps the node, not the arrays it references, until `end_step`. |
+| `BufferFromNode(builder, parent, key)` | `data.array(path)`, `ir.array(path)` (`materialize(path)` computes a descriptor, as `MaterializeArray`): a read-only numpy array over the `Buffer`, shaped `(n,)` or `(n, components)`, whose `base` holds the `Buffer`'s owner and nothing else (rule 4). A strided or byte-swapped leaf comes back as a compacted copy. So does a leaf without an owner (rule 3): a view of it would have to keep the whole tree alive, and bound back into the same IR it would keep the IR alive forever. |
+| `OutputBuilder` with `AddItem`, `AddPartition`, `BindBuffer`, `SetAssembly` | `fides_ir.IR` with `add_item`, `add_partition`, `bind`, `set_assembly`. `bind` uses the numpy array as the owner (rule 6), so the caller need not keep it; an array that is not contiguous or not in the machine's byte order is bound as a contiguous copy. |
+| `SetExternal(tree)` without an owner | `fides.Writer.write(node)` with a plain `conduit.Node`: its `set_external` leaves are borrowed (rule 3). The writer keeps the node, not the arrays it references, until `end_step`. |
 
 `data.node` is a Conduit view of the whole read and keeps all of it alive.
 The children and numpy arrays Conduit's Python API fetches from it carry no
 owner (Conduit sets no `base`) and are valid only while the node is. The
-nodes `fides.IR` hands out are such children of the IR's tree, valid while
+nodes `fides_ir.IR` hands out are such children of the IR's tree, valid while
 the `IR` is.
 
-Other extension modules that produce or consume the IR in C++ exchange it
-with the bindings as a `PyCapsule` named `fides.OutputBuilder`, whose pointer
-is a heap-allocated `std::shared_ptr<fides::OutputBuilder>` that the capsule
-deletes. `fides.Data.from_capsule(c)` wraps one without copying, and
+Extension modules exchange the IR as a `PyCapsule` named
+`fides.OutputBuilder`, whose pointer is a heap-allocated
+`std::shared_ptr<fides::OutputBuilder>` that the capsule deletes.
+`fides_ir.Data.from_capsule(c)` wraps one without copying, and
 `Data.capsule()` / `IR.capsule()` produce one. The receiver copies the
-`shared_ptr`, so ownership is shared, not transferred. Both modules must
-link the same `libfides_ir`.
+`shared_ptr`, so ownership is shared, not transferred. C++ code makes and
+takes them with `fides/OutputBuilderCapsule.h` (header-only, installed with
+`fides_ir`): `OutputBuilderToCapsule`, `OutputBuilderFromCapsule`, and
+`OutputBuilderFromPython`, which also takes an `IR` or a `Data`. Fides' own
+module hands its reads to `fides_ir` this way. Both sides must link the same
+`libfides_ir`.
 
 ### Decoding
 

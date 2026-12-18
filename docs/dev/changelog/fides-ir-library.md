@@ -14,3 +14,10 @@ before. `FidesConfig.cmake` finds `FidesIR` itself (in the build tree, or
 installed next to Fides). `ir/` also builds on its own (`cmake -S ir`), for
 packaging the IR separately. `FieldAssociationToString` and
 `FieldAssociationFromString` moved from `OutputBuilder.h` to `IRTypes.h`.
+
+In Python, the IR is the `fides_ir` package (`fides_ir.IR`, `fides_ir.Data`),
+which needs Conduit and numpy only; `fides.IR` and `fides.Data` are its types,
+and `fides.Reader.read()` returns a `fides_ir.Data`. `IR.materialize(path)`
+joins `Data.materialize(path)`. Extension modules exchange IRs as
+`"fides.OutputBuilder"` capsules as before; `fides/OutputBuilderCapsule.h`
+(header-only, installed with `fides_ir`) makes and takes them in C++.

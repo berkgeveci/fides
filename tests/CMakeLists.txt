@@ -470,6 +470,12 @@ if(FIDES_ENABLE_PYTHON)
 
   # The tack layout (docs/dev/tack-layout.md), read from in-memory Conduit and,
   # when ADIOS2's Python module is installed with ADIOS2, from a BP file.
+  # fides_ir on its own: the test fails if anything imports fides.
+  add_test(NAME test-python-ir
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/python/test_fides_ir.py)
+  set_tests_properties(test-python-ir PROPERTIES
+    ENVIRONMENT "PYTHONPATH=${FIDES_BINARY_DIR}/python:${FIDES_CONDUIT_PYTHONPATH};MallocScribble=1;MALLOC_PERTURB_=165")
+
   set(_tack_layout_pythonpath "${FIDES_BINARY_DIR}/python:${FIDES_CONDUIT_PYTHONPATH}")
   get_filename_component(_adios2_prefix "${ADIOS2_DIR}/../../.." ABSOLUTE)
   file(GLOB _adios2_python LIST_DIRECTORIES true "${_adios2_prefix}/lib/python*/site-packages")

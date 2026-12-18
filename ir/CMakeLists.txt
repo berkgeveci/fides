@@ -27,6 +27,8 @@ if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
   find_package(Conduit REQUIRED)
 
   option(BUILD_SHARED_LIBS "Build fides_ir as a shared library" ON)
+  option(FIDES_IR_ENABLE_PYTHON
+    "Build the fides_ir Python package (needs pybind11 and a Python-enabled Conduit)" OFF)
   if(NOT DEFINED CMAKE_INSTALL_RPATH_USE_LINK_PATH)
     set(CMAKE_INSTALL_RPATH_USE_LINK_PATH TRUE)
   endif()
@@ -51,6 +53,15 @@ if(NOT DEFINED FIDES_IR_EXPORT_NAME)
 endif()
 
 add_subdirectory(fides)
+
+# Inside Fides, the fides_ir Python package comes with Fides' bindings, which
+# use it.
+if(DEFINED FIDES_ENABLE_PYTHON)
+  set(FIDES_IR_ENABLE_PYTHON ${FIDES_ENABLE_PYTHON})
+endif()
+if(FIDES_IR_ENABLE_PYTHON)
+  add_subdirectory(python)
+endif()
 
 include(CMakePackageConfigHelpers)
 configure_package_config_file(${CMAKE_CURRENT_SOURCE_DIR}/cmake/FidesIRConfig.cmake.in
