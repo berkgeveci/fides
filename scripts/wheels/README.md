@@ -1,7 +1,8 @@
-# Fides wheels (prototype, macOS)
+# Fides wheels (prototype, macOS and Linux)
 
 `build_wheels.py` builds five wheels on top of the `conduit-libs`, `conduit`,
-`adios2` and `adios2-mpi` wheels:
+`adios2` and `adios2-mpi` wheels (on Linux, `fides-io-mpi` is not built yet,
+see below):
 
 | wheel | in site-packages | what | depends on |
 |---|---|---|---|
@@ -59,6 +60,39 @@ built or in a sibling dependency wheel), and checks, as the loader would, that
 each resolves. MPI's libraries stay unresolved by design: mpi4py (or the
 program) loads them. The wheels are packed directly (METADATA, WHEEL, RECORD).
 
+## Linux
+
+The Linux wheels are `manylinux_2_28` (glibc 2.28: RHEL 8 and later, Ubuntu
+20.04 and later), built in `quay.io/pypa/manylinux_2_28_x86_64` with
+`manylinux_build.sh`, on the official `adios2` wheel from PyPI (2.13.0.3000,
+which ships its headers and CMake package) and the Linux `conduit-libs` and
+`conduit` wheels from the Conduit wheel branch (`worktree-wheels-prototype`):
+
+```bash
+docker run --rm -u $(id -u):$(id -g) -v $WORK:/work -v $FIDES:/src -e PYVER=cp313-cp313 \
+    quay.io/pypa/manylinux_2_28_x86_64 bash /src/scripts/wheels/manylinux_build.sh
+```
+
+with the Conduit wheels in `$WORK/wheelhouse`. On Linux each binary gets one
+`$ORIGIN`-relative RPATH per directory holding its dependencies, and
+`auditwheel repair` (the dependency wheels' libraries excluded) must accept
+each wheel as `manylinux_2_28` and graft nothing.
+
+`test_clean.sh` tests the wheels in a clean distro container as a user would
+install them (`pip install --find-links`), with the distro's Python and
+compiler: the `fides_ir` and binding tests, and the C++ consumers
+`ir_consumer/` (`fides_ir` alone) and `tests/install_test`.
+
+| distro | Python | compiler | result |
+|---|---|---|---|
+| Ubuntu 24.04 (glibc 2.39) | 3.12 | GCC 13 | all pass |
+| AlmaLinux 8 (glibc 2.28) | 3.12 | GCC 8.5 | all pass |
+| manylinux_2_28 (glibc 2.28) | 3.13 | GCC 14 | all pass |
+
+`fides-io-mpi` is macOS only so far: the `adios2-mpi` wheel on PyPI is a
+single MPICH-ABI build that replaces `adios2` in the same `adios2/`
+directory, unlike the prototype's per-ABI add-on.
+
 ## Testing
 
 ```bash
@@ -81,9 +115,11 @@ module taking IRs from `fides_ir`; `test_mpi.py` on two ranks under the
 
 ## Not done yet
 
-* Linux (auditwheel, `$ORIGIN`, manylinux_2_28) and Windows.
+* Windows; Linux `fides-io-mpi`; aarch64.
 * abi3 Python modules (the Conduit and ADIOS2 wheels are abi3; these are cpXY).
 * The VTK wheel on top of these (`build_vtk_wheel.py` on the `python-bindings`
   branch builds one on the earlier single `fides-io` wheel).
 * The Conduit wheels themselves come from a Conduit branch
   (`worktree-wheels-prototype`); nothing named `conduit-libs` is on PyPI.
+* The macOS wheels still build on the prototype `adios2` 2.12.1.9002 wheels;
+  the official 2.13 wheels now cover macOS too.

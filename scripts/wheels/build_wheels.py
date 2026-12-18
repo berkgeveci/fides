@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 ###############################################################################
-# Build the Fides wheels (prototype, macOS).
+# Build the Fides wheels (prototype, macOS and Linux).
 #
 #   wheel          site-packages              what
 #   fides-ir-libs  fides_ir_libs/             libfides_ir, headers, CMake package FidesIR
@@ -38,7 +38,11 @@ import sys
 import zipfile
 from pathlib import Path
 
+IS_MAC = sys.platform == "darwin"
 SYSTEM_LIB_PREFIXES = ("/usr/lib/", "/System/Library/")
+# Linux: libraries every manylinux platform provides (and the loader)
+ELF_SYSTEM_LIBS = ("libc.so", "libm.so", "libdl.so", "librt.so", "libpthread.so",
+                   "libgcc_s.so", "libstdc++.so", "ld-linux", "libutil.so")
 RELATIVE_PREFIXES = ("@rpath/", "@loader_path/", "@executable_path/")
 # MPI is referenced by its install name only: mpi4py (or the program) loads it.
 MPI_LIB_PREFIXES = ("libmpi", "libpmpi", "libopen-pal", "libopen-rte", "libpmix")
@@ -128,11 +132,86 @@ def library_index(site, roots):
         root = site / rel
         if not root.is_dir():
             continue
-        for p in root.rglob("*.dylib"):
+        for p in root.rglob("*.dylib" if IS_MAC else "*.so*"):
             rel = p.parent.relative_to(site).as_posix()
             if index.setdefault(p.name, rel) != rel:
                 raise RuntimeError(f"{p.name} is in both {index[p.name]} and {rel}")
     return index
+
+
+def is_elf(path):
+    if path.is_symlink() or not path.is_file():
+        return False
+    with open(path, "rb") as f:
+        return f.read(4) == b"\x7fELF"
+
+
+def elf_needed(path):
+    return output(["patchelf", "--print-needed", path]).split()
+
+
+def elf_rpaths(path):
+    return [r for r in output(["patchelf", "--print-rpath", path]).strip().split(":") if r]
+
+
+def relink_elf(staging, roots, dep_site, dep_packages):
+    """relink() for Linux: one $ORIGIN-relative RPATH per directory that holds
+    a DT_NEEDED library, in staging or in the dependency packages."""
+    own = library_index(staging, roots)
+    deps = library_index(dep_site, dep_packages)
+    problems = []
+    binaries = [p for rel in roots for p in (staging / rel).rglob("*") if is_elf(p)]
+    for f in binaries:
+        rel_parent = f.parent.relative_to(staging).as_posix()
+        dirs = []
+        for name in elf_needed(f):
+            if name.startswith(ELF_SYSTEM_LIBS) or name.startswith(MPI_LIB_PREFIXES):
+                continue
+            where = own.get(name, deps.get(name))
+            if where is None:
+                problems.append(f"{f.relative_to(staging)}: {name} is in no package")
+            elif where not in dirs:
+                dirs.append(where)
+        rpath = ":".join("$ORIGIN" if os.path.relpath(d, rel_parent) == "."
+                         else f"$ORIGIN/{os.path.relpath(d, rel_parent)}" for d in dirs)
+        run(["patchelf", "--remove-rpath", f])
+        if rpath:
+            run(["patchelf", "--set-rpath", rpath, f])
+        # as the loader would
+        subs = [r.replace("$ORIGIN", "", 1).lstrip("/") for r in elf_rpaths(f)]
+        for name in elf_needed(f):
+            if name.startswith(ELF_SYSTEM_LIBS) or name.startswith(MPI_LIB_PREFIXES):
+                continue
+            if not any(Path(os.path.normpath(site / rel_parent / sub / name)).exists()
+                       for site in (staging, dep_site) for sub in subs):
+                problems.append(f"{f.relative_to(staging)}: {name} does not resolve via {subs}")
+    if problems:
+        raise RuntimeError("ELF check failed:\n  " + "\n  ".join(problems))
+    log(f"RPATHs ok for {len(binaries)} binaries in {', '.join(roots)}")
+    # what auditwheel must leave out: everything from other wheels, which for
+    # one wheel of a stage includes the libraries of the stage's other wheel
+    return sorted({n for f in binaries for n in elf_needed(f)
+                   if n in deps or n in own or n.startswith(MPI_LIB_PREFIXES)})
+
+
+def auditwheel_check(whl, plat, external):
+    """
+    auditwheel must find the wheel consistent with its manylinux tag, with the
+    libraries of the dependency wheels (external) left out, and graft nothing.
+    """
+    out_dir = whl.parent / "auditwheel"
+    if out_dir.exists():
+        shutil.rmtree(out_dir)
+    cmd = ["auditwheel", "repair", "--plat", plat, "-w", out_dir, whl]
+    for name in external:
+        cmd += ["--exclude", name]
+    run(cmd)
+    repaired = next(out_dir.glob("*.whl"))
+    grafted = [n for n in zipfile.ZipFile(repaired).namelist() if ".libs/" in n]
+    shutil.rmtree(out_dir)
+    if grafted:
+        raise RuntimeError(f"{whl.name}: auditwheel had to graft {grafted}")
+    log(f"auditwheel: {whl.name} is {plat}, nothing grafted")
 
 
 def relink(staging, roots, dep_site, dep_packages):
@@ -144,6 +223,8 @@ def relink(staging, roots, dep_site, dep_packages):
     or in the dependency packages installed in dep_site. Then check, as the
     loader would, that every @rpath dependency resolves.
     """
+    if not IS_MAC:
+        return relink_elf(staging, roots, dep_site, dep_packages)
     own = library_index(staging, roots)
     deps = library_index(dep_site, dep_packages)
     problems = []
@@ -195,6 +276,7 @@ def relink(staging, roots, dep_site, dep_packages):
     if problems:
         raise RuntimeError("Mach-O check failed:\n  " + "\n  ".join(problems))
     log(f"install names and RPATHs ok for {len(binaries)} binaries in {', '.join(roots)}")
+    return []
 
 
 ###############################################################################
@@ -263,6 +345,9 @@ def python_tag(python):
 
 
 def platform_tag(deployment_target):
+    if not IS_MAC:
+        # built in a manylinux_2_28 container; auditwheel_check verifies it
+        return f"manylinux_2_28_{platform.machine()}"
     major, minor = deployment_target.split(".")[:2]
     if major != "10":
         minor = "0"
@@ -351,6 +436,11 @@ class Build:
         self.plat = platform_tag(args.deployment_target)
         self.license = self.repo / "LICENSE.txt"
 
+    def check(self, wheels, external):
+        if not IS_MAC:
+            for w in wheels:
+                auditwheel_check(w, self.plat, external)
+
     def require(self, site, *rels):
         for rel in rels:
             if not (site / rel).exists():
@@ -365,16 +455,19 @@ class Build:
             "-DCMAKE_INSTALL_RPATH=",
             "-DCMAKE_INSTALL_RPATH_USE_LINK_PATH=OFF",
             "-DCMAKE_MACOSX_RPATH=ON",
-            f"-DCMAKE_OSX_DEPLOYMENT_TARGET={self.args.deployment_target}",
+            f"-DCMAKE_OSX_DEPLOYMENT_TARGET={self.args.deployment_target}" if IS_MAC else "",
             f"-DPython3_EXECUTABLE={python}",
             f"-Dpybind11_DIR={pybind11_dir}",
             f"-DConduit_DIR={site / 'conduit_libs/lib/cmake/conduit'}",
+            # the wheels' version (version.txt), whatever tags the checkout has
+            f"-DFIDES_GIT_DESCRIBE=v{self.version}",
         ]
 
     def cmake(self, src, build, cmake_args):
         if build.exists() and self.args.fresh:
             shutil.rmtree(build)
-        run(["cmake", "-S", src, "-B", build] + cmake_args + self.args.cmake_args)
+        run(["cmake", "-S", src, "-B", build]
+            + [a for a in cmake_args if a] + self.args.cmake_args)
         run(["cmake", "--build", build, "-j", str(self.args.jobs)])
 
     def install(self, build, staging):
@@ -405,7 +498,7 @@ class Build:
         write_libs_package(staging / "fides_ir_libs",
                            "Fides intermediate representation: libfides_ir, headers and CMake package.",
                            "FidesIR_DIR", "FidesIRConfig.cmake", "fides_ir", self.version)
-        relink(staging, ["fides_ir_libs", "fides_ir"], self.site, ["conduit_libs"])
+        external = relink(staging, ["fides_ir_libs", "fides_ir"], self.site, ["conduit_libs"])
         v = self.version
         wheels = [
             write_wheel(self.dist, "fides-ir-libs", v, f"py3-none-{self.plat}", staging,
@@ -415,6 +508,7 @@ class Build:
                         [f"fides-ir-libs=={v}", f"conduit=={dep['conduit']}", "numpy"],
                         self.license),
         ]
+        self.check(wheels, external)
         pip_install(self.python, wheels)
         return wheels
 
@@ -441,8 +535,8 @@ class Build:
         write_libs_package(staging / "fides_io_libs",
                            "Fides: libfides_core, headers and CMake package.",
                            "Fides_DIR", "FidesConfig.cmake", "fides", self.version)
-        relink(staging, ["fides_io_libs", "fides"], self.site,
-               ["conduit_libs", "adios2", "fides_ir_libs"])
+        external = relink(staging, ["fides_io_libs", "fides"], self.site,
+                          ["conduit_libs", "adios2", "fides_ir_libs"])
         v = self.version
         wheels = [
             write_wheel(self.dist, "fides-io-libs", v, f"py3-none-{self.plat}", staging,
@@ -454,12 +548,16 @@ class Build:
                         [f"fides-io-libs=={v}", f"fides-ir=={v}", f"conduit=={dep['conduit']}",
                          f"adios2=={dep['adios2']}", "numpy"], self.license),
         ]
+        self.check(wheels, external)
         pip_install(self.python, wheels)
         return wheels
 
     def stage_mpi(self, base_wheels):
         if not self.args.mpi:
             return []
+        if not IS_MAC:
+            sys.exit("prototype: fides-io-mpi is macOS only so far (the adios2-mpi wheel "
+                     "on PyPI is one MPICH-ABI build, laid out unlike the prototype's)")
         combined = self.root / "staging-mpi"
         if combined.exists():
             shutil.rmtree(combined)
@@ -523,8 +621,8 @@ def main():
     ap.add_argument("--fresh", action="store_true", help="remove the build trees first")
     ap.add_argument("cmake_args", nargs="*", help="extra -D arguments for every configure")
     args = ap.parse_args()
-    if sys.platform != "darwin":
-        sys.exit("prototype: macOS only")
+    if sys.platform not in ("darwin", "linux"):
+        sys.exit("prototype: macOS and Linux only")
 
     b = Build(args)
     stages = args.stages.split(",")
