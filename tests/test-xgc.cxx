@@ -747,8 +747,8 @@ int main(int argc, char** argv)
     viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, metaData);
     if (output.GetNumberOfPartitions() != 1)
     {
-      std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()
-                << std::endl;
+      throw std::runtime_error("Streaming XGC: expected 1 output block, got " +
+                               std::to_string(output.GetNumberOfPartitions()));
     }
     const auto& ds = output.GetPartition(0);
     CheckDataSet(ds, 4, 4, 0, true);
@@ -771,6 +771,12 @@ int main(int argc, char** argv)
                                   viskores::Range(phiMax - 0.01, phiMax + 0.01));
 
     stepCount++;
+  }
+  // xgc.3d.bp, the step source, has 10 steps.
+  if (stepCount != 10)
+  {
+    throw std::runtime_error("Streaming XGC read " + std::to_string(stepCount) +
+                             " steps instead of 10.");
   }
 
   CheckMultiBlock(argv[1], argv[2]);

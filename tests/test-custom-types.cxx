@@ -267,7 +267,9 @@ bool TestOptionalAndErrors()
                   R"(, "missing": {"array_type": "basic", "data_source": "mesh",
                                      "variable": "no_such_variable"})"));
   });
-  ok &= Check(!missingArray.empty(), "a missing array that is not optional is an error");
+  ok &= Check(Contains(missingArray, "coordinate_system array 'missing' could not be read") &&
+                Contains(missingArray, "\"optional\": true"),
+              "a missing array that is not optional is an error naming it: " + missingArray);
 
   const std::string badName = ErrorOf([&] {
     std::string model = XGCModel(partitioning);
