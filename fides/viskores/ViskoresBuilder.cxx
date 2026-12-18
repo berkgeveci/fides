@@ -326,6 +326,20 @@ XGCPlanes XGCPlanesOf(const conduit::Node& item,
   return planes;
 }
 
+/// \c buffer as scalars, whatever component count the producer declared.
+/// An XGC point field holds one value per mesh point, but a plane of it is
+/// a 1 x N block, which "is_vector": "auto" reads as one tuple of N
+/// components.
+Buffer AsScalars(Buffer buffer)
+{
+  if (buffer.NumComponents > 1)
+  {
+    buffer.NumValues *= static_cast<size_t>(buffer.NumComponents);
+    buffer.NumComponents = 1;
+  }
+  return buffer;
+}
+
 /// \c buffer cut to its first \c tuples tuples: a zero-copy prefix.
 Buffer FirstTuples(Buffer buffer, viskores::Id tuples)
 {
@@ -856,7 +870,7 @@ void MaterializeField(const OutputBuilder& ir,
   }
   if (xgc != nullptr && assoc == FieldAssociation::Points && buf.IsValid())
   {
-    buf = XGCPointValues(fieldNode, name, buf, *xgc);
+    buf = XGCPointValues(fieldNode, name, AsScalars(buf), *xgc);
   }
   dataSet.AddField(viskores::cont::Field(name, viskoresAssoc, ViskoresBuilder::MakeHandle(buf)));
 }
@@ -1480,8 +1494,8 @@ void BuildXGC(const OutputBuilder& ir,
       else if (IsFieldFollowing(fieldNode))
       {
         // The block's planes plus the bounding plane after them.
-        Buffer input =
-          FirstTuples(BufferFromNode(ir, fieldNode, "values"), (planesOwned + 1) * ptsPerPlane);
+        Buffer input = FirstTuples(AsScalars(BufferFromNode(ir, fieldNode, "values")),
+                                   (planesOwned + 1) * ptsPerPlane);
         const conduit::Node& mapping = fieldNode["custom"];
         Buffer fwdIdx = BufferFromNode(ir, mapping, "forward_indices");
         Buffer fwdW = BufferFromNode(ir, mapping, "forward_weights");

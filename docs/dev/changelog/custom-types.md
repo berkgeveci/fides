@@ -32,8 +32,9 @@ one:
   "arrays": {"connectivity": <the old cells array>}}`.
 - `xgc_field` and `gtc_field` arrays become `basic` arrays; a partitioned
   data model splits those with a block per plane among the partitions
-  (give them `"is_vector": "false"`: a 1 x N plane would otherwise read as
-  one tuple).
+  (give them `"is_vector": "false"`: a 1 x N plane otherwise reads as one
+  tuple in the IR; the Viskores importer reads an XGC point field as one
+  value per mesh point either way).
   XGC's field-following `dpot` gets `"extra_units": 1` and a
   `fides/xgc_field_following` custom block with the mapping tables.
 - GTC's `gtc_coordinates` and `gtc` cell set become `fides/gtc` custom types
@@ -112,8 +113,10 @@ Rules of the new features (`docs/dev/ir.md`):
   same default (`"auto"`): a partition of N x 3 blocks reads as N tuples of
   3 components with `"true"`, `"auto"` or without `is_vector`, instead of
   3N scalars. Units that are 1 x N slabs, such as XGC planes, need
-  `"is_vector": "false"`; the fixtures and the predefined XGC model (for
-  every `xgc_field` variable) say so. `DataSource::ReadMultiBlockVariable` has an overload that takes
+  `"is_vector": "false"` to be scalars in the IR; the fixtures and the
+  predefined XGC model (for every `xgc_field` variable) say so, and the
+  Viskores importer reads an XGC point field as one value per mesh point
+  whatever components the IR gives it. `DataSource::ReadMultiBlockVariable` has an overload that takes
   an `IsVector` (the ADIOS2 and Conduit sources implement it; the default
   implementation keeps the other overload's components, or makes scalars).
 - With `"wrap": true`, an `overlap` that would make a unit group hold a unit

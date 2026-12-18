@@ -433,7 +433,8 @@ overlap, are cut at the last unit. A partitioned array has the components
 its `is_vector` gives a block, as a shared array has (`"auto"`, the
 default: a 2-D block is tuples of its last dimension). Units that are slabs
 of a global array, such as XGC's 1 x N planes, need `"is_vector":
-"false"` to read as scalars. The blocks of a partition's units must agree on the
+"false"` to read as scalars (the Viskores importer takes a `fides/xgc`
+point field for one value per mesh point whatever its components). The blocks of a partition's units must agree on the
 number of components. Partitioned arrays need block selection, which the ADIOS2 inline
 engine does not offer. A `"static": true` array, partitioned or shared, is
 read from the first step that holds it, whatever step is selected, as

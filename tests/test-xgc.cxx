@@ -25,6 +25,8 @@
 
 #include <array>
 #include <cmath>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -642,6 +644,70 @@ static void CheckPlaneOffsetWithoutDpot(const std::string& dataModelFile)
   }
 }
 
+// The importer reads an XGC point field as one value per mesh point whatever
+// components the IR gives it: dpot without "is_vector": "false" reads a
+// plane (a 1 x N block) as one tuple of N components, and gives the same
+// data sets.
+static void CheckWithoutIsVector(const std::string& dataModelFile, viskores::Id numPartitions)
+{
+  std::ifstream file(dataModelFile);
+  std::stringstream text;
+  text << file.rdbuf();
+  std::string json = text.str();
+  const std::string variable = "\"variable\": \"dpot\",";
+  const std::string isVector = "\"is_vector\": \"false\",";
+  const auto at = json.find(variable);
+  const auto key = at == std::string::npos ? at : json.find(isVector, at);
+  if (key == std::string::npos || key - at > variable.size() + 16)
+    throw std::runtime_error("Expected dpot to have is_vector false in " + dataModelFile);
+  json.erase(key, isVector.size());
+
+  const std::string dir = dataModelFile.substr(0, dataModelFile.find_last_of("/\\") + 1);
+  std::unordered_map<std::string, std::string> paths;
+  for (const char* source : { "mesh", "3d", "diag", "units", "ff_hdp_fwd", "ff_hdp_rev" })
+  {
+    paths[source] = dir;
+  }
+
+  fides::metadata::MetaData selections;
+  selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+
+  fides::io::DataSetReader referenceReader(dataModelFile);
+  referenceReader.ReadMetaData();
+  auto referenceIr = referenceReader.ReadDataSet(selections);
+  const auto reference = fides::ToViskores(*referenceIr, selections);
+
+  fides::io::DataSetReader reader(json, fides::io::DataSetReader::DataModelInput::JSONString);
+  reader.ReadMetaData(paths);
+  auto ir = reader.ReadDataSet(paths, selections);
+  const auto output = fides::ToViskores(*ir, selections);
+
+  if (reference.GetNumberOfPartitions() != numPartitions ||
+      output.GetNumberOfPartitions() != numPartitions)
+    throw std::runtime_error("Unexpected number of XGC partitions without is_vector.");
+  for (viskores::Id p = 0; p < numPartitions; ++p)
+  {
+    CheckPointFieldSize(output.GetPartition(p), "dpot");
+    const auto a = reference.GetPartition(p)
+                     .GetField("dpot")
+                     .GetData()
+                     .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                     .ReadPortal();
+    const auto b = output.GetPartition(p)
+                     .GetField("dpot")
+                     .GetData()
+                     .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                     .ReadPortal();
+    if (a.GetNumberOfValues() != b.GetNumberOfValues())
+      throw std::runtime_error("dpot without is_vector has another size.");
+    for (viskores::Id i = 0; i < a.GetNumberOfValues(); ++i)
+    {
+      if (a.Get(i) != b.Get(i))
+        throw std::runtime_error("dpot without is_vector has other values.");
+    }
+  }
+}
+
 int main(int argc, char** argv)
 {
 #if FIDES_USE_MPI
@@ -720,6 +786,8 @@ int main(int argc, char** argv)
   }
 
   CheckPlaneInsertion(argv[1]);
+  CheckWithoutIsVector(argv[1], 1);
+  CheckWithoutIsVector(argv[2], 2);
 
   //Do a time varying test.
   std::string dataModelFile = std::string(argv[1]);

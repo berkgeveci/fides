@@ -53,8 +53,9 @@ with correct partition offsets and non-periodic reverse connectivity.
 
 #### Fields
 Fields are plain `basic` arrays. A variable with one ADIOS block per plane is split among
-the partitions (give it `"is_vector": "false"`: a 1 x N plane would otherwise read as one
-tuple of N components); any other (data for a single plane, such as `psi` or `pot0`) is
+the partitions (give it `"is_vector": "false"`: a 1 x N plane otherwise reads as one
+tuple of N components in the IR, though the Viskores importer takes an XGC point field for
+one value per mesh point either way); any other (data for a single plane, such as `psi` or `pot0`) is
 shared by all of them, and the importer repeats a one-plane point field for every plane.
 
 The perturbed potential `dpot` is stored on the real toroidal planes. To put it on the

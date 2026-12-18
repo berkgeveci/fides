@@ -581,14 +581,15 @@ bool TestXGCUnitGroups()
 }
 
 /// A point field "p" of \c values doubles, with values_units of \c units
-/// units when \c units >= 0.
-XGCEdit PointField(size_t values, int64_t units = -1)
+/// units when \c units >= 0, as tuples of \c components components.
+XGCEdit PointField(size_t values, int64_t units = -1, int components = 1)
 {
   return [=](fides::OutputBuilder& ir, conduit::Node&, conduit::Node& part) {
     conduit::Node& field = part["fields"].append();
     field["name"] = "p";
     field["association"] = "points";
-    ir.BindBuffer(field, "values", fides_test::WrapVec<double>(std::vector<double>(values, 1)));
+    ir.BindBuffer(
+      field, "values", fides_test::WrapVec<double>(std::vector<double>(values, 1), components));
     if (units >= 0)
     {
       field["values_units/start"] = part["units/start"].to_int64();
@@ -639,6 +640,12 @@ bool TestFusionSizesAndTypes()
                 errorOf(XGCIR(4, whole, PointField(12))).empty() &&
                 errorOf(XGCIR(4, whole, PointField(12, 4))).empty(),
               "XGC fields: one plane, every plane, and a plane per unit are read");
+  // A plane is a 1 x N block, which "is_vector": "auto" reads as one tuple
+  // of N components: the field is still one value per mesh point.
+  const auto tuples = fides::ToViskores(*XGCIR(4, whole, PointField(12, 4, 3)));
+  const auto tupleField = tuples.GetPartition(0).GetField("p").GetData();
+  ok &= Check(tupleField.GetNumberOfValues() == 12 && tupleField.GetNumberOfComponentsFlat() == 1,
+              "XGC fields: a plane read as one tuple is a value per point");
   const std::string fieldSize = errorOf(XGCIR(4, whole, PointField(7)));
   ok &= Check(Contains(fieldSize, "point field 'p'") && Contains(fieldSize, "7 values") &&
                 Contains(fieldSize, "one plane (3 values)"),
