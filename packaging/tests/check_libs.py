@@ -3,6 +3,7 @@ e.g. fides_ir_libs fides_ir."""
 import glob
 import importlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -27,8 +28,9 @@ if nm:
     cmd = [nm, "-gU", path] if sys.platform == "darwin" else [nm, "-D", "--defined-only", path]
     names = [ln.split()[-1] for ln in subprocess.check_output(cmd, text=True).splitlines()
              if len(ln.split()) >= 3]
-    c_names = [n for n in names if not n.lstrip("_").startswith("Z")
-               and n.lstrip("_") not in ("init", "fini", "bss_start", "edata", "end", "mh_execute_header")]
+    # linker-defined markers (_init, __bss_start, __bss_end__ on aarch64, ...)
+    marker = re.compile(r"^_*(init|fini|bss_start|bss_end|edata|end|etext|mh_execute_header)_*$")
+    c_names = [n for n in names if not n.lstrip("_").startswith("Z") and not marker.match(n)]
     if c_names:
         sys.exit(f"{os.path.basename(path)} exports C symbols: {c_names[:10]}")
     print(f"lib{library}: {len(names)} exported symbols, all C++")
