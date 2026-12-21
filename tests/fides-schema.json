@@ -720,26 +720,62 @@
       "pattern": "^[^/]+/.+$"
     },
     "custom_arrays": {
+      "description": "Arrays by name: a name is a path in the IR (no '/'), and 'type' is reserved",
       "type": "object",
-      "additionalProperties": {
-        "$ref": "#/definitions/array_custom_entry"
+      "patternProperties": {
+        "^[^/]+$": {
+          "$ref": "#/definitions/array_custom_entry"
+        }
+      },
+      "additionalProperties": false,
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "type"
+            ]
+          },
+          {
+            "required": [
+              ".."
+            ]
+          }
+        ]
       }
     },
     "custom_values": {
+      "description": "Values by name: a name is a path in the IR (no '/'), and 'type' is reserved",
       "type": "object",
-      "additionalProperties": {
+      "patternProperties": {
+        "^[^/]+$": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "$ref": "#/definitions/value_alltype"
+            }
+          ]
+        }
+      },
+      "additionalProperties": false,
+      "not": {
         "anyOf": [
           {
-            "type": "boolean"
+            "required": [
+              "type"
+            ]
           },
           {
-            "type": "number"
-          },
-          {
-            "type": "string"
-          },
-          {
-            "$ref": "#/definitions/value_alltype"
+            "required": [
+              ".."
+            ]
           }
         ]
       }

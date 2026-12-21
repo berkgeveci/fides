@@ -1,0 +1,3 @@
+{"m": {"data_sources": [{"name": "source", "filename_mode": "input"}],
+  "coordinate_system": {"array": {"array_type": "custom", "name": "example/mesh", "values": {"type/x": 1}}},
+  "cell_set": {"cell_set_type": "custom", "name": "example/mesh"}}}

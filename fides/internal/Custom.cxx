@@ -15,7 +15,9 @@
 #include <fides/internal/Value.h>
 
 #include <algorithm>
+#include <map>
 #include <stdexcept>
+#include <vector>
 
 namespace fides
 {
@@ -109,6 +111,69 @@ void SetFromRaw(const fides::RawArray& raw, conduit::Node& out)
   }
 }
 
+/// Refuses array and value names that would overwrite something else in
+/// the custom type's IR node. The node holds "type" (the name consumers
+/// dispatch on), every array under its key, with the siblings the reader
+/// and consumers put next to a buffer, and every value under its key: all
+/// in one namespace. A name is also a Conduit path, so it cannot reach
+/// into another node.
+void CheckNames(const rapidjson::Value& json, const std::string& objectName)
+{
+  // Name -> "array 'x'" or "value 'x'".
+  std::map<std::string, std::string> taken;
+  std::vector<std::string> arrayKeys;
+  for (const char* kind : { "array", "value" })
+  {
+    const std::string group = std::string(kind) + "s";
+    if (!json.HasMember(group.c_str()) || !json[group.c_str()].IsObject())
+    {
+      continue;
+    }
+    for (const auto& member : json[group.c_str()].GetObject())
+    {
+      const std::string key = member.name.GetString();
+      const std::string what = std::string(kind) + " '" + key + "'";
+      if (key.empty() || key == ".." || key.find('/') != std::string::npos)
+      {
+        throw std::runtime_error(objectName + " " + what +
+                                 ": a name is a path in the IR: it cannot be empty, \"..\" "
+                                 "or contain a '/'.");
+      }
+      if (key == "type")
+      {
+        throw std::runtime_error(objectName + " " + what +
+                                 ": 'type' is reserved: in the IR it holds the name of the "
+                                 "custom type.");
+      }
+      const auto inserted = taken.emplace(key, what);
+      if (!inserted.second)
+      {
+        throw std::runtime_error(objectName + ": the name '" + key + "' is used twice (" +
+                                 inserted.first->second + " and " + what +
+                                 "): the arrays and values of a custom type share one "
+                                 "namespace in the IR.");
+      }
+      if (std::string(kind) == "array")
+      {
+        arrayKeys.push_back(key);
+      }
+    }
+  }
+  for (const std::string& key : arrayKeys)
+  {
+    for (const char* suffix : { "_num_components", "_units", "_type_hint" })
+    {
+      const auto clash = taken.find(key + suffix);
+      if (clash != taken.end())
+      {
+        throw std::runtime_error(objectName + " " + clash->second + ": the name '" + clash->first +
+                                 "' is reserved for metadata of array '" + key +
+                                 "' in the IR (an array's \"" + suffix + "\" sibling).");
+      }
+    }
+  }
+}
+
 }
 
 CustomObject::CustomObject() = default;
@@ -141,6 +206,7 @@ void CustomObject::ProcessJSON(const rapidjson::Value& json,
     throw std::runtime_error(objectName + ": the custom type name '" + this->Name +
                              "' must be namespaced, as in \"fides/xgc\".");
   }
+  CheckNames(json, objectName);
 
   this->Arrays.clear();
   if (json.HasMember("arrays"))

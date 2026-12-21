@@ -313,7 +313,12 @@ arrays and values:
 The reader passes them into the IR unchanged: each partition gets a node
 whose `type` is the name, with every array bound under its key (and its
 `<key>_num_components` / `<key>_units` siblings) and every value under its
-key. A field's custom node is `fields/[k]/custom/`, with its `type`. An
+key. A field's custom node is `fields/[k]/custom/`, with its `type`. The
+node is one namespace, so the parser refuses a name that would overwrite
+another child: `type` as an array or value name, a name used twice (by two
+arrays, two values, or an array and a value), a name that is an array's
+`<key>_num_components`, `<key>_units` or `<key>_type_hint`, and a name that
+is not a single path element (empty, `..`, or with a `/`). An
 array with one block is bound in every partition. Values are JSON
 constants (a boolean becomes uint8, an integer int64, a number float64, a
 string a string) or value objects read from the data (int64 or float64; an
