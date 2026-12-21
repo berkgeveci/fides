@@ -106,6 +106,12 @@ Rules of the new features (`docs/dev/ir.md`):
   `is_cylindrical`, which a quoted JSON `"true"` used to turn into false)
   and refuses what does not fit, instead of reading out of bounds or
   passing Viskores a field of the wrong size.
+- An unknown key in a `partitioning` or in a custom type (next to `name`,
+  `arrays` and `values`) is refused when the data model is parsed: a
+  misspelt `overlap` or `arrays` would otherwise silently do nothing.
+- `ReadMetaData` without a group name, for a partitioned data model whose
+  count is only in ADIOS groups, gives `NUMBER_OF_BLOCKS` 0 as it does for
+  an ordinary model, instead of failing for the missing count.
 - An empty `BLOCK_SELECTION` (or an empty entry of `DATASET_BLOCK_SELECTION`)
   gives the item no partitions, with or without a partitioning, as it does
   for built-in types; it is not taken for a missing array.

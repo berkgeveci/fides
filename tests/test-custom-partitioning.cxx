@@ -1427,6 +1427,18 @@ bool TestMalformed()
       RawModel(R"({"type": "unit_groups", "count": 4, "wrap": "yes"})", custom),
       "partitioning: wrap must be a boolean",
       "" },
+    { "partitioning with an unknown key",
+      RawModel(R"({"type": "unit_groups", "count": 4, "overlp": 1})", custom),
+      "partitioning: unknown key 'overlp'",
+      "" },
+    { "custom coordinate system with an unknown key",
+      RawModel(units, R"({"array_type": "custom", "name": "test/units", "array": {}})"),
+      "unknown key 'array' in a custom type",
+      "" },
+    { "custom cell set with an unknown key",
+      RawModel(units, custom, R"({"cell_set_type": "custom", "name": "test/units", "value": {}})"),
+      "cell_set: unknown key 'value' in a custom type",
+      "" },
     { "number_of_blocks with an unknown key",
       RawModel(counted(R"({"source": "number_of_blocks", "data_source": "source",
                            "variable": "f", "step": 0})"),
@@ -2174,6 +2186,15 @@ bool TestGroups()
               group.Units,
             "groups: NUMBER_OF_BLOCKS of group " + group.Name);
   }
+  // Without a group there is no count, as there is no variable: no blocks,
+  // as for a data model without a partitioning.
+  const std::string noGroup = ErrorOf([&] {
+    const auto metaData = reader.ReadMetaData(paths);
+    ok &=
+      Check(metaData.Get<fides::metadata::Size>(fides::keys::NUMBER_OF_BLOCKS()).NumberOfItems == 0,
+            "groups: NUMBER_OF_BLOCKS without a group is 0");
+  });
+  ok &= Check(noGroup.empty(), "groups: ReadMetaData without a group does not throw: " + noGroup);
   for (size_t step : { 1, 0 })
   {
     const std::string where = "groups, step " + std::to_string(step);
