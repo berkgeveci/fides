@@ -1529,6 +1529,17 @@ bool TestMalformed()
                custom),
       "the number of blocks of 'no_such_variable', which has none in the step read",
       file4 },
+    // The largest count in one group with wrap: its units and one extra
+    // unit cannot be counted. Refused when the extra units are checked,
+    // before any unit is listed (which would allocate them all).
+    { "extra_units 1 with the largest count",
+      RawModel(R"({"type": "unit_groups", "count": 9223372036854775807, "group_size": "all",
+                   "wrap": true})",
+               withArray(R"({"array_type": "basic", "data_source": "source", "variable": "f",
+                             "distribution": "partitioned", "extra_units": 1})")),
+      "coordinate_system array 'a' ('f'): extra_units 1 with a group of 9223372036854775807 units "
+      "makes more units than can be counted",
+      file4 },
     // Custom objects.
     { "custom type without a name",
       RawModel(units, R"({"array_type": "custom"})"),

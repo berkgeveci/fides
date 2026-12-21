@@ -14,6 +14,7 @@
 #include <fides/internal/Value.h>
 
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 
 namespace fides
@@ -363,9 +364,17 @@ std::vector<size_t> UnitPartitioning::UnitsToRead(const UnitRange& group,
   // (extra_units is any int64 of the data model): without wrap they are cut
   // at the last unit; with wrap they go on at unit 0, as far as the group's
   // first unit again (CheckExtraUnits refuses more).
+  // (Subtracting first: numberOfUnits + 1 overflows for the largest count.)
   const int64_t room =
-    this->Wrap ? numberOfUnits + 1 - group.Count : numberOfUnits - group.Start - group.Count;
-  const int64_t count = group.Count + std::min(extraUnits, std::max<int64_t>(room, 0));
+    this->Wrap ? numberOfUnits - group.Count + 1 : numberOfUnits - group.Start - group.Count;
+  const int64_t extra = std::min(extraUnits, std::max<int64_t>(room, 0));
+  if (extra > std::numeric_limits<int64_t>::max() - group.Count)
+  {
+    throw std::runtime_error("partitioning: a group of " + std::to_string(group.Count) +
+                             " units and " + std::to_string(extra) +
+                             " extra units are more units than can be counted.");
+  }
+  const int64_t count = group.Count + extra;
   std::vector<size_t> units;
   units.reserve(static_cast<size_t>(count));
   for (int64_t i = 0; i < count; ++i)
@@ -391,14 +400,24 @@ void UnitPartitioning::CheckExtraUnits(int64_t extraUnits,
   // A group's units and its extra units may come back to the group's first
   // unit (closing the ring: a single group of a periodic model ends with
   // unit 0 again), but no further.
-  if (extraUnits > numberOfUnits + 1 - largest)
+  // Subtracting first: numberOfUnits + 1 overflows for the largest count.
+  const int64_t most = numberOfUnits - largest + 1;
+  if (extraUnits > most)
   {
     throw std::runtime_error(
       what + ": extra_units " + std::to_string(extraUnits) + " with wrap makes a group of " +
       std::to_string(largest) + " units read past its first unit again, of the " +
       std::to_string(numberOfUnits) + " units there are: a group's units and its extra units " +
       "may end with the group's first unit again, but no further, so extra_units can be at most " +
-      std::to_string(numberOfUnits + 1 - largest) + ".");
+      std::to_string(most) + ".");
+  }
+  // The units a group reads are counted in an int64.
+  if (extraUnits > std::numeric_limits<int64_t>::max() - largest)
+  {
+    throw std::runtime_error(what + ": extra_units " + std::to_string(extraUnits) +
+                             " with a group of " + std::to_string(largest) +
+                             " units makes more units than can be counted (at most " +
+                             std::to_string(std::numeric_limits<int64_t>::max()) + ").");
   }
 }
 
