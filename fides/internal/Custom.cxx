@@ -113,15 +113,15 @@ void SetFromRaw(const fides::RawArray& raw, conduit::Node& out)
 
 /// Refuses array and value names that would overwrite something else in
 /// the custom type's IR node. The node holds "type" (the name consumers
-/// dispatch on), every array under its key, with the siblings the reader
-/// and consumers put next to a buffer, and every value under its key: all
-/// in one namespace. A name is also a Conduit path, so it cannot reach
-/// into another node.
+/// dispatch on), what every array writes (BlockChildNames, renamed for the
+/// array's key: a uniform array "mesh" writes "mesh_dims") and every value
+/// under its key: all in one namespace. A name is also a Conduit path, so
+/// it cannot reach into another node.
 void CheckNames(const rapidjson::Value& json, const std::string& objectName)
 {
   // Name -> "array 'x'" or "value 'x'".
-  std::map<std::string, std::string> taken;
-  std::vector<std::string> arrayKeys;
+  std::map<std::string, std::string> keys;
+  std::vector<std::pair<std::string, std::string>> arrays; // key, array_type
   for (const char* kind : { "array", "value" })
   {
     const std::string group = std::string(kind) + "s";
@@ -145,7 +145,7 @@ void CheckNames(const rapidjson::Value& json, const std::string& objectName)
                                  ": 'type' is reserved: in the IR it holds the name of the "
                                  "custom type.");
       }
-      const auto inserted = taken.emplace(key, what);
+      const auto inserted = keys.emplace(key, what);
       if (!inserted.second)
       {
         throw std::runtime_error(objectName + ": the name '" + key + "' is used twice (" +
@@ -155,20 +155,33 @@ void CheckNames(const rapidjson::Value& json, const std::string& objectName)
       }
       if (std::string(kind) == "array")
       {
-        arrayKeys.push_back(key);
+        // An entry that is not an array is refused when it is parsed.
+        const bool typed = member.value.IsObject() && member.value.HasMember("array_type") &&
+          member.value["array_type"].IsString();
+        arrays.emplace_back(key, typed ? member.value["array_type"].GetString() : "");
       }
     }
   }
-  for (const std::string& key : arrayKeys)
+  // What each array writes: not the name of another array or of a value,
+  // nor something another array writes.
+  std::map<std::string, std::string> written; // name -> the key of its array
+  for (const auto& array : arrays)
   {
-    for (const char* suffix : { "_num_components", "_units", "_type_hint" })
+    for (const std::string& child : BlockChildNames(array.second))
     {
-      const auto clash = taken.find(key + suffix);
-      if (clash != taken.end())
+      const std::string name = RenameForKey(child, array.first);
+      const auto key = keys.find(name);
+      if (key != keys.end() && name != array.first)
       {
-        throw std::runtime_error(objectName + " " + clash->second + ": the name '" + clash->first +
-                                 "' is reserved for metadata of array '" + key +
-                                 "' in the IR (an array's \"" + suffix + "\" sibling).");
+        throw std::runtime_error(objectName + " " + key->second + ": the name '" + name +
+                                 "' is reserved for array '" + array.first + "' (" + array.second +
+                                 "), which writes it in the IR.");
+      }
+      const auto inserted = written.emplace(name, array.first);
+      if (!inserted.second)
+      {
+        throw std::runtime_error(objectName + ": arrays '" + inserted.first->second + "' and '" +
+                                 array.first + "' both write the name '" + name + "' in the IR.");
       }
     }
   }
@@ -420,7 +433,15 @@ void CustomObject::Read(const std::unordered_map<std::string, std::string>& path
       for (conduit::index_t c = 0; c < src.number_of_children(); ++c)
       {
         const conduit::Node& child = src.child(c);
-        MoveNodeInto(child, node[RenameForKey(child.name(), this->Arrays[a]->Key)]);
+        const std::string name = RenameForKey(child.name(), this->Arrays[a]->Key);
+        // CheckNames refuses the data models that would get here.
+        if (node.has_child(name))
+        {
+          throw std::runtime_error(this->ObjectName + " array '" + this->Arrays[a]->Key +
+                                   "' would overwrite '" + name +
+                                   "', which the custom type already holds.");
+        }
+        MoveNodeInto(child, node[name]);
       }
     }
   }

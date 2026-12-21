@@ -327,6 +327,38 @@ bool Array::GetBlockMinMax(const std::unordered_map<std::string, std::string>& p
   return this->Impl().GetBlockMinMax(paths, sources, selections, ranges);
 }
 
+std::vector<std::string> BlockChildNames(const std::string& arrayType)
+{
+  // A bound buffer, with its siblings.
+  auto buffer = [](const std::string& key) {
+    return std::vector<std::string>{ key, key + "_num_components", key + "_type_hint" };
+  };
+  if (arrayType == "basic")
+  {
+    // ArrayBasic::Read and ReadDistributed.
+    std::vector<std::string> names = buffer("values");
+    names.push_back("values_units");
+    return names;
+  }
+  if (arrayType == "uniform_point_coordinates")
+  {
+    // EmitUniform.
+    return { "type", "dims", "origin", "spacing", "start" };
+  }
+  if (arrayType == "cartesian_product" || arrayType == "composite")
+  {
+    // EmitAxes.
+    std::vector<std::string> names{ "type" };
+    for (const char* axis : { "x_values", "y_values", "z_values" })
+    {
+      const auto ofAxis = buffer(axis);
+      names.insert(names.end(), ofAxis.begin(), ofAxis.end());
+    }
+    return names;
+  }
+  return {};
+}
+
 void Array::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
   if (!json.HasMember("array_type") || !json["array_type"].IsString())

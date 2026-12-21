@@ -316,9 +316,14 @@ whose `type` is the name, with every array bound under its key (and its
 key. A field's custom node is `fields/[k]/custom/`, with its `type`. The
 node is one namespace, so the parser refuses a name that would overwrite
 another child: `type` as an array or value name, a name used twice (by two
-arrays, two values, or an array and a value), a name that is an array's
-`<key>_num_components`, `<key>_units` or `<key>_type_hint`, and a name that
-is not a single path element (empty, `..`, or with a `/`). An
+arrays, two values, or an array and a value), a name that an array writes,
+and a name that is not a single path element (empty, `..`, or with a `/`).
+What an array writes depends on its kind: a basic array `<key>`,
+`<key>_num_components`, `<key>_units` and (for consumers) `<key>_type_hint`;
+a uniform one `<key>_type`, `<key>_dims`, `<key>_origin`, `<key>_spacing`
+and `<key>_start`; a cartesian product or composite one `<key>_type` and,
+for each of `<key>_x_values`, `<key>_y_values` and `<key>_z_values`, the
+buffer with its `_num_components` and `_type_hint`. An
 array with one block is bound in every partition. Values are JSON
 constants (a boolean becomes uint8, an integer int64, a number float64, a
 string a string) or value objects read from the data (int64 or float64; an

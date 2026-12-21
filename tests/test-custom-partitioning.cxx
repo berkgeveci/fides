@@ -1623,8 +1623,7 @@ bool TestMalformed()
       RawModel(units, R"({"array_type": "custom", "name": "test/units", "arrays": {
                   "a": {"array_type": "basic", "data_source": "source", "variable": "f"}},
                   "values": {"a_units": 1}})"),
-      "coordinate_system value 'a_units': the name 'a_units' is reserved for metadata of "
-      "array 'a'",
+      "coordinate_system value 'a_units': the name 'a_units' is reserved for array 'a' (basic)",
       "" },
     { "custom array named as an array's number of components",
       RawModel(units, R"({"array_type": "custom", "name": "test/units", "arrays": {
@@ -1632,7 +1631,45 @@ bool TestMalformed()
                   "a_num_components": {"array_type": "basic", "data_source": "source",
                                        "variable": "f"}}})"),
       "coordinate_system array 'a_num_components': the name 'a_num_components' is reserved "
-      "for metadata of array 'a'",
+      "for array 'a' (basic)",
+      "" },
+    // Each kind of array writes its own names: a uniform one its type,
+    // dims, origin, spacing and start, the others their axes.
+    { "custom value named as a uniform array's dims",
+      RawModel(units, R"({"array_type": "custom", "name": "test/units", "arrays": {
+                  "mesh": {"array_type": "uniform_point_coordinates",
+                           "dimensions": {"source": "array", "values": [2, 2, 2]}}},
+                  "values": {"mesh_dims": 1}})"),
+      "coordinate_system value 'mesh_dims': the name 'mesh_dims' is reserved for array 'mesh' "
+      "(uniform_point_coordinates)",
+      "" },
+    { "custom array named as a uniform array's type",
+      RawModel(units, R"({"array_type": "custom", "name": "test/units", "arrays": {
+                  "mesh_type": {"array_type": "basic", "data_source": "source", "variable": "f"},
+                  "mesh": {"array_type": "uniform_point_coordinates",
+                           "dimensions": {"source": "array", "values": [2, 2, 2]}}}})"),
+      "coordinate_system array 'mesh_type': the name 'mesh_type' is reserved for array 'mesh' "
+      "(uniform_point_coordinates)",
+      "" },
+    { "custom value named as a cartesian product's axis",
+      RawModel(units, R"({"array_type": "custom", "name": "test/units", "arrays": {
+                  "mesh": {"array_type": "cartesian_product",
+                    "x_array": {"array_type": "basic", "data_source": "source", "variable": "f"},
+                    "y_array": {"array_type": "basic", "data_source": "source", "variable": "f"},
+                    "z_array": {"array_type": "basic", "data_source": "source", "variable": "f"}}},
+                  "values": {"mesh_y_values": 1}})"),
+      "coordinate_system value 'mesh_y_values': the name 'mesh_y_values' is reserved for array "
+      "'mesh' (cartesian_product)",
+      "" },
+    { "custom value named as a composite array's number of components",
+      RawModel(units, R"({"array_type": "custom", "name": "test/units", "arrays": {
+                  "mesh": {"array_type": "composite",
+                    "x_array": {"array_type": "basic", "data_source": "source", "variable": "f"},
+                    "y_array": {"array_type": "basic", "data_source": "source", "variable": "f"},
+                    "z_array": {"array_type": "basic", "data_source": "source", "variable": "f"}}},
+                  "values": {"mesh_z_values_num_components": 1}})"),
+      "coordinate_system value 'mesh_z_values_num_components': the name "
+      "'mesh_z_values_num_components' is reserved for array 'mesh' (composite)",
       "" },
     { "custom value named with a path",
       RawModel(units, R"({"array_type": "custom", "name": "test/units",

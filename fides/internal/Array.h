@@ -134,6 +134,14 @@ private:
   std::string ArrayType;
 };
 
+/// The names an array of the given \c array_type can write in the node of
+/// one of its blocks (\c Read, \c Emit), with those a consumer may add
+/// next to a buffer (\c _type_hint): what a custom type, which holds its
+/// arrays next to each other, must keep free for the array. Empty for an
+/// \c array_type that is not an array's. Keep it in step with the
+/// functions that write the blocks.
+std::vector<std::string> BlockChildNames(const std::string& arrayType);
+
 /// \brief Data model object for array handles.
 ///
 /// \c fides::datamodel::Array is responsible of creating
