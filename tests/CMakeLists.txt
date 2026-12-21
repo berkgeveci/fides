@@ -193,6 +193,31 @@ add_executable(test-ir-decode test-ir-decode.cxx)
 target_link_libraries(test-ir-decode PRIVATE fides conduit::conduit ${MPI_LIBS})
 add_test(NAME test-ir-decode COMMAND test-ir-decode)
 
+# Custom types and partitioning on the IR alone, from the XGC and GTC files.
+add_executable(test-custom-types test-custom-types.cxx)
+target_compile_definitions(test-custom-types PRIVATE ${MPI_DEFS})
+target_link_libraries(test-custom-types PRIVATE fides conduit::conduit ${MPI_LIBS})
+add_test(NAME test-custom-types COMMAND test-custom-types ${CMAKE_CURRENT_SOURCE_DIR}/data)
+
+# Partitioning over several steps (static partitioned arrays, random access
+# and step by step) on BP files the test writes, and GetCustomTypes, GX and
+# the writer's refusal on the test data.
+fides_add_ir_test(test-custom-partitioning ARGS ${CMAKE_CURRENT_SOURCE_DIR}/data WORKDIR)
+if(ADIOS2_HAVE_SST)
+  add_test(NAME test-custom-partitioning-sst
+    COMMAND test-custom-partitioning ${CMAKE_CURRENT_SOURCE_DIR}/data sst)
+  set_tests_properties(test-custom-partitioning-sst PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-custom-partitioning-sst)
+endif()
+if(FIDES_USE_MPI)
+  add_test(NAME test-custom-partitioning-mpi
+    COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_EXTRA_FLAGS}
+      ${MPIEXEC_NUMPROC_FLAG} 2 $<TARGET_FILE:test-custom-partitioning>
+      ${CMAKE_CURRENT_SOURCE_DIR}/data mpi)
+  set_tests_properties(test-custom-partitioning-mpi PROPERTIES TIMEOUT 120)
+  fides_test_workdir(test-custom-partitioning-mpi)
+endif()
+
 # Public IR container (fides::OutputBuilder) in isolation; no backend needed.
 add_executable(test-ir-builder test-ir-builder.cxx)
 target_compile_definitions(test-ir-builder PRIVATE ${MPI_DEFS})
@@ -319,6 +344,37 @@ add_test(NAME validate-xgc-multiblock
   COMMAND validate-schema
   ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
   ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc-multiblock.json)
+add_test(NAME validate-xgc-psi-points
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-xgc-psi-points.json)
+add_test(NAME validate-gtc
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-gtc.json)
+add_test(NAME validate-gx
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-gx.json)
+add_test(NAME validate-gx-min-only
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${CMAKE_CURRENT_SOURCE_DIR}/test-gx-min-only.json)
+add_test(NAME validate-xgc-reader-example
+  COMMAND validate-schema
+  ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+  ${PROJECT_SOURCE_DIR}/examples/xgc/xgc-reader.json)
+# Data models the reader refuses (or whose keys it ignores, such as
+# "optional" outside a custom object) must not validate either.
+file(GLOB fides_invalid_schemas ${CMAKE_CURRENT_SOURCE_DIR}/schema-invalid/*.json)
+foreach(invalid IN LISTS fides_invalid_schemas)
+  get_filename_component(invalid_name ${invalid} NAME_WE)
+  add_test(NAME validate-invalid-${invalid_name}
+    COMMAND validate-schema
+    ${CMAKE_CURRENT_SOURCE_DIR}/fides-schema.json
+    ${invalid}
+    --invalid)
+endforeach()
 
 add_executable(test-deprecated test-deprecated.cxx)
 target_link_libraries(test-deprecated PRIVATE fides ${MPI_LIBS})

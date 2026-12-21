@@ -85,6 +85,11 @@ struct DataObjectModel
                     const fides::metadata::MetaData& selections,
                     fides::OutputBuilder& builder,
                     conduit::Node& item) = 0;
+
+  /// The names of the custom types (CustomObject) the model uses, such as
+  /// "fides/xgc". Consumers that do not handle them can refuse the data
+  /// model before reading anything.
+  virtual std::set<std::string> GetCustomTypes() const { return {}; }
 };
 
 }

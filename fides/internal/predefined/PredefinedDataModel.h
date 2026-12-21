@@ -42,7 +42,7 @@ public:
   /// Generate and return the DOM. The optional print argument
   /// prints the JSON to stdout if true. Specific data models can
   /// override this if they need to add additional objects to the DOM
-  /// (e.g., XGC adds a 'number_of_planes' object).
+  /// (e.g., XGC adds a 'partitioning' object).
   virtual rapidjson::Document& GetDOM(bool print = false);
 
   void SetFieldsToWrite(const std::set<std::string>& fieldsToWrite)

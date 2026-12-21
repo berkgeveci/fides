@@ -63,24 +63,6 @@ void SetDoubleTriple(conduit::Node& node, const double v[3])
   node.set(v, 3);
 }
 
-void EmitCustom(fides::OutputBuilder& builder,
-                conduit::Node& node,
-                const std::string& type,
-                const conduit::Node& scalars,
-                const std::map<std::string, fides::Buffer>& arrays)
-{
-  for (conduit::index_t i = 0; i < scalars.number_of_children(); ++i)
-  {
-    const conduit::Node& child = scalars.child(i);
-    node[child.name()] = child;
-  }
-  node["type"] = type;
-  for (const auto& kv : arrays)
-  {
-    builder.BindBuffer(node, kv.first, kv.second);
-  }
-}
-
 DataModelBase::ReadCacheKey::ReadCacheKey(const fides::metadata::MetaData& selections,
                                           bool isStatic,
                                           fides::io::IsVector isItVector)
@@ -111,6 +93,66 @@ bool DataModelBase::ReadCacheKey::operator==(const ReadCacheKey& other) const
     (this->StepSelection == other.StepSelection) &&
     (this->GroupSelection == other.GroupSelection) &&
     (this->ReadAsMultiBlock == other.ReadAsMultiBlock) && (this->IsVector == other.IsVector);
+}
+
+bool DataModelBase::HasVariable(const std::unordered_map<std::string, std::string>& paths,
+                                DataSourcesType& sources,
+                                const fides::metadata::MetaData& selections)
+{
+  if (this->DataSourceName.empty() || this->VariableName.empty())
+  {
+    return true;
+  }
+  // Read step by step, the steps after the one a static variable was read
+  // in need not hold it: they use the cached value.
+  if (this->IsStatic && this->HasCachedRead(paths, sources, selections))
+  {
+    return true;
+  }
+  const auto& ds = sources[this->DataSourceName];
+  ds->OpenSource(paths, this->DataSourceName);
+  try
+  {
+    if (ds->GetBackendType() == fides::io::DataSourceBackend::ADIOS)
+    {
+      // The variable's blocks in the step the read is for, chosen as the
+      // read chooses it: GetNumberOfBlocks counts those of the engine's
+      // current step, which in random access is not the selected one. A
+      // static variable is read from the first step that holds it.
+      fides::metadata::MetaData stepSelections = selections;
+      stepSelections.Remove(fides::keys::BLOCK_SELECTION());
+      stepSelections.Remove(fides::keys::READ_AS_MULTIBLOCK());
+      if (this->IsStatic)
+      {
+        stepSelections.Remove(fides::keys::STEP_SELECTION());
+      }
+      return !ds->GetVariableDimensions(
+                  this->VariableName, stepSelections, fides::FieldAssociation::Cells)
+                .empty();
+    }
+    // A Conduit node has no steps.
+    std::string groupName;
+    if (selections.Has(fides::keys::GROUP_SELECTION()))
+    {
+      groupName = selections.Get<fides::metadata::String>(fides::keys::GROUP_SELECTION()).Data;
+    }
+    return ds->GetNumberOfBlocks(this->VariableName, groupName) > 0;
+  }
+  catch (const std::exception&)
+  {
+    // The source has something under that name it cannot count blocks of
+    // (a Conduit scalar has data but no shape): the read decides.
+    return true;
+  }
+}
+
+bool DataModelBase::HasCachedRead(const std::unordered_map<std::string, std::string>&,
+                                  DataSourcesType&,
+                                  const fides::metadata::MetaData& selections)
+{
+  // Values (ValueBase) cache with IsVector::Auto.
+  return this->IsStatic && !this->Cache.empty() &&
+    (this->CacheKey == ReadCacheKey(selections, true, fides::io::IsVector::Auto));
 }
 
 std::vector<fides::RawArray> DataModelBase::ReadSelf(

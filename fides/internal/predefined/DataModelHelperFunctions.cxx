@@ -122,37 +122,6 @@ void CreateArrayCartesianProduct(rapidjson::Document::AllocatorType& allocator,
   parent.AddMember("z_array", zArr, allocator);
 }
 
-void CreateArrayXGCCoordinates(rapidjson::Document::AllocatorType& allocator,
-                               rapidjson::Value& parent,
-                               const std::string& dataSource,
-                               const std::string& variable)
-{
-  parent.AddMember("array_type", "xgc_coordinates", allocator);
-
-  rapidjson::Value ds = SetString(allocator, dataSource);
-  parent.AddMember("data_source", ds, allocator);
-
-  rapidjson::Value var = SetString(allocator, variable);
-  parent.AddMember("variable", var, allocator);
-
-  parent.AddMember("static", true, allocator);
-  parent.AddMember("is_cylindrical", false, allocator);
-}
-
-void CreateArrayXGCField(rapidjson::Document::AllocatorType& allocator,
-                         rapidjson::Value& parent,
-                         const std::string& dataSource,
-                         const std::string& variable)
-{
-  parent.AddMember("array_type", "xgc_field", allocator);
-
-  rapidjson::Value ds = SetString(allocator, dataSource);
-  parent.AddMember("data_source", ds, allocator);
-
-  rapidjson::Value var = SetString(allocator, variable);
-  parent.AddMember("variable", var, allocator);
-}
-
 void CreateValueVariableDimensions(rapidjson::Document::AllocatorType& allocator,
                                    rapidjson::Value& parent,
                                    const std::string& source,
@@ -235,16 +204,44 @@ rapidjson::Document CreateFieldArrayDoc(const std::string& variable,
 {
   rapidjson::Document d;
   d.SetObject();
+  auto& allocator = d.GetAllocator();
   rapidjson::Value arrObj(rapidjson::kObjectType);
-  CreateArrayBasic(d.GetAllocator(), arrObj, source, variable, false, arrayType, isVector);
+  // XGC files list their per-plane variables with the array type
+  // "xgc_field" (and GTC files with "gtc_field"). Those are plain arrays
+  // now, which a partitioned data model reads per unit group (distribution
+  // "auto"). Their blocks are 1 x N slabs of planes, which "auto" would
+  // take for one tuple of N components: they are read as scalars unless
+  // the file says otherwise.
+  const bool fusionField = arrayType == "xgc_field" || arrayType == "gtc_field";
+  const std::string fieldIsVector =
+    fusionField && (isVector.empty() || isVector == "auto") ? "false" : isVector;
+  CreateArrayBasic(
+    allocator, arrObj, source, variable, false, fusionField ? "basic" : arrayType, fieldIsVector);
   if (arrayType == "xgc_field" && variable == "dpot")
   {
-    rapidjson::Value fieldFollowing(rapidjson::kObjectType);
-    fieldFollowing.AddMember("forward_data_source", "ff_hdp_fwd", d.GetAllocator());
-    fieldFollowing.AddMember("reverse_data_source", "ff_hdp_rev", d.GetAllocator());
-    arrObj.AddMember("field_following", fieldFollowing, d.GetAllocator());
+    // XGC's dpot is interpolated along the field lines with the mapping
+    // tables of the ff_hdp_fwd / ff_hdp_rev sources: it reads the plane
+    // after the partition's last one too, and carries the tables in a
+    // custom block for the Viskores importer.
+    arrObj.AddMember("extra_units", 1, allocator);
+    rapidjson::Value custom(rapidjson::kObjectType);
+    custom.AddMember("name", "fides/xgc_field_following", allocator);
+    rapidjson::Value arrays(rapidjson::kObjectType);
+    auto addTable = [&](const char* key, const char* dataSource, const char* var) {
+      rapidjson::Value table(rapidjson::kObjectType);
+      CreateArrayBasic(allocator, table, dataSource, var, true);
+      table.AddMember("is_vector", "false", allocator);
+      table.AddMember("distribution", "shared", allocator);
+      arrays.AddMember(rapidjson::StringRef(key), table, allocator);
+    };
+    addTable("forward_indices", "ff_hdp_fwd", "eindex");
+    addTable("forward_weights", "ff_hdp_fwd", "value");
+    addTable("reverse_indices", "ff_hdp_rev", "eindex");
+    addTable("reverse_weights", "ff_hdp_rev", "value");
+    custom.AddMember("arrays", arrays, allocator);
+    d.AddMember("custom", custom, allocator);
   }
-  d.AddMember("array", arrObj, d.GetAllocator());
+  d.AddMember("array", arrObj, allocator);
 
   return d;
 }

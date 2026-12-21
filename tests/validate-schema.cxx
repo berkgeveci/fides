@@ -18,9 +18,13 @@
 
 int main(int argc, char* argv[])
 {
-  if (argc != 3)
+  // With --invalid, the input must open and fail validation: a data model
+  // the reader refuses must not validate either.
+  const bool expectInvalid = argc == 4 && std::string(argv[3]) == "--invalid";
+  if (argc != 3 && !expectInvalid)
   {
-    std::cerr << "Usage: " << std::string(argv[0]) << " schema.json input.json" << std::endl;
+    std::cerr << "Usage: " << std::string(argv[0]) << " schema.json input.json [--invalid]"
+              << std::endl;
     return EXIT_FAILURE;
   }
 
@@ -34,6 +38,11 @@ int main(int argc, char* argv[])
   if (!validator.Validate())
   {
     std::cerr << "Validation failed" << std::endl;
+    return expectInvalid ? EXIT_SUCCESS : EXIT_FAILURE;
+  }
+  if (expectInvalid)
+  {
+    std::cerr << std::string(argv[2]) << " validates, but it should not" << std::endl;
     return EXIT_FAILURE;
   }
 

@@ -82,6 +82,14 @@ public:
                                                       const fides::metadata::MetaData& selections,
                                                       ReadMode mode = ReadMode::Deferred) override;
 
+  /// The selected blocks as one array of the number of components \c isit
+  /// decides (see \c DataSource). The overload without \c isit reads
+  /// scalars.
+  std::vector<fides::RawArray> ReadMultiBlockVariable(const std::string& varName,
+                                                      const fides::metadata::MetaData& selections,
+                                                      IsVector isit,
+                                                      ReadMode mode = ReadMode::Deferred) override;
+
   std::vector<fides::RawArray> GetScalarVariable(
     const std::string& varName,
     const fides::metadata::MetaData& selections) override;

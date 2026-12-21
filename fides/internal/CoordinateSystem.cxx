@@ -18,12 +18,19 @@ namespace datamodel
 void CoordinateSystem::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
   this->Array.reset();
+  if (this->ObjectName.empty())
+  {
+    this->ObjectName = "coordinate_system";
+  }
   if (!json.HasMember("array") || !json["array"].IsObject())
   {
     throw std::runtime_error(this->ObjectName + " must provide an array object.");
   }
   this->Array = std::make_shared<fides::datamodel::Array>();
-  this->Array->ObjectName = "array";
+  // The array's messages name the coordinate system: "coordinate_system must
+  // provide a data_source", "coordinate_system array 'x' could not be read".
+  this->Array->ObjectName = this->ObjectName;
+  this->Array->AllowCustom = true;
   this->Array->ProcessJSON(json["array"], sources);
 }
 
@@ -91,9 +98,18 @@ void CoordinateSystem::Emit(const std::unordered_map<std::string, std::string>& 
   this->WrapArrays(arrays, blocks);
 }
 
+void CoordinateSystem::SetPartitioning(const std::shared_ptr<UnitPartitioning>& partitioning)
+{
+  this->DataModelBase::SetPartitioning(partitioning);
+  if (this->Array)
+  {
+    this->Array->SetPartitioning(partitioning);
+  }
+}
+
 void CoordinateSystem::WrapArrays(const conduit::Node& arrays, conduit::Node& blocks)
 {
-  // Coordinate arrays (uniform, rectilinear, composite, fusion) emit a
+  // Coordinate arrays (uniform, rectilinear, composite, custom) emit a
   // complete coordinate_system node with a "type". A plain array
   // ("array_type": "basic") emits only its values: wrap it as the "array"
   // coordinate system. An empty block of the file is a typed zero-length

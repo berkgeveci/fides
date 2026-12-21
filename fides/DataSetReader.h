@@ -15,6 +15,7 @@
 #include <fides/MetaData.h>
 
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
 
@@ -179,6 +180,16 @@ public:
   /// before any data is read, so a backend can build its hierarchy UI
   /// first. Empty node when the schema declares no assembly.
   const conduit::Node& GetSchemaAssembly() const;
+
+  /// The custom types the data model uses ("fides/xgc", ...; see
+  /// docs/dev/ir.md, "Custom types"), from every dataset of the schema.
+  /// Available right after construction, except for the field-following
+  /// type of the predefined XGC model, which comes from the file's field
+  /// attributes and is listed once ReadMetaData has read them. A consumer
+  /// that does not handle these types should refuse the data model up
+  /// front; VTK does, since the fusion types are read only by the Viskores
+  /// importer.
+  std::set<std::string> GetCustomTypes() const;
 
   /// When reading in streaming mode, this method has to be called before
   /// reading any meta-data or heavy data. It will also move the reader

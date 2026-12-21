@@ -11,6 +11,7 @@
 #include <fides/internal/Value.h>
 
 #include <algorithm>
+#include <functional>
 
 namespace fides
 {
@@ -86,6 +87,13 @@ std::set<std::string> Value::GetGroupNames(
   DataSourcesType& sources)
 {
   return this->ValueImpl->GetGroupNames(paths, sources);
+}
+
+bool Value::HasVariable(const std::unordered_map<std::string, std::string>& paths,
+                        DataSourcesType& sources,
+                        const fides::metadata::MetaData& selections)
+{
+  return this->ValueImpl->HasVariable(paths, sources, selections);
 }
 
 void ValueVariableDimensions::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
@@ -201,8 +209,11 @@ std::vector<fides::RawArray> ValueArray::Read(
   fides::io::ReadMode /*mode*/)
 {
   auto raw = fides::AllocateRawArray<double>(this->Values.size());
-  std::memcpy(
-    raw.GetWritePointer<double>(), this->Values.data(), this->Values.size() * sizeof(double));
+  if (!this->Values.empty())
+  {
+    std::memcpy(
+      raw.GetWritePointer<double>(), this->Values.data(), this->Values.size() * sizeof(double));
+  }
 
   std::vector<fides::RawArray> retVal;
   retVal.push_back(std::move(raw));
@@ -218,6 +229,34 @@ std::set<std::string> ValueScalar::GetGroupNames(
   return ds->GetGroupNames(this->VariableName);
 }
 
+std::vector<fides::RawArray> ValueBase::ReadStepOrStatic(
+  const fides::metadata::MetaData& selections,
+  const std::function<std::vector<fides::RawArray>(const fides::metadata::MetaData&)>& read)
+{
+  // A value is read in the selected step. A static one does not change
+  // between steps: it is read from the first step that holds it, which need
+  // not be the selected step (it may have been written only once), and kept
+  // for the steps after it when reading step by step.
+  if (!this->IsStatic)
+  {
+    return read(selections);
+  }
+  const DataModelBase::ReadCacheKey cacheKey(selections, true, fides::io::IsVector::Auto);
+  if (!this->Cache.empty() && (this->CacheKey == cacheKey))
+  {
+    return this->Cache;
+  }
+  fides::metadata::MetaData firstStep = selections;
+  firstStep.Remove(fides::keys::STEP_SELECTION());
+  auto arrays = read(firstStep);
+  if (!arrays.empty())
+  {
+    this->Cache = arrays;
+    this->CacheKey = cacheKey;
+  }
+  return arrays;
+}
+
 std::vector<fides::RawArray> ValueScalar::Read(
   const std::unordered_map<std::string, std::string>& paths,
   DataSourcesType& sources,
@@ -226,7 +265,9 @@ std::vector<fides::RawArray> ValueScalar::Read(
 {
   const auto& ds = sources[this->DataSourceName];
   ds->OpenSource(paths, this->DataSourceName);
-  return ds->GetScalarVariable(this->VariableName, selections);
+  return this->ReadStepOrStatic(selections, [&](const fides::metadata::MetaData& stepSelections) {
+    return ds->GetScalarVariable(this->VariableName, stepSelections);
+  });
 }
 
 std::vector<fides::RawArray> ValueArrayVariable::Read(
@@ -237,7 +278,9 @@ std::vector<fides::RawArray> ValueArrayVariable::Read(
 {
   const auto& ds = sources[this->DataSourceName];
   ds->OpenSource(paths, this->DataSourceName);
-  return ds->ReadVariable(this->VariableName, selections, fides::io::IsVector::Auto, mode);
+  return this->ReadStepOrStatic(selections, [&](const fides::metadata::MetaData& stepSelections) {
+    return ds->ReadVariable(this->VariableName, stepSelections, fides::io::IsVector::Auto, mode);
+  });
 }
 
 size_t ValueArrayVariable::GetNumberOfBlocks(

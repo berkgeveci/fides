@@ -167,6 +167,11 @@ CellGridModel::~CellGridModel() = default;
 
 void CellGridModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType& sources)
 {
+  if (root.HasMember("partitioning"))
+  {
+    throw std::runtime_error("partitioning is not supported in a cell grid: it is only supported "
+                             "with a custom coordinate system and a custom cell set.");
+  }
   if (!root.HasMember("cell_attributes") || !root["cell_attributes"].IsArray())
   {
     throw std::runtime_error("cell_grid model is missing required cell_attributes array.");

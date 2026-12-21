@@ -126,9 +126,9 @@ Buffer FlatBufferFromNode(const OutputBuilder& builder,
   return buffer;
 }
 
-bool IsFusionType(const std::string& type)
+bool IsCustomType(const std::string& type)
 {
-  return type.rfind("fides/", 0) == 0;
+  return type.find('/') != std::string::npos;
 }
 
 } // namespace fides

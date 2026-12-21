@@ -15,8 +15,6 @@
 #include <fides/internal/ReadPlan.h>
 #include <fides/internal/Value.h>
 
-#include <fides/internal/XGCCommon.h>
-
 #include <cstdint>
 
 namespace fides
@@ -136,6 +134,14 @@ private:
   std::string ArrayType;
 };
 
+/// The names an array of the given \c array_type can write in the node of
+/// one of its blocks (\c Read, \c Emit), with those a consumer may add
+/// next to a buffer (\c _type_hint): what a custom type, which holds its
+/// arrays next to each other, must keep free for the array. Empty for an
+/// \c array_type that is not an array's. Keep it in step with the
+/// functions that write the blocks.
+std::vector<std::string> BlockChildNames(const std::string& arrayType);
+
 /// \brief Data model object for array handles.
 ///
 /// \c fides::datamodel::Array is responsible of creating
@@ -189,6 +195,11 @@ struct Array : public DataModelBase
   std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
                                       DataSourcesType&);
 
+  /// Forwards to the internal ArrayBase subclass.
+  bool HasVariable(const std::unordered_map<std::string, std::string>& paths,
+                   DataSourcesType& sources,
+                   const fides::metadata::MetaData& selections) override;
+
   bool GetBlockSelectionForSpatialBounds(const std::unordered_map<std::string, std::string>& paths,
                                          DataSourcesType& sources,
                                          const fides::metadata::MetaData& selections,
@@ -199,6 +210,13 @@ struct Array : public DataModelBase
                       DataSourcesType& sources,
                       const fides::metadata::MetaData& selections,
                       std::vector<std::pair<double, double>>& ranges);
+
+  void SetPartitioning(const std::shared_ptr<UnitPartitioning>& partitioning) override;
+
+  /// Whether \c ProcessJSON accepts \c "array_type": "custom". Only the
+  /// array of a coordinate system is custom: a cell set has its own custom
+  /// type and a field its custom block, and custom arrays do not nest.
+  bool AllowCustom = false;
 
 private:
   /// The specialized array, or a clear error for the placeholder of a
@@ -212,7 +230,17 @@ private:
 
 /// \brief Class to read array objects.
 ///
-/// \c ArrayBasic reads arrays with basic storage.
+/// \c ArrayBasic reads arrays with basic storage: one IR block per ADIOS
+/// block. In a data model with a \c partitioning (Partitioning.h), it reads
+/// per partition instead, as its \c distribution says:
+///
+/// - \c "partitioned": the array has one ADIOS block per unit. A partition
+///   reads the blocks of its units, plus \c extra_units more, as one
+///   buffer, and records them as \c values_units {start, count}.
+/// - \c "shared": the whole array is read once and bound in every
+///   partition.
+/// - \c "auto" (the default): partitioned when the array has as many
+///   blocks as there are units, shared otherwise.
 struct ArrayBasic : public ArrayBase
 {
   void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
@@ -261,6 +289,12 @@ struct ArrayBasic : public ArrayBase
                       const fides::metadata::MetaData& selections,
                       std::vector<std::pair<double, double>>& ranges) override;
 
+  /// With a partitioning, a shared array is cached whole and a partitioned
+  /// one per list of units: every selected partition's units must be.
+  bool HasCachedRead(const std::unordered_map<std::string, std::string>& paths,
+                     DataSourcesType& sources,
+                     const fides::metadata::MetaData& selections) override;
+
 private:
   /// Build the \c ReadRequest this ArrayBasic would issue for a given
   /// selections snapshot. Shared by \c CollectReadRequests and
@@ -268,10 +302,54 @@ private:
   /// to the one looked up in emit phase.
   ReadRequest MakeReadRequest(const fides::metadata::MetaData& selections) const;
 
+  /// The partitioned or shared read of a data model with a partitioning.
+  void ReadDistributed(const std::unordered_map<std::string, std::string>& paths,
+                       DataSourcesType& sources,
+                       const fides::metadata::MetaData& selections,
+                       OutputBuilder& builder,
+                       conduit::Node& blocks);
+
+  /// Reads the blocks of \c unitSelections (one partition's units) as one
+  /// array. A static array is read from the first step that holds it, as
+  /// \c ReadSelf does, and kept per list of units.
+  std::vector<fides::RawArray> ReadUnits(const std::unordered_map<std::string, std::string>& paths,
+                                         DataSourcesType& sources,
+                                         const fides::metadata::MetaData& unitSelections);
+
+  /// Errors when \c distribution or \c extra_units is given in a data
+  /// model without a partitioning.
+  void CheckNoDistribution() const;
+
+  enum class DistributionType
+  {
+    Unspecified,
+    Auto,
+    Shared,
+    Partitioned
+  };
+
   fides::io::IsVector IsVector = fides::io::IsVector::Auto;
+
+  /// How a partition's units are read: as \c is_vector says ("auto" by
+  /// default), as a shared array is.
+  fides::io::IsVector UnitsIsVector() const { return this->IsVector; }
 
   std::vector<std::optional<fides::metadata::SpatialBounds>> SpatialBoundsCache;
   std::optional<ReadCacheKey> SpatialBoundsCacheKey;
+
+  DistributionType Distribution = DistributionType::Unspecified;
+  int64_t ExtraUnits = 0;
+
+  /// For a static array: the partitions' reads, per list of units.
+  std::vector<std::pair<ReadCacheKey, std::vector<fides::RawArray>>> UnitsCache;
+  /// For a static array with the auto distribution: whether it was found
+  /// partitioned, per group. Decided once, as the steps after the first
+  /// that holds it may not have it.
+  std::map<std::string, bool> StaticIsPartitioned;
+  /// For a static array with the partitioned distribution: the blocks of
+  /// the step it was first read from, per group, which every later read is
+  /// checked against.
+  std::map<std::string, size_t> StaticNumberOfBlocks;
 };
 
 /// \brief Class to create uniform point coordinates.
@@ -399,205 +477,6 @@ struct ArrayComposite : public ArrayCartesianProduct
             conduit::Node& blocks) override;
 };
 
-/// \brief Class for handling XGC data and contains common functionality
-/// for handling both XGC coordinates and fields.
-struct ArrayXGC : public ArrayBase
-{
-  ArrayXGC();
-
-  /// Returns the number of blocks in the underlying variable inside the given group.
-  /// Used by the reader to provide meta-data on blocks.
-  size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
-                           DataSourcesType& sources,
-                           const std::string& groupName = "") override;
-
-  /// Used by the reader to provide group names
-  std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
-                                      DataSourcesType&) override
-  {
-    /// No groups.
-    return {};
-  }
-
-protected:
-  std::unique_ptr<XGCCommon> CommonImpl;
-  int64_t NumberOfPlanes = -1;
-  int64_t NumberOfCoordinatePlanes = -1;
-  bool EngineChecked = false;
-
-  /// Ensures that the inline engine isn't being used since it's not
-  /// supported for XGC
-  void CheckEngineType(const std::unordered_map<std::string, std::string>& paths,
-                       DataSourcesType& sources,
-                       std::string& dataSourceName);
-
-  /// Gets the shape of the variable
-  std::vector<size_t> GetShape(const std::unordered_map<std::string, std::string>& paths,
-                               DataSourcesType& sources,
-                               const std::string& groupName = "");
-};
-
-/// \brief Class to read \c ArrayXGCCoordinates objects.
-struct ArrayXGCCoordinates : public ArrayXGC
-{
-  /// Overridden to handle ArrayXGCCoordinates specific items.
-  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
-
-  /// Reads and appends the per-block IR nodes.
-  void Read(const std::unordered_map<std::string, std::string>& paths,
-            DataSourcesType& sources,
-            const fides::metadata::MetaData& selections,
-            OutputBuilder& builder,
-            conduit::Node& blocks) override;
-
-  /// Sets the XGC coordinate arrays on the DataSets.
-private:
-  bool IsCylindrical = true;
-};
-
-/// \brief Class to read \c ArrayXGCField objects.
-struct ArrayXGCField : public ArrayXGC
-{
-  /// Overridden to process optional XGC field-following interpolation data.
-  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
-
-  /// Reads and appends the per-block IR nodes.
-  void Read(const std::unordered_map<std::string, std::string>& paths,
-            DataSourcesType& sources,
-            const fides::metadata::MetaData& selections,
-            OutputBuilder& builder,
-            conduit::Node& blocks) override;
-
-private:
-  /// If Is2DField, then that means the variable is duplicated for each plane
-  /// If false, then each plane has its own set of values.
-  bool Is2DField = true;
-  bool FieldDimsChecked = false;
-  bool UseFieldFollowingMapping = false;
-  bool MappingDataRequested = false;
-  std::string ForwardMappingDataSource;
-  std::string ReverseMappingDataSource;
-  std::string MappingIndexVariable = "eindex";
-  std::string MappingWeightVariable = "value";
-  /// Field-following mapping tables (static across steps).
-  fides::RawArray ForwardMappingIndices;
-  fides::RawArray ForwardMappingWeights;
-  fides::RawArray ReverseMappingIndices;
-  fides::RawArray ReverseMappingWeights;
-};
-
-/// \brief Class to read \c ArrayGTCCoordinates objects.
-struct ArrayGTCCoordinates : public ArrayBase
-{
-  /// Overridden to handle ArrayXGCCoordinates specific items.
-  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
-
-  /// Reads and appends the per-block IR nodes.
-  void Read(const std::unordered_map<std::string, std::string>& paths,
-            DataSourcesType& sources,
-            const fides::metadata::MetaData& selections,
-            OutputBuilder& builder,
-            conduit::Node& blocks) override;
-
-  /// Returns the number of blocks in the underlying variable inside the given group.
-  /// Used by the reader to provide meta-data on blocks.
-  /// Uses the number of blocks in the first (x) array.
-  size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>& paths,
-                           DataSourcesType& sources,
-                           const std::string& groupName = "") override;
-
-  /// Returns the groups that have the underlying Array variable.
-  /// Used by the reader to provide group names
-  std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
-                                      DataSourcesType&) override;
-
-private:
-  std::unique_ptr<ArrayBasic> XArray = nullptr;
-  std::unique_ptr<ArrayBasic> YArray = nullptr;
-  std::unique_ptr<ArrayBasic> ZArray = nullptr;
-};
-
-/// \brief Class to read \c ArrayGTCField objects.
-struct ArrayGTCField : public ArrayBase
-{
-  /// Reads and appends the per-block IR nodes.
-  void Read(const std::unordered_map<std::string, std::string>& paths,
-            DataSourcesType& sources,
-            const fides::metadata::MetaData& selections,
-            OutputBuilder& builder,
-            conduit::Node& blocks) override;
-
-  /// Returns the number of blocks in the underlying variable inside the given group
-  /// Used by the reader to provide meta-data on blocks.
-  /// For GTC, there are always only 1 block.
-  size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>&,
-                           DataSourcesType&,
-                           const std::string& = "") override
-  {
-    return 1;
-  }
-
-  /// Returns the groups that have the underlying Array variable.
-  /// Used by the reader to provide group names
-  std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
-                                      DataSourcesType&) override;
-};
-
-
-/// \brief Class to read \c ArrayGXCoordinates objects.
-struct ArrayGXCoordinates : public ArrayBase
-{
-  /// Overridden to handle ArrayXGCCoordinates specific items.
-  void ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources) override;
-
-  /// Reads and appends the per-block IR nodes.
-  void Read(const std::unordered_map<std::string, std::string>& paths,
-            DataSourcesType& sources,
-            const fides::metadata::MetaData& selections,
-            OutputBuilder& builder,
-            conduit::Node& blocks) override;
-
-  /// Returns the number of blocks in the underlying variable inside the given group.
-  /// Used by the reader to provide meta-data on blocks.
-  /// Uses the number of blocks in the first (x) array.
-  size_t GetNumberOfBlocks(const std::unordered_map<std::string, std::string>&,
-                           DataSourcesType&,
-                           const std::string&) override
-  {
-    return 1;
-  }
-
-  /// Returns the groups that have the underlying Array variable.
-  /// Used by the reader to provide group names
-  std::set<std::string> GetGroupNames(const std::unordered_map<std::string, std::string>&,
-                                      DataSourcesType&) override
-  {
-    return std::set<std::string>();
-  }
-
-private:
-  void ProcessJSONHelper(const rapidjson::Value& json,
-                         DataSourcesType& sources,
-                         const std::string& varName,
-                         std::unique_ptr<ArrayBasic>& array);
-
-  int64_t NumTheta = 10;
-  int64_t NumZeta = 10;
-  bool FullTorus = true;
-  bool ThetaZeroMid = false;
-  bool ZetaZeroMid = false;
-  int64_t SurfaceMaxIdx = -1;
-  int64_t SurfaceMinIdx = -1;
-
-  std::unique_ptr<ArrayBasic> CoordPoints = nullptr;
-  std::unique_ptr<ArrayBasic> RMNC = nullptr;
-  std::unique_ptr<ArrayBasic> ZMNS = nullptr;
-  std::unique_ptr<ArrayBasic> LMNS = nullptr;
-  std::unique_ptr<ArrayBasic> XM = nullptr;
-  std::unique_ptr<ArrayBasic> XN = nullptr;
-  std::unique_ptr<ArrayBasic> nfp = nullptr;
-  std::unique_ptr<ArrayBasic> phi = nullptr;
-};
 }
 }
 

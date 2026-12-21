@@ -95,15 +95,96 @@ void Field::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
   {
     throw std::runtime_error(this->ObjectName + " must provide an array object.");
   }
+  this->RefuseCustomArray(json["array"]);
   this->Array = std::make_shared<fides::datamodel::Array>();
   this->Array->ObjectName = "array";
   if (this->WildcardField)
   {
+    // The fields a wildcard expands to are made from the attributes of the
+    // file, which do not carry the block.
+    if (json.HasMember("custom"))
+    {
+      throw std::runtime_error("The wildcard field '" + this->Name +
+                               "' has a custom block, which wildcard fields do not support: list "
+                               "the field with its custom block explicitly.");
+    }
     this->Array->CreatePlaceholder(json["array"], sources);
   }
   else
   {
     this->Array->ProcessJSON(json["array"], sources);
+  }
+  this->ProcessCustom(json, sources);
+}
+
+void Field::RefuseCustomArray(const rapidjson::Value& array) const
+{
+  if (array.IsObject() && array.HasMember("array_type") && array["array_type"].IsString() &&
+      std::string(array["array_type"].GetString()) == "custom")
+  {
+    throw std::runtime_error("field '" + this->Name +
+                             "': its array cannot be \"array_type\": \"custom\": put the "
+                             "field's custom data in its custom block.");
+  }
+}
+
+void Field::ProcessCustom(const rapidjson::Value& json, DataSourcesType& sources)
+{
+  this->Custom.reset();
+  if (!json.HasMember("custom"))
+  {
+    return;
+  }
+  if (!json["custom"].IsObject())
+  {
+    throw std::runtime_error("field '" + this->Name + "': custom must be an object.");
+  }
+  this->Custom = std::make_unique<CustomObject>();
+  this->Custom->ProcessJSON(json["custom"], sources, "field '" + this->Name + "' custom");
+  if (this->Partitioning)
+  {
+    this->Custom->SetPartitioning(this->Partitioning);
+  }
+}
+
+void Field::SetPartitioning(const std::shared_ptr<UnitPartitioning>& partitioning)
+{
+  this->DataModelBase::SetPartitioning(partitioning);
+  if (this->Array)
+  {
+    this->Array->SetPartitioning(partitioning);
+  }
+  if (this->Custom)
+  {
+    this->Custom->SetPartitioning(partitioning);
+  }
+}
+
+void Field::EmitCustom(const std::unordered_map<std::string, std::string>& paths,
+                       DataSourcesType& sources,
+                       const fides::metadata::MetaData& selections,
+                       OutputBuilder& builder,
+                       conduit::Node& blocks)
+{
+  if (!this->Custom || blocks.number_of_children() == 0)
+  {
+    return;
+  }
+  conduit::Node custom;
+  this->Custom->Read(paths, sources, selections, builder, custom);
+  const auto n = custom.number_of_children();
+  if (n != 1 && n != blocks.number_of_children())
+  {
+    throw std::runtime_error("field '" + this->Name + "': its custom block has " +
+                             std::to_string(n) + " blocks for " +
+                             std::to_string(blocks.number_of_children()) + " field blocks.");
+  }
+  for (conduit::index_t i = 0; i < blocks.number_of_children(); ++i)
+  {
+    if (blocks[i].has_child("values"))
+    {
+      MoveNodeInto(custom.child(n == 1 ? 0 : i), blocks[i]["custom"]);
+    }
   }
 }
 
@@ -131,9 +212,11 @@ void Field::ProcessExpandedField(const std::string& name,
     throw std::runtime_error(this->ObjectName + " provided unknown association: " + assoc);
   }
   this->Array.reset();
+  this->RefuseCustomArray(json["array"]);
   this->Array = std::make_shared<fides::datamodel::Array>();
   this->Array->ObjectName = "array";
   this->Array->ProcessJSON(json["array"], sources);
+  this->ProcessCustom(json, sources);
 }
 
 void Field::Read(const std::unordered_map<std::string, std::string>& paths,
@@ -143,6 +226,7 @@ void Field::Read(const std::unordered_map<std::string, std::string>& paths,
                  conduit::Node& blocks)
 {
   this->Array->Read(paths, sources, selections, builder, blocks);
+  this->EmitCustom(paths, sources, selections, builder, blocks);
 }
 
 void Field::CollectReadRequests(const std::unordered_map<std::string, std::string>& paths,
@@ -161,6 +245,7 @@ void Field::Emit(const std::unordered_map<std::string, std::string>& paths,
                  conduit::Node& blocks)
 {
   this->Array->Emit(paths, sources, selections, results, builder, blocks);
+  this->EmitCustom(paths, sources, selections, builder, blocks);
 }
 
 Field::WildcardFieldInfo Field::GetWildcardFieldLists(

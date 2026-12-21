@@ -73,3 +73,4 @@ Since XGC has multiple data sources as well as some special handling for certain
 The attribute ``Fides_Variable_Sources`` should have the source name for each variable in ``Fides_Variable_List``.
 The value for each entry with be either ``mesh`` or ``3d``, depending on whether the variable is contained in the xgc.mesh.bp or xgc.3d.bp data sets, respectively.
 The entries in attribute ``Fides_Variable_Array_Type``, will be ``basic`` if it's a variable that is for a single plane (e.g., ``pot0``) or ``xgc_field`` if it's for all planes (e.g., ``dpot``).
+Fides reads both as basic arrays of the data model's partitioning: an array with one ADIOS block per plane is split among the partitions, any other is shared by all of them.

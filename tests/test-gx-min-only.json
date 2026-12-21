@@ -6,62 +6,70 @@
         "filename_mode": "input"
       }
     ],
-  "coordinate_system" : {
-      "array" : {
-        "array_type" : "gx_coordinates",
-        "xm" : {
-          "array_type" : "basic",
-          "data_source": "source",
-          "variable" : "xm"
+    "coordinate_system": {
+      "array": {
+        "array_type": "custom",
+        "name": "fides/gx",
+        "arrays": {
+          "xm_values": {
+            "array_type": "basic",
+            "data_source": "source",
+            "variable": "xm",
+            "is_vector": "false"
           },
-          "xn" : {
-            "array_type" : "basic",
+          "xn_values": {
+            "array_type": "basic",
             "data_source": "source",
-            "variable" : "xn"
-           },
-          "rmnc" : {
-            "array_type" : "basic",
+            "variable": "xn",
+            "is_vector": "false"
+          },
+          "rmnc_values": {
+            "array_type": "basic",
             "data_source": "source",
-            "variable" : "rmnc"
-           },
-           "zmns" : {
-            "array_type" : "basic",
+            "variable": "rmnc"
+          },
+          "zmns_values": {
+            "array_type": "basic",
             "data_source": "source",
-            "variable" : "zmns"
-           },
-           "lmns" : {
-            "array_type" : "basic",
+            "variable": "zmns"
+          },
+          "lmns_values": {
+            "array_type": "basic",
             "data_source": "source",
-            "variable" : "lmns"
-           },
-           "nfp" : {
-            "array_type" : "basic",
+            "variable": "lmns"
+          },
+          "nfp_values": {
+            "array_type": "basic",
             "data_source": "source",
-            "variable" : "nfp"
-           },
-           "phi" : {
-            "array_type" : "basic",
+            "variable": "nfp",
+            "is_vector": "false"
+          },
+          "phi_values": {
+            "array_type": "basic",
             "data_source": "source",
-            "variable" : "phi"
-           },
-	  "num_theta" : 50,
-	  "num_zeta" : 20,
-    "surface_min_index" : 190
-    }
-  },
+            "variable": "phi",
+            "is_vector": "false"
+          }
+        },
+        "values": {
+          "num_theta": 50,
+          "num_zeta": 20,
+          "surface_min_index": 190
+        }
+      }
+    },
     "cell_set": {
-      "cell_set_type": "gx",
-      "periodic": true,
-      "source" : "source"
+      "cell_set_type": "custom",
+      "name": "fides/gx"
     },
     "fields": [
       {
         "name": "dummy",
         "association": "points",
-        "array" : {
-          "array_type" : "basic",
+        "array": {
+          "array_type": "basic",
           "data_source": "source",
-          "variable" : "dummy"
+          "variable": "dummy"
         }
       }
     ]

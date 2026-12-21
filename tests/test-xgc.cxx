@@ -25,6 +25,8 @@
 
 #include <array>
 #include <cmath>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -376,18 +378,38 @@ static void CheckOptionsOnlyAtImport(const std::string& multiBlockDataModelFile)
     throw std::runtime_error("The XGC IR depends on the fusion options: " + info.to_yaml());
   }
 
-  // Both blocks hold three planes in the IR; the last one holds plane 0
-  // again, which a non-periodic import drops.
+  // Both partitions hold three planes in the IR (their units); the last
+  // one holds plane 0 again, which a non-periodic import drops.
   const conduit::Node& partitions = ir->GetOutputNode()["items"][0]["partitions"];
   for (conduit::index_t p = 0; p < 2; ++p)
   {
-    const conduit::Node& cs = partitions[p]["coordinate_system"];
-    if (cs["num_planes_owned"].to_int64() != 3 || cs["num_blocks"].to_int64() != 2 ||
-        cs["num_stored_planes"].to_int64() != 4 ||
-        partitions[p]["cell_set"].has_child("is_periodic"))
+    const conduit::Node& units = partitions[p]["units"];
+    if (units["start"].to_int64() != 2 * p || units["count"].to_int64() != 3 ||
+        units["total"].to_int64() != 4 || units["partitions"].to_int64() != 2 ||
+        partitions[p]["coordinate_system/type"].as_string() != "fides/xgc")
     {
-      throw std::runtime_error("Unexpected XGC IR: " + cs.to_yaml());
+      throw std::runtime_error("Unexpected XGC IR: " + partitions[p].to_yaml());
     }
+  }
+  // dpot holds the partition's planes and the next one (extra_units: 1).
+  const conduit::Node* dpotNode = nullptr;
+  const conduit::Node& fields = partitions[1]["fields"];
+  for (conduit::index_t k = 0; k < fields.number_of_children(); ++k)
+  {
+    if (fields[k]["name"].as_string() == "dpot")
+    {
+      dpotNode = &fields[k];
+    }
+  }
+  if (dpotNode == nullptr)
+  {
+    throw std::runtime_error("The XGC IR has no dpot field.");
+  }
+  const conduit::Node& dpot = *dpotNode;
+  if (dpot["values_units/start"].to_int64() != 2 || dpot["values_units/count"].to_int64() != 4 ||
+      dpot["custom/type"].as_string() != "fides/xgc_field_following")
+  {
+    throw std::runtime_error("Unexpected XGC dpot IR: " + dpot.to_yaml());
   }
 
   for (const bool periodic : { true, false })
@@ -561,6 +583,131 @@ static void CheckReaderReuse(const std::string& singleBlockDataModelFile,
   }
 }
 
+// The data model declares a field-following field (dpot), so the mesh is
+// rotated by half a plane whether or not dpot is read: leaving it out of
+// FIELDS gives the same points and Phi.
+static void CheckPlaneOffsetWithoutDpot(const std::string& dataModelFile)
+{
+  auto read = [&](bool withDpot) {
+    fides::io::DataSetReader reader(dataModelFile);
+    reader.ReadMetaData();
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+    selections.Set(fides::keys::fusion::ADD_PHI_FIELD(), fides::metadata::Bool(true));
+    if (!withDpot)
+    {
+      fides::metadata::Vector<fides::metadata::FieldInformation> fields;
+      fields.Data.emplace_back("pot0", fides::FieldAssociation::WholeDataSet);
+      selections.Set(fides::keys::FIELDS(), fields);
+    }
+    auto ir = reader.ReadDataSet(selections);
+    const conduit::Node& item = ir->GetOutputNode()["items"][0];
+    bool listed = false;
+    for (conduit::index_t t = 0; t < item["custom_types"].number_of_children(); ++t)
+    {
+      listed |= item["custom_types"][t].as_string() == "fides/xgc_field_following";
+    }
+    if (!listed)
+    {
+      throw std::runtime_error("The XGC item does not list fides/xgc_field_following.");
+    }
+    viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, selections);
+    if (output.GetNumberOfPartitions() != 1)
+      throw std::runtime_error("Expected one XGC partition.");
+    return output.GetPartition(0);
+  };
+  const viskores::cont::DataSet withDpot = read(true);
+  const viskores::cont::DataSet withoutDpot = read(false);
+  if (!withDpot.HasPointField("dpot") || withoutDpot.HasPointField("dpot"))
+    throw std::runtime_error("The FIELDS selection did not leave dpot out.");
+  CheckDataSet(withoutDpot, 4, 4, 0, true);
+  CheckPhiField(withoutDpot, 4, 0);
+  const auto a =
+    withDpot.GetCoordinateSystem().GetData().AsArrayHandle<XGCCoordinates>().ReadPortal();
+  const auto b =
+    withoutDpot.GetCoordinateSystem().GetData().AsArrayHandle<XGCCoordinates>().ReadPortal();
+  const auto phiA = withDpot.GetField("Phi")
+                      .GetData()
+                      .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                      .ReadPortal();
+  const auto phiB = withoutDpot.GetField("Phi")
+                      .GetData()
+                      .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                      .ReadPortal();
+  if (a.GetNumberOfValues() != b.GetNumberOfValues() ||
+      phiA.GetNumberOfValues() != phiB.GetNumberOfValues())
+    throw std::runtime_error("Leaving dpot out changed the XGC mesh size.");
+  for (viskores::Id i = 0; i < a.GetNumberOfValues(); ++i)
+  {
+    if (a.Get(i) != b.Get(i) || phiA.Get(i) != phiB.Get(i))
+      throw std::runtime_error("Leaving dpot out moved the XGC mesh.");
+  }
+}
+
+// The importer reads an XGC point field as one value per mesh point whatever
+// components the IR gives it: dpot without "is_vector": "false" reads a
+// plane (a 1 x N block) as one tuple of N components, and gives the same
+// data sets.
+static void CheckWithoutIsVector(const std::string& dataModelFile, viskores::Id numPartitions)
+{
+  std::ifstream file(dataModelFile);
+  std::stringstream text;
+  text << file.rdbuf();
+  std::string json = text.str();
+  const std::string variable = "\"variable\": \"dpot\",";
+  const std::string isVector = "\"is_vector\": \"false\",";
+  const auto at = json.find(variable);
+  const auto key = at == std::string::npos ? at : json.find(isVector, at);
+  if (key == std::string::npos || key - at > variable.size() + 16)
+    throw std::runtime_error("Expected dpot to have is_vector false in " + dataModelFile);
+  json.erase(key, isVector.size());
+
+  const std::string dir = dataModelFile.substr(0, dataModelFile.find_last_of("/\\") + 1);
+  std::unordered_map<std::string, std::string> paths;
+  for (const char* source : { "mesh", "3d", "diag", "units", "ff_hdp_fwd", "ff_hdp_rev" })
+  {
+    paths[source] = dir;
+  }
+
+  fides::metadata::MetaData selections;
+  selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(2));
+
+  fides::io::DataSetReader referenceReader(dataModelFile);
+  referenceReader.ReadMetaData();
+  auto referenceIr = referenceReader.ReadDataSet(selections);
+  const auto reference = fides::ToViskores(*referenceIr, selections);
+
+  fides::io::DataSetReader reader(json, fides::io::DataSetReader::DataModelInput::JSONString);
+  reader.ReadMetaData(paths);
+  auto ir = reader.ReadDataSet(paths, selections);
+  const auto output = fides::ToViskores(*ir, selections);
+
+  if (reference.GetNumberOfPartitions() != numPartitions ||
+      output.GetNumberOfPartitions() != numPartitions)
+    throw std::runtime_error("Unexpected number of XGC partitions without is_vector.");
+  for (viskores::Id p = 0; p < numPartitions; ++p)
+  {
+    CheckPointFieldSize(output.GetPartition(p), "dpot");
+    const auto a = reference.GetPartition(p)
+                     .GetField("dpot")
+                     .GetData()
+                     .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                     .ReadPortal();
+    const auto b = output.GetPartition(p)
+                     .GetField("dpot")
+                     .GetData()
+                     .AsArrayHandle<viskores::cont::ArrayHandle<viskores::Float64>>()
+                     .ReadPortal();
+    if (a.GetNumberOfValues() != b.GetNumberOfValues())
+      throw std::runtime_error("dpot without is_vector has another size.");
+    for (viskores::Id i = 0; i < a.GetNumberOfValues(); ++i)
+    {
+      if (a.Get(i) != b.Get(i))
+        throw std::runtime_error("dpot without is_vector has other values.");
+    }
+  }
+}
+
 int main(int argc, char** argv)
 {
 #if FIDES_USE_MPI
@@ -639,6 +786,8 @@ int main(int argc, char** argv)
   }
 
   CheckPlaneInsertion(argv[1]);
+  CheckWithoutIsVector(argv[1], 1);
+  CheckWithoutIsVector(argv[2], 2);
 
   //Do a time varying test.
   std::string dataModelFile = std::string(argv[1]);
@@ -666,8 +815,8 @@ int main(int argc, char** argv)
     viskores::cont::PartitionedDataSet output = fides::ToViskores(*ir, metaData);
     if (output.GetNumberOfPartitions() != 1)
     {
-      std::cerr << "Error: expected 1 output block, got " << output.GetNumberOfPartitions()
-                << std::endl;
+      throw std::runtime_error("Streaming XGC: expected 1 output block, got " +
+                               std::to_string(output.GetNumberOfPartitions()));
     }
     const auto& ds = output.GetPartition(0);
     CheckDataSet(ds, 4, 4, 0, true);
@@ -691,8 +840,15 @@ int main(int argc, char** argv)
 
     stepCount++;
   }
+  // xgc.3d.bp, the step source, has 10 steps.
+  if (stepCount != 10)
+  {
+    throw std::runtime_error("Streaming XGC read " + std::to_string(stepCount) +
+                             " steps instead of 10.");
+  }
 
   CheckMultiBlock(argv[1], argv[2]);
+  CheckPlaneOffsetWithoutDpot(argv[1]);
   CheckReaderReuse(argv[1], argv[2]);
   CheckOptionsOnlyAtImport(argv[2]);
 

@@ -601,6 +601,33 @@ public:
   /// queries like step/time that are shared across PDC peers).
   fides::datamodel::DataObjectModel& PrimaryModel() const { return *this->Datasets.front().Model; }
 
+  std::set<std::string> GetCustomTypes() const
+  {
+    std::set<std::string> types;
+    for (const auto& entry : this->Datasets)
+    {
+      const auto modelTypes = entry.Model->GetCustomTypes();
+      types.insert(modelTypes.begin(), modelTypes.end());
+    }
+    return types;
+  }
+
+  /// Records on \c item the custom types of \c model (docs/dev/ir.md,
+  /// "Custom types and partitioning"), as \c custom_types, when it has any.
+  static void RecordCustomTypes(const fides::datamodel::DataObjectModel& model, conduit::Node& item)
+  {
+    const auto types = model.GetCustomTypes();
+    if (types.empty())
+    {
+      return;
+    }
+    conduit::Node& list = item["custom_types"];
+    for (const auto& type : types)
+    {
+      list.append().set(type);
+    }
+  }
+
   /// Build a model for a schema body, dispatching on required members:
   /// `cell_attributes` → CellGridModel, `coordinate_system` → DataSetModel.
   /// Works for legacy bodies and `datasets[]` entry bodies alike.
@@ -624,7 +651,7 @@ public:
     throw std::runtime_error(
       "Schema body must contain either 'cell_attributes' (cell_grid model) or "
       "'coordinate_system' (dataset model). Predefined data models (uniform, "
-      "rectilinear, unstructured, unstructured_single, xgc, gtc) are activated by "
+      "rectilinear, unstructured, unstructured_single, xgc) are activated by "
       "the Fides_Data_Model ADIOS attribute on a .bp file, not by JSON, and are "
       "not currently supported inside a datasets[] collection; expand them into "
       "the full coordinate_system + cell_set + fields body or use a single-dataset "
@@ -776,6 +803,14 @@ public:
       if (!datasets.IsArray())
       {
         throw std::runtime_error("Schema 'datasets' member must be an array.");
+      }
+      // Each item reads its own units: a partitioning next to datasets[]
+      // would apply to none of them.
+      if (obj.HasMember("partitioning"))
+      {
+        throw std::runtime_error(
+          "Schema 'partitioning' must be inside each 'datasets' entry that uses it, not next "
+          "to 'datasets'.");
       }
       this->Datasets.reserve(datasets.Size());
       std::set<std::string> seenNames;
@@ -1248,6 +1283,7 @@ public:
         perDataset.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(ds.Name));
         SelectItemBlocks(perDataset, ds.Name);
         this->ExpandWildcardFields(*ds.Model);
+        RecordCustomTypes(*ds.Model, item);
         this->FilterFieldsForModel(perDataset, *ds.Model);
         ds.Model->Read(paths, this->DataSources, perDataset, builder, item);
       }
@@ -1277,6 +1313,7 @@ public:
           }
           conduit::Node& item = builder.AddItem();
           item["name"] = g;
+          RecordCustomTypes(model, item);
           fides::metadata::MetaData perGroup = selections;
           perGroup.Remove(fides::keys::DATASET_SELECTION());
           perGroup.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(g));
@@ -1292,6 +1329,7 @@ public:
     // for the group read applies: the selected group, or the only group of
     // the source.
     conduit::Node& item = builder.AddItem();
+    RecordCustomTypes(model, item);
     if (selections.Has(fides::keys::DATASET_BLOCK_SELECTION()))
     {
       const auto groups = model.GetGroupNames(paths, this->DataSources);
@@ -1478,6 +1516,11 @@ std::shared_ptr<fides::OutputBuilder> DataSetReader::ReadDataSet(
 const conduit::Node& DataSetReader::GetSchemaAssembly() const
 {
   return this->Impl->SchemaAssembly;
+}
+
+std::set<std::string> DataSetReader::GetCustomTypes() const
+{
+  return this->Impl->GetCustomTypes();
 }
 
 void DataSetReader::SetDataSourceParameters(const std::string& source,

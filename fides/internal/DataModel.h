@@ -36,6 +36,8 @@ namespace datamodel
 using DataSourceType = fides::io::DataSource;
 using DataSourcesType = std::unordered_map<std::string, std::shared_ptr<DataSourceType>>;
 
+class UnitPartitioning;
+
 /// Transfer the tree under \c src into \c dst without copying bulk data.
 /// Leaves bound through OutputBuilder::BindBuffer stay external views of
 /// the same memory (their lifetime is held by the builder); owned leaves
@@ -47,16 +49,6 @@ void MoveNodeInto(const conduit::Node& src, conduit::Node& dst);
 /// Set an int64[3] / float64[3] leaf (dims, origin, spacing, start).
 void SetInt64Triple(conduit::Node& node, const int64_t v[3]);
 void SetDoubleTriple(conduit::Node& node, const double v[3]);
-
-/// Emit a backend-specific ("fides/xgc", "fides/gtc", "fides/gx")
-/// coordinate_system or cell_set node: \c scalars are copied verbatim
-/// first (so a producer cannot shadow \c type or a bound array), then
-/// \c type, then every array bound zero-copy under its key.
-void EmitCustom(fides::OutputBuilder& builder,
-                conduit::Node& node,
-                const std::string& type,
-                const conduit::Node& scalars,
-                const std::map<std::string, fides::Buffer>& arrays);
 
 /// \brief Superclass for all data model classes.
 ///
@@ -75,6 +67,7 @@ struct DataModelBase
       this->DataSourceName = other.DataSourceName;
       this->VariableName = other.VariableName;
       this->IsStatic = other.IsStatic;
+      this->Partitioning = other.Partitioning;
     }
   }
 
@@ -110,6 +103,36 @@ struct DataModelBase
   std::string VariableName = "";
   // Is the variable time dependent or static.
   bool IsStatic = false;
+
+  /// Whether the data source holds the variable this object reads in the
+  /// step a read with \c selections is for: the selected step by random
+  /// access, the current one when reading step by step, and for a static
+  /// object the first step that holds it (any step). Block selections are
+  /// ignored. A static object whose read with \c selections is already
+  /// cached (\c HasCachedRead) holds it in any step, as the steps after the
+  /// one it was read in use the cached value. An object that reads no
+  /// variable of its own, or whose source cannot tell, says true, and its
+  /// read decides. Used for \c "optional": true entries, which may only be
+  /// absent, never fail.
+  virtual bool HasVariable(const std::unordered_map<std::string, std::string>& paths,
+                           DataSourcesType& sources,
+                           const fides::metadata::MetaData& selections);
+
+  /// Whether a static object already holds, from an earlier read, what a
+  /// read with \c selections returns: the cache of \c ReadSelf or of a
+  /// value, for the same group and block selections.
+  virtual bool HasCachedRead(const std::unordered_map<std::string, std::string>& paths,
+                             DataSourcesType& sources,
+                             const fides::metadata::MetaData& selections);
+
+  /// The data model's \c partitioning (Partitioning.h), when it declares
+  /// one: the data model sets it on every component after parsing them.
+  /// Components that hold others pass it on.
+  virtual void SetPartitioning(const std::shared_ptr<UnitPartitioning>& partitioning)
+  {
+    this->Partitioning = partitioning;
+  }
+  std::shared_ptr<UnitPartitioning> Partitioning;
 
 protected:
   std::string FindDataSource(const rapidjson::Value& dataModel, DataSourcesType& sources) const;

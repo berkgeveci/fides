@@ -645,20 +645,65 @@ fides::RawArray ReadMultiBlockVariableInternal(std::shared_ptr<adios2::Engine> r
                                                std::vector<size_t> blocks,
                                                size_t step,
                                                adios2::Mode mode,
-                                               std::vector<std::shared_ptr<void>>& pendingBuffers)
+                                               std::vector<std::shared_ptr<void>>& pendingBuffers,
+                                               IsVector isit)
 {
   auto blocksInfo = reader->BlocksInfo(varADIOS2, step);
   size_t bufSize = 0;
   std::vector<size_t> blockSizes;
   blockSizes.reserve(blocks.size());
+  // The number of components, decided per block as ReadVariableInternal
+  // does; the blocks must agree on it. An empty block counts too, from its
+  // last dimension, unless that is 0.
+  int numComponents = 0;
+  auto componentsOf = [isit](const std::vector<size_t>& count) {
+    const bool isVector = isit == IsVector::Auto ? count.size() == 2 : isit == IsVector::Yes;
+    return isVector && !count.empty() && count.back() > 0 ? static_cast<int>(count.back()) : 1;
+  };
+  auto agree = [&numComponents, &varADIOS2](int components) {
+    if (numComponents != 0 && numComponents != components)
+    {
+      throw std::runtime_error("The blocks of variable " + varADIOS2.Name() +
+                               " read as one array have different numbers of components (" +
+                               std::to_string(numComponents) + " and " +
+                               std::to_string(components) + ").");
+    }
+    numComponents = components;
+  };
   for (const auto& blockId : blocks)
   {
+    // An empty block (see ReadVariableInternal) adds no values, and no Get
+    // is issued for it.
+    if (blockId < blocksInfo.size())
+    {
+      const auto& count = blocksInfo[blockId].Count;
+      if (std::find(count.begin(), count.end(), size_t{ 0 }) != count.end())
+      {
+        if (count.empty() || count.back() > 0)
+        {
+          agree(componentsOf(count));
+        }
+        blockSizes.push_back(0);
+        continue;
+      }
+    }
     const auto memoryRequirements = GetVariableMemoryRequirements(blocksInfo, varADIOS2, blockId);
+    agree(componentsOf(memoryRequirements.Count));
     blockSizes.push_back(memoryRequirements.Size);
     bufSize += memoryRequirements.Size;
   }
+  if (numComponents == 0)
+  {
+    numComponents = 1;
+  }
+  if (bufSize == 0)
+  {
+    // Only empty blocks: a typed empty array.
+    return fides::RawArray(nullptr, 0, numComponents, fides::GetDataType<VariableType>());
+  }
 
-  auto raw = fides::AllocateRawArray<VariableType>(bufSize);
+  auto raw = fides::AllocateRawArray<VariableType>(bufSize / static_cast<size_t>(numComponents),
+                                                   numComponents);
   VariableType* buffer = raw.template GetWritePointer<VariableType>();
   if (mode == adios2::Mode::Deferred)
   {
@@ -668,6 +713,10 @@ fides::RawArray ReadMultiBlockVariableInternal(std::shared_ptr<adios2::Engine> r
 
   for (size_t i = 0; i < blocks.size(); ++i)
   {
+    if (blockSizes[i] == 0)
+    {
+      continue;
+    }
     auto blockId = blocks[i];
     varADIOS2.SetBlockSelection(blockId);
     reader->Get(varADIOS2, buffer, mode);
@@ -778,7 +827,7 @@ std::vector<fides::RawArray> ReadVariableBlocksInternal(
     }
     arrays.reserve(1);
     arrays.push_back(ReadMultiBlockVariableInternal<VariableType>(
-      reader, varADIOS2, blocksToReallyRead, step, mode, pendingBuffers));
+      reader, varADIOS2, blocksToReallyRead, step, mode, pendingBuffers, isit));
   }
   else
   {
@@ -855,8 +904,13 @@ std::vector<fides::RawArray> GetDimensionsInternal(adios2::IO& adiosIO,
     shape.insert(shape.end(), start.begin(), start.end());
 
     // Store the shape/start data as a RawArray of size_t
+    // A scalar has no dimensions: nothing to copy (memcpy must not get the
+    // null data() of an empty vector).
     auto raw = fides::AllocateRawArray<size_t>(shape.size());
-    std::memcpy(raw.GetWritePointer<size_t>(), shape.data(), shape.size() * sizeof(size_t));
+    if (!shape.empty())
+    {
+      std::memcpy(raw.GetWritePointer<size_t>(), shape.data(), shape.size() * sizeof(size_t));
+    }
     arrays.push_back(std::move(raw));
   }
 
@@ -937,15 +991,26 @@ bool GetVariableBlockMinMaxInternal(adios2::IO& adiosIO,
 }
 
 // Since this is grabbing a scalar variable, ADIOS should always be
-// able to return the actual value immediately
+// able to return the actual value immediately. The value is that of the
+// selected step, chosen as for arrays (see SelectVariableStep): none when
+// the variable is not in that step.
 template <typename VariableType>
-std::vector<fides::RawArray> GetScalarVariableInternal(
-  adios2::IO& adiosIO,
-  std::shared_ptr<adios2::Engine> reader,
-  const std::string& varName,
-  const fides::metadata::MetaData& fidesNotUsed(selections))
+std::vector<fides::RawArray> GetScalarVariableInternal(adios2::IO& adiosIO,
+                                                       std::shared_ptr<adios2::Engine> reader,
+                                                       const std::string& varName,
+                                                       const fides::metadata::MetaData& selections,
+                                                       bool streaming)
 {
   auto varADIOS2 = adiosIO.InquireVariable<VariableType>(varName);
+  if (!varADIOS2)
+  {
+    throw std::runtime_error("adiosIO.InquireVariable() failed on variable " + varName);
+  }
+  size_t step = 0;
+  if (!SelectVariableStep(*reader, varADIOS2, selections, streaming, step))
+  {
+    return {};
+  }
 
   auto raw = fides::AllocateRawArray<VariableType>(1);
   VariableType* buffer = raw.template GetWritePointer<VariableType>();
@@ -1185,8 +1250,8 @@ std::vector<fides::RawArray> ADIOSDataSource::GetScalarVariable(
     throw std::runtime_error("Variable type unavailable.");
   }
 
-  fidesTemplateMacro(
-    GetScalarVariableInternal<fides_TT>(this->AdiosIO, this->Reader, itr->first, selections));
+  fidesTemplateMacro(GetScalarVariableInternal<fides_TT>(
+    this->AdiosIO, this->Reader, itr->first, selections, this->StreamingMode));
 
   throw std::runtime_error("Unsupported variable type " + type);
 }
@@ -1278,6 +1343,15 @@ std::vector<fides::RawArray> ADIOSDataSource::ReadMultiBlockVariable(
   const fides::metadata::MetaData& selections,
   ReadMode mode)
 {
+  return this->ReadMultiBlockVariable(varName, selections, IsVector::No, mode);
+}
+
+std::vector<fides::RawArray> ADIOSDataSource::ReadMultiBlockVariable(
+  const std::string& varName,
+  const fides::metadata::MetaData& selections,
+  IsVector isit,
+  ReadMode mode)
+{
   if (!this->Reader)
   {
     throw std::runtime_error("Cannot read variable without setting the adios engine.");
@@ -1305,7 +1379,7 @@ std::vector<fides::RawArray> ADIOSDataSource::ReadMultiBlockVariable(
                                                           this->AdiosEngineType,
                                                           adiosMode,
                                                           this->PendingBuffers,
-                                                          IsVector::No,
+                                                          isit,
                                                           true));
 
   throw std::runtime_error("Unsupported variable type " + type);

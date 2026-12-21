@@ -19,7 +19,7 @@
 #include <fides/internal/predefined/DataModelHelperFunctions.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
 
-#include <fides/internal/XGCCommon.h>
+#include <fides/internal/Partitioning.h>
 
 #include <algorithm>
 #include <array>
@@ -83,8 +83,36 @@ void DataSetModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType& so
 {
   if (root.HasMember("number_of_planes"))
   {
-    const auto& nPlanes = root["number_of_planes"];
-    fides::datamodel::XGCCommon::ProcessNumberOfPlanes(nPlanes, sources);
+    throw std::runtime_error(
+      "number_of_planes was removed: XGC planes are grouped into partitions with a "
+      "\"partitioning\" of type \"unit_groups\" (docs/dev/ir.md, \"Custom types\"; "
+      "tests/test-xgc.json is an example).");
+  }
+  this->Partitioning.reset();
+  if (root.HasMember("partitioning"))
+  {
+    this->Partitioning = std::make_shared<UnitPartitioning>();
+    this->Partitioning->ProcessJSON(root["partitioning"], sources);
+  }
+
+  // The custom types used, for consumers that refuse them up front.
+  this->CustomTypes.clear();
+  auto noteCustom = [this](const rapidjson::Value& obj, const char* typeKey) {
+    if (obj.IsObject() && obj.HasMember(typeKey) && obj[typeKey].IsString() &&
+        std::string(obj[typeKey].GetString()) == "custom" && obj.HasMember("name") &&
+        obj["name"].IsString())
+    {
+      this->CustomTypes.insert(obj["name"].GetString());
+    }
+  };
+  if (root.HasMember("coordinate_system") && root["coordinate_system"].IsObject() &&
+      root["coordinate_system"].HasMember("array"))
+  {
+    noteCustom(root["coordinate_system"]["array"], "array_type");
+  }
+  if (root.HasMember("cell_set"))
+  {
+    noteCustom(root["cell_set"], "cell_set_type");
   }
 
   if (!root.HasMember("coordinate_system"))
@@ -99,10 +127,63 @@ void DataSetModel::ProcessJSON(const rapidjson::Value& root, DataSourcesType& so
   }
   this->ProcessCellSet(FindAndReturnObject(root, "cell_set"), sources);
 
+  // Built-in coordinate systems and cell sets read BLOCK_SELECTION as ADIOS
+  // block ids, which with a partitioning are unit group ids: their points
+  // and cells would not come from the groups' units.
+  if (this->Partitioning)
+  {
+    const auto& coordinates = root["coordinate_system"];
+    const auto& cells = root["cell_set"];
+    const bool customCoordinates = coordinates.HasMember("array") &&
+      coordinates["array"].IsObject() && coordinates["array"].HasMember("array_type") &&
+      coordinates["array"]["array_type"].IsString() &&
+      std::string(coordinates["array"]["array_type"].GetString()) == "custom";
+    const bool customCells = cells.HasMember("cell_set_type") &&
+      cells["cell_set_type"].IsString() &&
+      std::string(cells["cell_set_type"].GetString()) == "custom";
+    if (!customCoordinates || !customCells)
+    {
+      throw std::runtime_error(
+        std::string("partitioning is only supported with a custom coordinate system and a custom "
+                    "cell set (\"array_type\": \"custom\", \"cell_set_type\": \"custom\"), "
+                    "but the ") +
+        (!customCoordinates ? "coordinate system" : "cell set") + " is not custom.");
+    }
+  }
+
   if (root.HasMember("fields"))
   {
     this->ProcessFields(root["fields"], sources);
   }
+  this->ApplyPartitioning();
+}
+
+void DataSetModel::ApplyPartitioning()
+{
+  if (!this->Partitioning)
+  {
+    return;
+  }
+  this->Coordinates->SetPartitioning(this->Partitioning);
+  this->Cells->SetPartitioning(this->Partitioning);
+  for (auto& field : this->Fields)
+  {
+    field.second->SetPartitioning(this->Partitioning);
+  }
+}
+
+std::set<std::string> DataSetModel::GetCustomTypes() const
+{
+  std::set<std::string> types = this->CustomTypes;
+  for (const auto& field : this->Fields)
+  {
+    const std::string name = field.second->GetCustomTypeName();
+    if (!name.empty())
+    {
+      types.insert(name);
+    }
+  }
+  return types;
 }
 
 void DataSetModel::ProcessCoordinateSystem(const rapidjson::Value& coordSys,
@@ -157,6 +238,14 @@ size_t DataSetModel::GetNumberOfBlocks(const std::unordered_map<std::string, std
   if (!this->Coordinates)
   {
     throw std::runtime_error("Cannot read missing coordinate system.");
+  }
+  if (this->Partitioning)
+  {
+    // Outside a read: the count of the first step that holds it, in the
+    // group asked for.
+    fides::metadata::MetaData groupSelection;
+    groupSelection.Set(fides::keys::GROUP_SELECTION(), fides::metadata::String(groupName));
+    return this->Partitioning->NumberOfPartitions(paths, sources, groupSelection);
   }
   return this->Coordinates->GetNumberOfBlocks(paths, sources, groupName);
 }
@@ -251,6 +340,30 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
     throw std::runtime_error("Cannot read missing cell set.");
   }
 
+  // Every component asks the partitioning for the number of units: read
+  // the count once for this read.
+  struct PartitioningReadScope
+  {
+    UnitPartitioning* Partitioning;
+    explicit PartitioningReadScope(UnitPartitioning* partitioning)
+      : Partitioning(partitioning)
+    {
+      if (this->Partitioning)
+      {
+        this->Partitioning->BeginRead();
+      }
+    }
+    ~PartitioningReadScope()
+    {
+      if (this->Partitioning)
+      {
+        this->Partitioning->EndRead();
+      }
+    }
+    PartitioningReadScope(const PartitioningReadScope&) = delete;
+    PartitioningReadScope& operator=(const PartitioningReadScope&) = delete;
+  } partitioningScope(this->Partitioning.get());
+
   fides::metadata::MetaData readSelections =
     this->ApplySpatialSelection(paths, sources, selections);
 
@@ -320,12 +433,35 @@ void DataSetModel::Read(const std::unordered_map<std::string, std::string>& path
     nPartitions = 0;
   }
 
+  // With a partitioning, each partition records the units it holds, for
+  // consumers that need to know how the partitions fit together.
+  std::vector<std::pair<size_t, UnitRange>> units;
+  int64_t numberOfUnits = 0;
+  size_t numberOfGroups = 0;
+  if (this->Partitioning)
+  {
+    numberOfUnits = this->Partitioning->NumberOfUnits(paths, sources, readSelections);
+    numberOfGroups = this->Partitioning->Groups(numberOfUnits).size();
+    units = this->Partitioning->Selected(paths, sources, readSelections);
+    if (units.size() != static_cast<size_t>(nPartitions))
+    {
+      throw std::runtime_error("The coordinate system and cell set produced " +
+                               std::to_string(nPartitions) + " partitions for " +
+                               std::to_string(units.size()) + " selected unit groups.");
+    }
+  }
+
   // One partition per block: coordinate_system, cell_set, then fields.
   std::vector<conduit::Node*> partitions(static_cast<size_t>(nPartitions), nullptr);
   for (conduit::index_t i = 0; i < nPartitions; i++)
   {
     conduit::Node& partition = builder.AddPartition(item);
     partitions[static_cast<size_t>(i)] = &partition;
+    if (this->Partitioning)
+    {
+      this->Partitioning->RecordUnits(
+        partition["units"], units[static_cast<size_t>(i)].second, numberOfUnits, numberOfGroups);
+    }
     if (i < nCoords && coordBlocks[i].number_of_children() > 0)
     {
       MoveNodeInto(coordBlocks[i], partition["coordinate_system"]);
@@ -437,6 +573,10 @@ void DataSetModel::ExpandWildcardFields(
         auto fieldPtr = std::make_shared<fides::datamodel::Field>();
         fieldPtr->ProcessExpandedField(names[i], associations[i], arrayObj, sources);
         fieldPtr->ObjectName = "field";
+        if (this->Partitioning)
+        {
+          fieldPtr->SetPartitioning(this->Partitioning);
+        }
         this->Fields[std::make_pair(fieldPtr->Name, fieldPtr->Association)] = fieldPtr;
       }
 

@@ -784,7 +784,7 @@ bool TestSchemaAndErrors()
     part["cell_set/verts_per_cell"] = static_cast<conduit::int32>(2);
     b.BindBuffer(part["cell_set"], "connectivity", WrapVec<int64_t>({ 0, 1 }));
   });
-  expectThrow("fusion", [](fides::OutputBuilder& b) {
+  expectThrow("custom", [](fides::OutputBuilder& b) {
     conduit::Node& part = b.AddPartition(b.AddItem());
     part["coordinate_system/type"] = "fides/xgc";
     part["cell_set/type"] = "fides/xgc";

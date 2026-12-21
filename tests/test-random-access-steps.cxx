@@ -55,7 +55,8 @@ double Value(size_t step, size_t i)
 
 /// Steps 0..3 of a 2x2x3 structured grid: "points" (static) only in step 0,
 /// "always" in every step, "once" only in step 0 and "gappy" only in steps 1
-/// and 3.
+/// and 3. Also the uniform grid values "origin" ({step, 0, 0}, in every step)
+/// and "spacing" ({2, 2, 2}, only in step 0).
 void Write(const std::string& filename, const std::string& engine)
 {
   adios2::ADIOS adios;
@@ -67,6 +68,9 @@ void Write(const std::string& filename, const std::string& engine)
   auto always = io.DefineVariable<double>("always", shape, start, shape);
   auto once = io.DefineVariable<double>("once", shape, start, shape);
   auto gappy = io.DefineVariable<double>("gappy", shape, start, shape);
+  auto origin = io.DefineVariable<double>("origin", { 3 }, { 0 }, { 3 });
+  auto spacing = io.DefineVariable<double>("spacing", { 3 }, { 0 }, { 3 });
+  const std::vector<double> spacingValues{ 2.0, 2.0, 2.0 };
 
   std::vector<double> coords;
   for (size_t k = 0; k < 2; ++k)
@@ -89,12 +93,15 @@ void Write(const std::string& filename, const std::string& engine)
     {
       values[i] = Value(s, i);
     }
+    const std::vector<double> originValues{ static_cast<double>(s), 0.0, 0.0 };
     engineHandle.BeginStep();
     engineHandle.Put(always, values.data(), adios2::Mode::Sync);
+    engineHandle.Put(origin, originValues.data(), adios2::Mode::Sync);
     if (s == 0)
     {
       engineHandle.Put(points, coords.data(), adios2::Mode::Sync);
       engineHandle.Put(once, values.data(), adios2::Mode::Sync);
+      engineHandle.Put(spacing, spacingValues.data(), adios2::Mode::Sync);
     }
     if (s == 1 || s == 3)
     {
@@ -343,6 +350,96 @@ bool TestDimensions(const std::string& engine)
   return ok;
 }
 
+/// A uniform grid whose origin and spacing are read from the data with
+/// "array_variable" values: the origin changes every step, and the spacing,
+/// marked static, is written only in step 0. Each step has its own origin
+/// and the spacing of step 0, by random access and step by step.
+bool TestUniformValues(const std::string& engine)
+{
+  // Written by TestEngine.
+  const std::string filename = "test-random-access-steps-" + engine + ".bp";
+  std::unordered_map<std::string, std::string> paths{ { "source", filename } };
+  const std::string model = R"({
+  "uniform_values": {
+    "data_sources": [ { "name": "source", "filename_mode": "input" } ],
+    "step_information": { "data_source": "source" },
+    "coordinate_system": {
+      "array": { "array_type": "uniform_point_coordinates",
+                 "dimensions": { "source": "variable_dimensions", "data_source": "source",
+                                 "variable": "always" },
+                 "origin": { "source": "array_variable", "data_source": "source",
+                             "variable": "origin" },
+                 "spacing": { "source": "array_variable", "data_source": "source",
+                              "variable": "spacing", "static": true } }
+    },
+    "cell_set": { "cell_set_type": "structured",
+                  "dimensions": { "source": "variable_dimensions", "data_source": "source",
+                                  "variable": "always" } },
+    "fields": [
+      { "name": "always", "association": "points",
+        "array": { "array_type": "basic", "data_source": "source", "variable": "always" } }
+    ]
+  }
+})";
+  auto check = [](const fides::OutputBuilder& ir, size_t step, const std::string& label) {
+    const conduit::Node* ds = OnlyPartition(ir);
+    if (!Check(ds != nullptr, label + ": expected one partition"))
+    {
+      return false;
+    }
+    const conduit::Node& cs = (*ds)["coordinate_system"];
+    const double* origin = cs["origin"].as_float64_ptr();
+    const double* spacing = cs["spacing"].as_float64_ptr();
+    return Check(origin[0] == static_cast<double>(step) && origin[1] == 0.0 && origin[2] == 0.0,
+                 label + ": the origin of the step") &&
+      Check(spacing[0] == 2.0 && spacing[1] == 2.0 && spacing[2] == 2.0,
+            label + ": the static spacing") &&
+      CheckField(ir, *ds, "always", static_cast<int>(step), label);
+  };
+
+  bool ok = true;
+  {
+    fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+    reader.ReadMetaData(paths);
+    for (size_t step : std::vector<size_t>{ 3, 1, 2, 0, 3 })
+    {
+      const std::string label =
+        engine + " uniform values random-access step " + std::to_string(step);
+      try
+      {
+        fides::metadata::MetaData selections;
+        selections.Set(fides::keys::STEP_SELECTION(), fides::metadata::Index(step));
+        ok = check(*reader.ReadDataSet(paths, selections), step, label) && ok;
+      }
+      catch (const std::exception& e)
+      {
+        ok = Check(false, label + ": " + e.what());
+      }
+    }
+  }
+  {
+    fides::io::DataSetReader reader(model, fides::io::DataSetReader::DataModelInput::JSONString);
+    for (size_t step = 0; step < NumSteps; ++step)
+    {
+      const std::string label = engine + " uniform values streaming step " + std::to_string(step);
+      if (!Check(reader.PrepareNextStep(paths) == fides::StepStatus::OK, label))
+      {
+        return false;
+      }
+      try
+      {
+        ok = check(*reader.ReadDataSet(paths, fides::metadata::MetaData()), step, label) && ok;
+      }
+      catch (const std::exception& e)
+      {
+        // The step was left open, so no further step can be read.
+        return Check(false, label + ": " + e.what());
+      }
+    }
+  }
+  return ok;
+}
+
 /// A file read with a predefined data model (chosen from its Fides
 /// attributes) whose mesh is written only in step 0, with a point field "f"
 /// in every step.
@@ -540,6 +637,7 @@ int main(int argc, char** argv)
   {
     ok = TestEngine(engine) && ok;
     ok = TestDimensions(engine) && ok;
+    ok = TestUniformValues(engine) && ok;
     ok = TestPredefined(engine) && ok;
   }
 

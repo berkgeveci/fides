@@ -1,0 +1,10 @@
+{
+  "units": {
+    "data_sources": [{"name": "source", "filename_mode": "input"}],
+    "partitioning": {"type": "unit_groups", "count": 4},
+    "coordinate_system": {
+      "array": {"array_type": "basic", "data_source": "source", "variable": "points"}
+    },
+    "cell_set": {"cell_set_type": "custom", "name": "test/units"}
+  }
+}

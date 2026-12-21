@@ -13,6 +13,7 @@
 
 #include <fides/FidesTypes.h>
 #include <fides/internal/Array.h>
+#include <fides/internal/Custom.h>
 #include <fides/internal/DataModel.h>
 #include <fides/internal/predefined/InternalMetadataSource.h>
 
@@ -69,6 +70,14 @@ struct Field : public DataModelBase
   /// Returns true if this is a wildcard field
   bool IsWildcardField() { return this->WildcardField; }
 
+  void SetPartitioning(const std::shared_ptr<UnitPartitioning>& partitioning) override;
+
+  /// The name of the field's custom block (\c "custom"), or "" without one.
+  std::string GetCustomTypeName() const
+  {
+    return this->Custom ? this->Custom->GetName() : std::string();
+  }
+
   /// A struct to store info to be used in the expansion of a wildcard field
   struct WildcardFieldInfo
   {
@@ -92,7 +101,25 @@ struct Field : public DataModelBase
   fides::FieldAssociation Association;
 
 private:
+  /// Refuses an \c array of \c "array_type": "custom": a field carries
+  /// custom data in its \c custom block.
+  void RefuseCustomArray(const rapidjson::Value& array) const;
+
+  /// Parses the optional \c custom block of a field.
+  void ProcessCustom(const rapidjson::Value& json, DataSourcesType& sources);
+
+  /// Attaches the custom block's per-partition nodes to the field blocks
+  /// as \c custom.
+  void EmitCustom(const std::unordered_map<std::string, std::string>& paths,
+                  DataSourcesType& sources,
+                  const fides::metadata::MetaData& selections,
+                  OutputBuilder& builder,
+                  conduit::Node& blocks);
+
   std::shared_ptr<fides::datamodel::Array> Array;
+  /// Named arrays and values passed into the IR with the field, under
+  /// \c custom (CustomObject).
+  std::unique_ptr<CustomObject> Custom;
   std::string VariableAttributeName;
   std::string AssociationAttributeName;
   std::string VectorAttributeName;

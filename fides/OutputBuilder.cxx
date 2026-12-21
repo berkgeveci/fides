@@ -158,7 +158,10 @@ Buffer BufferFromNode(const OutputBuilder& builder,
     }
     const size_t numBytes = total * SizeOfDataType(type);
     std::shared_ptr<void> copy(new char[numBytes], [](void* p) { delete[] static_cast<char*>(p); });
-    std::memcpy(copy.get(), compact.element_ptr(0), numBytes);
+    if (numBytes > 0)
+    {
+      std::memcpy(copy.get(), compact.element_ptr(0), numBytes);
+    }
     return Buffer(std::move(copy), numValues, numComponents, type, MemorySpace::Host);
   }
 
