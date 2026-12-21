@@ -40,6 +40,7 @@
 #include <filesystem>
 #include <functional>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -1118,7 +1119,7 @@ bool TestOverlapBounds()
       {"name": "f_extra", "association": "points",
        "array": {"array_type": "basic", "data_source": "source", "variable": "f",
                  "distribution": "partitioned", "extra_units": EXTRA}})";
-  auto withExtra = [&extraField](int extra) {
+  auto withExtra = [&extraField](int64_t extra) {
     std::string field = extraField;
     field.replace(field.find("EXTRA"), 5, std::to_string(extra));
     return field;
@@ -1212,6 +1213,55 @@ bool TestOverlapBounds()
                           "f_extra",
                           true,
                           "a large overlap and extra_units without wrap");
+  });
+
+  // The largest int64 as overlap and extra_units: they are compared with
+  // the room left and never added to a unit index, which would overflow.
+  // With wrap both are refused, naming the bound; without, both are cut at
+  // the last unit.
+  const std::string most = std::to_string(std::numeric_limits<int64_t>::max());
+  const std::string mostOverlap = ErrorOf([&] {
+    ReadModel(NUnitsModel(R"({"type": "unit_groups", "count": 2, "group_size": 1, "overlap": )" +
+                          most + R"(, "wrap": true})"),
+              paths4);
+  });
+  ok &= Check(Contains(mostOverlap, "overlap " + most + " with wrap") &&
+                Contains(mostOverlap, "at most 1"),
+              "the largest overlap of 2 units with wrap is refused: " + mostOverlap);
+  const std::string mostExtra = ErrorOf([&] {
+    ReadModel(NUnitsModel(overlap2, "", withExtra(std::numeric_limits<int64_t>::max())), paths4);
+  });
+  ok &= Check(Contains(mostExtra, "extra_units " + most + " with wrap") &&
+                Contains(mostExtra, "at most 1"),
+              "the largest extra_units with wrap is refused: " + mostExtra);
+  attempt("the largest overlap and extra_units without wrap", [&] {
+    auto ir = ReadModel(NUnitsModel(partitioning(R"("group_size": 2, "overlap": )" + most),
+                                    "",
+                                    withExtra(std::numeric_limits<int64_t>::max())),
+                        paths4);
+    return CheckUnitsRead(*ir,
+                          { { 0, 4 }, { 2, 2 } },
+                          { { 0, 1, 2, 3 }, { 2, 3 } },
+                          "f_values",
+                          false,
+                          "the largest overlap without wrap") &&
+      CheckUnitsRead(*ir,
+                     { { 0, 4 }, { 2, 2 } },
+                     { { 0, 1, 2, 3 }, { 2, 3 } },
+                     "f_extra",
+                     true,
+                     "the largest overlap and extra_units without wrap");
+  });
+  // A group of one unit each, the overlap cut to the units that follow.
+  attempt("the largest overlap of single units without wrap", [&] {
+    const std::string ones = partitioning(R"("group_size": 1, "overlap": )" + most);
+    auto ir = ReadModel(NUnitsModel(ones), paths4);
+    return CheckUnitsRead(*ir,
+                          { { 0, 4 }, { 1, 3 }, { 2, 2 }, { 3, 1 } },
+                          { { 0, 1, 2, 3 }, { 1, 2, 3 }, { 2, 3 }, { 3 } },
+                          "f_values",
+                          false,
+                          "the largest overlap of single units without wrap");
   });
 
   // extra_units on a shared array is refused when the reader is built; on

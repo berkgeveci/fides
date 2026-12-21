@@ -289,25 +289,24 @@ std::vector<UnitRange> UnitPartitioning::Groups(int64_t numberOfUnits) const
   // With wrap, a group's overlap continues at unit 0: a group with more
   // units than there are would hold some twice.
   const int64_t largest = base + (remainder > 0 ? 1 : 0);
-  if (this->Wrap && largest + this->Overlap > numberOfUnits)
+  // The overlap is compared with the room left, never added first: it is
+  // any int64 of the data model, and a sum with it can overflow.
+  if (this->Wrap && this->Overlap > numberOfUnits - largest)
   {
     throw std::runtime_error(
       "partitioning: overlap " + std::to_string(this->Overlap) + " with wrap makes a group of " +
-      std::to_string(largest) + " units hold " + std::to_string(largest + this->Overlap) +
-      " of the " + std::to_string(numberOfUnits) + " units, some of them twice: with " +
-      std::to_string(numberOfGroups) + " groups the overlap can be at most " +
-      std::to_string(numberOfUnits - largest) + ".");
+      std::to_string(largest) + " units hold more than the " + std::to_string(numberOfUnits) +
+      " units there are, some of them twice: with " + std::to_string(numberOfGroups) +
+      " groups the overlap can be at most " + std::to_string(numberOfUnits - largest) + ".");
   }
   int64_t start = 0;
   for (int64_t g = 0; g < numberOfGroups; ++g)
   {
     const int64_t own = base + (g < remainder ? 1 : 0);
-    int64_t count = own + this->Overlap;
-    if (!this->Wrap && start + count > numberOfUnits)
-    {
-      count = numberOfUnits - start;
-    }
-    groups.push_back(UnitRange{ start, count });
+    // Without wrap, the overlap is cut at the last unit.
+    const int64_t overlap =
+      this->Wrap ? this->Overlap : std::min(this->Overlap, numberOfUnits - start - own);
+    groups.push_back(UnitRange{ start, own + overlap });
     start += own;
   }
   return groups;
@@ -360,14 +359,18 @@ std::vector<size_t> UnitPartitioning::UnitsToRead(const UnitRange& group,
                                                   int64_t extraUnits,
                                                   int64_t numberOfUnits) const
 {
+  // The extra units are compared with the room left, never added first
+  // (extra_units is any int64 of the data model): without wrap they are cut
+  // at the last unit; with wrap they go on at unit 0, as far as the group's
+  // first unit again (CheckExtraUnits refuses more).
+  const int64_t room =
+    this->Wrap ? numberOfUnits + 1 - group.Count : numberOfUnits - group.Start - group.Count;
+  const int64_t count = group.Count + std::min(extraUnits, std::max<int64_t>(room, 0));
   std::vector<size_t> units;
-  for (int64_t u = group.Start; u < group.Start + group.Count + extraUnits; ++u)
+  units.reserve(static_cast<size_t>(count));
+  for (int64_t i = 0; i < count; ++i)
   {
-    if (u >= numberOfUnits && !this->Wrap)
-    {
-      break;
-    }
-    units.push_back(static_cast<size_t>(u % numberOfUnits));
+    units.push_back(static_cast<size_t>((group.Start + i) % numberOfUnits));
   }
   return units;
 }
@@ -388,13 +391,13 @@ void UnitPartitioning::CheckExtraUnits(int64_t extraUnits,
   // A group's units and its extra units may come back to the group's first
   // unit (closing the ring: a single group of a periodic model ends with
   // unit 0 again), but no further.
-  if (largest + extraUnits > numberOfUnits + 1)
+  if (extraUnits > numberOfUnits + 1 - largest)
   {
     throw std::runtime_error(
       what + ": extra_units " + std::to_string(extraUnits) + " with wrap makes a group of " +
-      std::to_string(largest) + " units read " + std::to_string(largest + extraUnits) + " of the " +
-      std::to_string(numberOfUnits) + " units: a group's units and its extra units may end with " +
-      "the group's first unit again, but no further, so extra_units can be at most " +
+      std::to_string(largest) + " units read past its first unit again, of the " +
+      std::to_string(numberOfUnits) + " units there are: a group's units and its extra units " +
+      "may end with the group's first unit again, but no further, so extra_units can be at most " +
       std::to_string(numberOfUnits + 1 - largest) + ".");
   }
 }
