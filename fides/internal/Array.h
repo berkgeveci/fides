@@ -346,6 +346,10 @@ private:
   /// partitioned, per group. Decided once, as the steps after the first
   /// that holds it may not have it.
   std::map<std::string, bool> StaticIsPartitioned;
+  /// For a static array with the partitioned distribution: the blocks of
+  /// the step it was first read from, per group, which every later read is
+  /// checked against.
+  std::map<std::string, size_t> StaticNumberOfBlocks;
 };
 
 /// \brief Class to create uniform point coordinates.

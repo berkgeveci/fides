@@ -669,8 +669,16 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
   // blocks of an array with empty ones cannot be counted this way
   // (GetVariableDimensions refuses a zero-sized block): it is left to the
   // read, which names a block that is not there.
+  // A static array keeps the count of the step it was first read from: step
+  // by step, the current step may hold the variable with other blocks, and
+  // the groups read before come from the cache, not from that step.
   size_t numberOfBlocks = 0;
-  if (this->Distribution == DistributionType::Partitioned)
+  const auto counted = this->StaticNumberOfBlocks.find(group);
+  if (this->IsStatic && counted != this->StaticNumberOfBlocks.end())
+  {
+    numberOfBlocks = counted->second;
+  }
+  else if (this->Distribution == DistributionType::Partitioned)
   {
     try
     {
@@ -713,6 +721,10 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
       return;
     }
     ++numberRead;
+    if (this->IsStatic && numberOfBlocks > 0)
+    {
+      this->StaticNumberOfBlocks.emplace(group, numberOfBlocks);
+    }
     conduit::Node& block = blocks.append();
     builder.BindBuffer(block, "values", raw[0]);
     block["values_units/start"] = static_cast<conduit::int64>(entry.second.Start);

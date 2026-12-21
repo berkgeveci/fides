@@ -1825,6 +1825,113 @@ bool TestBlocksDoNotFitUnits()
   return ok;
 }
 
+/// A static partitioned array is checked against the blocks of the step it
+/// was first read from: step by step, a later step that writes the variable
+/// with fewer blocks does not refuse a unit group already read, which keeps
+/// the values of the first step. A group that was not read before is read
+/// from the later step, and refused when its unit has no block there.
+bool TestStaticBlocksOfFirstRead()
+{
+  bool ok = true;
+  const std::string file = "custom-static-blocks.bp";
+  const std::vector<size_t> blocksOfStep{ 4, 2 };
+  {
+    std::error_code ec;
+    std::filesystem::remove_all(file, ec);
+    adios2::ADIOS adios;
+    auto io = adios.DeclareIO("write-static-blocks");
+    io.SetEngine("BP5");
+    auto geom = io.DefineVariable<double>("geom", {}, {}, { NumPoints });
+    auto writer = io.Open(file, adios2::Mode::Write);
+    for (size_t step = 0; step < blocksOfStep.size(); ++step)
+    {
+      writer.BeginStep();
+      for (size_t unit = 0; unit < blocksOfStep[step]; ++unit)
+      {
+        std::vector<double> values(NumPoints);
+        for (size_t i = 0; i < NumPoints; ++i)
+        {
+          values[i] = step == 0 ? GeomValue(unit, i) : -1.0;
+        }
+        writer.Put(geom, values.data(), adios2::Mode::Sync);
+      }
+      writer.EndStep();
+    }
+    writer.Close();
+  }
+  const Paths paths = { { "source", file } };
+  const std::string model = RawModel(R"({"type": "unit_groups", "count": 4})",
+                                     R"({"array_type": "custom", "name": "test/units", "arrays": {
+                 "geom_values": {"array_type": "basic", "data_source": "source",
+                                 "variable": "geom", "static": true,
+                                 "distribution": "partitioned"}}})");
+  auto group = [](size_t id) {
+    fides::metadata::MetaData selections;
+    selections.Set(fides::keys::BLOCK_SELECTION(),
+                   fides::metadata::Vector<size_t>(std::vector<size_t>{ id }));
+    return selections;
+  };
+  // Whether partition \c p of the item read holds the step-0 values of
+  // \c unit.
+  auto holdsUnit = [](const fides::OutputBuilder& ir, conduit::index_t p, size_t unit) {
+    const conduit::Node& parts = irtest::Partitions(FirstItem(ir));
+    return p < parts.number_of_children() &&
+      ValuesOf(ir, parts[p]["coordinate_system"], "geom_values") == Expected({ unit }, GeomValue);
+  };
+  using Reader = fides::io::DataSetReader;
+  try
+  {
+    // Every group in the first step, the one of unit 3 again in the second.
+    Reader reader(model, Reader::DataModelInput::JSONString);
+    if (!Check(reader.PrepareNextStep(paths) == fides::StepStatus::OK, "static blocks: step 0"))
+    {
+      return false;
+    }
+    auto first = reader.ReadDataSet(paths, fides::metadata::MetaData());
+    for (size_t unit = 0; unit < 4; ++unit)
+    {
+      ok &= Check(holdsUnit(*first, static_cast<conduit::index_t>(unit), unit),
+                  "static blocks: step 0, unit " + std::to_string(unit));
+    }
+    if (!Check(reader.PrepareNextStep(paths) == fides::StepStatus::OK, "static blocks: step 1"))
+    {
+      return false;
+    }
+    const std::string cachedError = ErrorOf([&] {
+      auto second = reader.ReadDataSet(paths, group(3));
+      ok &= Check(irtest::Partitions(FirstItem(*second)).number_of_children() == 1 &&
+                    holdsUnit(*second, 0, 3),
+                  "static blocks: step 1, unit 3 keeps the values of step 0");
+    });
+    ok &= Check(cachedError.empty(),
+                "static blocks: step 1, unit 3 is read from the cache: " + cachedError);
+
+    // Only the group of unit 3 in the first step: the one of unit 2 is read
+    // from the second, which has no block for it.
+    Reader partial(model, Reader::DataModelInput::JSONString);
+    if (!Check(partial.PrepareNextStep(paths) == fides::StepStatus::OK,
+               "static blocks, one group: step 0"))
+    {
+      return false;
+    }
+    auto one = partial.ReadDataSet(paths, group(3));
+    ok &= Check(holdsUnit(*one, 0, 3), "static blocks, one group: step 0, unit 3");
+    if (!Check(partial.PrepareNextStep(paths) == fides::StepStatus::OK,
+               "static blocks, one group: step 1"))
+    {
+      return false;
+    }
+    const std::string missingError = ErrorOf([&] { partial.ReadDataSet(paths, group(2)); });
+    ok &= Check(Contains(missingError, "block 2"),
+                "static blocks, one group: step 1, unit 2 has no block: " + missingError);
+  }
+  catch (const std::exception& e)
+  {
+    ok &= Check(false, std::string("static blocks: ") + e.what());
+  }
+  return ok;
+}
+
 /// A field's custom block on the IR with a partitioning: its shared and
 /// partitioned arrays (with their units) and its values, per partition, next
 /// to the field's values; GetCustomTypes lists its type.
@@ -3445,6 +3552,7 @@ int main(int argc, char** argv)
     ok &= TestRemainderGroups();
     ok &= TestMalformed();
     ok &= TestBlocksDoNotFitUnits();
+    ok &= TestStaticBlocksOfFirstRead();
     ok &= TestFieldCustomBlock();
     ok &= TestCountEdges();
     WriteGroups();
