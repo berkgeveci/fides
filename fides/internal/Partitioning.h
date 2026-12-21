@@ -102,6 +102,11 @@ public:
                                   int64_t extraUnits,
                                   int64_t numberOfUnits) const;
 
+  /// One more than the highest unit UnitsToRead lists for \c group: the
+  /// units an array must have for the group to be read, known without
+  /// listing them.
+  int64_t UnitsNeeded(const UnitRange& group, int64_t extraUnits, int64_t numberOfUnits) const;
+
   /// Refuses \c extraUnits for \c numberOfUnits units when, with wrap, a
   /// group would read past its first unit again; \c what names the array.
   void CheckExtraUnits(int64_t extraUnits, int64_t numberOfUnits, const std::string& what) const;

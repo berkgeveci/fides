@@ -584,11 +584,32 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
   const auto& ds = sources[this->DataSourceName];
   ds->OpenSource(paths, this->DataSourceName);
 
+  // The blocks of the selected step, which the count is read in too:
+  // GetNumberOfBlocks counts those of the engine's current step, which
+  // in random access is not the selected one. A static array is read
+  // from the first step that holds it, which is what it counts.
+  const std::string group = GroupOf(selections);
+  auto countBlocks = [&]() -> size_t {
+    if (this->IsStatic || selections.Has(fides::keys::STEP_SELECTION()))
+    {
+      fides::metadata::MetaData stepSelections = selections;
+      stepSelections.Remove(fides::keys::BLOCK_SELECTION());
+      stepSelections.Remove(fides::keys::READ_AS_MULTIBLOCK());
+      if (this->IsStatic)
+      {
+        stepSelections.Remove(fides::keys::STEP_SELECTION());
+      }
+      return ds
+        ->GetVariableDimensions(this->VariableName, stepSelections, fides::FieldAssociation::Cells)
+        .size();
+    }
+    return ds->GetNumberOfBlocks(this->VariableName, group);
+  };
+
   bool partitioned = this->Distribution == DistributionType::Partitioned;
   if (this->Distribution == DistributionType::Unspecified ||
       this->Distribution == DistributionType::Auto)
   {
-    const std::string group = GroupOf(selections);
     auto decided = this->StaticIsPartitioned.find(group);
     if (this->IsStatic && decided != this->StaticIsPartitioned.end())
     {
@@ -596,28 +617,7 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
     }
     else
     {
-      // The blocks of the selected step, which the count is read in too:
-      // GetNumberOfBlocks counts those of the engine's current step, which
-      // in random access is not the selected one. A static array is read
-      // from the first step that holds it, which is what it counts.
-      size_t numberOfBlocks = 0;
-      if (this->IsStatic || selections.Has(fides::keys::STEP_SELECTION()))
-      {
-        fides::metadata::MetaData stepSelections = selections;
-        stepSelections.Remove(fides::keys::BLOCK_SELECTION());
-        stepSelections.Remove(fides::keys::READ_AS_MULTIBLOCK());
-        if (this->IsStatic)
-        {
-          stepSelections.Remove(fides::keys::STEP_SELECTION());
-        }
-        numberOfBlocks = ds->GetVariableDimensions(
-                             this->VariableName, stepSelections, fides::FieldAssociation::Cells)
-                           .size();
-      }
-      else
-      {
-        numberOfBlocks = ds->GetNumberOfBlocks(this->VariableName, group);
-      }
+      const size_t numberOfBlocks = countBlocks();
       partitioned = numberOfBlocks == static_cast<size_t>(numberOfUnits);
       if (this->IsStatic && numberOfBlocks > 0)
       {
@@ -661,9 +661,39 @@ void ArrayBasic::ReadDistributed(const std::unordered_map<std::string, std::stri
   }
   this->Partitioning->CheckExtraUnits(
     this->ExtraUnits, numberOfUnits, this->ObjectName + " ('" + this->VariableName + "')");
+  // A unit is a block of the array: a group that reads units the array has
+  // no block for is refused before its units are listed (the count is any
+  // int64 of the data model or the data, and the list one entry per unit).
+  // An "auto" array is partitioned because it has a block per unit; one
+  // without blocks is not in the step, which the read below finds. The
+  // blocks of an array with empty ones cannot be counted this way
+  // (GetVariableDimensions refuses a zero-sized block): it is left to the
+  // read, which names a block that is not there.
+  size_t numberOfBlocks = 0;
+  if (this->Distribution == DistributionType::Partitioned)
+  {
+    try
+    {
+      numberOfBlocks = countBlocks();
+    }
+    catch (const std::exception&)
+    {
+      numberOfBlocks = 0;
+    }
+  }
   size_t numberRead = 0;
   for (const auto& entry : selected)
   {
+    const int64_t needed =
+      this->Partitioning->UnitsNeeded(entry.second, this->ExtraUnits, numberOfUnits);
+    if (numberOfBlocks > 0 && static_cast<uint64_t>(needed) > numberOfBlocks)
+    {
+      throw std::runtime_error(this->ObjectName + " ('" + this->VariableName +
+                               "') is partitioned, with a block for each unit: unit group " +
+                               std::to_string(entry.first) + " reads up to unit " +
+                               std::to_string(needed - 1) + ", but there are only " +
+                               std::to_string(numberOfBlocks) + " blocks.");
+    }
     const auto units =
       this->Partitioning->UnitsToRead(entry.second, this->ExtraUnits, numberOfUnits);
     auto raw = this->ReadUnits(paths, sources, UnitSelections(selections, units));

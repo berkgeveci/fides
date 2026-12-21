@@ -38,6 +38,22 @@ int64_t NonNegativeInt(const rapidjson::Value& json, const char* name, int64_t m
   }
   return json[name].GetInt64();
 }
+
+/// Room for \c count entries of a list of \c what, or an error that names
+/// them: a count of the data model can be more than memory holds.
+template <typename T>
+void ReserveFor(std::vector<T>& list, int64_t count, const std::string& what)
+{
+  try
+  {
+    list.reserve(static_cast<size_t>(count));
+  }
+  catch (const std::exception&)
+  {
+    throw std::runtime_error("partitioning: " + std::to_string(count) + " " + what +
+                             " are more than can be listed in memory.");
+  }
+}
 }
 
 UnitPartitioning::UnitPartitioning() = default;
@@ -300,6 +316,7 @@ std::vector<UnitRange> UnitPartitioning::Groups(int64_t numberOfUnits) const
       " units there are, some of them twice: with " + std::to_string(numberOfGroups) +
       " groups the overlap can be at most " + std::to_string(numberOfUnits - largest) + ".");
   }
+  ReserveFor(groups, numberOfGroups, "unit groups");
   int64_t start = 0;
   for (int64_t g = 0; g < numberOfGroups; ++g)
   {
@@ -376,12 +393,28 @@ std::vector<size_t> UnitPartitioning::UnitsToRead(const UnitRange& group,
   }
   const int64_t count = group.Count + extra;
   std::vector<size_t> units;
-  units.reserve(static_cast<size_t>(count));
+  ReserveFor(units, count, "units of a group");
+  // The units before the last one, then (with wrap) those from unit 0 on.
+  const int64_t toTheEnd = numberOfUnits - group.Start;
   for (int64_t i = 0; i < count; ++i)
   {
-    units.push_back(static_cast<size_t>((group.Start + i) % numberOfUnits));
+    units.push_back(static_cast<size_t>(i < toTheEnd ? group.Start + i : i - toTheEnd));
   }
   return units;
+}
+
+int64_t UnitPartitioning::UnitsNeeded(const UnitRange& group,
+                                      int64_t extraUnits,
+                                      int64_t numberOfUnits) const
+{
+  // Compared with the room left, as in UnitsToRead. A group that goes on
+  // at unit 0 has read the last unit.
+  const int64_t toTheEnd = numberOfUnits - group.Start;
+  if (group.Count > toTheEnd || extraUnits >= toTheEnd - group.Count)
+  {
+    return numberOfUnits;
+  }
+  return group.Start + group.Count + extraUnits;
 }
 
 void UnitPartitioning::CheckExtraUnits(int64_t extraUnits,

@@ -1540,6 +1540,21 @@ bool TestMalformed()
       "coordinate_system array 'a' ('f'): extra_units 1 with a group of 9223372036854775807 units "
       "makes more units than can be counted",
       file4 },
+    // The same count without extra units: the array has no block for the
+    // group's last unit, which is found without listing the units.
+    { "the largest count for 4 blocks",
+      RawModel(R"({"type": "unit_groups", "count": 9223372036854775807, "group_size": "all",
+                   "wrap": true})",
+               withArray(R"({"array_type": "basic", "data_source": "source", "variable": "f",
+                             "distribution": "partitioned"})")),
+      "coordinate_system array 'a' ('f') is partitioned, with a block for each unit: unit group "
+      "0 reads up to unit 9223372036854775806, but there are only 4 blocks",
+      file4 },
+    // A group for each of them: more groups than can be listed.
+    { "the largest count in groups of one",
+      RawModel(R"({"type": "unit_groups", "count": 9223372036854775807})", custom),
+      "partitioning: 9223372036854775807 unit groups are more than can be listed in memory",
+      file4 },
     // Custom objects.
     { "custom type without a name",
       RawModel(units, R"({"array_type": "custom"})"),
@@ -1802,8 +1817,10 @@ bool TestBlocksDoNotFitUnits()
   // 4 blocks for 5 units: the fifth unit's block does not exist.
   const std::string partitionedError =
     ErrorOf([&] { ReadModel(model("5", R"(, "distribution": "partitioned")"), paths); });
-  ok &= Check(Contains(partitionedError, "Cannot read block 4 for variable f") &&
-                Contains(partitionedError, "there are only 4 blocks"),
+  ok &= Check(Contains(partitionedError,
+                       "coordinate_system array 'f_values' ('f') is partitioned, with a block "
+                       "for each unit: unit group 4 reads up to unit 4, but there are only 4 "
+                       "blocks"),
               "a partitioned array with 4 blocks for 5 units is refused: " + partitionedError);
   return ok;
 }
