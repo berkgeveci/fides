@@ -144,7 +144,8 @@ void UnitPartitioning::ProcessJSON(const rapidjson::Value& json, DataSourcesType
 
 int64_t UnitPartitioning::NumberOfUnits(const std::unordered_map<std::string, std::string>& paths,
                                         DataSourcesType& sources,
-                                        const fides::metadata::MetaData& selections)
+                                        const fides::metadata::MetaData& selections,
+                                        bool zeroIfMissing)
 {
   if (!this->Count && !this->CountFromBlocks)
   {
@@ -173,6 +174,10 @@ int64_t UnitPartitioning::NumberOfUnits(const std::unordered_map<std::string, st
   if (this->CountFromBlocks)
   {
     count = this->NumberOfBlocks(paths, sources, countSelections);
+    if (count < 1 && zeroIfMissing)
+    {
+      return 0;
+    }
     if (count < 1)
     {
       throw std::runtime_error("partitioning: the count is the number of blocks of '" +
@@ -184,6 +189,10 @@ int64_t UnitPartitioning::NumberOfUnits(const std::unordered_map<std::string, st
     // The count is needed right away (it decides what is read), so it is
     // read synchronously.
     auto raw = this->Count->Read(paths, sources, countSelections, fides::io::ReadMode::Sync);
+    if ((raw.empty() || raw[0].NumValues < 1) && zeroIfMissing)
+    {
+      return 0;
+    }
     if (raw.empty() || raw[0].NumValues < 1)
     {
       throw std::runtime_error("partitioning: the count value is empty.");
@@ -395,7 +404,8 @@ size_t UnitPartitioning::NumberOfPartitions(
   DataSourcesType& sources,
   const fides::metadata::MetaData& selections)
 {
-  return this->Groups(this->NumberOfUnits(paths, sources, selections)).size();
+  const int64_t numberOfUnits = this->NumberOfUnits(paths, sources, selections, true);
+  return numberOfUnits < 1 ? 0 : this->Groups(numberOfUnits).size();
 }
 
 void UnitPartitioning::RecordUnits(conduit::Node& node,

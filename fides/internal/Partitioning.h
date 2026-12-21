@@ -71,10 +71,12 @@ public:
 
   /// The number of units (reads \c count when it is a Value, in the step
   /// and group that \c selections select, without their block selection;
-  /// within a read, see \c BeginRead, only the first time).
+  /// within a read, see \c BeginRead, only the first time). A count that
+  /// the data does not hold is an error, or 0 with \c zeroIfMissing.
   int64_t NumberOfUnits(const std::unordered_map<std::string, std::string>& paths,
                         DataSourcesType& sources,
-                        const fides::metadata::MetaData& selections);
+                        const fides::metadata::MetaData& selections,
+                        bool zeroIfMissing = false);
 
   /// Between \c BeginRead and \c EndRead (one read of the data model, in
   /// which every component asks for the number of units), the count read
@@ -105,7 +107,9 @@ public:
   void CheckExtraUnits(int64_t extraUnits, int64_t numberOfUnits, const std::string& what) const;
 
   /// The number of partitions (groups), for the step and group
-  /// \c selections select.
+  /// \c selections select: 0 when the data does not hold the count there
+  /// (the variables of a file may all be in groups), as the number of
+  /// blocks of a variable that is not found.
   size_t NumberOfPartitions(const std::unordered_map<std::string, std::string>& paths,
                             DataSourcesType& sources,
                             const fides::metadata::MetaData& selections);
