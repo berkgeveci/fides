@@ -49,9 +49,12 @@ public:
   CustomObject();
   ~CustomObject();
 
+  /// \c json has name, arrays and values, and \c typeKey ("array_type",
+  /// "cell_set_type") when it is given: any other key is refused.
   void ProcessJSON(const rapidjson::Value& json,
                    DataSourcesType& sources,
-                   const std::string& objectName);
+                   const std::string& objectName,
+                   const std::string& typeKey = std::string());
 
   const std::string& GetName() const { return this->Name; }
 

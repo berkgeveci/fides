@@ -53,6 +53,16 @@ void UnitPartitioning::ProcessJSON(const rapidjson::Value& json, DataSourcesType
   {
     throw std::runtime_error("partitioning: type must be \"unit_groups\".");
   }
+  // A misspelt key would silently leave its default (no overlap, say).
+  for (const auto& member : json.GetObject())
+  {
+    const std::string key = member.name.GetString();
+    if (key != "type" && key != "count" && key != "group_size" && key != "overlap" && key != "wrap")
+    {
+      throw std::runtime_error("partitioning: unknown key '" + key +
+                               "' (it has type, count, group_size, overlap and wrap).");
+    }
+  }
   if (!json.HasMember("count"))
   {
     throw std::runtime_error("partitioning: count (an integer or a value object) is required.");

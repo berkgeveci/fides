@@ -116,9 +116,20 @@ CustomObject::~CustomObject() = default;
 
 void CustomObject::ProcessJSON(const rapidjson::Value& json,
                                DataSourcesType& sources,
-                               const std::string& objectName)
+                               const std::string& objectName,
+                               const std::string& typeKey)
 {
   this->ObjectName = objectName;
+  // A misspelt key ("array" for "arrays") would silently pass nothing.
+  for (const auto& member : json.GetObject())
+  {
+    const std::string key = member.name.GetString();
+    if (key != "name" && key != "arrays" && key != "values" && (typeKey.empty() || key != typeKey))
+    {
+      throw std::runtime_error(objectName + ": unknown key '" + key +
+                               "' in a custom type (it has name, arrays and values).");
+    }
+  }
   if (!json.HasMember("name") || !json["name"].IsString())
   {
     throw std::runtime_error(objectName + ": a custom type needs a name.");
@@ -389,7 +400,8 @@ std::set<std::string> CustomObject::GetGroupNames(
 
 void ArrayCustom::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
-  this->Custom.ProcessJSON(json, sources, this->ObjectName.empty() ? "array" : this->ObjectName);
+  this->Custom.ProcessJSON(
+    json, sources, this->ObjectName.empty() ? "array" : this->ObjectName, "array_type");
 }
 
 void ArrayCustom::Read(const std::unordered_map<std::string, std::string>& paths,
@@ -423,7 +435,7 @@ void ArrayCustom::SetPartitioning(const std::shared_ptr<UnitPartitioning>& parti
 
 void CellSetCustom::ProcessJSON(const rapidjson::Value& json, DataSourcesType& sources)
 {
-  this->Custom.ProcessJSON(json, sources, "cell_set");
+  this->Custom.ProcessJSON(json, sources, "cell_set", "cell_set_type");
 }
 
 void CellSetCustom::Read(const std::unordered_map<std::string, std::string>& paths,
