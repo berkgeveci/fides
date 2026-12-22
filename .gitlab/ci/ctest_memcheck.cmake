@@ -20,7 +20,9 @@ ctest_memcheck(
   RETURN_VALUE test_result
   EXCLUDE "${test_exclusions}"
   DEFECT_COUNT defects)
-ctest_submit(PARTS Memcheck)
+if (ci_submit)
+  ctest_submit(PARTS Memcheck)
+endif ()
 
 include("${CMAKE_CURRENT_LIST_DIR}/ctest_annotation.cmake")
 if (build_id)

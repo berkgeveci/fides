@@ -1,0 +1,183 @@
+# Builds and tests Fides on Linux in the same Docker images and with the same
+# CTest scripts (.gitlab/ci) as GitLab CI. Results are submitted to CDash
+# (open.cdash.org, project Fides) from Kitware/fides only.
+name: CI
+
+on:
+  push:
+    branches: [master, release]
+    tags: ["v*"]
+  pull_request:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # Fetch the Git LFS test data once (cached by content, since LFS bandwidth is
+  # metered) and hand it to the build jobs as an artifact. The cache can't be
+  # restored in the containers directly: its format depends on zstd, which the
+  # images lack.
+  lfs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - id: key
+        run: echo "key=lfs-$(git lfs ls-files --long | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .git/lfs/objects
+          key: ${{ steps.key.outputs.key }}
+      - if: steps.cache.outputs.cache-hit != 'true'
+        run: git lfs fetch
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .git/lfs/objects
+          key: ${{ steps.key.outputs.key }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: lfs-objects
+          path: .git/lfs/objects
+          include-hidden-files: true
+          retention-days: 1
+
+  format:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Whitespace
+        run: git diff --check "origin/${{ github.base_ref }}...HEAD"
+      - name: clang-format (changed lines)
+        run: |
+          sudo apt-get install -y -qq clang-format-18 > /dev/null
+          base=$(git merge-base "origin/${{ github.base_ref }}" HEAD)
+          out=$(git clang-format-18 --binary clang-format-18 --diff "$base" -- '*.h' '*.cxx' '*.hxx' ':!thirdparty/**' || true)
+          case "$out" in
+            ""|*"no modified files to format"*|*"clang-format did not modify any files"*) ;;
+            *) echo "$out"; echo "::error::Run git clang-format on the changed lines."; exit 1 ;;
+          esac
+
+  linux:
+    needs: lfs
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    container:
+      image: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: ubuntu24-gcc
+            image: kitware/vtk:fides-ci-ubuntu24-ompi-20261211
+            configuration: ubuntu24_gcc
+            cc: gcc
+            cxx: g++
+            mode: test
+          - name: ubuntu24-clang
+            image: kitware/vtk:fides-ci-ubuntu24-ompi-20261211
+            configuration: ubuntu24_clang
+            cc: clang
+            cxx: clang++
+            mode: test
+          - name: ubuntu24-gcc-no-viskores
+            image: kitware/vtk:fides-ci-ubuntu24-ompi-20261211
+            configuration: ubuntu24_gcc_no_viskores
+            cc: gcc
+            cxx: g++
+            mode: test
+          - name: ubuntu24-asan
+            image: kitware/vtk:fides-ci-ubuntu24-20261211
+            configuration: ubuntu24_asan
+            cc: gcc
+            cxx: g++
+            build_type: RelWithDebInfo
+            memcheck: AddressSanitizer
+            mode: memcheck
+          - name: ubuntu24-ubsan
+            image: kitware/vtk:fides-ci-ubuntu24-20261211
+            configuration: ubuntu24_ubsan
+            cc: gcc
+            cxx: g++
+            build_type: RelWithDebInfo
+            memcheck: UndefinedBehaviorSanitizer
+            mode: memcheck
+          - name: ubuntu24-tidy
+            image: kitware/vtk:fides-ci-ubuntu24-ompi-20261211
+            configuration: ubuntu24_tidy
+            cc: clang
+            cxx: clang++
+            no_warnings: "1"
+            mode: build
+          - name: ubuntu24-coverage
+            image: kitware/vtk:fides-ci-ubuntu24-ompi-20261211
+            configuration: ubuntu24_coverage
+            cc: gcc
+            cxx: g++
+            build_type: Debug
+            generator: Unix Makefiles
+            mode: coverage
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+      CMAKE_CONFIGURATION: ${{ matrix.configuration }}
+      CMAKE_BUILD_TYPE: ${{ matrix.build_type }}
+      CMAKE_GENERATOR: ${{ matrix.generator }}
+      CTEST_MEMORYCHECK_TYPE: ${{ matrix.memcheck }}
+      CTEST_NO_WARNINGS_ALLOWED: ${{ matrix.no_warnings }}
+      CTEST_PARALLEL_LEVEL: ${{ matrix.mode == 'memcheck' && '1' || '' }}
+      DASHBOARD_TEST_TIMEOUT: ${{ matrix.mode == 'memcheck' && '1500' || '' }}
+      # Open MPI refuses to run as root, and the runner has few cores.
+      OMPI_ALLOW_RUN_AS_ROOT: "1"
+      OMPI_ALLOW_RUN_AS_ROOT_CONFIRM: "1"
+      OMPI_MCA_rmaps_base_oversubscribe: "1"
+      SCCACHE_GHA_ENABLED: "true"
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test data (Git LFS)
+        uses: actions/download-artifact@v8
+        with:
+          name: lfs-objects
+          path: .git/lfs/objects
+      - name: Check out test data
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git lfs checkout
+      - uses: mozilla-actions/sccache-action@v0.0.11
+      - name: Configure
+        run: ctest -VV -S .gitlab/ci/ctest_configure.cmake
+      - name: Build
+        run: ctest -VV -S .gitlab/ci/ctest_build.cmake
+      - name: Warnings
+        run: |
+          rc=0; .gitlab/ci/check_warnings.sh . || rc=$?
+          if [ "$rc" = 47 ]; then echo "::warning::Configure or build warnings; see the Configure and Build steps."; exit 0; fi
+          exit "$rc"
+      - name: Test
+        if: matrix.mode == 'test' || matrix.mode == 'coverage'
+        run: ctest -V --output-on-failure -S .gitlab/ci/ctest_test.cmake
+      - name: Memcheck
+        if: matrix.mode == 'memcheck'
+        env:
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/.gitlab/ci/asan-suppressions.txt
+        run: ctest --output-on-failure -V -S .gitlab/ci/ctest_memcheck.cmake
+      - name: Coverage
+        if: matrix.mode == 'coverage'
+        run: ctest --output-on-failure -V -S .gitlab/ci/ctest_coverage.cmake
+      - name: Upload test logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-${{ matrix.name }}
+          path: build/Testing/Temporary/
+          retention-days: 7

@@ -21,6 +21,21 @@ function (ctest_annotation_report file)
   endforeach ()
 
   file(WRITE "${file}" "${json}")
+
+  # On GitHub Actions, also list the links in the job summary.
+  if (DEFINED "ENV{GITHUB_STEP_SUMMARY}")
+    set(summary "")
+    set(label "")
+    foreach (arg IN LISTS ARGN)
+      if (NOT label)
+        set(label "${arg}")
+        continue ()
+      endif ()
+      string(APPEND summary "- [${label}](${arg})\n")
+      set(label "")
+    endforeach ()
+    file(APPEND "$ENV{GITHUB_STEP_SUMMARY}" "${summary}")
+  endif ()
 endfunction ()
 
 if (NOT DEFINED build_id)

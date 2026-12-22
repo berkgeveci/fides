@@ -18,7 +18,9 @@ ctest_build(
   NUMBER_ERRORS num_errors
   NUMBER_WARNINGS num_warnings
   RETURN_VALUE build_result)
-ctest_submit(PARTS Build)
+if (ci_submit)
+  ctest_submit(PARTS Build)
+endif ()
 
 include("${CMAKE_CURRENT_LIST_DIR}/ctest_annotation.cmake")
 if (build_id)

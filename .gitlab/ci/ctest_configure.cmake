@@ -22,9 +22,11 @@ ctest_configure(
 # Read the files from the build directory.
 ctest_read_custom_files("${CTEST_BINARY_DIRECTORY}")
 
-ctest_submit(PARTS Update
-  BUILD_ID build_id)
-ctest_submit(PARTS Configure)
+if (ci_submit)
+  ctest_submit(PARTS Update
+    BUILD_ID build_id)
+  ctest_submit(PARTS Configure)
+endif ()
 
 include("${CMAKE_CURRENT_LIST_DIR}/ctest_annotation.cmake")
 if (build_id)

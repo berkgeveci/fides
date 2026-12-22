@@ -16,7 +16,9 @@ set(CTEST_COVERAGE_EXTRA_FLAGS
 string(REPLACE ";" " " CTEST_COVERAGE_EXTRA_FLAGS "${CTEST_COVERAGE_EXTRA_FLAGS}")
 ctest_coverage(
   RETURN_VALUE coverage_result)
-ctest_submit(PARTS Coverage)
+if (ci_submit)
+  ctest_submit(PARTS Coverage)
+endif ()
 
 include("${CMAKE_CURRENT_LIST_DIR}/ctest_annotation.cmake")
 if (build_id)

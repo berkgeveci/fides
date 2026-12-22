@@ -16,7 +16,9 @@ ctest_test(
   PARALLEL_LEVEL "${nproc}"
   RETURN_VALUE test_result
   EXCLUDE "${test_exclusions}")
-ctest_submit(PARTS Test)
+if (ci_submit)
+  ctest_submit(PARTS Test)
+endif ()
 
 include("${CMAKE_CURRENT_LIST_DIR}/ctest_annotation.cmake")
 if (build_id)
